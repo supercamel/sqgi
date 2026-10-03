@@ -2,6 +2,17 @@ cmake_minimum_required(VERSION 3.16)
 project(sqgi VERSION 0.2.2 LANGUAGES C CXX)
 set(SQGI_VERSION "${PROJECT_VERSION}")
 
+# Single-configuration generators otherwise silently build without optimisation.
+# Also upgrade existing empty caches, while respecting explicit configurations
+# and the build settings of projects embedding SQGI with add_subdirectory().
+if(CMAKE_SOURCE_DIR STREQUAL PROJECT_SOURCE_DIR AND
+   NOT CMAKE_CONFIGURATION_TYPES AND "${CMAKE_BUILD_TYPE}" STREQUAL "")
+    set(CMAKE_BUILD_TYPE Release CACHE STRING "Choose the type of build" FORCE)
+    set_property(CACHE CMAKE_BUILD_TYPE PROPERTY STRINGS
+        Debug Release RelWithDebInfo MinSizeRel)
+    message(STATUS "SQGI: defaulting CMAKE_BUILD_TYPE to Release")
+endif()
+
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_STANDARD 11)

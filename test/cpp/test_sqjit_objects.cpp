@@ -30,6 +30,69 @@ int main()
     for(int enabled=0; enabled<2; ++enabled) {
         SQVM *v=sq_open(64); SQJitContext &ctx=sqjit_context(v->_sharedstate);
         ctx.enabled=enabled!=0; ctx.threshold=1; sqjit_observe_enable(v);
+        CHECK(run(v,_SC(R"SQ(
+            function item(owner) { return owner.items[2] }
+            function negative_item(owner) { return owner.items[-1] }
+            function indexed_get(key) { return items[2] }
+            function numeric_get(key) { return key*2+1 }
+            class NumericProxy { _get=::numeric_get; }
+            local numeric=NumericProxy();
+            for(local i=0;i<5;i++) {
+                if(numeric[4]!=9 || numeric[1.5]!=4.0) throw "numeric metamethod";
+            }
+            local invalid=false;
+            try { numeric["bad"] } catch(e) { invalid=true }
+            if(!invalid) throw "numeric metamethod type fallback";
+            class Indexed {
+                items=null;
+                constructor() { items=[10,20,30] }
+                _get=::indexed_get;
+            }
+            local obj=Indexed();
+            for(local i=0;i<5;i++) {
+                if(item(obj)!=30 || obj[99]!=30) throw "constant accessor";
+                obj.items[2]=40;
+                if(item(obj)!=40 || obj[99]!=40) throw "updated element";
+                obj.items=[10,20,30];
+            }
+            local kept=[7]; obj.items[2]=kept.weakref();
+            if(item(obj)!=kept || obj[99]!=kept) throw "weak element";
+            obj.items=[1];
+            local errors=0;
+            try { item(obj) } catch(e) { errors++ }
+            try { obj[99] } catch(e) { errors++ }
+            if(errors!=2) throw "short array fallback";
+            obj.items={[2]=51,[-1]=72};
+            if(item(obj)!=51 || obj[99]!=51 || negative_item(obj)!=72)
+                throw "non-array fallback";
+            local effects=0;
+            local delegated={}; delegated.setdelegate({
+                _get=function(key) { effects++; return [0,0,61] }
+            });
+            if(item(delegated)!=61 || effects!=1) throw "field lookup fallback";
+            local calls=0;
+            setdebughook(function(...) { calls++ });
+            obj.items=[0,0,13];
+            if(obj[99]!=13 || item(obj)!=13) throw "debug accessor";
+            setdebughook(null);
+            if(calls==0) throw "debug hook skipped";
+            // A bound environment must still replace the supplied receiver.
+            local environment={items=[0,0,83]};
+            local bound=indexed_get.bindenv(environment);
+            if(bound.call(obj,0)!=83) throw "bound environment";
+        )SQ")),"constant-index accessors and metamethod fallback");
+        if(enabled) {
+            SQJitObservation getter=observe(v,_SC("item"));
+            CHECK(getter.compilation.compiled && getter.compilation.backend==SQ_JIT_BACKEND_CPP,
+                "integer literal accessor uses the portable specialization");
+            CHECK(getter.direct.successes>0,"constant accessor executes directly");
+            CHECK(observe(v,_SC("indexed_get")).direct.successes>0,
+                "metamethod calls reuse compiled entries without a VM frame");
+#if SQJIT_HAS_X64_NATIVE || SQJIT_HAS_EXTERNAL_NATIVE || defined(SQJIT_BACKEND_LLVM)
+            CHECK(observe(v,_SC("numeric_get")).direct.successes>0,
+                "metamethod calls execute generated scalar code directly");
+#endif
+        }
         CHECK(run(v,_SC(
             "function marker(x) { return typeof x }\n"
             "function transfer(t,a,n) { marker(0); local sum=0; for(local i=0;i<n;i++) { local previous=t.active; t.active=t.spare; t.spare=previous; t.label=i%2==0?\"even\":\"odd\"; sum+=t.active[0]+t.label.len()+a[i]*2 }; return sum }\n"

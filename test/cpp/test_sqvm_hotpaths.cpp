@@ -22,6 +22,18 @@ int main()
 #endif
         const SQChar *source = _SC(R"SQ(
             function check(c, message) { if(!c) throw message }
+            foreach(value in [0, -7, 9223372036854775807])
+                check(typeof value=="integer", "cached integer type name");
+            foreach(value in [0.0, -0.0, 1.25, 1.0/0.0, 0.0/0.0])
+                check(typeof value=="float", "cached float type name");
+            local typeCalls=0;
+            class TypeProbe {
+                function _typeof() { typeCalls++; return "custom" }
+            }
+            check(typeof TypeProbe()=="custom" && typeCalls==1, "typeof metamethod preserved");
+            foreach(pair in [[null,"null"],[true,"bool"],["s","string"],
+                             [[],"array"],[{},"table"],[function(){},"function"]])
+                check(typeof pair[0]==pair[1], "other type names preserved");
             function remainder(a,b) { return a%b }
             function compound(a,b) { a%=b; return a }
             foreach(f in [remainder,compound]) {

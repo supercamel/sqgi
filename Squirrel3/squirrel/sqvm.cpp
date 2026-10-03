@@ -464,7 +464,11 @@ bool SQVM::TypeOf(const SQObjectPtr &obj1,SQObjectPtr &dest)
             return CallMetaMethod(closure,MT_TYPEOF,1,dest);
         }
     }
-    dest = SQString::Create(_ss(this),GetTypeName(obj1));
+    // Numeric values cannot override typeof. Reuse the shared state's pinned
+    // strings instead of hashing the same spelling on every type check.
+    if(sq_type(obj1) == OT_INTEGER) dest = (*_ss(this)->_types)[0];
+    else if(sq_type(obj1) == OT_FLOAT) dest = (*_ss(this)->_types)[1];
+    else dest = SQString::Create(_ss(this),GetTypeName(obj1));
     return true;
 }
 
@@ -1988,6 +1992,17 @@ SQInteger prevstackbase = _stackbase;
 #endif
     switch(sq_type(closure)) {
     case OT_CLOSURE:
+#ifdef SQ_ENABLE_JIT
+        // Metamethods and embedding API calls reach Call rather than _OP_CALL.
+        // Reuse the same guarded entry before allocating an interpreter frame.
+        if(!_closure(closure)->_env && stackbase >= 0 && stackbase <= _top &&
+            nparams >= 0 && nparams <= _top - stackbase) {
+            SQFunctionProto *proto = _closure(closure)->_function;
+            if(proto->_jit && proto->_jit->_entry &&
+                sqjit_try_execute_closure(this, _closure(closure),
+                    &_stack._vals[stackbase], nparams, outres)) return true;
+        }
+#endif
         return Execute(closure, nparams, stackbase, outres, raiseerror);
         break;
     case OT_NATIVECLOSURE:{
