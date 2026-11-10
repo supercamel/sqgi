@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Offline CLI/recipe regressions, runnable from PowerShell or a POSIX terminal."""
 import ctypes
+from contextlib import contextmanager
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import lzma
 import os
@@ -12,11 +14,46 @@ import struct
 import tarfile
 import sys
 import tempfile
+import threading
 import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
 SQGI = Path(sys.argv.pop(1)).resolve()
 TOOL = ROOT / 'tools/sqgipkg'
+
+
+@contextmanager
+def download_server():
+    payload = bytes(range(256)) * 2049
+    requests = []
+
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+        def do_GET(self):
+            requests.append((self.path, self.headers.get('User-Agent')))
+            if self.path == '/redirect':
+                self.send_response(302)
+                self.send_header('Location', '/binary')
+                self.end_headers()
+            elif self.path in ('/binary', '/partial'):
+                self.send_response(200)
+                self.send_header('Content-Length', str(len(payload)))
+                self.end_headers()
+                self.wfile.write(payload if self.path == '/binary' else payload[:100])
+            else:
+                self.send_error(500 if self.path == '/error' else 404)
+
+    server = ThreadingHTTPServer(('127.0.0.1', 0), Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        yield f'http://127.0.0.1:{server.server_port}', payload, requests
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join()
 
 
 class Ergonomics(unittest.TestCase):
@@ -39,6 +76,69 @@ class Ergonomics(unittest.TestCase):
 
     def manifest(self, data):
         (self.root / 'sqgipkg.json').write_text(json.dumps(data), encoding='utf8')
+
+    def test_download_binary_redirect_and_cache(self):
+        module = json.dumps((ROOT / 'tools/sqgipkg_lib/windows/packages.nut').as_posix())
+        destination = self.root / 'downloads' / 'archive with spaces.bin'
+        with download_server() as (url, payload, requests):
+            self.run_script(f'''
+local P = import({module}), pkg = P.SqgiPkgWindowsPackages()
+local dest = {json.dumps(destination.as_posix())}, url = {json.dumps(url)}
+pkg.download_file(url + "/redirect", dest, "binary fixture")
+pkg.download_file(url + "/missing", dest, "cached fixture")
+pkg.download_file(url + "/binary", dest, "refreshed fixture", true)
+''')
+        self.assertEqual(destination.read_bytes(), payload)
+        self.assertFalse(destination.with_name(destination.name + '.download').exists())
+        self.assertEqual(requests, [('/redirect', 'sqgipkg'), ('/binary', 'sqgipkg'), ('/binary', 'sqgipkg')])
+
+    def test_download_failures_preserve_cache_and_remove_partial_files(self):
+        module = json.dumps((ROOT / 'tools/sqgipkg_lib/core.nut').as_posix())
+        destination = self.root / 'cached.bin'
+        destination.write_bytes(b'previous cache')
+        with download_server() as (url, _, requests):
+            self.run_script(f'''
+local P = import({module}), pkg = P.SqgiPkgCore()
+local dest = {json.dumps(destination.as_posix())}, url = {json.dumps(url)}
+foreach (suffix in ["/missing", "/error", "/partial"]) {{
+    foreach (path in [dest, dest + ".absent"]) {{
+        local failed = false
+        try {{ pkg.download_file(url + suffix, path, "failing fixture", true) }}
+        catch (e) {{
+            failed = true
+            if (("" + e).find("failing fixture failed:") == null) throw e
+        }}
+        if (!failed) throw "download accepted " + suffix
+        if (pkg.path_exists(path + ".download")) throw "partial file left behind"
+    }}
+}}
+''')
+        self.assertEqual(len(requests), 6)
+        self.assertEqual(destination.read_bytes(), b'previous cache')
+        self.assertFalse(self.root.joinpath('cached.bin.absent').exists())
+
+    def test_download_file_url_refresh_and_timeout_validation(self):
+        module = json.dumps((ROOT / 'tools/sqgipkg_lib/core.nut').as_posix())
+        source, destination = self.root / 'source binary', self.root / 'copied binary'
+        source.write_bytes(bytes(range(256)) * 300)
+        destination.write_bytes(b'old contents')
+        self.run_script(f'''
+local P = import({module}), pkg = P.SqgiPkgCore(), GLib = import("GLib")
+pkg.download_file({json.dumps('file://' + source.as_posix())}, {json.dumps(destination.as_posix())}, "file fixture", true)
+GLib.unsetenv("SQGIPKG_DOWNLOAD_TIMEOUT")
+if (pkg.download_timeout_seconds() != 300) throw "default timeout"
+foreach (value in ["0", "1", "300", "4294967295"]) {{
+    GLib.setenv("SQGIPKG_DOWNLOAD_TIMEOUT", value, true)
+    if (pkg.download_timeout_seconds() != value.tointeger()) throw "timeout was changed"
+}}
+foreach (value in ["-1", "12oops", "1.5", "4294967296", "18446744073709551616"]) {{
+    GLib.setenv("SQGIPKG_DOWNLOAD_TIMEOUT", value, true)
+    local failed = false
+    try {{ pkg.download_timeout_seconds() }} catch (e) {{ failed = true }}
+    if (!failed) throw "invalid timeout accepted: " + value
+}}
+''')
+        self.assertEqual(destination.read_bytes(), source.read_bytes())
 
     @unittest.skipUnless(sys.platform.startswith('linux') and shutil.which('cc') and shutil.which('readelf'), 'Linux ELF compiler required')
     def test_native_sysroot_indirect_library_link(self):
@@ -108,7 +208,7 @@ print(p.linux_native_sysroot_ldflags(opts))
         self.assertIn('llvm18', plan['packages'])
         value['windows']['package_source'] = 'msys2'
         self.manifest(value)
-        self.assertIn('requires the Ooblerg', self.run_pkg('explain', '--json', ok=False))
+        self.assertIn('must be ooblerg', self.run_pkg('explain', '--json', ok=False))
 
     def test_linux_ooblerg_development_seeds_do_not_become_runtime_packages(self):
         module = json.dumps((ROOT / 'tools/sqgipkg_lib/build.nut').as_posix())
@@ -214,8 +314,8 @@ if (p.windows_dll_in_bundle("payload", "llvm-c.DLL") == null) throw "case-sensit
 ''')
 
     def test_ooblerg_runtime_conflicts(self):
-        for extra, error in [({'msys2_root': 'existing'}, 'private sysroot'),
-                             ({'package_source': 'invalid'}, 'must be msys2 or ooblerg'),
+        for extra, error in [({'msys2_root': 'existing'}, 'no longer supported'),
+                             ({'package_source': 'invalid'}, 'must be ooblerg'),
                              ({'runtime': 'invalid'}, 'must be inherit or package')]:
             self.manifest({'schema_version': 2, 'target': 'win-dir', 'entry': 'main.nut',
                            'windows': dict({'package_source': 'ooblerg'}, **extra)})
@@ -225,12 +325,49 @@ if (p.windows_dll_in_bundle("payload", "llvm-c.DLL") == null) throw "case-sensit
                        'windows': {'package_source': 'ooblerg', 'runtime': 'package'}})
         self.assertIn('cannot honor', self.run_pkg('explain', '--json', ok=False))
 
+    def test_ooblerg_is_default_and_legacy_settings_fail_before_downloads(self):
+        value = {'schema_version': 2, 'target': 'win-dir', 'entry': 'main.nut',
+                 'runtime': {'source': '.'}}
+        self.manifest(value)
+        before = sorted(p.relative_to(self.root) for p in self.root.rglob('*'))
+        implicit = json.loads(self.run_pkg('explain', '--json'))
+        self.assertEqual(implicit['configurations'][0]['package_source'], 'ooblerg')
+        self.assertIn('glib', implicit['configurations'][0]['packages'])
+        value['windows'] = {'package_source': 'ooblerg'}
+        self.manifest(value)
+        self.assertEqual(implicit, json.loads(self.run_pkg('explain', '--json')))
+        for version in [1, 2]:
+            for old in [{'package_source': 'msys2'}, {'msys2_root': 'existing'},
+                        {'msys2_prefix': 'ucrt64'}, {'packages': ['mingw-w64-x86_64-gtk4']}]:
+                with self.subTest(version=version, settings=old):
+                    value.update(schema_version=version, windows=old)
+                    self.manifest(value)
+                    result = json.loads(self.run_pkg('explain', '--json', ok=False))
+                    self.assertFalse(result['ok'])
+                    message = result['diagnostics'][0]['message']
+                    self.assertTrue('no longer supported' in message or 'support has been removed' in message, message)
+        self.assertEqual(before, sorted(p.relative_to(self.root) for p in self.root.rglob('*')))
+
+    def test_windows_cli_uses_owned_ooblerg_sysroot(self):
+        self.manifest({'schema_version': 2, 'target': 'win-dir', 'entry': 'main.nut',
+                       'runtime': {'source': '.'}})
+        result = json.loads(self.run_pkg('explain', '--json', '--windows-sysroot', 'custom-sdk',
+            '--windows-repo-url', 'https://invalid.example/v1', '--windows-package-cache', 'cache',
+            '--no-windows-download', '--refresh-windows-packages'))
+        commands = result['configurations'][0]['runtime']['commands']
+        self.assertTrue(any('custom-sdk/mingw64/lib/LLVM-C.lib' in arg.replace('\\', '/')
+                            for arg in commands[0]), commands)
+        self.assertFalse((self.root / 'custom-sdk').exists())
+        self.assertFalse((self.root / 'cache').exists())
+        for option in ['--msys2-root', '--msys2-prefix', '--no-msys2-download']:
+            self.assertIn('unknown option', self.run_pkg('check', option, ok=False).lower())
+
     def test_short_help_and_full_reference(self):
         help_text = self.run_pkg('--help')
         self.assertLess(len(help_text.splitlines()), 32)
-        self.assertNotIn('--msys2-package-cache', help_text)
+        self.assertNotIn('--windows-package-cache', help_text)
         reference = self.run_pkg('--help-all')
-        self.assertIn('--msys2-package-cache', reference)
+        self.assertIn('--windows-package-cache', reference)
         self.assertNotIn('all, appdir, tarball', reference)
 
     def test_templates_follow_imports_without_unrelated_scripts(self):
@@ -515,9 +652,8 @@ shutil.copyfile(root / 'fixture.xz', sys.argv[2])
 local Linux = import({module})
 class Fixture extends Linux.SqgiPkgLinuxDeps {{
     function linux_repo_index_cache(opts) {{ return {json.dumps(str(self.root / 'indexes'))} }}
-    function downloader_command(url, output) {{
-        return this.shell_quote({json.dumps(sys.executable)}) + " " +
-            this.shell_quote({json.dumps(str(fetcher))}) + " " + this.shell_quote(url) + " " + this.shell_quote(output)
+    function download_url_to_file(url, output) {{
+        this.run_process([{json.dumps(sys.executable)}, {json.dumps(str(fetcher))}, url, output], "fixture download")
     }}
 }}
 local fixture = Fixture(), opts = fixture.new_options()
@@ -964,15 +1100,25 @@ try {{ pe.inspect(c.read_file("broken.exe")); throw "accepted bad offset" }}
 catch(e) {{ if (("" + e).find("PE RVA") == null) throw e }}
 ''')
 
-    @unittest.skipUnless(shutil.which('tar'), 'tar required')
     def test_locked_package_replays_archive_and_rejects_corruption(self):
-        self.manifest({'schema_version': 2, 'target': 'win-dir'})
-        cached = self.root / 'cache/mingw64/packages'
-        cached.mkdir(parents=True)
+        import hashlib
+        repository = self.root / 'repository'
+        repository.mkdir()
         payload = self.root / 'payload'
         payload.write_text('original')
-        with tarfile.open(cached / 'fixture-1.pkg.tar', 'w') as archive:
+        archive_path = repository / 'fixture.tar.gz'
+        with tarfile.open(archive_path, 'w:gz') as archive:
             archive.add(payload, arcname='mingw64/bin/fixture.dll')
+        sha = hashlib.sha256(archive_path.read_bytes()).hexdigest()
+        (repository / 'index.json').write_text(json.dumps({
+            'target': 'x86_64-w64-mingw32', 'prefix': '/mingw64',
+            'packages': [{'name': 'fixture', 'version': '1', 'kind': 'package',
+                          'artifact': 'fixture.tar.gz', 'sha256': sha, 'dependencies': []}]}))
+        self.manifest({'schema_version': 2, 'target': 'win-dir', 'windows': {
+            'sysroot': 'sysroot', 'package_cache': 'cache', 'repo_url': repository.as_uri(),
+            'packages': ['fixture'], 'auto_packages': False}})
+        cache_key = hashlib.sha256(repository.as_uri().encode()).hexdigest()[:20]
+        cached_archive = json.dumps((self.root / 'cache' / cache_key / 'packages' / (sha + '.tar.gz')).as_posix())
         module = json.dumps((ROOT / 'tools/sqgipkg_lib/build.nut').as_posix())
         self.run_script(f'''
 local Build = import({module})
@@ -981,27 +1127,23 @@ local opts = b.new_options()
 opts.manifest = "sqgipkg.json"
 b.apply_manifest(opts)
 b.apply_project_defaults(opts)
-opts.windows.msys2_root = "sysroot"
-opts.windows.package_cache = "cache"
-opts.windows.repo_url = "https://invalid.example/mingw64"
-opts.windows.download_packages = true
 opts.write_lock = true
 b.mkdir_p(opts.output_dir)
 b.write_file("artifact", "package")
 b.begin_inputs(opts)
-local entry = {{name="fixture", filename="fixture-1.pkg.tar", depends=[]}}
-b.extract_msys2_package(opts, opts.windows.repo_url, entry)
+b.ensure_windows_packages(opts)
 b.finish_inputs(opts, "artifact")
 b.write_file("sysroot/mingw64/bin/fixture.dll", "modified extraction")
 opts.write_lock = false
 opts.locked = true
 b.begin_inputs(opts)
-b.ensure_msys2_package_list(opts, ["fixture"], false)
+opts.windows.download_packages = false
+b.ensure_windows_packages(opts)
 if (b.read_file("sysroot/mingw64/bin/fixture.dll") != "original") throw "lock did not restore archive"
 b.finish_inputs(opts, "artifact")
-b.write_file("cache/mingw64/packages/fixture-1.pkg.tar", "corrupt")
-try {{ b.ensure_msys2_package_list(opts, ["fixture"], false); throw "accepted corrupt archive" }}
-catch(e) {{ if (("" + e).find("locked input changed") == null) throw e }}
+b.write_file({cached_archive}, "corrupt")
+try {{ b.ensure_windows_packages(opts); throw "accepted corrupt archive" }}
+catch(e) {{ if (("" + e).find("checksum mismatch") == null) throw e }}
 try {{ b.resolve_linux_deb_packages(opts, ["unlocked"]); throw "accepted unlocked package" }}
 catch(e) {{ if (("" + e).find("Linux package absent from lock") == null) throw e }}
 ''')

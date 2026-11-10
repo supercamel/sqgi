@@ -1,5 +1,37 @@
 # Verification record
 
+## Android project templates and relocation — 2026-11-09
+
+The Android setup template selects both ABIs and preserves `entry.source_root`
+when choosing a nested script. Save As rebases that root and Android SDK/inspection
+directories together. All 14 contracts and the complete GTK workflow pass,
+including actual setup/save/Explain for the nested Android entry. The CLI's
+generated starter and migrated Gallery also execute on both emulator ABIs;
+evidence is `.sqgipkg/validation/android-project-report.json`.
+
+## Android targets and installed acceptance — 2026-11-09
+
+The output model now covers all 31 nonempty combinations of Linux x86_64/ARM64,
+Windows x86_64 and Android ARM64/x86_64. APK/App Bundle selection, platform
+enabled switches and common SDK/version settings preserve unrelated data.
+Catalog/schema/CLI coverage includes the Android fields and actions.
+
+| Check | Result |
+| --- | --- |
+| `python3 tools/sqgipkg_gui/tests/test_contracts.py build/sqgi` | 14 passed, including every output combination through real Check/Explain, typed Android edits, native-entry ownership and platform replacement preservation |
+| `python3 tools/sqgipkg_gui/tests/test_artifacts.py build/sqgi` | 3 passed, including APK/AAB ABI validation and progress |
+| `xvfb-run -a python3 tools/sqgipkg_gui/tests/test_gtk.py build/sqgi` | Existing editor, catalog, failure/cancellation and artifact workflows passed |
+| `python3 tools/sqgipkg_tests/test_android.py build/sqgi` | 72 tests; success with four environment-dependent skips |
+| Installed `tests/android_acceptance.py` under Xvfb | Real controls, unsaved Android module catalog, inspection and two-ABI Gallery AAB build passed with producer/source/Python paths denied |
+| Installed CLI on that exact AAB | Both emulator ABIs passed install/run and source update/watch/logs/reset, preserving private data and APK paths |
+
+Durable report: `sqgi/.sqgipkg/validation/android-studio-report.json`. Demo captures
+25–29 show Studio and the resulting app. The emulator is x86_64/API34 with ARM64
+native translation and 4 KB runtime pages. This does not establish physical ARM64
+or 16 KB runtime execution. Existing Ooblerg, native-SDK and CLI regression groups
+also pass. Source-runtime selection, migration/templates and other remaining
+Android integration work are tracked in `devdocs/docs/packaging/android-progress.md`.
+
 ## Multiple outputs and default set — 2026-09-25
 
 Requirements version 4 and the updated editor/packaging contracts precede this
@@ -917,3 +949,44 @@ runtime checks (aarch64 native, x86_64 QEMU). All ELF CPUs match and no developm
 files remain in final runtime payloads. See
 [the report](reports/linux-ooblerg-2026-09-27/README.md) and
 [artifact hashes](reports/linux-ooblerg-2026-09-27/logs/final-artifacts.json).
+
+
+## Windows Ooblerg-only migration (2026-11-03)
+
+R-PKG-01/R-PKG-04/R-PKG-07 and C-EDIT-06 now use Ooblerg as the only Windows
+provider, including omitted providers. Legacy MSYS2 fields/provider values and
+package names fail inspection with migration guidance. The common GUI no longer
+offers MSYS2; document preservation and Advanced remain available for corrections.
+The CLI/catalog/schema use `windows.sysroot` and provider-neutral Windows flags.
+
+Local validation on Ubuntu 24.04:
+
+- `ctest --test-dir build --output-on-failure -j 8 -E '^sqgi_test_(sqgipkg|study_runner)$'`: 167/167 passed, including GUI, catalog, provider, SDK, locking and migration tests.
+- `tools/prepare-windows-sdk.py --cross` downloaded and verified the published Ooblerg SDK. The standard LLVM/JIT/kernel build cross-compiled with Ubuntu MinGW using `tools/mingw/toolchain_mingw64.cmake`.
+- `ctest --test-dir build-windows-ooblerg -L 'jit|kernel' -E kernel_packaging --output-on-failure --timeout 60 -j 4` under the isolated Wine runner: 62/62 passed.
+- A relocated Windows directory package loaded GLib and executed a typed kernel returning 42 with the SDK absent from its DLL search path.
+- The shell suite's migrated Windows sections passed staging, console override, missing-runtime rejection, native entry, NSIS generation, local-repository dependency resolution and Git branch fallback.
+- Ooblerg's native Windows GCC configured and built the interpreter under Wine. Five CLI preflight cases and eight Windows provider cases passed with Windows Python. Preparation now normalizes absolute pkg-config fields relative to `prefix`, fixing relocated zlib/GIO/cairo discovery; the provider regression verifies resolved include/library paths and locked replay.
+
+The published HarfBuzz package references the missing `freetype2-2.0` namespace.
+Windows preparation supplies its opaque FreeType declarations and reproducible
+typelib only when missing, records their hashes, and stages them with HarfBuzz.
+Repository-provided metadata takes precedence. Native package acceptance imports
+GTK before executing its kernel to cover the complete metadata dependency chain.
+
+Ooblerg's Cairo record-only metadata also omits public enums used by SQGI's
+native binding. Preparation supplies enum declarations while preserving richer
+repository metadata and recording original/replacement hashes. All seven Cairo,
+checker, callback and system regressions pass with the prepared Windows SDK under
+Wine. Both compatibility typelibs reproduce exactly from their checked-in GIRs.
+Ooblerg's Git shim loses quotes around spaced paths; preparation omits that shim
+and the native environment selects its bundled `opt/git/cmd/git.exe`. The Windows
+source-lock regression passes using that executable with a spaced repository path.
+
+The full shell suite still fails in its unrelated Linux fake-package fixture
+(the fake dpkg-query omits required GLib introspection data). Its stale init
+assertion was corrected while migrating fixtures. The study runner requires
+Bubblewrap network namespaces unavailable on this host, as established before
+this migration. These exclusions are not reported as passes. Native Windows
+acceptance and an Ubuntu 24.04 cross-build are enforced by the updated Windows
+workflow; Wine execution alone is not native Windows evidence.

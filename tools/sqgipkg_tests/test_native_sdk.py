@@ -16,6 +16,22 @@ spec = importlib.util.spec_from_file_location('native_sdk', HELPER)
 sdk = importlib.util.module_from_spec(spec); spec.loader.exec_module(sdk)
 
 class NativeSDK(unittest.TestCase):
+    def test_batch_collision_is_rejected_before_writing_and_preserves_owners(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp);base=root/'base';base.mkdir();overlay=root/'sdk'
+            (base/'usr/include').mkdir(parents=True)
+            original=base/'usr/include/base.h';original.write_text('original')
+            sdk.initialize(base,overlay)
+            a=root/'a';a.write_text('first');b=root/'b';b.write_text('second')
+            with self.assertRaisesRegex(ValueError,'Conflicting'):
+                sdk.export_files(overlay,'broken',{str(a):'/usr/include/new.h',str(b):'/usr/include/new.h'})
+            self.assertFalse((overlay/'usr/include/new.h').exists())
+            sdk.export_files(overlay,'first',{str(a):'/usr/include/new.h',str(original):'/usr/include/base.h'})
+            sdk.export_files(overlay,'second',{str(a):'/usr/include/new.h'})
+            owners=json.loads((overlay/sdk.MARKER).read_text())['exports']
+            self.assertNotIn('usr/include/base.h',owners)
+            self.assertEqual(owners['usr/include/new.h']['recipe'],'first')
+
     def test_ooblerg_overlay_preserves_base_and_rejects_collisions(self):
         with tempfile.TemporaryDirectory() as tmp:
             root=Path(tmp);base=root/'base';base.mkdir();overlay=root/'sdk';sdk.initialize(base,overlay)
@@ -107,6 +123,24 @@ import('pkgconfig').generate(lib, subdirs: 'study-export')
             self.assertFalse((overlay/'usr/lib/libstudy-export.so').exists())
             self.assertEqual((overlay/'original').read_text(),sentinel.read_text())
             self.assertNotEqual((overlay/'original').stat().st_ino,sentinel.stat().st_ino)
+
+    def test_meson_alias_and_target_gi_locations(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp);base=root/'base';base.mkdir();overlay=root/'sdk';sdk.initialize(base,overlay)
+            build=root/'build';(build/'src').mkdir(parents=True)
+            (build/'src/libstudy.so.1.0').write_bytes(b'target library')
+            (build/'src/libstudy.so.1').symlink_to('libstudy.so.1.0')
+            (build/'Study-1.0.typelib').write_bytes(b'target metadata')
+            installed={'libstudy.so.1':'/usr/lib/libstudy.so.1',
+                str(build/'src/Study-1.0.typelib'):'/usr/lib/girepository-1.0/Study-1.0.typelib'}
+            sdk.export_files(overlay,'study',installed,build=build)
+            self.assertEqual((overlay/'usr/lib/libstudy.so.1').read_bytes(),b'target library')
+            self.assertEqual((overlay/'usr/lib/girepository-1.0/Study-1.0.typelib').read_bytes(),b'target metadata')
+            (build/'duplicate').mkdir();(build/'duplicate/libstudy.so.1').write_bytes(b'wrong')
+            with self.assertRaisesRegex(ValueError,'ambiguous'):
+                sdk.export_files(overlay,'study',{'libstudy.so.1':'/usr/lib/libstudy.so.1'},build=build)
+            with self.assertRaisesRegex(ValueError,'Invalid relative'):
+                sdk.export_files(overlay,'study',{'../libstudy.so.1':'/usr/lib/libstudy.so.1'},build=build)
 
     def test_host_gi_fallback_never_substitutes_target_library(self):
         with tempfile.TemporaryDirectory() as tmp:

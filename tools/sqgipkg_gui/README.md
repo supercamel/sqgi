@@ -17,9 +17,9 @@ expectations in tests independent of implementation internals. Do not weaken a
 contract simply to make a test pass. A genuine scope change must be recorded in
 the requirement and its rationale.
 
-The earlier [GUI plan](../../docs/packaging/gui-plan.md) is design context. This
+The earlier [GUI plan](../../devdocs/docs/packaging/gui-plan.md) is design context. This
 requirements tree is the implementation authority. JIT and typed kernels are
-standard runtime capabilities; the setup flow assumes them.
+standard desktop runtime capabilities. Android uses the pinned SQGI/GNOME SDK with both disabled.
 
 ## Project layout
 
@@ -127,9 +127,9 @@ Python is needed for contract checks. On Linux, CMake registers the GTK workflow
 test when `xvfb-run` is available. The [verification record](verification.md)
 states which platforms and workflows were actually exercised.
 
-In Runtime/native code, Windows package choices support Ooblerg and the existing
-MSYS2 workflow. New projects use Ooblerg for Windows; opened manifests keep their
-previous settings. Search Ooblerg packages opens a catalog with name/description/
+In Runtime/native code, Windows packages come from Ooblerg. Omitted
+providers also use Ooblerg. Opened manifests retain authored data, but legacy
+MSYS2 settings must be corrected in Advanced before Check or Build can pass. Search Ooblerg packages opens a catalog with name/description/
 tag filtering, versions and dependencies. Browsing fetches metadata only.
 Add selects a dependency; it is downloaded when sqgipkg builds. Native library
 forms offer the same picker for a prebuilt Windows alternative while keeping
@@ -150,3 +150,19 @@ bundles use Ubuntu 24.04 (`noble`), alongside normal Ubuntu dependencies.
 Each native library also has separate optional Linux and Windows prebuilt
 choices. Leaving either blank keeps that platform's local/Git source build;
 selecting a package preserves the source recipe for later use.
+
+## Android
+
+Targets includes Android ARM64 and x86_64, APK/App Bundle format, application
+versions and the pinned SDK release. Android can be combined with desktop
+outputs in the same manifest. Review builds the saved selection and lists the
+verified APK/AAB. Deploy it with `sqgipkg deploy --platform android --serial SERIAL`.
+The native library form offers an independent Android Ooblerg replacement; its
+picker reads the current draft's repository and SDK release, and shows the
+prebuilt libraries available in its Android catalog.
+
+The optional `tests/android_acceptance.py` uses an installed prefix and a prepared
+Gallery project, exercises real GTK controls/catalog/inspection, then builds a
+real multi-ABI bundle. Run it under Xvfb with cached Android tool/SDK inputs;
+`--deny` proves selected producer/source/Python paths are not read. The Python
+file is an external acceptance harness. Production GUI/backend code is SQGI.

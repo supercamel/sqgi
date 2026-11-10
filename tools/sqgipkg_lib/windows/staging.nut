@@ -27,7 +27,7 @@ class SqgiPkgWindowsStaging extends Base.SqgiPkgWindowsOoblerg {
         foreach (font in opts.windows.fonts)
             this.copy_windows_font(opts, font, windir)
         foreach (package_name in opts.windows.packages)
-            this.stage_msys2_package(opts, windir, package_name)
+            this.stage_windows_package(opts, windir, package_name)
     }
 
     function copy_windows_font(opts, font, windir) {
@@ -44,15 +44,15 @@ class SqgiPkgWindowsStaging extends Base.SqgiPkgWindowsOoblerg {
         if (opts.script != "") {
             main_script_abs = this.abs_path(opts.script)
             if (!this.path_exists(main_script_abs)) this.fail("script not found: " + opts.script)
-            local app_root = this.app_script_root_rel(opts)
+            local app_root = this.app_script_root_rel(opts), layout = this.script_entry_layout(opts)
             entry_rel = this.stage_script_file(
                 opts,
                 appdir,
                 main_script_abs,
-                GLib.build_filenamev([app_root, "main.nut"]),
+                GLib.build_filenamev([app_root, layout.entry]),
                 "main script",
                 staged_scripts,
-                this.dirname(main_script_abs),
+                layout.source,
                 app_root
             )
         }
@@ -67,32 +67,7 @@ class SqgiPkgWindowsStaging extends Base.SqgiPkgWindowsOoblerg {
     }
 
     function stage_windows_scripts(opts, windir, staged_scripts) {
-        local main_script_abs = ""
-        local entry_rel = null
-
-        if (opts.script != "") {
-            main_script_abs = this.abs_path(opts.script)
-            if (!this.path_exists(main_script_abs)) this.fail("script not found: " + opts.script)
-            local app_root = this.app_script_root_rel(opts)
-            entry_rel = this.stage_script_file(
-                opts,
-                windir,
-                main_script_abs,
-                GLib.build_filenamev([app_root, "main.nut"]),
-                "main script",
-                staged_scripts,
-                this.dirname(main_script_abs),
-                app_root
-            )
-        }
-
-        foreach (spec in opts.scripts)
-            this.add_script_spec(opts, windir, spec, staged_scripts)
-
-        foreach (dir in opts.script_dirs)
-            this.add_script_dir(opts, windir, dir, main_script_abs, staged_scripts)
-
-        return entry_rel
+        return this.stage_app_scripts(opts, windir, staged_scripts)
     }
 
     function windows_batch_set(name, value) {
@@ -425,8 +400,8 @@ class SqgiPkgWindowsStaging extends Base.SqgiPkgWindowsOoblerg {
         if (this.path_exists(cache)) return
 
         local source_cache = GLib.build_filenamev([
-            opts.windows.msys2_root,
-            opts.windows.msys2_prefix,
+            opts.windows.sysroot,
+            opts.windows.prefix,
             cache_rel
         ])
 
@@ -554,8 +529,8 @@ class SqgiPkgWindowsStaging extends Base.SqgiPkgWindowsOoblerg {
             "set \"GDK_PIXBUF_MODULEDIR=%HERE%lib\\gdk-pixbuf-2.0\\2.10.0\\loaders\"\r\n" +
             "set \"GDK_PIXBUF_BUNDLE_MODULE_FILE=%HERE%lib\\gdk-pixbuf-2.0\\2.10.0\\loaders.cache\"\r\n" +
             "set \"GDK_PIXBUF_MODULE_FILE=%GDK_PIXBUF_BUNDLE_MODULE_FILE%\"\r\n" +
+            "set \"GDK_PIXBUF_RUNTIME_MODULE_FILE=%LOCALAPPDATA%\\sqgi\\" + app_name + "-gdk-pixbuf-loaders.cache\"\r\n" +
             "if exist \"%HERE%bin\\gdk-pixbuf-query-loaders.exe\" (\r\n" +
-            "  set \"GDK_PIXBUF_RUNTIME_MODULE_FILE=%LOCALAPPDATA%\\sqgi\\" + app_name + "-gdk-pixbuf-loaders.cache\"\r\n" +
             "  type NUL > \"%GDK_PIXBUF_RUNTIME_MODULE_FILE%\"\r\n" +
             "  for %%F in (\"%GDK_PIXBUF_MODULEDIR%\\*.dll\") do \"%HERE%bin\\gdk-pixbuf-query-loaders.exe\" \"%%~fF\" >> \"%GDK_PIXBUF_RUNTIME_MODULE_FILE%\" 2>NUL\r\n" +
             "  if exist \"%GDK_PIXBUF_RUNTIME_MODULE_FILE%\" for %%C in (\"%GDK_PIXBUF_RUNTIME_MODULE_FILE%\") do if %%~zC GTR 0 set \"GDK_PIXBUF_MODULE_FILE=%GDK_PIXBUF_RUNTIME_MODULE_FILE%\"\r\n" +
@@ -594,7 +569,7 @@ class SqgiPkgWindowsStaging extends Base.SqgiPkgWindowsOoblerg {
 
         this.scan_project_imports(opts)
         this.apply_windows_package_defaults(opts)
-        this.ensure_msys2_packages(opts)
+        this.ensure_windows_packages(opts)
         this.prepare_windows_cross_environment(opts)
         if ("report_build_progress" in this) this.report_build_progress(opts, "building")
         this.build_windows_native_dependencies(opts)

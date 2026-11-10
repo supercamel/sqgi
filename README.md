@@ -18,7 +18,7 @@ publishes GI metadata. There is no generated binding layer for every API.
 When ordinary scripting is not fast enough, SQGI provides an **LLVM JIT** for
 eligible Squirrel code and **typed LLVM kernels** for compute-heavy hot paths.
 When the application is ready to ship, `sqgipkg` can turn it into Linux
-AppImages and Windows installers with the runtime and native dependencies
+AppImages, Windows installers and Android APKs/App Bundles with the runtime and native dependencies
 bundled alongside it.
 
 The idea is simple:
@@ -48,7 +48,7 @@ application in C or C++.
   GObject Introspection and import it like any other library.
 - **Embeddable** — use SQGI as an interpreter or embed it into a native program.
 - **Deployment is built in** — package scripts, typelibs, native libraries,
-  plugins, themes, runtime data, AppImages, and Windows NSIS installers with
+  plugins, themes, runtime data, AppImages, Windows NSIS installers, and Android APKs/App Bundles with
   `sqgipkg`.
 
 SQGI is a good fit for desktop tools, media software, engineering applications,
@@ -197,9 +197,9 @@ arrays, with `std::unordered_map` for dynamic string-key workloads.
 
 Raw data and reproduction material:
 
-- [JIT / native comparison](docs/benchmark-results/readme-native-comparison-2026-09-18.json)
-- [Vector comparison](docs/benchmark-results/llvm-kernel-vector-2026-09-18.json)
-- [Matrix comparison](docs/benchmark-results/llvm-kernel-matrix-2026-09-18.json)
+- [JIT / native comparison](demo/benchmarks/results/readme-native-comparison-2026-09-18.json)
+- [Vector comparison](demo/benchmarks/results/llvm-kernel-vector-2026-09-18.json)
+- [Matrix comparison](demo/benchmarks/results/llvm-kernel-matrix-2026-09-18.json)
 - [Full kernel benchmark suite](demo/benchmarks/kernels/README.md)
 
 </details>
@@ -355,11 +355,8 @@ tools/sqgipkg-gui                 # source checkout; uses build/sqgi
 sqgipkg-gui path/to/sqgipkg.json   # after installation
 ```
 
-The GTK 4 editor saves ordinary manifests and calls `sqgipkg` for Check/Explain.
-Run `sqgipkg` to produce packages. See the [editor guide and requirements](tools/sqgipkg_gui/README.md).
-
-`sqgipkg` is part of SQGI rather than an unrelated deployment system bolted on
-later.
+The GTK 4 editor lets you edit manifests, check settings, inspect build plans
+and build packages. See the [Manifest Studio guide](tools/sqgipkg_gui/README.md#run).
 
 From a directory containing `main.nut`:
 
@@ -417,14 +414,14 @@ Depending on the manifest, `sqgipkg` can stage and resolve:
 - GIO modules
 - gdk-pixbuf loaders
 - Debian/Ubuntu packages into private Linux sysroots
-- Windows MSYS2 packages
+- Windows Ooblerg packages
 - recursive Windows DLL dependency closure
 - generated Linux and Windows launchers
 - AppImages
 - NSIS installers
 
 Linux dependency sysroots can be isolated from the build host, and Windows
-cross-builds can prepare an MSYS2-style dependency tree and recursively gather
+cross-builds can prepare an Ooblerg dependency tree and recursively gather
 the DLLs the final application needs.
 
 Cross-architecture AppImage smoke tests can use QEMU user-mode/binfmt when the
@@ -494,27 +491,66 @@ Install system-wide:
 sudo cmake --install build --prefix /usr/local
 ```
 
-### Optional: build from source with MSYS2
-
-This source-build route uses a MinGW-style shell such as UCRT64 or MINGW64.
-Running SQGI or a packaged Windows application does not require an MSYS2 shell.
-
-The helper script installs the matching compiler, CMake, Ninja, and GLib/GI
-dependencies, then builds and installs LLVM 18.1.8 for that toolchain. The first
-run downloads LLVM's pinned source archive and compiles its native backend;
-subsequent runs reuse the `build-llvm18-<target>` build directory. Set
-`CMAKE_BUILD_PARALLEL_LEVEL` to limit build concurrency on machines with less RAM.
+Or install for your user without sudo:
 
 ```sh
-./tools/install-msys2-prereqs.sh ucrt64
-
-cmake -S . -B build-ucrt64 -G Ninja \
-  -DCMAKE_BUILD_TYPE=Release \
-  -DCMAKE_INSTALL_PREFIX=/ucrt64
-
-cmake --build build-ucrt64
-cmake --install build-ucrt64
+cmake --install build --prefix "$HOME/.local"
+export PATH="$HOME/.local/bin:$PATH"
 ```
+
+This also installs `sqgipkg`. If your terminal resolves an older installation,
+run `hash -r` and check
+`command -v sqgi sqgipkg`.
+
+### Android applications
+
+Android setup and packaging are included with SQGI. On a Linux x86-64 host
+with a full JDK 21 installed:
+
+```sh
+sqgipkg setup --platform android --emulator --accept-licenses
+sqgipkg emulator
+mkdir MyApp
+cd MyApp
+sqgipkg init android-gtk4 --app-id org.example.myapp --name "My App"
+sqgipkg deploy --platform android --arch x86_64 --serial emulator-5564
+```
+
+SQGI downloads Ubuntu 24.04-pinned Android libraries from Ooblerg. ARM64 and
+x86_64 are supported, with Android 12/API 31 as the minimum.
+Use `sqgipkg setup --platform android --check` to
+diagnose the toolchain, and `sqgipkg watch --platform android --serial emulator-5564`
+to update app sources. See the [Android guide](docs/packaging/android.md) for
+host prerequisites, SDK licence acceptance, native modules and release signing.
+
+Try [Alpine](demo/gworldscene-android/README.md), a GWorldScene demo with 3D
+Mont Blanc terrain, satellite imagery and touch controls.
+
+### Build Windows from source with Ooblerg
+
+Use PowerShell, Git, and Python 3. The SDK helper downloads verified Ooblerg
+packages, including the native GCC toolchain and the LLVM 18 C API SDK.
+
+```powershell
+$sdk = Join-Path $PWD 'build-ooblerg-sdk'
+$cache = Join-Path $PWD 'build-ooblerg-cache'
+python tools/prepare-windows-sdk.py --root $sdk --cache $cache
+$prefix = "$sdk/mingw64"
+$env:PATH = "$prefix/opt/git/cmd;$prefix/bin;$env:PATH"
+$env:PKG_CONFIG_LIBDIR = "$prefix/lib/pkgconfig;$prefix/share/pkgconfig"
+$env:GI_TYPELIB_PATH = "$prefix/lib/girepository-1.0"
+cmake -S . -B build-windows -G Ninja -DCMAKE_BUILD_TYPE=Release `
+  "-DCMAKE_PREFIX_PATH=$prefix" `
+  "-DSQGI_LLVM_INCLUDE_DIR=$prefix/include" `
+  "-DSQGI_LLVM_LIBRARY=$prefix/lib/LLVM-C.lib" `
+  -DCMAKE_INSTALL_PREFIX=C:/sqgi
+cmake --build build-windows
+cmake --install build-windows
+```
+
+Windows dependencies use Ooblerg's fixed `/mingw64` target prefix on both hosts.
+For Ubuntu 24.04 cross compilation, use `prepare-windows-sdk.py --cross` with
+the host MinGW compiler; see the [cross-build guide](docs/packaging/08-targets-and-cross-builds.md).
 
 The install includes the interpreter, packaging tool, static checker, embeddable
 library, headers, `pkg-config` metadata, and packaging runtime/templates.
@@ -659,7 +695,7 @@ ctest --test-dir build --output-on-failure
 ```
 
 For Windows LLVM execution tests from Linux, see the
-[Wine validation guide](docs/windows-llvm-wine.md).
+[Wine validation guide](devdocs/docs/windows-llvm-wine.md).
 
 AddressSanitizer build:
 

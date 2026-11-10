@@ -3,7 +3,7 @@
 SQGI is a small Squirrel runtime for building native cross-platform
 applications. It connects Squirrel scripts to GLib/GObject libraries through
 GObject Introspection, adds async/await, and includes `sqgipkg` for shipping
-apps as AppImages, Windows directories, and NSIS installers. Built-in modules
+apps as AppImages, Windows directories, NSIS installers, and Android APKs/App Bundles. Built-in modules
 such as `system` provide a small stable surface for runtime and environment
 information.
 
@@ -21,6 +21,9 @@ information.
   GStreamer, libsoup, and GdkPixbuf.
 * [Packaging tutorials](packaging/README.md): package scripts, resources,
   native modules, GTK data, AppImages, Windows installers, and cross builds.
+* [Android apps](packaging/android.md): set up the toolchain and emulator,
+  build an app, and deploy source updates from your desktop.
+* [Typed kernels](kernels/README.md): call compiled numerical code from Squirrel.
 
 ## Quick Start On Windows
 
@@ -75,10 +78,6 @@ Run it:
 sqgi hello_gtk.nut
 ```
 
-That is the normal Windows workflow: install SQGI and the native libraries you
-want, edit `.nut` files in a normal editor, and run them from a normal command
-line.
-
 ## Build From Source On Linux
 
 On Ubuntu/Debian-style systems, clone the repository and install the build
@@ -89,7 +88,7 @@ git clone https://github.com/supercamel/sqgi.git
 cd sqgi
 
 sudo apt install cmake build-essential pkg-config \
-  libglib2.0-dev libgirepository1.0-dev libffi-dev libcairo2-dev
+  libglib2.0-dev libgirepository1.0-dev libffi-dev libcairo2-dev llvm-18-dev
 ```
 
 Build SQGI:
@@ -102,16 +101,21 @@ build/sqgi --version
 build/sqgicheck --version
 ```
 
+Install the runtime and packaging tools for your user:
+
+```sh
+cmake --install build --prefix "$HOME/.local"
+export PATH="$HOME/.local/bin:$PATH"
+hash -r
+```
+
+For a system-wide installation, use
+`sudo cmake --install build --prefix /usr/local` instead.
+
 Run a script from the source checkout:
 
 ```sh
 build/sqgi my_script.nut
-```
-
-Install system-wide:
-
-```sh
-sudo cmake --install build --prefix /usr/local
 ```
 
 After installing, you can run scripts directly with:
@@ -120,39 +124,32 @@ After installing, you can run scripts directly with:
 sqgi my_script.nut
 ```
 
-## Build From Source On MSYS2
+## Build Windows from source with Ooblerg
 
-On MSYS2, use a MinGW-style shell such as UCRT64 or MINGW64. Clone the
-repository first:
+Use PowerShell, Git, and Python 3. The SDK helper downloads verified Ooblerg
+packages, including the native GCC toolchain and the LLVM 18 C API SDK.
 
-```sh
-git clone https://github.com/supercamel/sqgi.git
-cd sqgi
+```powershell
+$sdk = Join-Path $PWD 'build-ooblerg-sdk'
+$cache = Join-Path $PWD 'build-ooblerg-cache'
+python tools/prepare-windows-sdk.py --root $sdk --cache $cache
+$prefix = "$sdk/mingw64"
+$env:PATH = "$prefix/opt/git/cmd;$prefix/bin;$env:PATH"
+$env:PKG_CONFIG_LIBDIR = "$prefix/lib/pkgconfig;$prefix/share/pkgconfig"
+$env:GI_TYPELIB_PATH = "$prefix/lib/girepository-1.0"
+cmake -S . -B build-windows -G Ninja -DCMAKE_BUILD_TYPE=Release `
+  "-DCMAKE_PREFIX_PATH=$prefix" `
+  "-DSQGI_LLVM_INCLUDE_DIR=$prefix/include" `
+  "-DSQGI_LLVM_LIBRARY=$prefix/lib/LLVM-C.lib" `
+  -DCMAKE_INSTALL_PREFIX=C:/sqgi
+cmake --build build-windows
+cmake --install build-windows
 ```
 
-The helper script installs the matching CMake, Ninja, compiler, and GLib/GI
-dependencies:
+Windows dependencies use Ooblerg's fixed `/mingw64` target prefix on both hosts.
+For Ubuntu 24.04 cross compilation, use `prepare-windows-sdk.py --cross` with
+the host MinGW compiler; see the [cross-build guide](packaging/08-targets-and-cross-builds.md).
 
-```sh
-./tools/install-msys2-prereqs.sh ucrt64
-```
-
-Then build and install:
-
-```sh
-cmake -S . -B build-ucrt64 -G Ninja \
-  -DCMAKE_BUILD_TYPE=Release \
-  -DCMAKE_INSTALL_PREFIX=/ucrt64
-
-cmake --build build-ucrt64
-cmake --install build-ucrt64
-```
-
-Check the installed interpreter:
-
-```sh
-sqgi --version
-```
 
 ## Tiny Async Example
 

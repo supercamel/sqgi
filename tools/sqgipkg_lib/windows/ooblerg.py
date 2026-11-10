@@ -17,11 +17,13 @@ import tarfile
 import tempfile
 import urllib.parse
 import urllib.request
+import xml.etree.ElementTree as ET
 
 TARGET = 'x86_64-w64-mingw32'
 DEFAULT_REPOSITORY = 'https://ooblerg.xyz/v1'
 MARKER = '.sqgipkg-ooblerg.json'
-TARGETS = {TARGET: ('mingw64', None), 'x86_64-linux-gnu': ('usr', 62), 'aarch64-linux-gnu': ('usr', 183)}
+TARGETS = {TARGET: ('mingw64', None), 'x86_64-linux-gnu': ('usr', 62), 'aarch64-linux-gnu': ('usr', 183),
+           'x86_64-linux-android': ('usr', 62), 'aarch64-linux-android': ('usr', 183)}
 
 
 def digest(path):
@@ -217,7 +219,85 @@ def extract(archive, root, owners, package, target=TARGET):
     return paths
 
 
-def prepare(request):
+def relocate_windows_pkgconfig(root, paths):
+    # pkgconf relocates prefix on Windows, but cannot relocate independent
+    # absolute variables in packages such as zlib and libjpeg. Keep the target
+    # prefix for cross compilation and express other paths relative to it.
+    for name in paths:
+        if not name.endswith('.pc'):
+            continue
+        path = root / name
+        text = path.read_text(encoding='utf-8')
+        lines = [line if re.match(r'^\s*prefix\s*=', line) else
+                 re.sub(r'/mingw64(?=/|\s|$)', '${prefix}', line)
+                 for line in text.splitlines(keepends=True)]
+        relocated = ''.join(lines)
+        if relocated != text:
+            path.write_text(relocated, encoding='utf-8')
+
+
+def omit_windows_git_shim(root, packages):
+    # This launcher reconstructs argv without preserving Windows quoting.
+    # Python also searches its own executable directory before PATH, so merely
+    # prepending the bundled Git directory does not avoid the broken shim.
+    shim = 'mingw64/bin/git.exe'
+    if not (root / shim).is_file() or not (root / 'mingw64/opt/git/cmd/git.exe').is_file():
+        return
+    owner = next(p for p in packages if shim in p['files'])
+    owner['compatibility_omissions'] = {shim: digest(root / shim)}
+    owner['files'].remove(shim)
+    (root / shim).unlink()
+
+
+def complete_windows_typelibs(root, packages):
+    directory = 'mingw64/lib/girepository-1.0/'
+    source = Path(__file__).parent
+    cairo_gir = 'mingw64/share/gir-1.0/cairo-1.0.gir'
+    cairo_typelib = directory + 'cairo-1.0.typelib'
+    cairo_owner = None
+    if (root / cairo_gir).is_file():
+        namespace = ET.parse(root / cairo_gir).getroot().find('{http://www.gtk.org/introspection/core/1.0}namespace')
+        # Ooblerg currently ships only Cairo's opaque records, omitting the
+        # public enums used by SQGI's native binding. Keep richer metadata.
+        if (namespace is not None and len(namespace) and
+                all(node.tag == '{http://www.gtk.org/introspection/core/1.0}record' for node in namespace)):
+            cairo_owner = next(p for p in packages if cairo_gir in p['files'])
+    elif not (root / cairo_typelib).is_file():
+        # Cairo 1.18.0-3build1+ooblerg1 omits both metadata files. Only
+        # supplement SDKs that actually contain the Cairo runtime library.
+        cairo_owner = next((p for p in packages if 'mingw64/bin/libcairo-2.dll' in p['files']), None)
+    if cairo_owner is not None:
+        cairo_owner.setdefault('compatibility_files', {})
+        cairo_owner.setdefault('compatibility_originals', {})
+        for relative in [cairo_gir, cairo_typelib]:
+            destination = root / relative
+            if destination.exists():
+                cairo_owner['compatibility_originals'][relative] = digest(destination)
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            destination.write_bytes((source / destination.name).read_bytes())
+            if relative not in cairo_owner['files']:
+                cairo_owner['files'].append(relative)
+            cairo_owner['compatibility_files'][relative] = digest(destination)
+    # Published HarfBuzz requires the standard opaque FreeType namespace, which
+    # the current Ooblerg freetype package omits. These declarations contain no
+    # host library names or architecture-dependent layouts. Prefer repository
+    # metadata as soon as the package supplies it.
+    typelib = directory + 'freetype2-2.0.typelib'
+    if (root / typelib).exists() or not (root / directory / 'HarfBuzz-0.0.typelib').exists():
+        return
+    owner = next(p for p in packages if directory + 'HarfBuzz-0.0.typelib' in p['files'])
+    owner.setdefault('compatibility_files', {})
+    for relative in [typelib, 'mingw64/share/gir-1.0/freetype2-2.0.gir']:
+        destination = root / relative
+        if destination.exists():
+            continue
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        destination.write_bytes((source / destination.name).read_bytes())
+        owner['files'].append(relative)
+        owner['compatibility_files'][relative] = digest(destination)
+
+
+def prepare(request, validate=None):
     target = request.get('target', TARGET)
     repo = Repository(request['repository'], request['cache'], request['download'], request['refresh'], target)
     locked = request.get('locked')
@@ -252,6 +332,10 @@ def prepare(request):
             prepared.append({'repository': repo.url, 'target': target, 'metadata': entry,
                              'sha256': entry.get('sha256'), 'files': paths})
         result = {'packages': prepared, 'runtime_packages': [e['name'] for e in runtime]}
+        if target == TARGET:
+            relocate_windows_pkgconfig(staging, owners)
+            complete_windows_typelibs(staging, prepared)
+            omit_windows_git_shim(staging, prepared)
         if target != TARGET:
             provided = {Path(path).stem for e in prepared for path in e['files'] if path.endswith('.pc')}
             required = set()
@@ -266,6 +350,8 @@ def prepare(request):
                         if line.startswith('Libs.private:'):
                             required.update(re.findall(r'(?:^|\s)-l([A-Za-z_][A-Za-z0-9_.+-]*)', line))
             result['required_modules'] = sorted(required - provided - {'m', 'dl', 'pthread'})
+        if validate is not None:
+            validate(staging, result)
         (staging / MARKER).write_text(json.dumps(result), encoding='utf8')
         backup = None
         if root.exists():
