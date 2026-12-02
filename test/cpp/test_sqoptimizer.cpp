@@ -166,6 +166,61 @@ int main()
             "for(local i=0;i<6;i++) { if(joined(i%2==0)!=53 || different(i%2==0)!=(i%2==0?53:59)) throw \"join facts\"; }\n"
             "if(loop_facts(0)!=207 || loop_facts(4)!=1409 || loop_branch(5)!=8 || exception_join()!=20) throw \"loop/exception facts\";\n"
         ), true), "forward joins, backedges, exceptional edges and serialization");
+        CHECK(execute(v, _SC(
+            "function peephole_split(x0, y0, x1, y1) {\n"
+            "    local split_x = (x1 - x0) >= (y1 - y0), dx = split_x ? (x1 - x0) / 2 : 0, dy = split_x ? 0 : (y1 - y0) / 2;\n"
+            "    return [split_x, dx, dy];\n"
+            "}\n"
+            "function peephole_cmp_const(w) {\n"
+            "    local split_x = (w > 10), dx = split_x ? w : 0;\n"
+            "    return [split_x, dx];\n"
+            "}\n"
+            "function peephole_cmp_other(w, h, x) {\n"
+            "    local a = w > h, b = x ? 1 : 0;\n"
+            "    return [a, b];\n"
+            "}\n"
+            "function peephole_comma_if(w, h, x) {\n"
+            "    if (w > h, x) return 1;\n"
+            "    return 0;\n"
+            "}\n"
+            "function peephole_local_move(x) {\n"
+            "    local a = 5, b = a;\n"
+            "    local c = x + 1, d = c, e = d;\n"
+            "    local t = { k = 9 };\n"
+            "    local f = t.k, g = f;\n"
+            "    return [a, b, c, d, e, f, g];\n"
+            "}\n"
+            "function peephole_ret_helper() { return 99; }\n"
+            "function peephole_comma_return(x) { return (peephole_ret_helper(), x); }\n"
+            "function peephole_valid_tailcall(x) { return (x + 1, peephole_ret_helper()); }\n"
+            "function peephole_valid_jcmp(w, h) { if (w > h) return 1; return 0; }\n"
+            "for(local i=0; i<4; i++) {\n"
+            "    local s0 = peephole_split(0, 0, 50, 100);\n"
+            "    if(s0[0] != false || typeof s0[0] != \"bool\" || s0[1] != 0 || s0[2] != 50) throw \"split tall\";\n"
+            "    local s1 = peephole_split(0, 0, 100, 50);\n"
+            "    if(s1[0] != true || typeof s1[0] != \"bool\" || s1[1] != 50 || s1[2] != 0) throw \"split wide\";\n"
+            "    local s2 = peephole_split(0, 0, 40, 40);\n"
+            "    if(s2[0] != true || typeof s2[0] != \"bool\" || s2[1] != 20 || s2[2] != 0) throw \"split square\";\n"
+            "    local cc = peephole_cmp_const(20);\n"
+            "    if(cc[0] != true || typeof cc[0] != \"bool\" || cc[1] != 20) throw \"cmp const\";\n"
+            "    local co0 = peephole_cmp_other(10, 5, false);\n"
+            "    if(co0[0] != true || typeof co0[0] != \"bool\" || co0[1] != 0) throw \"cmp other 0\";\n"
+            "    local co1 = peephole_cmp_other(5, 10, true);\n"
+            "    if(co1[0] != false || typeof co1[0] != \"bool\" || co1[1] != 1) throw \"cmp other 1\";\n"
+            "    if(peephole_comma_if(10, 5, false) != 0 || peephole_comma_if(5, 10, true) != 1) throw \"comma if\";\n"
+            "    local lm = peephole_local_move(41);\n"
+            "    if(lm[0]!=5 || lm[1]!=5 || lm[2]!=42 || lm[3]!=42 || lm[4]!=42 || lm[5]!=9 || lm[6]!=9) throw \"local move\";\n"
+            "    if(peephole_comma_return(7) != 7 || peephole_valid_tailcall(7) != 99) throw \"comma return\";\n"
+            "    if(peephole_valid_jcmp(10, 5) != 1 || peephole_valid_jcmp(5, 10) != 0) throw \"valid jcmp\";\n"
+            "}\n"
+        ), true), "peephole optimizer preserves live locals and operand registers");
+        {
+            SQFunctionProto *jcmp_proto = get_proto(v, _SC("peephole_valid_jcmp"));
+            bool has_jcmp = false;
+            for(SQInteger ip = 0; jcmp_proto && ip < jcmp_proto->_ninstructions; ++ip)
+                has_jcmp |= jcmp_proto->_instructions[ip].op == _OP_JCMP;
+            CHECK(jcmp_proto && has_jcmp, "temporary comparison still fuses into _OP_JCMP");
+        }
         if(optimized) {
             SQFunctionProto *joined = get_proto(v, _SC("joined"));
             bool arithmetic = false;
