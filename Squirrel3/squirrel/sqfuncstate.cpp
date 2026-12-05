@@ -442,7 +442,7 @@ void SQFuncState::DiscardTarget()
         SQInstruction &pi = _instructions[size-1];//previous instruction
         switch(pi.op) {
         case _OP_SET:case _OP_NEWSLOT:case _OP_SETOUTER:case _OP_CALL:
-            if(pi._arg0 == discardedtarget) {
+            if(pi._arg0 == discardedtarget && (!IsLocal(pi._arg0))) {
                 pi._arg0 = 0xFF;
             }
         }
@@ -460,7 +460,7 @@ void SQFuncState::AddInstruction(SQInstruction &i)
         SQInstruction &pi = _instructions[size-1];//previous instruction
         switch(i.op) {
         case _OP_JZ:
-            if( pi.op == _OP_CMP && pi._arg1 < 0xFF) {
+            if( pi.op == _OP_CMP && pi._arg0 == i._arg0 && pi._arg1 < 0xFF && (!IsLocal(pi._arg0))) {
                 pi.op = _OP_JCMP;
                 pi._arg0 = (unsigned char)pi._arg1;
                 pi._arg1 = i._arg1;
@@ -479,7 +479,7 @@ void SQFuncState::AddInstruction(SQInstruction &i)
             }
             break;
         case _OP_RETURN:
-            if( _parent && i._arg0 != MAX_FUNC_STACKSIZE && pi.op == _OP_CALL && _returnexp < size-1) {
+            if( _parent && i._arg0 != MAX_FUNC_STACKSIZE && pi.op == _OP_CALL && pi._arg0 == i._arg1 && (!IsLocal(pi._arg0)) && _returnexp < size-1) {
                 pi.op = _OP_TAILCALL;
             } else if(pi.op == _OP_CLOSE){
                 pi = i;
@@ -532,7 +532,7 @@ void SQFuncState::AddInstruction(SQInstruction &i)
             case _OP_GETOUTER: case _OP_LOADROOT: case _OP_GETBASE:
             case _OP_LOADINT: case _OP_LOADFLOAT: case _OP_LOADBOOL: case _OP_LOAD:
 
-                if(pi._arg0 == i._arg1)
+                if(pi._arg0 == i._arg1 && (!IsLocal(pi._arg0)))
                 {
                     pi._arg0 = i._arg0;
                     _optimization = false;

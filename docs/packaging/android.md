@@ -77,8 +77,10 @@ sqgipkg build --target android-aab --write-lock
 ```
 
 The starter creates `sqgipkg.json`, `src/main.nut` and `src/message.txt`, and
-selects both ABIs for an App Bundle. APKs go under `dist-android/` when one ABI
-is selected. Apps include their SQGI runtime, native libraries and GI metadata.
+selects both ABIs for an App Bundle. APKs go under `dist-android-<abi>/`, including
+when one ABI is selected with `--arch` or in the manifest. These default paths
+are the same for individual builds and `--target all`. Apps include their SQGI
+runtime, native libraries and GI metadata.
 Use `sqgipkg preview --platform android` to run the app with your desktop's GTK
 libraries before deploying it.
 
@@ -153,7 +155,7 @@ A minimal application manifest is:
   "name": "My App",
   "app_id": "org.example.myapp",
   "features": ["gtk4"],
-  "compile_scripts": false,
+  "compile_scripts": true,
   "platforms": {
     "android": {
       "architectures": ["x86_64"],
@@ -198,11 +200,11 @@ sqgipkg build --platform android --arch x86_64 --write-lock
 sqgipkg build --platform android --arch x86_64 --locked --no-android-download
 ```
 
-The default SDK release is `noble-android-r6` from `https://ooblerg.xyz`.
+The default SDK release is `noble-android-r7` from `https://ooblerg.xyz`.
 Its package catalogs are available for
-[ARM64](https://ooblerg.xyz/android/noble-android-r6/aarch64-linux-android/v3/index.json)
-and [x86_64](https://ooblerg.xyz/android/noble-android-r6/x86_64-linux-android/v3/index.json),
-alongside a [corresponding-source index](https://ooblerg.xyz/android/noble-android-r6/sources/index.json).
+[ARM64](https://ooblerg.xyz/android/noble-android-r7/aarch64-linux-android/v3/index.json)
+and [x86_64](https://ooblerg.xyz/android/noble-android-r7/x86_64-linux-android/v3/index.json),
+alongside a [corresponding-source index](https://ooblerg.xyz/android/noble-android-r7/sources/index.json).
 For an application using an older SDK release, update `platforms.android.sdk`
 and rebuild with `--write-lock`. Existing locks are not silently upgraded.
 A `file://` repository origin is supported for locally supplied catalogs.
@@ -215,9 +217,24 @@ libraries select `sqgi-android-runtime`, which excludes headers, GIR and target
 executables. Prebuilt application libraries and native recipes select development
 files as needed.
 
-The APK is `dist-android/org.example.myapp-x86_64-debug.apk`. Builds use private
+The APK is `dist-android-x86_64/org.example.myapp-x86_64-debug.apk`. An explicit
+`--output DIR` (or manifest `output`) uses that directory for a single Android
+APK or an App Bundle; multiple APKs use `DIR-<abi>`. For `--target all`, an explicit
+output is a platform prefix: Android uses `DIR-android-<abi>` for multiple APKs
+and `DIR-android` for a single APK or App Bundle. `sqgipkg explain --json` reports
+the resolved paths, and `install`/`deploy` use the same resolution as `build`.
+
+Builds print target and ABI progress to stderr, including package extraction,
+SDK validation, host tool hashing and native preparation. Long file inventories
+report counts at most once every five seconds. `--build-result FILE` also records
+the current phase for tools monitoring a build; `check`/`explain --json` remain
+machine-readable.
+
+Builds use private
 application directories under `.sqgipkg/android/`; `sqgipkg-build.json` records
-the artifact and SDK input. `--locked` pins the catalog and descriptor checksums,
+the artifact and SDK input. Native source inventories exclude the generated
+lockfile and configured output directories even when they are not gitignored,
+including in `--target all` builds. `--locked` pins the catalog and descriptor checksums,
 which pin every selected archive, target identity and installed file. It rejects
 a changed manifest, origin, profile or SDK descriptor. `--no-android-download`
 requires cached packages and passes `--offline` to Gradle; a missing cached input
@@ -249,7 +266,10 @@ Manifest Studio exposes the profile and additional packages in Targets.
 ABIs. `--arch x86_64` limits it to one ABI. APK builds still produce one APK per
 ABI. The multi-ABI output is `dist-android/<app-id>-multi-debug.aab`; JSON
 inspection reports one output with an explicit `architectures` array.
-Android packages contain Squirrel source files; set `compile_scripts` to `false`.
+Android APKs and AABs contain compiled Squirrel bytecode, including debug builds.
+Omit `compile_scripts` or set it to `true`. Existing `.nut` import paths contain
+bytecode copies; the `assets/application/source` directory name is retained for
+runtime compatibility and does not indicate source contents.
 
 ## Deploying and updating an app
 
@@ -285,7 +305,7 @@ bundletool for AABs; it does not require the NDK.
 `sync` stages the same scripts and resources as `build`, uploads a complete
 snapshot (including deletions), and restarts the Android process. `watch` repeats
 that after stable source changes and reloads the manifest. Private app data is
-preserved. `reset` removes only source overrides and runs the packaged sources.
+preserved. `reset` removes only application overrides and runs the packaged bytecode.
 Native source/recipe, runtime, namespace and application configuration changes
 require `deploy`. Source updates are available in debug builds only. `logs` streams
 the current process's logcat entries; `--logs-once` prints the current buffer.
@@ -461,6 +481,27 @@ are recorded in the input lock.
 
 ## Prebuilt application modules
 
+Native packages can install Java sources under `usr/share/sqgi-android/java`
+and a descriptor under `usr/share/sqgi-android/services/*.json`. For example:
+
+```json
+{
+  "schema": 1,
+  "services": [{"class": "org.example.Input$Service", "process": ""}],
+  "initializers": ["org.example.Input"]
+}
+```
+
+Every component must have inventoried Java source. Services are always private
+(`exported=false`). An explicit empty `process` runs a service in the main
+application process; named private processes must use `:sqgi_…`. Omitting the
+process is an error. Initializer classes expose
+`public static void initialize(android.app.Application application)`. They run
+on the Android main thread before the first Activity, in sorted class-name order,
+and are skipped in SQGI worker processes. Initialization failures stop startup.
+This supports package-owned Android lifecycle hooks and services used by native
+workers without adding library-specific code to the host Activity.
+
 The Android catalog contains the SDK, GStreamer, GSceneGraph, GWorldScene,
 GSerial, GJoystick and their dependencies. List the available packages with:
 
@@ -476,7 +517,7 @@ library families can be used together:
   "platforms": {
     "android": {
       "architectures": ["x86_64", "arm64-v8a"],
-      "sdk": "noble-android-r6",
+      "sdk": "noble-android-r7",
       "packages": ["extras-gworldscene", "media-gst-plugins-bad"]
     }
   }
@@ -505,7 +546,7 @@ package selectors. Source recipes can depend on these named recipes through
 `--locked --no-android-download` replays cached SDK and library packages offline.
 Older manifests with `module_set` and their existing catalog locks remain
 supported; new projects select packages from the combined catalog.
-To migrate an older app, remove `module_set`, select `noble-android-r6`, and
+To migrate an older app, remove `module_set`, select `noble-android-r7`, and
 rebuild with `--write-lock`.
 
 ## Native application entry
@@ -570,7 +611,7 @@ Add the GStreamer package and camera permission to the Android settings:
 {
   "platforms": {
     "android": {
-      "sdk": "noble-android-r6",
+      "sdk": "noble-android-r7",
       "packages": ["media-gst-plugins-bad"],
       "permissions": ["android.permission.CAMERA"]
     }
@@ -611,7 +652,7 @@ desktop outputs, or `"source"` to require a shared source selector. Android
 source builds disable JIT and typed kernels by default while preserving desktop defaults.
 
 To enable the experimental LLVM compiler for a source runtime, set
-`platforms.android.compiler` to `"llvm"`. The `noble-android-r6` catalog provides
+`platforms.android.compiler` to `"llvm"`. The `noble-android-r7` catalog provides
 `compiler-llvm18` for ARM64 and x86_64. SQGI builds against that
 package's Ubuntu 24.04 LLVM 18.1.3 headers and library and bundles the library in
 the APK. Typed kernels are enabled; `runtime.jit` controls the bytecode JIT and

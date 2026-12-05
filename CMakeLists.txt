@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(sqgi VERSION 0.2.2 LANGUAGES C CXX)
+project(sqgi VERSION 0.2.3 LANGUAGES C CXX)
 set(SQGI_VERSION "${PROJECT_VERSION}")
 
 # Single-configuration generators otherwise silently build without optimisation.
@@ -1058,6 +1058,9 @@ if(Python3_Interpreter_FOUND)
     endif()
     set_tests_properties(sqgi_test_sqgipkg_ergonomics PROPERTIES
         LABELS "packaging" TIMEOUT 180 ENVIRONMENT "${SQGI_TEST_ENV}")
+    add_test(NAME sqgi_test_bytecode_packaging
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tools/sqgipkg_tests/test_bytecode_packaging.py $<TARGET_FILE:sqgi-bin>)
+    set_tests_properties(sqgi_test_bytecode_packaging PROPERTIES LABELS "packaging" TIMEOUT 120)
     if(SQGI_ENABLE_KERNELS)
         add_test(NAME sqgi_test_kernel_packaging
             COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tools/sqgipkg_tests/test_kernel_packaging.py $<TARGET_FILE:sqgi-bin>)
