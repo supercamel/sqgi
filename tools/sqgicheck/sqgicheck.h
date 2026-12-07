@@ -100,6 +100,8 @@ enum class ValueKind {
     Unknown,
     Scalar,
     String,
+    DynamicString,
+    Array,
     Root,
     SqgiModule,
     ImportFunction,

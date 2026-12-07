@@ -54,6 +54,210 @@ bool Value::operator==(const Value &other) const
 
 namespace {
 
+struct StdlibFunction {
+    const char *name;
+    int minimum;
+    int maximum;
+    ValueKind result;
+};
+
+const StdlibFunction stdlib_globals[] = {
+    /* Base library (Squirrel3/squirrel/sqbaselib.cpp) */
+    {"seterrorhandler", 1, 1, ValueKind::Unknown},
+    {"setdebughook", 1, 1, ValueKind::Unknown},
+    {"enabledebuginfo", 1, 1, ValueKind::Unknown},
+    {"getstackinfos", 1, 1, ValueKind::Unknown},
+    {"getroottable", 0, 0, ValueKind::Unknown},
+    {"setroottable", 1, 1, ValueKind::Unknown},
+    {"getconsttable", 0, 0, ValueKind::Unknown},
+    {"setconsttable", 1, 1, ValueKind::Unknown},
+    {"assert", 1, 2, ValueKind::Unknown},
+    {"print", 1, 1, ValueKind::Unknown},
+    {"error", 1, 1, ValueKind::Unknown},
+    {"compilestring", 1, 2, ValueKind::Unknown},
+    {"newthread", 1, 1, ValueKind::Unknown},
+    {"suspend", 0, 1, ValueKind::Unknown},
+    {"array", 1, 2, ValueKind::Array},
+    {"range", 1, 3, ValueKind::Array},
+    {"deep_copy", 1, 1, ValueKind::Unknown},
+    {"type", 1, 1, ValueKind::DynamicString},
+    {"callee", 0, 0, ValueKind::Unknown},
+    {"dummy", 0, -1, ValueKind::Unknown},
+    {"collectgarbage", 0, 0, ValueKind::Scalar},
+    {"resurrectunreachable", 0, 0, ValueKind::Unknown},
+    /* Math library (Squirrel3/sqstdlib/sqstdmath.cpp) */
+    {"sqrt", 1, 1, ValueKind::Scalar},
+    {"sin", 1, 1, ValueKind::Scalar},
+    {"cos", 1, 1, ValueKind::Scalar},
+    {"asin", 1, 1, ValueKind::Scalar},
+    {"acos", 1, 1, ValueKind::Scalar},
+    {"log", 1, 1, ValueKind::Scalar},
+    {"log10", 1, 1, ValueKind::Scalar},
+    {"tan", 1, 1, ValueKind::Scalar},
+    {"atan", 1, 1, ValueKind::Scalar},
+    {"atan2", 2, 2, ValueKind::Scalar},
+    {"pow", 2, 2, ValueKind::Scalar},
+    {"sinh", 1, 1, ValueKind::Scalar},
+    {"cosh", 1, 1, ValueKind::Scalar},
+    {"tanh", 1, 1, ValueKind::Scalar},
+    {"asinh", 1, 1, ValueKind::Scalar},
+    {"acosh", 1, 1, ValueKind::Scalar},
+    {"atanh", 1, 1, ValueKind::Scalar},
+    {"exp2", 1, 1, ValueKind::Scalar},
+    {"expm1", 1, 1, ValueKind::Scalar},
+    {"log2", 1, 1, ValueKind::Scalar},
+    {"log1p", 1, 1, ValueKind::Scalar},
+    {"cbrt", 1, 1, ValueKind::Scalar},
+    {"hypot", 2, 2, ValueKind::Scalar},
+    {"fmod", 2, 2, ValueKind::Scalar},
+    {"trunc", 1, 1, ValueKind::Scalar},
+    {"round", 1, 2, ValueKind::Scalar},
+    {"isnan", 1, 1, ValueKind::Scalar},
+    {"isinf", 1, 1, ValueKind::Scalar},
+    {"isfinite", 1, 1, ValueKind::Scalar},
+    {"floor", 1, 1, ValueKind::Scalar},
+    {"ceil", 1, 1, ValueKind::Scalar},
+    {"exp", 1, 1, ValueKind::Scalar},
+    {"srand", 1, 1, ValueKind::Scalar},
+    {"rand", 0, 0, ValueKind::Scalar},
+    {"fabs", 1, 1, ValueKind::Scalar},
+    {"abs", 1, 1, ValueKind::Scalar},
+    {"min", 2, -1, ValueKind::Scalar},
+    {"max", 2, -1, ValueKind::Scalar},
+    {"clamp", 3, 3, ValueKind::Scalar},
+    {"lerp", 3, 3, ValueKind::Scalar},
+    {"sign", 1, 1, ValueKind::Scalar},
+    {"deg2rad", 1, 1, ValueKind::Scalar},
+    {"rad2deg", 1, 1, ValueKind::Scalar},
+    {"wrap", 2, 2, ValueKind::Scalar},
+    /* String library (Squirrel3/sqstdlib/sqstdstring.cpp) */
+    {"format", 1, -1, ValueKind::DynamicString},
+    {"printf", 1, -1, ValueKind::Unknown},
+    {"strip", 1, 2, ValueKind::DynamicString},
+    {"lstrip", 1, 2, ValueKind::DynamicString},
+    {"rstrip", 1, 2, ValueKind::DynamicString},
+    {"split", 2, 3, ValueKind::Array},
+    {"escape", 1, 1, ValueKind::DynamicString},
+    {"startswith", 2, 2, ValueKind::Scalar},
+    {"endswith", 2, 2, ValueKind::Scalar},
+    {"regexp", 1, 1, ValueKind::Unknown},
+    /* System, IO, and Blob libraries */
+    {"getenv", 1, 1, ValueKind::Unknown},
+    {"system", 1, 1, ValueKind::Scalar},
+    {"clock", 0, 0, ValueKind::Scalar},
+    {"time", 0, 0, ValueKind::Scalar},
+    {"date", 0, 2, ValueKind::Table},
+    {"remove", 1, 1, ValueKind::Unknown},
+    {"rename", 2, 2, ValueKind::Unknown},
+    {"loadfile", 1, 2, ValueKind::Unknown},
+    {"dofile", 1, 2, ValueKind::Unknown},
+    {"writeclosuretofile", 2, 2, ValueKind::Unknown},
+    {"casti2f", 1, 1, ValueKind::Scalar},
+    {"castf2i", 1, 1, ValueKind::Scalar},
+    {"swap2", 1, 1, ValueKind::Scalar},
+    {"swap4", 1, 1, ValueKind::Scalar},
+    {"swapfloat", 1, 1, ValueKind::Scalar},
+    {"blob", 0, 1, ValueKind::Unknown},
+    {"file", 2, 2, ValueKind::Unknown},
+};
+
+const StdlibFunction string_methods[] = {
+    {"len", 0, 0, ValueKind::Scalar},
+    {"tointeger", 0, 1, ValueKind::Scalar},
+    {"tofloat", 0, 0, ValueKind::Scalar},
+    {"tostring", 0, 0, ValueKind::DynamicString},
+    {"slice", 0, 2, ValueKind::DynamicString},
+    {"find", 1, 2, ValueKind::Unknown},
+    {"rfind", 1, 2, ValueKind::Unknown},
+    {"contains", 1, 1, ValueKind::Scalar},
+    {"starts_with", 1, 1, ValueKind::Scalar},
+    {"ends_with", 1, 1, ValueKind::Scalar},
+    {"strip", 0, 1, ValueKind::DynamicString},
+    {"lstrip", 0, 1, ValueKind::DynamicString},
+    {"rstrip", 0, 1, ValueKind::DynamicString},
+    {"replace", 2, 3, ValueKind::DynamicString},
+    {"split", 1, 2, ValueKind::Array},
+    {"split_lines", 0, 1, ValueKind::Array},
+    {"repeat", 1, 1, ValueKind::DynamicString},
+    {"pad_start", 1, 2, ValueKind::DynamicString},
+    {"pad_end", 1, 2, ValueKind::DynamicString},
+    {"tolower", 0, 2, ValueKind::DynamicString},
+    {"toupper", 0, 2, ValueKind::DynamicString},
+    {"weakref", 0, 0, ValueKind::Unknown},
+};
+
+const StdlibFunction array_methods[] = {
+    {"len", 0, 0, ValueKind::Scalar},
+    {"append", 1, 1, ValueKind::Unknown},
+    {"extend", 1, 1, ValueKind::Unknown},
+    {"push", 1, 1, ValueKind::Unknown},
+    {"pop", 0, 0, ValueKind::Unknown},
+    {"top", 0, 0, ValueKind::Unknown},
+    {"insert", 2, 2, ValueKind::Unknown},
+    {"remove", 1, 1, ValueKind::Unknown},
+    {"resize", 1, 2, ValueKind::Unknown},
+    {"reverse", 0, 0, ValueKind::Unknown},
+    {"sort", 0, 1, ValueKind::Unknown},
+    {"slice", 0, 2, ValueKind::Array},
+    {"weakref", 0, 0, ValueKind::Unknown},
+    {"tostring", 0, 0, ValueKind::DynamicString},
+    {"clear", 0, 0, ValueKind::Unknown},
+    {"map", 1, 1, ValueKind::Array},
+    {"apply", 1, 1, ValueKind::Unknown},
+    {"reduce", 1, 2, ValueKind::Unknown},
+    {"filter", 1, 1, ValueKind::Array},
+    {"find", 1, 1, ValueKind::Unknown},
+    {"contains", 1, 1, ValueKind::Scalar},
+    {"join", 0, 1, ValueKind::DynamicString},
+    {"any", 0, 1, ValueKind::Scalar},
+    {"all", 0, 1, ValueKind::Scalar},
+    {"sum", 0, 1, ValueKind::Scalar},
+    {"unique", 0, 0, ValueKind::Array},
+    {"flatten", 0, 1, ValueKind::Array},
+};
+
+const StdlibFunction table_methods[] = {
+    {"len", 0, 0, ValueKind::Scalar},
+    {"rawget", 1, 1, ValueKind::Unknown},
+    {"rawset", 2, 2, ValueKind::Unknown},
+    {"rawdelete", 1, 1, ValueKind::Unknown},
+    {"rawin", 1, 1, ValueKind::Scalar},
+    {"weakref", 0, 0, ValueKind::Unknown},
+    {"tostring", 0, 0, ValueKind::DynamicString},
+    {"clear", 0, 0, ValueKind::Unknown},
+    {"setdelegate", 1, 1, ValueKind::Table},
+    {"getdelegate", 0, 0, ValueKind::Unknown},
+    {"filter", 1, 1, ValueKind::Table},
+    {"map", 1, 1, ValueKind::Table},
+    {"keys", 0, 0, ValueKind::Array},
+    {"values", 0, 0, ValueKind::Array},
+    {"entries", 0, 0, ValueKind::Array},
+    {"get", 1, 2, ValueKind::Unknown},
+    {"update", 1, -1, ValueKind::Table},
+    {"merge", 0, -1, ValueKind::Table},
+};
+
+template <size_t N>
+const StdlibFunction *find_stdlib_entry(const StdlibFunction (&table)[N],
+                                        const std::string &name)
+{
+    for (const auto &entry : table)
+        if (name == entry.name) return &entry;
+    return nullptr;
+}
+
+Value stdlib_callable(const std::string &owner, const StdlibFunction &entry)
+{
+    Value value;
+    value.kind = ValueKind::Callable;
+    value.namespace_name = "__stdlib";
+    value.type_name = owner;
+    value.member_name = entry.name;
+    value.minimum_args = entry.minimum;
+    value.maximum_args = entry.maximum;
+    return value;
+}
+
 struct CairoMember {
     const char *owner, *name;
     int minimum, maximum;
@@ -338,12 +542,20 @@ public:
             return lookup_type(base, name, true, for_call);
         case ValueKind::Enum:
             return lookup_enum(base, name);
+        case ValueKind::String:
+        case ValueKind::DynamicString:
+            return lookup_stdlib_delegate("string", string_methods, name);
+        case ValueKind::Array:
+            return lookup_stdlib_delegate("array", array_methods, name);
         case ValueKind::Table: {
             LookupResult result;
-            auto found = base.fields.find(name);
-            if (found != base.fields.end()) {
+            auto found_field = base.fields.find(name);
+            if (found_field != base.fields.end()) {
                 result.found = true;
-                result.value = found->second;
+                result.value = found_field->second;
+            } else if (const auto *method = find_stdlib_entry(table_methods, name)) {
+                result.found = true;
+                result.value = stdlib_callable("table", *method);
             } else if (base.namespace_name == "__sqgi" &&
                        (base.type_name == "kernel" || base.type_name == "llvm")) {
                 result.definite_missing = true;
@@ -367,6 +579,22 @@ public:
         }
         if (callable.kind != ValueKind::Callable)
             return Value::unknown();
+        if (callable.namespace_name == "__stdlib") {
+            const StdlibFunction *entry = nullptr;
+            if (callable.type_name.empty())
+                entry = find_stdlib_entry(stdlib_globals, callable.member_name);
+            else if (callable.type_name == "string")
+                entry = find_stdlib_entry(string_methods, callable.member_name);
+            else if (callable.type_name == "array")
+                entry = find_stdlib_entry(array_methods, callable.member_name);
+            else if (callable.type_name == "table")
+                entry = find_stdlib_entry(table_methods, callable.member_name);
+            if (!entry || entry->result == ValueKind::Unknown)
+                return Value::unknown();
+            Value result;
+            result.kind = entry->result;
+            return result;
+        }
         if (callable.namespace_name == "cairo") {
             const auto *member = find_cairo_member(callable.type_name,
                                                     callable.member_name);
@@ -451,6 +679,20 @@ private:
         return value;
     }
 
+    template <size_t N>
+    static LookupResult lookup_stdlib_delegate(const std::string &owner,
+                                               const StdlibFunction (&table)[N],
+                                               const std::string &name)
+    {
+        if (const auto *entry = find_stdlib_entry(table, name))
+            return found(stdlib_callable(owner, *entry));
+        LookupResult result;
+        result.definite_missing = true;
+        for (const auto &entry : table) result.candidates.emplace_back(entry.name);
+        sort_unique(&result.candidates);
+        return result;
+    }
+
     LookupResult lookup_root(const std::string &name)
     {
         if (name == "import") {
@@ -466,6 +708,14 @@ private:
             value.kind = ValueKind::SqgiModule;
             return found(value);
         }
+        if (const auto *entry = find_stdlib_entry(stdlib_globals, name))
+            return found(stdlib_callable("", *entry));
+        static const char *const math_constants[] = {
+            "PI", "TAU", "HALF_PI", "E", "SQRT2", "LN2", "LN10", "RAND_MAX"
+        };
+        if (std::find(std::begin(math_constants), std::end(math_constants), name) !=
+            std::end(math_constants))
+            return found(Value::scalar());
         return LookupResult();
     }
 

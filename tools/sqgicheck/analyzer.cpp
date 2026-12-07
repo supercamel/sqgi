@@ -40,6 +40,11 @@ std::string value_label(const Value &value)
         return value.namespace_name + "." + value.type_name;
     case ValueKind::SqgiModule:
         return "sqgi";
+    case ValueKind::String:
+    case ValueKind::DynamicString:
+        return "string";
+    case ValueKind::Array:
+        return "array";
     case ValueKind::Table:
         return "table";
     case ValueKind::ScriptClass:
@@ -313,10 +318,14 @@ private:
         if (local != base.fields.end()) return local->second;
         LookupResult member;
         if (base.members_known) {
-            member.definite_missing = true;
-            for (const auto &field : base.fields)
-                member.candidates.push_back(field.first);
-            std::sort(member.candidates.begin(), member.candidates.end());
+            if (base.kind == ValueKind::Table)
+                member = metadata_.lookup_member(base, key.text, for_call);
+            if (!member.found) {
+                member.definite_missing = true;
+                for (const auto &field : base.fields)
+                    member.candidates.push_back(field.first);
+                std::sort(member.candidates.begin(), member.candidates.end());
+            }
         } else {
             member = metadata_.lookup_member(base, key.text, for_call);
         }
@@ -678,6 +687,8 @@ private:
                 Value value;
                 if (arg3 == NOT_TABLE) {
                     value.kind = ValueKind::Table;
+                } else if (arg3 == NOT_ARRAY) {
+                    value.kind = ValueKind::Array;
                 } else if (arg3 == NOT_CLASS) {
                     value.kind = ValueKind::ScriptClass;
                     value.members_known = true;
@@ -742,7 +753,6 @@ private:
                     set_register(&state, arg0, assigned);
                 break;
             }
-            case _OP_APPENDARRAY:
             case _OP_ADD:
             case _OP_SUB:
             case _OP_MUL:
