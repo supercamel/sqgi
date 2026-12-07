@@ -42,7 +42,7 @@ Conventions in this document:
   - [Cancellation marker](#cancellation-marker)
 - [Standard library extensions](#standard-library-extensions)
   - [Math globals](#math-globals)
-  - [String methods & globals](#string-methods--globals)
+  - [String methods and globals](#string-methods-and-globals)
   - [Array methods](#array-methods)
   - [Table methods](#table-methods)
   - [Base globals](#base-globals)
@@ -739,7 +739,7 @@ Registered in the root table alongside standard Squirrel math functions (`sqrt`,
 | `rad2deg(x)` | Converts radians to degrees (`x * 180.0 / PI`). |
 | `wrap(x, period)` | Positive modulo wrapping `x` into `[0, period)`. Preserves `integer` when both arguments are integers. Throws if `period <= 0`. |
 
-### String methods & globals
+### String methods and globals
 
 In addition to Squirrel's original string methods (`len`, `tointeger`, `tofloat`, `tostring`, `slice`, `find`, `tolower`, `toupper`), every string provides:
 

@@ -489,6 +489,9 @@ class SqgiPkgCore extends Host.SqgiPkgProvenance {
     }
 
     function table_get(table, key, fallback = null) {
+        if (typeof table == "table") {
+            return table.rawin(key) ? table.rawget(key) : fallback
+        }
         try {
             return table[key]
         } catch (e) {
