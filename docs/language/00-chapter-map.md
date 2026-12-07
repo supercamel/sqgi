@@ -25,6 +25,7 @@ and GObject integration layer.
 | 10 | `10-main-loops-threading-and-event-model.md` | Main loop lifecycle, event timing, thread model |
 | 11 | `11-end-to-end-patterns-and-recipes.md` | Practical recipes and architecture patterns |
 | 12 | `12-gvariant-and-gvalue-interop.md` | Typed values (`GVariant`, `GValue`) and marshalling |
+| 13 | `13-standard-library.md` | Built-in math, strings, collections, JSON, I/O, and GLib boundaries |
 
 ## Learning outcomes
 

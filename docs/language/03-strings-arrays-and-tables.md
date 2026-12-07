@@ -16,52 +16,38 @@ Strings were introduced in chapter 2. Here is the complete list of built-in meth
 | `tostring()` | The string itself | `"x".tostring()` → `"x"` |
 | `slice(start, end)` | Substring from `start` up to `end` (exclusive) | `"hello".slice(1, 4)` → `"ell"` |
 | `slice(start)` | Substring from `start` to end | `"hello".slice(2)` → `"llo"` |
-| `find(sub)` | Index of first occurrence, or `null` | `"hello".find("ll")` → `2` |
-| `find(sub, from)` | As above, starting at `from` | `"hello".find("l", 3)` → `3` |
+| `find(sub [, from])` | Index of first occurrence, or `null` | `"hello".find("ll")` → `2` |
+| `rfind(sub [, from])` | Index of last occurrence, or `null` | `"a/b/c".rfind("/")` → `3` |
+| `contains(sub)` | Whether `sub` occurs in string | `"hello".contains("ell")` → `true` |
+| `starts_with(prefix)` | Whether string starts with `prefix` | `"foobar".starts_with("foo")` → `true` |
+| `ends_with(suffix)` | Whether string ends with `suffix` | `"foobar".ends_with("bar")` → `true` |
+| `strip([chars])` | Copy with leading/trailing whitespace (or `chars`) removed | `"  hi  ".strip()` → `"hi"` |
+| `lstrip([chars])` | Copy with leading whitespace (or `chars`) removed | `"---hi".lstrip("-")` → `"hi"` |
+| `rstrip([chars])` | Copy with trailing whitespace (or `chars`) removed | `"hi///".rstrip("/")` → `"hi"` |
+| `replace(old, new [, limit])` | Copy with occurrences replaced (all when `limit` omitted or `<= 0`) | `"a-b-c".replace("-", "_")` → `"a_b_c"` |
+| `split(sep [, max_tokens])` | Array of substrings split on exact `sep` | `"a::b::c".split("::")` → `["a", "b", "c"]` |
+| `split_lines([keep_ends])` | Array of lines split on `\r\n`, `\n`, `\r` | `"a\nb\n".split_lines()` → `["a", "b"]` |
+| `repeat(count)` | String repeated `count` times | `"ab".repeat(3)` → `"ababab"` |
+| `pad_start(len [, pad])` | Left-padded copy (default `" "`) | `"42".pad_start(5, "0")` → `"00042"` |
+| `pad_end(len [, pad])` | Right-padded copy (default `" "`) | `"hi".pad_end(5, ".")` → `"hi..."` |
 | `tolower()` | Lowercase copy | `"HELLO".tolower()` → `"hello"` |
 | `toupper()` | Uppercase copy | `"hello".toupper()` → `"HELLO"` |
 
-**That's the complete list of core string methods.** Squirrel does not have `strip()`, `split()`, `replace()`, or `startswith()` built in. You build those out of `find` and `slice`, or you call into native libraries via GI when you need heavier string processing.
-
-### Building common operations
-
-**Starts-with**:
+### Common string operations
 
 ```squirrel
-function starts_with(s, prefix) {
-    return s.find(prefix) == 0
-}
-```
-
-**Ends-with**:
-
-```squirrel
-function ends_with(s, suffix) {
-    if (s.len() < suffix.len()) return false
-    return s.slice(s.len() - suffix.len()) == suffix
-}
-```
-
-**Split on a single character**:
-
-```squirrel
-function split_char(s, ch) {
-    local out = []
-    local start = 0
-    for (local i = 0; i < s.len(); i++) {
-        if (s.slice(i, i + 1) == ch) {
-            out.append(s.slice(start, i))
-            start = i + 1
-        }
-    }
-    out.append(s.slice(start))
-    return out
+local line = "  --url=https://example.com  \n".strip()
+if (line.starts_with("--url=")) {
+    local url = line.slice(6)
+    print(url + "\n")
 }
 
-local parts = split_char("a,b,c", ",")  // ["a", "b", "c"]
+local parts = "a::b::c".split("::")        // ["a", "b", "c"]
+local joined = parts.join(", ")            // "a, b, c"
+local clean = "a-b-c".replace("-", "_")    // "a_b_c"
 ```
 
-You'll see these helper functions used throughout demos.
+For heavier Unicode or regex processing, you can also use Squirrel's built-in `regexp` or GLib's UTF-8 helpers via `import("GLib")`.
 
 ## 3.2 Arrays
 
@@ -101,6 +87,13 @@ local mixed = ["a", 1, true, null]
 | `reduce(fn)` | Fold to single value |
 | `filter(fn)` | New array of elements where `fn(i, v)` is true |
 | `find(value)` | Index of `value`, or `null` |
+| `contains(value)` | `true` if `value` is in the array |
+| `join([sep])` | Join elements into a string (default `","`) |
+| `any([fn])` | `true` if any element matches `fn` (or is truthy) |
+| `all([fn])` | `true` if all elements match `fn` (or are truthy) |
+| `sum([initial])` | Sum of numeric elements |
+| `unique()` | New array with duplicates removed (order preserved) |
+| `flatten([depth])` | New array flattened by `depth` levels (default `1`, `< 0` for deep) |
 | `clear()` | Remove everything |
 
 ### Iteration patterns
@@ -199,6 +192,10 @@ If you only use `=` and forget `<-`, you'll get an error like `the index 'b' doe
 | `len()` | Number of slots |
 | `keys()` | Array of keys |
 | `values()` | Array of values |
+| `entries()` | Array of `[key, value]` pairs |
+| `get(k [, default])` | Value for `k` if present, otherwise `default` (default `null`) |
+| `update(other, ...)` | Copy slots from `other` table(s) into this table in place |
+| `merge(other, ...)` | New table combining this table and `other` table(s) |
 | `rawget(k)` | Get without invoking delegates |
 | `rawset(k, v)` | Set without invoking delegates |
 | `rawdelete(k)` | Remove a slot |
@@ -254,11 +251,11 @@ local positional = []
 foreach (a in vargv) {
     if (a == "--verbose" || a == "-v") {
         opts.verbose = true
-    } else if (a.find("--retries=") == 0) {
+    } else if (a.starts_with("--retries=")) {
         opts.retries = a.slice(10).tointeger()
-    } else if (a.find("--url=") == 0) {
+    } else if (a.starts_with("--url=")) {
         opts.url = a.slice(6)
-    } else if (a.find("--") == 0) {
+    } else if (a.starts_with("--")) {
         print("unknown flag: " + a + "\n")
         return
     } else {
@@ -275,7 +272,7 @@ print("positional=" + positional.len() + " args\n")
 Notice:
 
 - We initialize `opts` with default values, so the rest of the program doesn't need to check for missing keys.
-- We use `a.find("--url=") == 0` to detect a prefix, since `startswith` doesn't exist.
+- We use `a.starts_with("--url=")` to detect flag prefixes cleanly.
 - Positional args are collected separately.
 
 ## 3.6 Worked example: grouping by category

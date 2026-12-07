@@ -40,6 +40,12 @@ Conventions in this document:
   - [`async` functions](#async-functions)
   - [`await` expression](#await-expression)
   - [Cancellation marker](#cancellation-marker)
+- [Standard library extensions](#standard-library-extensions)
+  - [Math globals](#math-globals)
+  - [String methods & globals](#string-methods--globals)
+  - [Array methods](#array-methods)
+  - [Table methods](#table-methods)
+  - [Base globals](#base-globals)
 - [Auto-async GIO wrappers](#auto-async-gio-wrappers)
 - [Native Cairo wrappers](cairo.md)
 
@@ -709,6 +715,81 @@ Under the hood the wrapper:
 3. In `ready_cb`, calls `foo_finish` and resolves/rejects the Task.
 
 The original C-level method is still accessible as `foo_async_raw` if you need to pass an explicit cancellable.
+
+---
+
+## Standard library extensions
+
+SQGI extends Squirrel's built-in math, string, array, table, and base libraries with commonly needed helpers. All methods use `snake_case`, following GLib conventions first and JavaScript conventions second.
+
+### Math globals
+
+Registered in the root table alongside standard Squirrel math functions (`sqrt`, `sin`, `cos`, `atan2`, `pow`, `hypot`, `fmod`, `trunc`, `floor`, `ceil`, `isnan`, `isinf`, `isfinite`, etc.) and constants (`PI`, `TAU`, `HALF_PI`, `E`, `SQRT2`, `LN2`, `LN10`):
+
+| Function | Description |
+|---|---|
+| `abs(x)` | Absolute value. Preserves full 64-bit `integer` for integer inputs and returns `float` (`fabs`) for float inputs (propagates `NaN`). |
+| `round(x [, digits])` | Rounds `x` to the nearest integer (as `float`), or to `digits` decimal places when `digits` is provided (supports positive, `0`, and negative `digits`). |
+| `min(a, b, ...)` | Minimum of 2 or more numeric arguments. Preserves `integer` if all arguments are integers; promotes to `float` otherwise; propagates `NaN`. |
+| `max(a, b, ...)` | Maximum of 2 or more numeric arguments. Same type-preservation and `NaN` rules as `min`. |
+| `clamp(x, low, high)` | Clamps `x` to `[low, high]` (matching GLib `CLAMP`). Preserves `integer` if all 3 arguments are integers; propagates `NaN`. |
+| `lerp(a, b, t)` | Linear interpolation `a + (b - a) * t` (returns `float`). |
+| `sign(x)` | Sign of `x`: `-1`, `0`, or `1` (preserves `integer`/`float`; propagates `NaN`). |
+| `deg2rad(x)` | Converts degrees to radians (`x * PI / 180.0`). |
+| `rad2deg(x)` | Converts radians to degrees (`x * 180.0 / PI`). |
+| `wrap(x, period)` | Positive modulo wrapping `x` into `[0, period)`. Preserves `integer` when both arguments are integers. Throws if `period <= 0`. |
+
+### String methods & globals
+
+In addition to Squirrel's original string methods (`len`, `tointeger`, `tofloat`, `tostring`, `slice`, `find`, `tolower`, `toupper`), every string provides:
+
+| Method | Description |
+|---|---|
+| `s.contains(needle)` | Returns `true` if `needle` occurs in `s`. |
+| `s.starts_with(prefix)` | Returns `true` if `s` starts with `prefix`. |
+| `s.ends_with(suffix)` | Returns `true` if `s` ends with `suffix`. |
+| `s.rfind(needle [, from_index])` | Index of the last occurrence of `needle` (at or before `from_index` if given), or `null` if not found. |
+| `s.strip([chars])` | Strips leading and trailing ASCII whitespace, or any character in `chars` when provided. Global `strip(s [, chars])` also accepts `chars`. |
+| `s.lstrip([chars])` | Strips leading whitespace or characters in `chars`. Global `lstrip(s [, chars])` also accepts `chars`. |
+| `s.rstrip([chars])` | Strips trailing whitespace or characters in `chars`. Global `rstrip(s [, chars])` also accepts `chars`. |
+| `s.replace(search, replacement [, limit])` | Replaces occurrences of `search` with `replacement`. When `limit` is omitted or `<= 0`, replaces all occurrences (matching `g_string_replace`). |
+| `s.split(sep [, max_tokens])` | Splits `s` on exact substring `sep` (matching `g_strsplit` / JS `split`). Empty `sep` splits into single characters. When `max_tokens > 0`, returns at most `max_tokens` elements with the remainder in the last element. *(The legacy global `split(s, seps [, skipempty])` remains unchanged.)* |
+| `s.split_lines([keep_ends])` | Splits `s` on `\r\n`, `\n`, and `\r`. Keeps line endings when `keep_ends` is `true`. |
+| `s.repeat(count)` | Returns `s` repeated `count` times. Throws if `count < 0`. |
+| `s.pad_start(target_len [, pad_str])` | Left-pads `s` with `pad_str` (default `" "`) to at least `target_len`. |
+| `s.pad_end(target_len [, pad_str])` | Right-pads `s` with `pad_str` (default `" "`) to at least `target_len`. |
+
+### Array methods
+
+In addition to Squirrel's original array methods (`len`, `append`, `push`, `pop`, `top`, `insert`, `remove`, `resize`, `reverse`, `sort`, `slice`, `extend`, `map`, `apply`, `reduce`, `filter`, `find`, `clear`):
+
+| Method | Description |
+|---|---|
+| `arr.contains(value)` | Returns `true` if `value` is equal to any element of `arr`. |
+| `arr.join([sep])` | Joins elements into a string separated by `sep` (default `","`). `null` elements become `""`. |
+| `arr.any([fn])` | Short-circuiting check: returns `true` if any element satisfies `fn(val [, idx [, arr]])`, or is truthy when `fn` is omitted. |
+| `arr.all([fn])` | Short-circuiting check: returns `true` if all elements satisfy `fn(val [, idx [, arr]])`, or are truthy when `fn` is omitted. Returns `true` for an empty array. |
+| `arr.sum([initial])` | Sums numeric elements (starting from `initial`, default `0`). Preserves `integer` if all values are integers; throws on non-numeric elements. |
+| `arr.unique()` | Returns a new array with duplicate elements removed, preserving first-seen order. |
+| `arr.flatten([depth])` | Returns a new array with nested arrays flattened up to `depth` levels (default `1`; negative `depth` flattens recursively). |
+
+### Table methods
+
+In addition to Squirrel's original table methods (`len`, `rawget`, `rawset`, `rawdelete`, `rawin`, `clear`, `setdelegate`, `getdelegate`, `filter`, `map`, `keys`, `values`):
+
+| Method | Description |
+|---|---|
+| `tbl.get(key [, default_val])` | Returns `tbl[key]` if `key` is present in `tbl`, otherwise `default_val` (default `null`). Stored `null` / `false` values are returned as-is. |
+| `tbl.update(other, ...)` | Copies all slots from one or more `other` tables into `tbl` in place and returns `tbl`. |
+| `tbl.merge(other, ...)` | Returns a new table containing all slots from `tbl` followed by each `other` table without mutating `tbl`. |
+| `tbl.entries()` | Returns an array of `[key, value]` pairs. |
+
+### Base globals
+
+| Function | Description |
+|---|---|
+| `range(stop)` / `range(start, stop [, step])` | Returns an array of integers from `start` (default `0`) up to `stop` (exclusive) by `step` (default `1`). Throws if `step == 0`. |
+| `deep_copy(value)` | Recursively copies arrays and tables (preserving shared references and cycles), clones instances when supported, and returns primitives unchanged. |
 
 ---
 

@@ -14,6 +14,9 @@
 #include <ctype.h>
 #include <map>
 #include <deque>
+#include <string>
+#include <unordered_map>
+#include <limits.h>
 
 struct AsyncPendingInvocation {
     HSQOBJECT generator;
@@ -292,6 +295,113 @@ static SQInteger base_callee(HSQUIRRELVM v)
     return sq_throwerror(v,_SC("no closure in the calls stack"));
 }
 
+static SQInteger base_range(HSQUIRRELVM v)
+{
+    SQInteger top = sq_gettop(v);
+    if(top > 4) return sq_throwerror(v, _SC("range: expected 1 to 3 arguments"));
+    SQInteger start = 0, stop = 0, step = 1;
+    if(top == 2) {
+        sq_getinteger(v, 2, &stop);
+    } else if(top == 3) {
+        sq_getinteger(v, 2, &start);
+        sq_getinteger(v, 3, &stop);
+    } else {
+        sq_getinteger(v, 2, &start);
+        sq_getinteger(v, 3, &stop);
+        sq_getinteger(v, 4, &step);
+    }
+    if(step == 0) return sq_throwerror(v, _SC("range: step must not be zero"));
+    SQInteger count = 0;
+    if(step > 0 && start < stop) {
+        count = (stop - start - 1) / step + 1;
+    } else if(step < 0 && start > stop) {
+        count = (start - stop - 1) / (-step) + 1;
+    }
+    SQObjectPtr ret = SQArray::Create(_ss(v), count);
+    SQArray *arr = _array(ret);
+    SQInteger cur = start;
+    for(SQInteger i = 0; i < count; ++i) {
+        arr->Set(i, SQObjectPtr(cur));
+        cur += step;
+    }
+    v->Push(ret);
+    return 1;
+}
+
+static bool deep_copy_rec(HSQUIRRELVM v, const SQObjectPtr &src, SQObjectPtr &dst,
+    std::unordered_map<const void *, SQObjectPtr> &visited, SQInteger depth)
+{
+    if(depth > 256) {
+        v->Raise_Error(_SC("deep_copy: maximum recursion depth exceeded"));
+        return false;
+    }
+    SQObjectType t = sq_type(src);
+    if(t == OT_ARRAY) {
+        SQArray *a = _array(src);
+        auto it = visited.find(a);
+        if(it != visited.end()) {
+            dst = it->second;
+            return true;
+        }
+        SQInteger sz = a->Size();
+        SQObjectPtr out = SQArray::Create(_ss(v), sz);
+        visited[a] = out;
+        SQArray *oa = _array(out);
+        SQObjectPtr elem, copied;
+        for(SQInteger i = 0; i < sz; ++i) {
+            a->Get(i, elem);
+            if(!deep_copy_rec(v, elem, copied, visited, depth + 1)) return false;
+            oa->Set(i, copied);
+        }
+        dst = out;
+        return true;
+    }
+    if(t == OT_TABLE) {
+        SQTable *tbl = _table(src);
+        auto it = visited.find(tbl);
+        if(it != visited.end()) {
+            dst = it->second;
+            return true;
+        }
+        SQObjectPtr out = SQTable::Create(_ss(v), tbl->CountUsed());
+        SQTable *ot = _table(out);
+        if(tbl->_delegate) ot->SetDelegate(tbl->_delegate);
+        visited[tbl] = out;
+        SQObjectPtr itr, key, val, ck, cv;
+        SQInteger nitr;
+        while((nitr = tbl->Next(false, itr, key, val)) != -1) {
+            itr = (SQInteger)nitr;
+            if(!deep_copy_rec(v, key, ck, visited, depth + 1)) return false;
+            if(!deep_copy_rec(v, val, cv, visited, depth + 1)) return false;
+            ot->NewSlot(ck, cv);
+        }
+        dst = out;
+        return true;
+    }
+    if(t == OT_INSTANCE) {
+        SQObjectPtr cloned;
+        if(v->Clone(src, cloned)) {
+            dst = cloned;
+            return true;
+        }
+        dst = src;
+        return true;
+    }
+    dst = src;
+    return true;
+}
+
+static SQInteger base_deep_copy(HSQUIRRELVM v)
+{
+    std::unordered_map<const void *, SQObjectPtr> visited;
+    SQObjectPtr out;
+    if(!deep_copy_rec(v, stack_get(v, 2), out, visited, 0)) {
+        return SQ_ERROR;
+    }
+    v->Push(out);
+    return 1;
+}
+
 static const SQRegFunction base_funcs[]={
     //generic
     {_SC("seterrorhandler"),base_seterrorhandler,2, NULL},
@@ -309,6 +419,8 @@ static const SQRegFunction base_funcs[]={
     {_SC("newthread"),base_newthread,2, _SC(".c")},
     {_SC("suspend"),base_suspend,-1, NULL},
     {_SC("array"),base_array,-2, _SC(".n")},
+    {_SC("range"),base_range,-2, _SC(".nnn")},
+    {_SC("deep_copy"),base_deep_copy,2, NULL},
     {_SC("type"),base_type,2, NULL},
     {_SC("callee"),base_callee,0,NULL},
     {_SC("dummy"),base_dummy,0,NULL},
@@ -570,6 +682,86 @@ static SQInteger table_map(HSQUIRRELVM v)
 TABLE_TO_ARRAY_FUNC(table_keys, key)
 TABLE_TO_ARRAY_FUNC(table_values, val)
 
+static SQInteger table_get(HSQUIRRELVM v)
+{
+    SQTable *t = _table(stack_get(v, 1));
+    SQObjectPtr &key = stack_get(v, 2);
+    SQObjectPtr val;
+    if(t->Get(key, val)) {
+        v->Push(val);
+        return 1;
+    }
+    if(sq_gettop(v) >= 3) {
+        sq_push(v, 3);
+    } else {
+        v->PushNull();
+    }
+    return 1;
+}
+
+static SQInteger table_update(HSQUIRRELVM v)
+{
+    SQTable *dst = _table(stack_get(v, 1));
+    SQInteger top = sq_gettop(v);
+    for(SQInteger i = 2; i <= top; ++i) {
+        SQObjectPtr &arg = stack_get(v, i);
+        if(sq_type(arg) != OT_TABLE) {
+            return sq_throwerror(v, _SC("update: table expected"));
+        }
+        SQTable *src = _table(arg);
+        SQObjectPtr itr, key, val;
+        SQInteger nitr;
+        while((nitr = src->Next(false, itr, key, val)) != -1) {
+            itr = (SQInteger)nitr;
+            dst->NewSlot(key, val);
+        }
+    }
+    sq_push(v, 1);
+    return 1;
+}
+
+static SQInteger table_merge(HSQUIRRELVM v)
+{
+    SQTable *self = _table(stack_get(v, 1));
+    SQObjectPtr ret = SQTable::Create(_ss(v), self->CountUsed());
+    SQTable *dst = _table(ret);
+    SQInteger top = sq_gettop(v);
+    for(SQInteger i = 1; i <= top; ++i) {
+        SQObjectPtr &arg = stack_get(v, i);
+        if(sq_type(arg) != OT_TABLE) {
+            return sq_throwerror(v, _SC("merge: table expected"));
+        }
+        SQTable *src = _table(arg);
+        SQObjectPtr itr, key, val;
+        SQInteger nitr;
+        while((nitr = src->Next(false, itr, key, val)) != -1) {
+            itr = (SQInteger)nitr;
+            dst->NewSlot(key, val);
+        }
+    }
+    v->Push(ret);
+    return 1;
+}
+
+static SQInteger table_entries(HSQUIRRELVM v)
+{
+    SQTable *t = _table(stack_get(v, 1));
+    SQInteger nitems = t->CountUsed();
+    SQObjectPtr ret = SQArray::Create(_ss(v), nitems);
+    SQArray *arr = _array(ret);
+    SQObjectPtr itr, key, val;
+    SQInteger nitr, n = 0;
+    while((nitr = t->Next(false, itr, key, val)) != -1) {
+        itr = (SQInteger)nitr;
+        SQObjectPtr pair = SQArray::Create(_ss(v), 2);
+        _array(pair)->Set(0, key);
+        _array(pair)->Set(1, val);
+        arr->Set(n++, pair);
+    }
+    v->Push(ret);
+    return 1;
+}
+
 
 const SQRegFunction SQSharedState::_table_default_delegate_funcz[]={
     {_SC("len"),default_delegate_len,1, _SC("t")},
@@ -586,6 +778,10 @@ const SQRegFunction SQSharedState::_table_default_delegate_funcz[]={
 	{_SC("map"),table_map,2, _SC("tc") },
 	{_SC("keys"),table_keys,1, _SC("t") },
 	{_SC("values"),table_values,1, _SC("t") },
+    {_SC("entries"),table_entries,1, _SC("t")},
+    {_SC("get"),table_get,-2, _SC("t")},
+    {_SC("update"),table_update,-2, _SC("tt")},
+    {_SC("merge"),table_merge,-1, _SC("tt")},
     {NULL,(SQFUNCTION)0,0,NULL}
 };
 
@@ -934,6 +1130,199 @@ static SQInteger array_slice(HSQUIRRELVM v)
 
 }
 
+static SQInteger array_contains(HSQUIRRELVM v)
+{
+    SQArray *a = _array(stack_get(v, 1));
+    SQObjectPtr &val = stack_get(v, 2);
+    SQInteger size = a->Size();
+    SQObjectPtr temp;
+    for(SQInteger n = 0; n < size; n++) {
+        bool res = false;
+        a->Get(n, temp);
+        if(SQVM::IsEqual(temp, val, res) && res) {
+            sq_pushbool(v, SQTrue);
+            return 1;
+        }
+    }
+    sq_pushbool(v, SQFalse);
+    return 1;
+}
+
+static SQInteger array_join(HSQUIRRELVM v)
+{
+    SQArray *a = _array(stack_get(v, 1));
+    const SQChar *sep = _SC(",");
+    SQInteger sep_len = 1;
+    if(sq_gettop(v) > 1) {
+        sq_getstringandsize(v, 2, &sep, &sep_len);
+    }
+    SQInteger size = a->Size();
+    std::basic_string<SQChar> out;
+    SQObjectPtr temp, str_obj;
+    for(SQInteger i = 0; i < size; ++i) {
+        if(i > 0 && sep_len > 0) out.append(sep, (size_t)sep_len);
+        a->Get(i, temp);
+        SQObjectType t = sq_type(temp);
+        if(t == OT_NULL) continue;
+        if(t == OT_STRING) {
+            out.append(_stringval(temp), (size_t)_string(temp)->_len);
+        } else {
+            if(!v->ToString(temp, str_obj)) return SQ_ERROR;
+            out.append(_stringval(str_obj), (size_t)_string(str_obj)->_len);
+        }
+    }
+    v->Push(SQString::Create(_ss(v), out.data(), (SQInteger)out.size()));
+    return 1;
+}
+
+static SQInteger array_pred_impl(HSQUIRRELVM v, bool is_all)
+{
+    SQObject &o = stack_get(v, 1);
+    SQArray *a = _array(o);
+    SQInteger size = a->Size();
+    SQObjectPtr temp;
+    if(sq_gettop(v) == 1) {
+        for(SQInteger n = 0; n < size; ++n) {
+            a->Get(n, temp);
+            bool truthy = !SQVM::IsFalse(temp);
+            if(is_all && !truthy) { sq_pushbool(v, SQFalse); return 1; }
+            if(!is_all && truthy) { sq_pushbool(v, SQTrue); return 1; }
+        }
+        sq_pushbool(v, is_all ? SQTrue : SQFalse);
+        return 1;
+    }
+    SQObject &closure = stack_get(v, 2);
+    SQInteger nArgs = 2;
+    if(sq_type(closure) == OT_CLOSURE) {
+        nArgs = _closure(closure)->_function->_nparameters;
+    } else if(sq_type(closure) == OT_NATIVECLOSURE) {
+        SQInteger nParamsCheck = _nativeclosure(closure)->_nparamscheck;
+        nArgs = nParamsCheck > 0 ? nParamsCheck : 4;
+    }
+    if(nArgs < 2) nArgs = 2;
+    v->Push(closure);
+    for(SQInteger n = 0; n < size; ++n) {
+        a->Get(n, temp);
+        v->Push(o);
+        v->Push(temp);
+        if(nArgs >= 3) v->Push(SQObjectPtr(n));
+        if(nArgs >= 4) v->Push(o);
+        if(SQ_FAILED(sq_call(v, nArgs, SQTrue, SQFalse))) {
+            return SQ_ERROR;
+        }
+        bool truthy = !SQVM::IsFalse(v->GetUp(-1));
+        v->Pop();
+        if(is_all && !truthy) { v->Pop(); sq_pushbool(v, SQFalse); return 1; }
+        if(!is_all && truthy) { v->Pop(); sq_pushbool(v, SQTrue); return 1; }
+    }
+    v->Pop();
+    sq_pushbool(v, is_all ? SQTrue : SQFalse);
+    return 1;
+}
+
+static SQInteger array_any(HSQUIRRELVM v) { return array_pred_impl(v, false); }
+static SQInteger array_all(HSQUIRRELVM v) { return array_pred_impl(v, true); }
+
+static SQInteger array_sum(HSQUIRRELVM v)
+{
+    SQArray *a = _array(stack_get(v, 1));
+    bool any_float = false;
+    SQInteger acc_i = 0;
+    SQFloat acc_f = 0.0;
+    if(sq_gettop(v) > 1) {
+        SQObjectPtr &init = stack_get(v, 2);
+        if(sq_type(init) == OT_INTEGER) {
+            acc_i = _integer(init);
+        } else if(sq_type(init) == OT_FLOAT) {
+            any_float = true;
+            acc_f = _float(init);
+        } else {
+            return sq_throwerror(v, _SC("sum: numeric initial value required"));
+        }
+    }
+    SQInteger size = a->Size();
+    SQObjectPtr temp;
+    for(SQInteger i = 0; i < size; ++i) {
+        a->Get(i, temp);
+        SQObjectType t = sq_type(temp);
+        if(t == OT_INTEGER) {
+            if(any_float) acc_f += (SQFloat)_integer(temp);
+            else acc_i += _integer(temp);
+        } else if(t == OT_FLOAT) {
+            if(!any_float) {
+                any_float = true;
+                acc_f = (SQFloat)acc_i;
+            }
+            acc_f += _float(temp);
+        } else {
+            return sq_throwerror(v, _SC("sum: numeric element required"));
+        }
+    }
+    if(any_float) sq_pushfloat(v, acc_f);
+    else sq_pushinteger(v, acc_i);
+    return 1;
+}
+
+static SQInteger array_unique(HSQUIRRELVM v)
+{
+    SQArray *a = _array(stack_get(v, 1));
+    SQInteger size = a->Size();
+    SQObjectPtr ret = SQArray::Create(_ss(v), 0);
+    SQArray *out = _array(ret);
+    SQObjectPtr temp, existing;
+    for(SQInteger i = 0; i < size; ++i) {
+        a->Get(i, temp);
+        bool seen = false;
+        SQInteger osize = out->Size();
+        for(SQInteger j = 0; j < osize; ++j) {
+            bool eq = false;
+            out->Get(j, existing);
+            if(SQVM::IsEqual(temp, existing, eq) && eq) {
+                seen = true;
+                break;
+            }
+        }
+        if(!seen) out->Append(temp);
+    }
+    v->Push(ret);
+    return 1;
+}
+
+static bool array_flatten_rec(HSQUIRRELVM v, SQArray *src, SQArray *dst, SQInteger depth, SQInteger level)
+{
+    if(level > 256) {
+        v->Raise_Error(_SC("flatten: maximum recursion depth exceeded"));
+        return false;
+    }
+    SQInteger size = src->Size();
+    SQObjectPtr temp;
+    for(SQInteger i = 0; i < size; ++i) {
+        src->Get(i, temp);
+        if(sq_type(temp) == OT_ARRAY && (depth < 0 || depth > 0)) {
+            SQInteger next_depth = depth < 0 ? -1 : depth - 1;
+            if(!array_flatten_rec(v, _array(temp), dst, next_depth, level + 1)) return false;
+        } else {
+            dst->Append(temp);
+        }
+    }
+    return true;
+}
+
+static SQInteger array_flatten(HSQUIRRELVM v)
+{
+    SQArray *a = _array(stack_get(v, 1));
+    SQInteger depth = 1;
+    if(sq_gettop(v) > 1) {
+        sq_getinteger(v, 2, &depth);
+    }
+    SQObjectPtr ret = SQArray::Create(_ss(v), 0);
+    if(!array_flatten_rec(v, a, _array(ret), depth, 0)) {
+        return SQ_ERROR;
+    }
+    v->Push(ret);
+    return 1;
+}
+
 const SQRegFunction SQSharedState::_array_default_delegate_funcz[]={
     {_SC("len"),default_delegate_len,1, _SC("a")},
     {_SC("append"),array_append,2, _SC("a")},
@@ -955,6 +1344,13 @@ const SQRegFunction SQSharedState::_array_default_delegate_funcz[]={
     {_SC("reduce"),array_reduce,-2, _SC("ac.")},
     {_SC("filter"),array_filter,2, _SC("ac")},
     {_SC("find"),array_find,2, _SC("a.")},
+    {_SC("contains"),array_contains,2, _SC("a.")},
+    {_SC("join"),array_join,-1, _SC("as")},
+    {_SC("any"),array_any,-1, _SC("ac")},
+    {_SC("all"),array_all,-1, _SC("ac")},
+    {_SC("sum"),array_sum,-1, _SC("an")},
+    {_SC("unique"),array_unique,1, _SC("a")},
+    {_SC("flatten"),array_flatten,-1, _SC("an")},
     {NULL,(SQFUNCTION)0,0,NULL}
 };
 
@@ -1014,6 +1410,278 @@ static SQInteger string_find(HSQUIRRELVM v)
 STRING_TOFUNCZ(tolower)
 STRING_TOFUNCZ(toupper)
 
+static const SQChar *sq_find_substr(const SQChar *hay, SQInteger hlen, const SQChar *needle, SQInteger nlen)
+{
+    if(nlen == 0) return hay;
+    if(nlen > hlen) return NULL;
+    SQInteger limit = hlen - nlen;
+    for(SQInteger i = 0; i <= limit; ++i) {
+        if(hay[i] == needle[0] && memcmp(hay + i, needle, (size_t)nlen * sizeof(SQChar)) == 0) {
+            return hay + i;
+        }
+    }
+    return NULL;
+}
+
+static bool sq_str_strip_match(SQChar ch, const SQChar *chars, SQInteger chars_len)
+{
+    if(!chars) return scisspace(ch) != 0;
+    for(SQInteger i = 0; i < chars_len; ++i) {
+        if(chars[i] == ch) return true;
+    }
+    return false;
+}
+
+static SQInteger string_contains(HSQUIRRELVM v)
+{
+    const SQChar *str, *needle;
+    SQInteger slen = 0, nlen = 0;
+    sq_getstringandsize(v, 1, &str, &slen);
+    sq_getstringandsize(v, 2, &needle, &nlen);
+    sq_pushbool(v, sq_find_substr(str, slen, needle, nlen) != NULL ? SQTrue : SQFalse);
+    return 1;
+}
+
+static SQInteger string_starts_with(HSQUIRRELVM v)
+{
+    const SQChar *str, *prefix;
+    SQInteger slen = 0, plen = 0;
+    sq_getstringandsize(v, 1, &str, &slen);
+    sq_getstringandsize(v, 2, &prefix, &plen);
+    SQBool ok = (plen <= slen && (plen == 0 || memcmp(str, prefix, (size_t)plen * sizeof(SQChar)) == 0)) ? SQTrue : SQFalse;
+    sq_pushbool(v, ok);
+    return 1;
+}
+
+static SQInteger string_ends_with(HSQUIRRELVM v)
+{
+    const SQChar *str, *suffix;
+    SQInteger slen = 0, suflen = 0;
+    sq_getstringandsize(v, 1, &str, &slen);
+    sq_getstringandsize(v, 2, &suffix, &suflen);
+    SQBool ok = (suflen <= slen && (suflen == 0 || memcmp(str + (slen - suflen), suffix, (size_t)suflen * sizeof(SQChar)) == 0)) ? SQTrue : SQFalse;
+    sq_pushbool(v, ok);
+    return 1;
+}
+
+static SQInteger string_rfind(HSQUIRRELVM v)
+{
+    const SQChar *str, *needle;
+    SQInteger slen = 0, nlen = 0;
+    sq_getstringandsize(v, 1, &str, &slen);
+    sq_getstringandsize(v, 2, &needle, &nlen);
+    SQInteger max_start = slen - nlen;
+    if(sq_gettop(v) > 2) {
+        SQInteger from_idx = 0;
+        sq_getinteger(v, 3, &from_idx);
+        if(from_idx < 0) return 0;
+        if(from_idx < max_start) max_start = from_idx;
+    }
+    if(max_start < 0) return 0;
+    if(nlen == 0) {
+        sq_pushinteger(v, max_start);
+        return 1;
+    }
+    for(SQInteger i = max_start; i >= 0; --i) {
+        if(str[i] == needle[0] && memcmp(str + i, needle, (size_t)nlen * sizeof(SQChar)) == 0) {
+            sq_pushinteger(v, i);
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static SQInteger string_strip_impl(HSQUIRRELVM v, bool do_left, bool do_right)
+{
+    const SQChar *str = NULL, *chars = NULL;
+    SQInteger slen = 0, chars_len = 0;
+    sq_getstringandsize(v, 1, &str, &slen);
+    if(sq_gettop(v) > 1) {
+        sq_getstringandsize(v, 2, &chars, &chars_len);
+    }
+    SQInteger start = 0;
+    SQInteger end = slen;
+    if(do_left) {
+        while(start < end && sq_str_strip_match(str[start], chars, chars_len)) start++;
+    }
+    if(do_right) {
+        while(end > start && sq_str_strip_match(str[end - 1], chars, chars_len)) end--;
+    }
+    v->Push(SQString::Create(_ss(v), str + start, end - start));
+    return 1;
+}
+
+static SQInteger string_strip(HSQUIRRELVM v) { return string_strip_impl(v, true, true); }
+static SQInteger string_lstrip(HSQUIRRELVM v) { return string_strip_impl(v, true, false); }
+static SQInteger string_rstrip(HSQUIRRELVM v) { return string_strip_impl(v, false, true); }
+
+static SQInteger string_replace(HSQUIRRELVM v)
+{
+    const SQChar *str, *search, *repl;
+    SQInteger slen = 0, search_len = 0, repl_len = 0;
+    sq_getstringandsize(v, 1, &str, &slen);
+    sq_getstringandsize(v, 2, &search, &search_len);
+    sq_getstringandsize(v, 3, &repl, &repl_len);
+    SQInteger limit = 0; // <= 0 replaces all (GLib g_string_replace semantics)
+    if(sq_gettop(v) > 3) {
+        sq_getinteger(v, 4, &limit);
+    }
+    std::basic_string<SQChar> out;
+    SQInteger replaced = 0;
+    if(search_len == 0) {
+        out.reserve((size_t)slen + (size_t)(slen + 1) * (size_t)repl_len);
+        for(SQInteger i = 0; i <= slen; ++i) {
+            if(limit <= 0 || replaced < limit) {
+                out.append(repl, (size_t)repl_len);
+                replaced++;
+            }
+            if(i < slen) out.push_back(str[i]);
+        }
+    } else {
+        out.reserve((size_t)slen);
+        SQInteger pos = 0;
+        while(pos <= slen) {
+            if(limit > 0 && replaced >= limit) break;
+            const SQChar *found = sq_find_substr(str + pos, slen - pos, search, search_len);
+            if(!found) break;
+            SQInteger idx = (SQInteger)(found - str);
+            out.append(str + pos, (size_t)(idx - pos));
+            out.append(repl, (size_t)repl_len);
+            pos = idx + search_len;
+            replaced++;
+        }
+        if(pos < slen) out.append(str + pos, (size_t)(slen - pos));
+    }
+    v->Push(SQString::Create(_ss(v), out.data(), (SQInteger)out.size()));
+    return 1;
+}
+
+static SQInteger string_split(HSQUIRRELVM v)
+{
+    const SQChar *str, *sep;
+    SQInteger slen = 0, sep_len = 0;
+    sq_getstringandsize(v, 1, &str, &slen);
+    sq_getstringandsize(v, 2, &sep, &sep_len);
+    SQInteger max_tokens = 0; // <= 0 means unlimited (GLib g_strsplit semantics)
+    if(sq_gettop(v) > 2) {
+        sq_getinteger(v, 3, &max_tokens);
+    }
+    SQObjectPtr ret = SQArray::Create(_ss(v), 0);
+    SQArray *arr = _array(ret);
+    if(sep_len == 0) {
+        if(max_tokens == 1) {
+            arr->Append(SQObjectPtr(SQString::Create(_ss(v), str, slen)));
+        } else {
+            for(SQInteger i = 0; i < slen; ++i) {
+                if(max_tokens > 0 && arr->Size() == max_tokens - 1) {
+                    arr->Append(SQObjectPtr(SQString::Create(_ss(v), str + i, slen - i)));
+                    break;
+                }
+                arr->Append(SQObjectPtr(SQString::Create(_ss(v), str + i, 1)));
+            }
+        }
+    } else {
+        SQInteger pos = 0;
+        while(true) {
+            if(max_tokens > 0 && arr->Size() == max_tokens - 1) {
+                arr->Append(SQObjectPtr(SQString::Create(_ss(v), str + pos, slen - pos)));
+                break;
+            }
+            const SQChar *found = sq_find_substr(str + pos, slen - pos, sep, sep_len);
+            if(!found) {
+                arr->Append(SQObjectPtr(SQString::Create(_ss(v), str + pos, slen - pos)));
+                break;
+            }
+            SQInteger idx = (SQInteger)(found - str);
+            arr->Append(SQObjectPtr(SQString::Create(_ss(v), str + pos, idx - pos)));
+            pos = idx + sep_len;
+        }
+    }
+    v->Push(ret);
+    return 1;
+}
+
+static SQInteger string_split_lines(HSQUIRRELVM v)
+{
+    const SQChar *str;
+    SQInteger slen = 0;
+    sq_getstringandsize(v, 1, &str, &slen);
+    SQBool keep_ends = SQFalse;
+    if(sq_gettop(v) > 1) {
+        sq_getbool(v, 2, &keep_ends);
+    }
+    SQObjectPtr ret = SQArray::Create(_ss(v), 0);
+    SQArray *arr = _array(ret);
+    SQInteger i = 0;
+    while(i < slen) {
+        SQInteger start = i;
+        while(i < slen && str[i] != _SC('\n') && str[i] != _SC('\r')) i++;
+        SQInteger eol = i;
+        if(i < slen) {
+            if(str[i] == _SC('\r') && i + 1 < slen && str[i + 1] == _SC('\n')) i += 2;
+            else i += 1;
+        }
+        SQInteger end = keep_ends ? i : eol;
+        arr->Append(SQObjectPtr(SQString::Create(_ss(v), str + start, end - start)));
+    }
+    v->Push(ret);
+    return 1;
+}
+
+static SQInteger string_repeat(HSQUIRRELVM v)
+{
+    const SQChar *str;
+    SQInteger slen = 0, count = 0;
+    sq_getstringandsize(v, 1, &str, &slen);
+    sq_getinteger(v, 2, &count);
+    if(count < 0) return sq_throwerror(v, _SC("repeat: count must be non-negative"));
+    if(count == 0 || slen == 0) {
+        v->Push(SQString::Create(_ss(v), _SC(""), 0));
+        return 1;
+    }
+    if((size_t)count > (size_t)INT_MAX / (size_t)slen) {
+        return sq_throwerror(v, _SC("repeat: resulting string too large"));
+    }
+    std::basic_string<SQChar> out;
+    out.reserve((size_t)slen * (size_t)count);
+    for(SQInteger i = 0; i < count; ++i) {
+        out.append(str, (size_t)slen);
+    }
+    v->Push(SQString::Create(_ss(v), out.data(), (SQInteger)out.size()));
+    return 1;
+}
+
+static SQInteger string_pad_impl(HSQUIRRELVM v, bool pad_left)
+{
+    const SQChar *str;
+    SQInteger slen = 0, target_len = 0;
+    sq_getstringandsize(v, 1, &str, &slen);
+    sq_getinteger(v, 2, &target_len);
+    const SQChar *pad = _SC(" ");
+    SQInteger pad_len = 1;
+    if(sq_gettop(v) > 2) {
+        sq_getstringandsize(v, 3, &pad, &pad_len);
+    }
+    if(target_len <= slen || pad_len == 0) {
+        sq_push(v, 1);
+        return 1;
+    }
+    SQInteger needed = target_len - slen;
+    std::basic_string<SQChar> out;
+    out.reserve((size_t)target_len);
+    if(!pad_left) out.append(str, (size_t)slen);
+    SQInteger full = needed / pad_len;
+    SQInteger rem = needed % pad_len;
+    for(SQInteger i = 0; i < full; ++i) out.append(pad, (size_t)pad_len);
+    if(rem > 0) out.append(pad, (size_t)rem);
+    if(pad_left) out.append(str, (size_t)slen);
+    v->Push(SQString::Create(_ss(v), out.data(), (SQInteger)out.size()));
+    return 1;
+}
+
+static SQInteger string_pad_start(HSQUIRRELVM v) { return string_pad_impl(v, true); }
+static SQInteger string_pad_end(HSQUIRRELVM v) { return string_pad_impl(v, false); }
+
 const SQRegFunction SQSharedState::_string_default_delegate_funcz[]={
     {_SC("len"),default_delegate_len,1, _SC("s")},
     {_SC("tointeger"),default_delegate_tointeger,-1, _SC("sn")},
@@ -1021,6 +1689,19 @@ const SQRegFunction SQSharedState::_string_default_delegate_funcz[]={
     {_SC("tostring"),default_delegate_tostring,1, _SC(".")},
     {_SC("slice"),string_slice,-1, _SC("s n  n")},
     {_SC("find"),string_find,-2, _SC("s s n")},
+    {_SC("rfind"),string_rfind,-2, _SC("s s n")},
+    {_SC("contains"),string_contains,2, _SC("ss")},
+    {_SC("starts_with"),string_starts_with,2, _SC("ss")},
+    {_SC("ends_with"),string_ends_with,2, _SC("ss")},
+    {_SC("strip"),string_strip,-1, _SC("ss")},
+    {_SC("lstrip"),string_lstrip,-1, _SC("ss")},
+    {_SC("rstrip"),string_rstrip,-1, _SC("ss")},
+    {_SC("replace"),string_replace,-3, _SC("sssn")},
+    {_SC("split"),string_split,-2, _SC("ssn")},
+    {_SC("split_lines"),string_split_lines,-1, _SC("sb")},
+    {_SC("repeat"),string_repeat,2, _SC("sn")},
+    {_SC("pad_start"),string_pad_start,-2, _SC("sns")},
+    {_SC("pad_end"),string_pad_end,-2, _SC("sns")},
     {_SC("tolower"),string_tolower,-1, _SC("s n n")},
     {_SC("toupper"),string_toupper,-1, _SC("s n n")},
     {_SC("weakref"),obj_delegate_weakref,1, NULL },

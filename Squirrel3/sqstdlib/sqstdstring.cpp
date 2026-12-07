@@ -198,51 +198,70 @@ static SQInteger _string_format(HSQUIRRELVM v)
     return 1;
 }
 
-static void __strip_l(const SQChar *str,const SQChar **start)
+static bool __strip_match(SQChar ch, const SQChar *chars, SQInteger chars_len)
 {
-    const SQChar *t = str;
-    while(((*t) != '\0') && scisspace(*t)){ t++; }
-    *start = t;
+    if(!chars) return scisspace(ch) != 0;
+    for(SQInteger i = 0; i < chars_len; ++i) {
+        if(chars[i] == ch) return true;
+    }
+    return false;
 }
 
-static void __strip_r(const SQChar *str,SQInteger len,const SQChar **end)
+static void __strip_l(const SQChar *str, SQInteger len, const SQChar *chars, SQInteger chars_len, const SQChar **start)
 {
-    if(len == 0) {
-        *end = str;
-        return;
-    }
-    const SQChar *t = &str[len-1];
-    while(t >= str && scisspace(*t)) { t--; }
-    *end = t + 1;
+    SQInteger i = 0;
+    while(i < len && __strip_match(str[i], chars, chars_len)) { i++; }
+    *start = str + i;
+}
+
+static void __strip_r(const SQChar *str, SQInteger len, const SQChar *chars, SQInteger chars_len, const SQChar **end)
+{
+    SQInteger i = len;
+    while(i > 0 && __strip_match(str[i - 1], chars, chars_len)) { i--; }
+    *end = str + i;
 }
 
 static SQInteger _string_strip(HSQUIRRELVM v)
 {
-    const SQChar *str,*start,*end;
-    sq_getstring(v,2,&str);
-    SQInteger len = sq_getsize(v,2);
-    __strip_l(str,&start);
-    __strip_r(str,len,&end);
-    sq_pushstring(v,start,end - start);
+    const SQChar *str, *start, *end;
+    const SQChar *chars = NULL;
+    SQInteger len = 0, chars_len = 0;
+    sq_getstringandsize(v, 2, &str, &len);
+    if(sq_gettop(v) > 2) {
+        sq_getstringandsize(v, 3, &chars, &chars_len);
+    }
+    __strip_l(str, len, chars, chars_len, &start);
+    __strip_r(str, len, chars, chars_len, &end);
+    if(end < start) end = start;
+    sq_pushstring(v, start, end - start);
     return 1;
 }
 
 static SQInteger _string_lstrip(HSQUIRRELVM v)
 {
-    const SQChar *str,*start;
-    sq_getstring(v,2,&str);
-    __strip_l(str,&start);
-    sq_pushstring(v,start,-1);
+    const SQChar *str, *start;
+    const SQChar *chars = NULL;
+    SQInteger len = 0, chars_len = 0;
+    sq_getstringandsize(v, 2, &str, &len);
+    if(sq_gettop(v) > 2) {
+        sq_getstringandsize(v, 3, &chars, &chars_len);
+    }
+    __strip_l(str, len, chars, chars_len, &start);
+    sq_pushstring(v, start, (str + len) - start);
     return 1;
 }
 
 static SQInteger _string_rstrip(HSQUIRRELVM v)
 {
-    const SQChar *str,*end;
-    sq_getstring(v,2,&str);
-    SQInteger len = sq_getsize(v,2);
-    __strip_r(str,len,&end);
-    sq_pushstring(v,str,end - str);
+    const SQChar *str, *end;
+    const SQChar *chars = NULL;
+    SQInteger len = 0, chars_len = 0;
+    sq_getstringandsize(v, 2, &str, &len);
+    if(sq_gettop(v) > 2) {
+        sq_getstringandsize(v, 3, &chars, &chars_len);
+    }
+    __strip_r(str, len, chars, chars_len, &end);
+    sq_pushstring(v, str, end - str);
     return 1;
 }
 
@@ -508,9 +527,9 @@ static const SQRegFunction rexobj_funcs[]={
 static const SQRegFunction stringlib_funcs[]={
     _DECL_FUNC(format,-2,_SC(".s")),
     _DECL_FUNC(printf,-2,_SC(".s")),
-    _DECL_FUNC(strip,2,_SC(".s")),
-    _DECL_FUNC(lstrip,2,_SC(".s")),
-    _DECL_FUNC(rstrip,2,_SC(".s")),
+    _DECL_FUNC(strip,-2,_SC(".ss")),
+    _DECL_FUNC(lstrip,-2,_SC(".ss")),
+    _DECL_FUNC(rstrip,-2,_SC(".ss")),
     _DECL_FUNC(split,-3,_SC(".ssb")),
     _DECL_FUNC(escape,2,_SC(".s")),
     _DECL_FUNC(startswith,3,_SC(".ss")),

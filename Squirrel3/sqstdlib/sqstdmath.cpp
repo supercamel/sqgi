@@ -2,7 +2,12 @@
 #include <squirrel.h>
 #include <math.h>
 #include <stdlib.h>
+#include <limits.h>
 #include <sqstdmath.h>
+
+#ifndef M_PI
+#define M_PI (3.14159265358979323846)
+#endif
 
 #define SINGLE_ARG_FUNC(_funcname) static SQInteger math_##_funcname(HSQUIRRELVM v){ \
     SQFloat f; \
@@ -43,9 +48,233 @@ static SQInteger math_rand(HSQUIRRELVM v)
 
 static SQInteger math_abs(HSQUIRRELVM v)
 {
-    SQInteger n;
-    sq_getinteger(v,2,&n);
-    sq_pushinteger(v,(SQInteger)abs((int)n));
+    if(sq_gettype(v, 2) == OT_INTEGER) {
+        SQInteger n = 0;
+        sq_getinteger(v, 2, &n);
+        if(n < 0) {
+            n = (SQInteger)(0 - (SQUnsignedInteger)n);
+        }
+        sq_pushinteger(v, n);
+        return 1;
+    }
+    SQFloat f = 0.0;
+    sq_getfloat(v, 2, &f);
+    sq_pushfloat(v, (SQFloat)fabs(f));
+    return 1;
+}
+
+static SQInteger math_round(HSQUIRRELVM v)
+{
+    SQFloat f = 0.0;
+    sq_getfloat(v, 2, &f);
+    if(sq_gettop(v) <= 2) {
+        sq_pushfloat(v, (SQFloat)round(f));
+        return 1;
+    }
+    SQInteger digits = 0;
+    sq_getinteger(v, 3, &digits);
+    if(!isfinite(f) || digits == 0) {
+        sq_pushfloat(v, isfinite(f) ? (SQFloat)round(f) : f);
+        return 1;
+    }
+    if(digits > 0) {
+        double scale = pow(10.0, (double)digits);
+        if(!isfinite(scale) || scale == 0.0) {
+            sq_pushfloat(v, f);
+            return 1;
+        }
+        sq_pushfloat(v, (SQFloat)(round((double)f * scale) / scale));
+        return 1;
+    }
+    double inv = pow(10.0, (double)(-digits));
+    if(!isfinite(inv) || inv == 0.0) {
+        sq_pushfloat(v, (SQFloat)0.0);
+        return 1;
+    }
+    sq_pushfloat(v, (SQFloat)(round((double)f / inv) * inv));
+    return 1;
+}
+
+static SQInteger math_min(HSQUIRRELVM v)
+{
+    SQInteger top = sq_gettop(v);
+    bool any_float = false;
+    SQInteger best_i = 0;
+    SQFloat best_f = 0.0;
+    for(SQInteger i = 2; i <= top; ++i) {
+        SQObjectType t = sq_gettype(v, i);
+        if(t == OT_INTEGER) {
+            SQInteger iv = 0;
+            sq_getinteger(v, i, &iv);
+            if(i == 2) {
+                best_i = iv;
+            } else if(any_float) {
+                SQFloat fv = (SQFloat)iv;
+                if(fv < best_f) best_f = fv;
+            } else {
+                if(iv < best_i) best_i = iv;
+            }
+        } else if(t == OT_FLOAT) {
+            SQFloat fv = 0.0;
+            sq_getfloat(v, i, &fv);
+            if(isnan(fv)) {
+                sq_pushfloat(v, fv);
+                return 1;
+            }
+            if(i == 2) {
+                any_float = true;
+                best_f = fv;
+            } else if(!any_float) {
+                any_float = true;
+                best_f = (SQFloat)best_i;
+                if(fv < best_f) best_f = fv;
+            } else {
+                if(fv < best_f) best_f = fv;
+            }
+        } else {
+            return sq_throwerror(v, _SC("numeric argument required"));
+        }
+    }
+    if(any_float) sq_pushfloat(v, best_f);
+    else sq_pushinteger(v, best_i);
+    return 1;
+}
+
+static SQInteger math_max(HSQUIRRELVM v)
+{
+    SQInteger top = sq_gettop(v);
+    bool any_float = false;
+    SQInteger best_i = 0;
+    SQFloat best_f = 0.0;
+    for(SQInteger i = 2; i <= top; ++i) {
+        SQObjectType t = sq_gettype(v, i);
+        if(t == OT_INTEGER) {
+            SQInteger iv = 0;
+            sq_getinteger(v, i, &iv);
+            if(i == 2) {
+                best_i = iv;
+            } else if(any_float) {
+                SQFloat fv = (SQFloat)iv;
+                if(fv > best_f) best_f = fv;
+            } else {
+                if(iv > best_i) best_i = iv;
+            }
+        } else if(t == OT_FLOAT) {
+            SQFloat fv = 0.0;
+            sq_getfloat(v, i, &fv);
+            if(isnan(fv)) {
+                sq_pushfloat(v, fv);
+                return 1;
+            }
+            if(i == 2) {
+                any_float = true;
+                best_f = fv;
+            } else if(!any_float) {
+                any_float = true;
+                best_f = (SQFloat)best_i;
+                if(fv > best_f) best_f = fv;
+            } else {
+                if(fv > best_f) best_f = fv;
+            }
+        } else {
+            return sq_throwerror(v, _SC("numeric argument required"));
+        }
+    }
+    if(any_float) sq_pushfloat(v, best_f);
+    else sq_pushinteger(v, best_i);
+    return 1;
+}
+
+static SQInteger math_clamp(HSQUIRRELVM v)
+{
+    if(sq_gettype(v, 2) == OT_INTEGER && sq_gettype(v, 3) == OT_INTEGER && sq_gettype(v, 4) == OT_INTEGER) {
+        SQInteger x = 0, lo = 0, hi = 0;
+        sq_getinteger(v, 2, &x);
+        sq_getinteger(v, 3, &lo);
+        sq_getinteger(v, 4, &hi);
+        sq_pushinteger(v, x < lo ? lo : (x > hi ? hi : x));
+        return 1;
+    }
+    SQFloat x = 0.0, lo = 0.0, hi = 0.0;
+    sq_getfloat(v, 2, &x);
+    sq_getfloat(v, 3, &lo);
+    sq_getfloat(v, 4, &hi);
+    if(isnan(x) || isnan(lo) || isnan(hi)) {
+        sq_pushfloat(v, (SQFloat)(x + lo + hi));
+        return 1;
+    }
+    sq_pushfloat(v, x < lo ? lo : (x > hi ? hi : x));
+    return 1;
+}
+
+static SQInteger math_lerp(HSQUIRRELVM v)
+{
+    SQFloat a = 0.0, b = 0.0, t = 0.0;
+    sq_getfloat(v, 2, &a);
+    sq_getfloat(v, 3, &b);
+    sq_getfloat(v, 4, &t);
+    sq_pushfloat(v, (SQFloat)(a + (b - a) * t));
+    return 1;
+}
+
+static SQInteger math_sign(HSQUIRRELVM v)
+{
+    if(sq_gettype(v, 2) == OT_INTEGER) {
+        SQInteger n = 0;
+        sq_getinteger(v, 2, &n);
+        sq_pushinteger(v, n < 0 ? -1 : (n > 0 ? 1 : 0));
+        return 1;
+    }
+    SQFloat f = 0.0;
+    sq_getfloat(v, 2, &f);
+    if(isnan(f)) {
+        sq_pushfloat(v, f);
+        return 1;
+    }
+    sq_pushfloat(v, f < 0.0 ? (SQFloat)-1.0 : (f > 0.0 ? (SQFloat)1.0 : (SQFloat)0.0));
+    return 1;
+}
+
+static SQInteger math_deg2rad(HSQUIRRELVM v)
+{
+    SQFloat f = 0.0;
+    sq_getfloat(v, 2, &f);
+    sq_pushfloat(v, (SQFloat)(f * (M_PI / 180.0)));
+    return 1;
+}
+
+static SQInteger math_rad2deg(HSQUIRRELVM v)
+{
+    SQFloat f = 0.0;
+    sq_getfloat(v, 2, &f);
+    sq_pushfloat(v, (SQFloat)(f * (180.0 / M_PI)));
+    return 1;
+}
+
+static SQInteger math_wrap(HSQUIRRELVM v)
+{
+    if(sq_gettype(v, 2) == OT_INTEGER && sq_gettype(v, 3) == OT_INTEGER) {
+        SQInteger x = 0, period = 0;
+        sq_getinteger(v, 2, &x);
+        sq_getinteger(v, 3, &period);
+        if(period <= 0) return sq_throwerror(v, _SC("wrap: period must be positive"));
+        SQInteger r = x % period;
+        if(r < 0) r += period;
+        sq_pushinteger(v, r);
+        return 1;
+    }
+    SQFloat x = 0.0, period = 0.0;
+    sq_getfloat(v, 2, &x);
+    sq_getfloat(v, 3, &period);
+    if(isnan(x) || isnan(period)) {
+        sq_pushfloat(v, (SQFloat)(x + period));
+        return 1;
+    }
+    if(period <= 0.0) return sq_throwerror(v, _SC("wrap: period must be positive"));
+    SQFloat r = (SQFloat)fmod(x, period);
+    if(r < 0.0) r += period;
+    if(r >= period) r = (SQFloat)0.0;
+    sq_pushfloat(v, r);
     return 1;
 }
 
@@ -75,7 +304,6 @@ SINGLE_ARG_FUNC(cbrt)
 TWO_ARGS_FUNC(hypot)
 TWO_ARGS_FUNC(fmod)
 SINGLE_ARG_FUNC(trunc)
-SINGLE_ARG_FUNC(round)
 SINGLE_ARG_BOOL_FUNC(isnan)
 SINGLE_ARG_BOOL_FUNC(isinf)
 SINGLE_ARG_BOOL_FUNC(isfinite)
@@ -174,7 +402,7 @@ static const SQRegFunction mathlib_funcs[] = {
     _DECL_FUNC(hypot,3,_SC(".nn")),
     _DECL_FUNC(fmod,3,_SC(".nn")),
     _DECL_FUNC(trunc,2,_SC(".n")),
-    _DECL_FUNC(round,2,_SC(".n")),
+    _DECL_FUNC(round,-2,_SC(".nn")),
     _DECL_FUNC(isnan,2,_SC(".n")),
     _DECL_FUNC(isinf,2,_SC(".n")),
     _DECL_FUNC(isfinite,2,_SC(".n")),
@@ -185,6 +413,14 @@ static const SQRegFunction mathlib_funcs[] = {
     _DECL_FUNC(rand,1,NULL),
     _DECL_FUNC(fabs,2,_SC(".n")),
     _DECL_FUNC(abs,2,_SC(".n")),
+    _DECL_FUNC(min,-3,_SC(".nn")),
+    _DECL_FUNC(max,-3,_SC(".nn")),
+    _DECL_FUNC(clamp,4,_SC(".nnn")),
+    _DECL_FUNC(lerp,4,_SC(".nnn")),
+    _DECL_FUNC(sign,2,_SC(".n")),
+    _DECL_FUNC(deg2rad,2,_SC(".n")),
+    _DECL_FUNC(rad2deg,2,_SC(".n")),
+    _DECL_FUNC(wrap,3,_SC(".nn")),
     {NULL,(SQFUNCTION)0,0,NULL}
 };
 #undef _DECL_FUNC
