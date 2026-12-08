@@ -1540,6 +1540,20 @@
       "common": false,
       "alias": null
     },
+    "linux.runtime": {
+      "label": "Linux SQGI runtime",
+      "help": "Use the shared runtime choice, or use prebuilt SQGI from Ooblerg for Linux only.",
+      "section": "Runtime/native code",
+      "common": false,
+      "alias": null
+    },
+    "platform_linux.runtime": {
+      "label": "Linux platform SQGI runtime",
+      "help": "Use the shared runtime choice, or use prebuilt SQGI from Ooblerg for Linux targets.",
+      "section": "Runtime/native code",
+      "common": false,
+      "alias": null
+    },
     "native_projects.windows_package": {
       "label": "Windows package",
       "help": "Use this Ooblerg package instead of building the library source for Windows. Linux uses its independent source/prebuilt choice; the source recipe is preserved.",
@@ -2333,6 +2347,10 @@
     "from-sqgi": {
       "classification": "invocation",
       "description": "Legacy sqgi.json input for migrate (default: sqgi.json)"
+    },
+    "verbose": {
+      "classification": "invocation",
+      "description": "Print per-package dependency preparation details during packaging"
     }
   }
 }
