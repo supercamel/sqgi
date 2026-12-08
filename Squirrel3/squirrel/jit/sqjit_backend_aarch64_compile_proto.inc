@@ -607,15 +607,24 @@ static bool sqjit_a64_compile_integer_proto_impl(SQFunctionProto *proto, SQObjec
                         return false;
                     }
                     break;
-                case _OP_DIV:
+                case _OP_DIV: {
+                    SQInteger overflow_patch = 0;
                     if((!divisor_nonzero && (!sqjit_a64_emit_cmp_imm(&buf, 10, 0) ||
                         !sqjit_a64_emit_bcond_placeholder(&buf, SQ_JIT_A64_EQ, &guard_patch) ||
                         !sqjit_a64_record_reloc(guard_relocs, &nguard_relocs, SQ_JIT_A64_MAX_GUARD_RELOCS,
                             guard_patch, -1, true, SQ_JIT_A64_EQ))) ||
+                        !sqjit_a64_emit_u32(&buf, 0xb100055fu) || // cmn x10, #1
+                        !sqjit_a64_emit_u32(&buf, 0x54000081u) || // b.ne +16
+                        !sqjit_a64_emit_u32(&buf, 0xd2f0000bu) || // movz x11, #0x8000, lsl #48 (INT64_MIN)
+                        !sqjit_a64_emit_cmp_reg(&buf, 9, 11) ||
+                        !sqjit_a64_emit_bcond_placeholder(&buf, SQ_JIT_A64_EQ, &overflow_patch) ||
+                        !sqjit_a64_record_reloc(guard_relocs, &nguard_relocs, SQ_JIT_A64_MAX_GUARD_RELOCS,
+                            overflow_patch, -1, true, SQ_JIT_A64_EQ) ||
                         !sqjit_a64_emit_sdiv_reg(&buf, 9, 9, 10)) {
                         return false;
                     }
                     break;
+                }
                 case _OP_MOD:
                     if((!divisor_nonzero && (!sqjit_a64_emit_cmp_imm(&buf, 10, 0) ||
                         !sqjit_a64_emit_bcond_placeholder(&buf, SQ_JIT_A64_EQ, &guard_patch) ||
@@ -4651,13 +4660,21 @@ static bool sqjit_a64_compile_integer_proto_impl(SQFunctionProto *proto, SQObjec
                 }
                 if(slots[inst._arg2].kind == SQ_JIT_SLOT_FLOAT ||
                     slots[inst._arg0].kind == SQ_JIT_SLOT_FLOAT) {
+                    unsigned float_false_cond = 0;
+                    switch((CmpOP)inst._arg3) {
+                        case CMP_G: float_false_cond = SQ_JIT_A64_LE; break;
+                        case CMP_GE: float_false_cond = SQ_JIT_A64_LT; break;
+                        case CMP_L: float_false_cond = SQ_JIT_A64_PL; break;
+                        case CMP_LE: float_false_cond = SQ_JIT_A64_HI; break;
+                        default: return false;
+                    }
                     if(!ensure_float_slot(inst._arg2) || !ensure_float_slot(inst._arg0) ||
                         !sqjit_a64_emit_ldr_float(&buf, 0, 31, sqjit_a64_local_disp(inst._arg2)) ||
                         !sqjit_a64_emit_ldr_float(&buf, 1, 31, sqjit_a64_local_disp(inst._arg0)) ||
                         !sqjit_a64_emit_fcmp_float(&buf, 0, 1) ||
-                        !sqjit_a64_emit_bcond_placeholder(&buf, false_cond, &patch_offset) ||
+                        !sqjit_a64_emit_bcond_placeholder(&buf, float_false_cond, &patch_offset) ||
                         !sqjit_a64_record_reloc(relocs, &nrelocs, SQ_JIT_A64_MAX_RELOCS, patch_offset,
-                            target_ip, true, false_cond)) {
+                            target_ip, true, float_false_cond)) {
                         return false;
                     }
                 }
@@ -4861,6 +4878,20 @@ static bool sqjit_a64_cmp_false_cond(CmpOP op, unsigned *cond)
         case CMP_GE: *cond = SQ_JIT_A64_LT; return true;
         case CMP_L: *cond = SQ_JIT_A64_GE; return true;
         case CMP_LE: *cond = SQ_JIT_A64_GT; return true;
+        default: return false;
+    }
+}
+
+static bool sqjit_a64_float_cmp_false_cond(CmpOP op, unsigned *cond)
+{
+    if(!cond) {
+        return false;
+    }
+    switch(op) {
+        case CMP_G: *cond = SQ_JIT_A64_LE; return true;
+        case CMP_GE: *cond = SQ_JIT_A64_LT; return true;
+        case CMP_L: *cond = SQ_JIT_A64_PL; return true;
+        case CMP_LE: *cond = SQ_JIT_A64_HI; return true;
         default: return false;
     }
 }

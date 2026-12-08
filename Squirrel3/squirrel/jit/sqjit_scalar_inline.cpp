@@ -87,7 +87,14 @@ bool SQJitScalarInlinePlan::Build(SQFunctionProto *p, SQObjectPtr *entry, SQClos
         SQJitScalarBinding binding;
         binding.key = key;
         binding.target = SQObjectPtr(callee->GetWeakRef(OT_CLOSURE));
-        bindings.push_back(binding);
+        bool duplicate = false;
+        for(const auto &existing : bindings) {
+            if(sq_type(existing.key) == sq_type(key) && _rawval(existing.key) == _rawval(key)) {
+                duplicate = true;
+                break;
+            }
+        }
+        if(!duplicate) bindings.push_back(binding);
         sites[ip].prepare = prep; sites[ip].callee = callee->_function;
         preparations[prep] = true;
     }

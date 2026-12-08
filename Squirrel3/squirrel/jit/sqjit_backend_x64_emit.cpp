@@ -956,8 +956,9 @@ bool sqjit_native_emit_ucomi_xmm0_local_float(SQJitNativeCodeBuffer *buf, SQInte
 bool sqjit_native_emit_store_stack_float_from_local(SQJitNativeCodeBuffer *buf, SQInteger reg, SQInteger local)
 {
     return sqjit_native_emit_mov_xmm0_local_float(buf, local) &&
-        sqjit_native_emit_mov_rax_imm64(buf, 0) &&
-        sqjit_native_emit_mov_stack_value_rax(buf, reg) &&
+        (sizeof(SQFloat) == sizeof(SQObjectValue) ||
+            (sqjit_native_emit_mov_rax_imm64(buf, 0) &&
+             sqjit_native_emit_mov_stack_value_rax(buf, reg))) &&
         sqjit_native_emit_mov_stack_float_value_xmm0(buf, reg) &&
         sqjit_native_emit_mov_stack_type_i32(buf, reg, OT_FLOAT);
 }
@@ -965,8 +966,9 @@ bool sqjit_native_emit_store_stack_float_from_local(SQJitNativeCodeBuffer *buf, 
 bool sqjit_native_emit_store_out_float_from_local(SQJitNativeCodeBuffer *buf, SQInteger local)
 {
     return sqjit_native_emit_mov_xmm0_local_float(buf, local) &&
-        sqjit_native_emit_mov_rax_imm64(buf, 0) &&
-        sqjit_native_emit_mov_out_value_rax(buf) &&
+        (sizeof(SQFloat) == sizeof(SQObjectValue) ||
+            (sqjit_native_emit_mov_rax_imm64(buf, 0) &&
+             sqjit_native_emit_mov_out_value_rax(buf))) &&
         sqjit_native_emit_mov_out_float_value_xmm0(buf) &&
         sqjit_native_emit_mov_out_type_i32(buf, OT_FLOAT);
 }
@@ -1251,10 +1253,10 @@ bool sqjit_native_float_cmp_false_jcc(CmpOP op, SQJitNativeJcc *jcc)
             *jcc = SQ_JIT_JCC_B;
             return true;
         case CMP_L:
-            *jcc = SQ_JIT_JCC_AE;
+            *jcc = SQ_JIT_JCC_BE;
             return true;
         case CMP_LE:
-            *jcc = SQ_JIT_JCC_A;
+            *jcc = SQ_JIT_JCC_B;
             return true;
         default:
             return false;

@@ -22,7 +22,7 @@ static SQJitLeafValue literal(SQFunctionProto *p, SQInteger index)
 
 bool SQJitLeafPlan::Eligible(SQFunctionProto *p, bool scalar_loops)
 {
-    if(!p || p->_bgenerator || p->_varparams || p->_ndefaultparams || p->_noutervalues ||
+    if(!p || p->_bgenerator || p->_varparams || (!scalar_loops && p->_ndefaultparams) || p->_noutervalues ||
         p->_stacksize <= 0 || p->_stacksize > (scalar_loops ? MAX_SCALAR_SLOTS : MAX_SLOTS) || p->_nparameters < 1 ||
         p->_nparameters > MAX_PARAMETERS || p->_nparameters > p->_stacksize ||
         p->_ninstructions <= 0 || p->_ninstructions > (scalar_loops ? MAX_SCALAR_INSTRUCTIONS : MAX_INSTRUCTIONS)) return false;

@@ -373,8 +373,9 @@ void checked(LLVMErrorRef e) {
     if(e){char *message=LLVMGetErrorMessage(e);LLVMDisposeErrorMessage(message);throw std::runtime_error("LLVM object compilation failed");}
 }
 struct Artifact {
-    LLVMOrcLLJITRef jit=nullptr;
-    ~Artifact(){if(jit)if(auto e=LLVMOrcDisposeLLJIT(jit))LLVMConsumeError(e);}
+    std::shared_ptr<sqgi_llvm::SharedJit> shared_jit;
+    LLVMOrcResourceTrackerRef rt=nullptr;
+    ~Artifact(){if(shared_jit && rt)shared_jit->remove_rt(rt);}
     static void release(void *p){delete static_cast<Artifact*>(p);}
 };
 struct IR {
@@ -422,12 +423,17 @@ bool compile(SQFunctionProto *p,SQInteger first,SQInteger last,SQInteger entry_i
     if(!output || !eligible(p,first,last,loop,analysis) || entry_ip<first || entry_ip>last)return false;
     static std::once_flag initialized;
     std::call_once(initialized,[]{if(LLVMInitializeNativeTarget() || LLVMInitializeNativeAsmPrinter())throw std::runtime_error("LLVM unavailable");});
-    std::unique_ptr<Artifact> artifact(new Artifact);checked(sqgi_llvm::create_jit(&artifact->jit));
+    std::unique_ptr<Artifact> artifact(new Artifact);
+    LLVMErrorRef jit_err=LLVMErrorSuccess;
+    artifact->shared_jit=sqgi_llvm::get_or_create_shared_jit(sqjit_context(p->_sharedstate),&jit_err);
+    checked(jit_err);
+    LLVMOrcLLJITRef jit=artifact->shared_jit->jit;
+    std::string entry_name=artifact->shared_jit->unique_symbol("object_entry");
     IR ir;auto c=ir.c;auto b=ir.b;auto word=LLVMInt64TypeInContext(c);auto byte=LLVMInt8TypeInContext(c);auto ptr=LLVMPointerTypeInContext(c,0);
     auto tagtype=LLVMIntTypeInContext(c,sizeof(SQObjectType)*8);
-    LLVMSetTarget(ir.module,LLVMOrcLLJITGetTripleString(artifact->jit));
-    LLVMSetDataLayout(ir.module,LLVMOrcLLJITGetDataLayoutStr(artifact->jit));
-    LLVMTypeRef params[]={ptr,ptr,ptr};auto fn=LLVMAddFunction(ir.module,"object_entry",LLVMFunctionType(word,params,3,false));
+    LLVMSetTarget(ir.module,LLVMOrcLLJITGetTripleString(jit));
+    LLVMSetDataLayout(ir.module,LLVMOrcLLJITGetDataLayoutStr(jit));
+    LLVMTypeRef params[]={ptr,ptr,ptr};auto fn=LLVMAddFunction(ir.module,entry_name.c_str(),LLVMFunctionType(word,params,3,false));
     auto entry=LLVMAppendBasicBlockInContext(c,fn,"entry");
     std::vector<LLVMBasicBlockRef> blocks(p->_ninstructions);
     for(SQInteger ip=first;ip<=last;++ip)blocks[ip]=LLVMAppendBasicBlockInContext(c,fn,"instruction");
@@ -601,17 +607,21 @@ bool compile(SQFunctionProto *p,SQInteger first,SQInteger last,SQInteger entry_i
             auto helper=boxed_step_for(i.op,false);if(!helper)return false;
             auto result=call((uintptr_t)helper,word,{ctx,LLVMGetParam(fn,0),LLVMGetParam(fn,2),number(ip),LLVMGetParam(fn,1),vm,gep(caches,(ip-first)*sizeof(MemberCache))});
             guard(LLVMBuildICmp(b,LLVMIntNE,result,number(0),"completed"));
-            if(i.op==_OP_JZ){LLVMBuildCondBr(b,LLVMBuildICmp(b,LLVMIntEQ,result,number(2),"truth"),destination(ip+1),destination(analysis.facts[ip].target));terminal=true;}
             if(i.op==_OP_RETURN){LLVMBuildRet(b,number(SQ_JIT_NATIVE_RETURNED));terminal=true;}
             break;}
         }
         if(!terminal)LLVMBuildBr(b,destination(ip+1));
     }
     char *error=nullptr;bool invalid=LLVMVerifyModule(ir.module,LLVMReturnStatusAction,&error);LLVMDisposeMessage(error);if(invalid)return false;
-    auto options=LLVMCreatePassBuilderOptions();auto e=LLVMRunPasses(ir.module,"default<O2>",nullptr,options);LLVMDisposePassBuilderOptions(options);checked(e);
+    checked(sqgi_llvm::run_o2_passes(ir.module,LLVMOrcLLJITGetTripleString(jit)));
     auto module=LLVMOrcCreateNewThreadSafeModule(ir.module,ir.thread);ir.module=nullptr;
-    checked(sqgi_llvm::add_module(artifact->jit, module));
-    LLVMOrcExecutorAddress address;checked(LLVMOrcLLJITLookup(artifact->jit,&address,"object_entry"));
+    LLVMOrcExecutorAddress address=0;
+    {
+        std::lock_guard<std::mutex> lock(artifact->shared_jit->mutex);
+        artifact->rt=LLVMOrcJITDylibCreateResourceTracker(LLVMOrcLLJITGetMainJITDylib(jit));
+        checked(sqgi_llvm::add_module_with_rt(jit,artifact->rt,module));
+        checked(LLVMOrcLLJITLookup(jit,&address,entry_name.c_str()));
+    }
     output->SetExternal((void*)(uintptr_t)address,artifact.release(),Artifact::release);return true;
 }
 } // namespace

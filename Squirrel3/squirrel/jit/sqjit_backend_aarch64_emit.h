@@ -23,6 +23,8 @@ enum SQJitA64Cond {
     SQ_JIT_A64_EQ = 0,
     SQ_JIT_A64_NE = 1,
     SQ_JIT_A64_HS = 2,
+    SQ_JIT_A64_PL = 5,
+    SQ_JIT_A64_HI = 8,
     SQ_JIT_A64_LS = 9,
     SQ_JIT_A64_LT = 11,
     SQ_JIT_A64_GE = 10,
@@ -87,7 +89,8 @@ SQInteger sqjit_a64_local_disp(SQInteger slot);
 bool sqjit_a64_emit_prologue(SQJitA64Buffer *buf, SQInteger frame_size);
 bool sqjit_a64_emit_epilogue(SQJitA64Buffer *buf, SQInteger frame_size, SQInteger status);
 bool sqjit_a64_emit_type_guard(SQJitA64Buffer *buf, SQInteger stack_slot, SQObjectType type,
-    SQJitA64Reloc *guard_relocs, SQInteger *nguard_relocs);
+    SQJitA64Reloc *guard_relocs, SQInteger *nguard_relocs,
+    SQInteger maxrelocs = MAX_FUNC_STACKSIZE + 512);
 
 // Optional transactional private-slot forwarding; false preserves the input.
 // Recorded float-copy pairs use X9 in the input; their caller guarantees X9/D0

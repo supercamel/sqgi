@@ -105,6 +105,9 @@ static bool sqjit_next_consumes_load_as_immediate(SQFunctionProto *proto, const 
     }
 
     const SQInstruction &next = proto->_instructions[ip + 1];
+    if(ip + 2 < proto->_ninstructions && next._arg0 != reg && analysis.live_in[ip + 2].test(reg)) {
+        return false;
+    }
     switch(next.op) {
         case _OP_ADD:
         case _OP_MUL:
@@ -117,6 +120,24 @@ static bool sqjit_next_consumes_load_as_immediate(SQFunctionProto *proto, const 
     }
 }
 
+
+static bool sqjit_x64_emit_alloc_frame(SQJitNativeCodeBuffer *buf, SQInteger frame_size)
+{
+#if defined(_WIN32) || defined(SQJIT_TEST_WIN64_ABI)
+    SQInteger remaining = frame_size;
+    while(remaining > 4096) {
+        if(!sqjit_native_emit_sub_rsp_i32(buf, 4096) ||
+            !sqjit_native_emit_u8(buf, 0x48) || !sqjit_native_emit_u8(buf, 0x85) ||
+            !sqjit_native_emit_u8(buf, 0x04) || !sqjit_native_emit_u8(buf, 0x24)) {
+            return false;
+        }
+        remaining -= 4096;
+    }
+    return sqjit_native_emit_sub_rsp_i32(buf, remaining);
+#else
+    return sqjit_native_emit_sub_rsp_i32(buf, frame_size);
+#endif
+}
 
 // Assign the three callee-saved value registers to the most-used scalar
 // slots. Slot identity stays stable across branches, guards and helper calls.
@@ -259,7 +280,7 @@ static bool compile_proto(SQFunctionProto *proto, SQObjectPtr *entry_stack,
         !sqjit_native_emit_push_r14(&buf) ||
         !sqjit_native_emit_push_r15(&buf) ||
         !sqjit_native_emit_mov_rbp_rsp(&buf) ||
-        !sqjit_native_emit_sub_rsp_i32(&buf, frame_size) ||
+        !sqjit_x64_emit_alloc_frame(&buf, frame_size) ||
         !sqjit_native_emit_mov_r12_rsi(&buf) ||
         !sqjit_native_emit_mov_r13_rdi(&buf) ||
         !sqjit_native_emit_mov_rax_arg3(&buf) ||
@@ -516,7 +537,7 @@ static bool compile_proto(SQFunctionProto *proto, SQObjectPtr *entry_stack,
     };
 
     auto emit_new_array = [&](SQInteger dst, SQInteger reserve) -> bool {
-        if(dst < 0 || dst >= MAX_FUNC_STACKSIZE || reserve < 0) {
+        if(dst < proto->_nparameters || dst >= MAX_FUNC_STACKSIZE || reserve < 0) {
             return false;
         }
         SQInteger patch_offset = 0;
@@ -1216,11 +1237,12 @@ static bool compile_proto(SQFunctionProto *proto, SQObjectPtr *entry_stack,
             }
             case _OP_MOD: {
                 SQInteger divisor = 0;
-                if(!ensure_int_slot(inst._arg2) || !sqjit_native_emit_mov_rax_mem(&buf, inst._arg2)) {
+                if(!ensure_int_slot(inst._arg2)) {
                     return false;
                 }
                 if(sqjit_previous_loads_positive_int_const(proto, analysis, ip, inst._arg1) &&
                     sqjit_previous_loads_int_const(proto, analysis, ip, inst._arg1, &divisor)) {
+                    if(!sqjit_native_emit_mov_rax_mem(&buf, inst._arg2)) return false;
                     // Compact IDIV wins in helper-heavy mutation loops; the
                     // reciprocal sequence pays off in scalar-only kernels.
                     if(uses_write_log) {
@@ -1262,18 +1284,22 @@ static bool compile_proto(SQFunctionProto *proto, SQObjectPtr *entry_stack,
                 if(!ensure_int_slot(inst._arg1) || !sqjit_native_is_int32(delta)) {
                     return false;
                 }
-                if(!sqjit_native_emit_mov_rax_mem(&buf, inst._arg1) ||
-                    !sqjit_native_emit_mov_mem_rax(&buf, inst._arg0) ||
-                    !sqjit_native_emit_add_mem_i32(&buf, inst._arg1, delta)) {
+                if(inst._arg0 != 0xFF) {
+                    if(!sqjit_native_emit_mov_rax_mem(&buf, inst._arg1) ||
+                        !sqjit_native_emit_mov_mem_rax(&buf, inst._arg0)) {
+                        return false;
+                    }
+                    slots[inst._arg0].kind = SQ_JIT_SLOT_INT;
+                    slots[inst._arg0].stack_object_reg = -1;
+                    slots[inst._arg0].literal_object_index = -1;
+                    slots[inst._arg0].int_materialized = true;
+                    slots[inst._arg0].float_materialized = false;
+                    slots[inst._arg0].known_const = slots[inst._arg1].kind != SQ_JIT_SLOT_BOOL && slots[inst._arg1].known_const;
+                    slots[inst._arg0].const_value = slots[inst._arg1].const_value;
+                }
+                if(!sqjit_native_emit_add_mem_i32(&buf, inst._arg1, delta)) {
                     return false;
                 }
-                slots[inst._arg0].kind = SQ_JIT_SLOT_INT;
-                slots[inst._arg0].stack_object_reg = -1;
-                slots[inst._arg0].literal_object_index = -1;
-                slots[inst._arg0].int_materialized = true;
-                slots[inst._arg0].float_materialized = false;
-                slots[inst._arg0].known_const = slots[inst._arg1].kind != SQ_JIT_SLOT_BOOL && slots[inst._arg1].known_const;
-                slots[inst._arg0].const_value = slots[inst._arg1].const_value;
                 slots[inst._arg1].known_const = false;
                 break;
             }
@@ -1308,10 +1334,13 @@ static bool compile_proto(SQFunctionProto *proto, SQObjectPtr *entry_stack,
                     return false;
                 }
                 if(slot_is_float(inst._arg0) || slot_is_float(inst._arg2)) {
+                    bool swap = (CmpOP)inst._arg3 == CMP_L || (CmpOP)inst._arg3 == CMP_LE;
+                    SQInteger lhs = swap ? inst._arg0 : inst._arg2;
+                    SQInteger rhs = swap ? inst._arg2 : inst._arg0;
                     if(!ensure_float_slot(inst._arg0) || !ensure_float_slot(inst._arg2) ||
                         !sqjit_native_float_cmp_false_jcc((CmpOP)inst._arg3, &jcc) ||
-                        !sqjit_native_emit_mov_xmm0_local_float(&buf, inst._arg2) ||
-                        !sqjit_native_emit_ucomi_xmm0_local_float(&buf, inst._arg0) ||
+                        !sqjit_native_emit_mov_xmm0_local_float(&buf, lhs) ||
+                        !sqjit_native_emit_ucomi_xmm0_local_float(&buf, rhs) ||
                         !float_loops.Condition(ip, buf, jcc, &patch_offset) ||
                         !sqjit_native_record_reloc(relocs, &nrelocs, 512, patch_offset, target_ip)) {
                         return false;
@@ -1580,7 +1609,7 @@ static bool compile_loop(SQFunctionProto *proto, SQObjectPtr *entry_stack,
         !sqjit_native_emit_push_r14(&buf) ||
         !sqjit_native_emit_push_r15(&buf) ||
         !sqjit_native_emit_mov_rbp_rsp(&buf) ||
-        !sqjit_native_emit_sub_rsp_i32(&buf, frame_size) ||
+        !sqjit_x64_emit_alloc_frame(&buf, frame_size) ||
         !sqjit_native_emit_mov_r12_rsi(&buf) ||
         !sqjit_native_emit_mov_r13_rdi(&buf) ||
         !sqjit_native_emit_mov_rax_arg3(&buf) ||
@@ -1947,17 +1976,22 @@ static bool compile_loop(SQFunctionProto *proto, SQObjectPtr *entry_stack,
     };
 
     bool defined_in_loop[MAX_FUNC_STACKSIZE];
+    bool read_in_loop[MAX_FUNC_STACKSIZE];
     bool preload_slot[MAX_FUNC_STACKSIZE];
     for(SQInteger n = 0; n < MAX_FUNC_STACKSIZE; n++) {
         defined_in_loop[n] = false;
+        read_in_loop[n] = false;
         preload_slot[n] = false;
     }
     for(SQInteger ip = start_ip; ip <= end_ip; ip++) {
         attempt.SetIP(ip);
         const SQInstruction &inst = proto->_instructions[ip];
         for(SQInteger slot = 0; slot < proto->_stacksize; slot++) {
-            if(sqjit_loop_instruction_reads_int_slot(inst, slot) && !defined_in_loop[slot]) {
-                preload_slot[slot] = true;
+            if(sqjit_loop_instruction_reads_int_slot(inst, slot)) {
+                read_in_loop[slot] = true;
+                if(!defined_in_loop[slot]) {
+                    preload_slot[slot] = true;
+                }
             }
         }
         for(SQInteger slot = 0; slot < proto->_stacksize; slot++) {
@@ -1972,6 +2006,9 @@ static bool compile_loop(SQFunctionProto *proto, SQObjectPtr *entry_stack,
         // values assigned only on some body paths before any native exit.
         bool live_out = analysis.live_in[exit_ip].test(slot);
         if(defined_in_loop[slot] && live_out) preload_slot[slot] = true;
+        if(read_in_loop[slot] && analysis.live_in[start_ip].test(slot)) {
+            preload_slot[slot] = true;
+        }
         if(!preload_slot[slot]) {
             continue;
         }
@@ -2348,12 +2385,12 @@ static bool compile_loop(SQFunctionProto *proto, SQObjectPtr *entry_stack,
             }
             case _OP_MOD: {
                 SQInteger divisor = 0;
-                if(!ensure_int_slot(inst._arg2) ||
-                    !sqjit_native_emit_mov_rax_mem(&buf, inst._arg2)) {
+                if(!ensure_int_slot(inst._arg2)) {
                     return false;
                 }
                 if(sqjit_previous_loads_positive_int_const(proto, analysis, ip, inst._arg1) &&
                     sqjit_previous_loads_int_const(proto, analysis, ip, inst._arg1, &divisor)) {
+                    if(!sqjit_native_emit_mov_rax_mem(&buf, inst._arg2)) return false;
                     // Compact IDIV wins in helper-heavy mutation loops; the
                     // reciprocal sequence pays off in scalar-only kernels.
                     if(uses_write_log) {
@@ -2456,10 +2493,13 @@ static bool compile_loop(SQFunctionProto *proto, SQObjectPtr *entry_stack,
                 SQInteger patch_offset = 0;
                 SQInteger target_ip = ip + 1 + sqjit_signed_arg1(inst);
                 if(slot_is_float(inst._arg0) || slot_is_float(inst._arg2)) {
+                    bool swap = (CmpOP)inst._arg3 == CMP_L || (CmpOP)inst._arg3 == CMP_LE;
+                    SQInteger lhs = swap ? inst._arg0 : inst._arg2;
+                    SQInteger rhs = swap ? inst._arg2 : inst._arg0;
                     if(!ensure_float_slot(inst._arg0) || !ensure_float_slot(inst._arg2) ||
                         !sqjit_native_float_cmp_false_jcc((CmpOP)inst._arg3, &jcc) ||
-                        !sqjit_native_emit_mov_xmm0_local_float(&buf, inst._arg2) ||
-                        !sqjit_native_emit_ucomi_xmm0_local_float(&buf, inst._arg0) ||
+                        !sqjit_native_emit_mov_xmm0_local_float(&buf, lhs) ||
+                        !sqjit_native_emit_ucomi_xmm0_local_float(&buf, rhs) ||
                         !float_loops.Condition(ip, buf, jcc, &patch_offset) ||
                         !record_branch(patch_offset, target_ip)) {
                         return false;

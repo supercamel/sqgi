@@ -62,12 +62,13 @@ void checked(LLVMErrorRef error) {
     throw std::runtime_error("LLVM compilation failed");
 }
 struct Artifact {
-    LLVMOrcLLJITRef jit = nullptr;
+    std::shared_ptr<sqgi_llvm::SharedJit> shared_jit;
+    LLVMOrcResourceTrackerRef rt = nullptr;
     std::vector<SQJitScalarBinding> bindings;
     std::vector<SQJitNumericBinding> numeric_bindings;
     std::vector<SQJitClassBinding> class_bindings;
     SQJitInputBindings input_bindings;
-    ~Artifact() { if(jit) if(auto e = LLVMOrcDisposeLLJIT(jit)) LLVMConsumeError(e); }
+    ~Artifact() { if(shared_jit && rt) shared_jit->remove_rt(rt); }
     static void release(void *p) { delete static_cast<Artifact *>(p); }
 };
 SQInteger temporary_safe(SQJitContext *context) {
@@ -184,7 +185,7 @@ bool lower(SQFunctionProto *p, SQObjectPtr *stack, SQClosure *closure, SQJitNati
         p = arrays.Lowered(); temporary_writes = arrays.temporary_writes;
     }
     SQJitLocalGraphPlan graph;
-    if(!SQJitLeafPlan::Eligible(p,true) && graph.Build(p,temporary_writes)) {
+    if(!SQJitLeafPlan::Eligible(p,true) && graph.Build(p,temporary_writes,stack)) {
         p=graph.Lowered();temporary_writes=graph.temporary_writes;
     }
     SQJitDynamicArrayPlan dynamic;
@@ -222,28 +223,40 @@ bool lower(SQFunctionProto *p, SQObjectPtr *stack, SQClosure *closure, SQJitNati
     artifact->numeric_bindings=std::move(numeric.bindings);
     artifact->class_bindings=std::move(objects.bindings);
     artifact->input_bindings=std::move(inputs.bindings);
-    checked(sqgi_llvm::create_jit(&artifact->jit));
-    // Bind only audited math entries that LLVM intrinsics may call. Do not
-    // expose arbitrary process symbols to ordinary Squirrel source.
-    const char *math_names[]={nullptr,"sqrt","sin","cos","asin","acos","log","log10","tan","atan","floor","ceil","exp","fabs","atan2","pow"};
-    std::vector<LLVMOrcCSymbolMapPair> math_symbols;
-    for(unsigned n=1;n<=SQ_NATIVE_MATH_POW;++n){
-        const auto *spec=sq_native_math_spec((SQNativeMathKind)n);LLVMOrcCSymbolMapPair symbol{};
-        symbol.Name=LLVMOrcLLJITMangleAndIntern(artifact->jit,math_names[n]);
-        symbol.Sym.Address=spec->unary?(uintptr_t)spec->unary:(uintptr_t)spec->binary;
-        symbol.Sym.Flags.GenericFlags=LLVMJITSymbolGenericFlagsExported|LLVMJITSymbolGenericFlagsCallable;
-        math_symbols.push_back(symbol);
+    LLVMErrorRef jit_err = LLVMErrorSuccess;
+    artifact->shared_jit = sqgi_llvm::get_or_create_shared_jit(sqjit_context(p->_sharedstate), &jit_err);
+    checked(jit_err);
+    LLVMOrcLLJITRef jit = artifact->shared_jit->jit;
+    {
+        std::lock_guard<std::mutex> lock(artifact->shared_jit->mutex);
+        if(!artifact->shared_jit->math_bound) {
+            // Bind only audited math entries that LLVM intrinsics may call. Do not
+            // expose arbitrary process symbols to ordinary Squirrel source.
+            const char *math_names[]={nullptr,"sqrt","sin","cos","asin","acos","log","log10","tan","atan","floor","ceil","exp","fabs","atan2","pow"};
+            std::vector<LLVMOrcCSymbolMapPair> math_symbols;
+            for(unsigned n=1;n<=SQ_NATIVE_MATH_POW;++n){
+                const auto *spec=sq_native_math_spec((SQNativeMathKind)n);LLVMOrcCSymbolMapPair symbol{};
+                symbol.Name=LLVMOrcLLJITMangleAndIntern(jit,math_names[n]);
+                symbol.Sym.Address=spec->unary?(uintptr_t)spec->unary:(uintptr_t)spec->binary;
+                symbol.Sym.Flags.GenericFlags=LLVMJITSymbolGenericFlagsExported|LLVMJITSymbolGenericFlagsCallable;
+                math_symbols.push_back(symbol);
+            }
+            auto mu = LLVMOrcAbsoluteSymbols(math_symbols.data(), math_symbols.size());
+            auto def_err = LLVMOrcJITDylibDefine(LLVMOrcLLJITGetMainJITDylib(jit), mu);
+            if(def_err) { LLVMOrcDisposeMaterializationUnit(mu); checked(def_err); }
+            artifact->shared_jit->math_bound = true;
+        }
     }
-    checked(LLVMOrcJITDylibDefine(LLVMOrcLLJITGetMainJITDylib(artifact->jit),LLVMOrcAbsoluteSymbols(math_symbols.data(),math_symbols.size())));
+    std::string entry_name = artifact->shared_jit->unique_symbol("squirrel_entry");
     IR ir;
-    LLVMSetTarget(ir.module, LLVMOrcLLJITGetTripleString(artifact->jit));
-    LLVMSetDataLayout(ir.module, LLVMOrcLLJITGetDataLayoutStr(artifact->jit));
+    LLVMSetTarget(ir.module, LLVMOrcLLJITGetTripleString(jit));
+    LLVMSetDataLayout(ir.module, LLVMOrcLLJITGetDataLayoutStr(jit));
     auto c = ir.context; auto b = ir.b;
     auto word = LLVMInt64TypeInContext(c), byte = LLVMInt8TypeInContext(c);
     auto real = LLVMDoubleTypeInContext(c);
     auto pointer = LLVMPointerTypeInContext(c, 0);
     LLVMTypeRef params[] = {pointer, pointer, pointer};
-    auto fn = LLVMAddFunction(ir.module, floating ? "squirrel_body" : "squirrel_entry", LLVMFunctionType(word, params, 3, false));
+    auto fn = LLVMAddFunction(ir.module, floating ? "squirrel_body" : entry_name.c_str(), LLVMFunctionType(word, params, 3, false));
     if(floating) LLVMSetLinkage(fn, LLVMInternalLinkage);
     auto entry = LLVMAppendBasicBlockInContext(c, fn, "entry");
     auto fail = LLVMAppendBasicBlockInContext(c, fn, "guard_failed");
@@ -489,7 +502,7 @@ bool lower(SQFunctionProto *p, SQObjectPtr *stack, SQClosure *closure, SQJitNati
         // LLVM FP operations are speculatable, so an IR branch alone cannot
         // prevent arithmetic moving ahead of the guard and trapping under a
         // host's unmasked exceptions. The opaque C++ call is the boundary.
-        auto wrapper = LLVMAddFunction(ir.module, "squirrel_entry", LLVMFunctionType(word, params, 3, false));
+        auto wrapper = LLVMAddFunction(ir.module, entry_name.c_str(), LLVMFunctionType(word, params, 3, false));
         auto block = LLVMAppendBasicBlockInContext(c, wrapper, "floating_entry");
         LLVMPositionBuilderAtEnd(b, block);
         LLVMTypeRef types[] = {pointer, pointer, pointer, pointer};
@@ -504,13 +517,15 @@ bool lower(SQFunctionProto *p, SQObjectPtr *stack, SQClosure *closure, SQJitNati
         return attempt.Reject(-1, SQ_JIT_REJECT_RESOURCE, "LLVM IR verification failed");
     }
     LLVMDisposeMessage(error);
-    auto options = LLVMCreatePassBuilderOptions();
-    auto passError = LLVMRunPasses(ir.module, "default<O2>", nullptr, options);
-    LLVMDisposePassBuilderOptions(options); checked(passError);
+    checked(sqgi_llvm::run_o2_passes(ir.module, LLVMOrcLLJITGetTripleString(jit)));
     auto module = LLVMOrcCreateNewThreadSafeModule(ir.module, ir.thread); ir.module = nullptr;
-    checked(sqgi_llvm::add_module(artifact->jit, module));
     LLVMOrcExecutorAddress code = 0;
-    checked(LLVMOrcLLJITLookup(artifact->jit, &code, "squirrel_entry"));
+    {
+        std::lock_guard<std::mutex> lock(artifact->shared_jit->mutex);
+        artifact->rt = LLVMOrcJITDylibCreateResourceTracker(LLVMOrcLLJITGetMainJITDylib(jit));
+        checked(sqgi_llvm::add_module_with_rt(jit, artifact->rt, module));
+        checked(LLVMOrcLLJITLookup(jit, &code, entry_name.c_str()));
+    }
     native->_code.SetExternal((void *)(uintptr_t)code, artifact.release(), Artifact::release);
     native->_stack_live_slots = inputs.Lowered()?original_parameters:p->_nparameters;
     native->_stack_storage_slots = native->_stack_live_slots;

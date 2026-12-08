@@ -234,7 +234,7 @@ bool sqjit_try_execute_closure(SQVM *v, SQClosure *closure, SQObjectPtr *stack, 
             entry->direct_attempts++;
         }
     }
-    if(!proto || proto->_bgenerator || proto->_varparams || proto->_ndefaultparams != 0 ||
+    if(!proto || proto->_bgenerator || proto->_varparams ||
         proto->_nparameters != nargs || !proto->_jit || !proto->_jit->_entry ||
         proto->_jit->_entry->_requires_vm_frame ||
         !sqjit_native_call_fits_stack(v, stack,
@@ -560,7 +560,7 @@ execute_loop:
         if(status == SQ_JIT_NATIVE_GUARD_FAILED) sqjit_loop_note_guard_fail(proto,jit,header_ip);
         return false;
     }
-    if(next_ip < 0 || next_ip > proto->_ninstructions) return false;
+    if(next_ip < 0 || next_ip >= proto->_ninstructions) return false;
     jit->_loop_has_succeeded = true;
     jit->_loop_prefer_alternate = alternate;
 
@@ -659,7 +659,7 @@ SQJitExecResult sqjit_try_execute_current(SQVM *v, SQObjectPtr &outres)
     if(status != SQ_JIT_NATIVE_RETURNED) {
         return SQ_JIT_EXEC_ERROR;
     }
-    stack[0] = result;
+    v->_stack._vals[v->_stackbase] = result;
     if(v->Return(1, 0, v->temp_reg)) {
         _Swap(outres, v->temp_reg);
         if(ctx.trace && !native->_native_trace_executed) {

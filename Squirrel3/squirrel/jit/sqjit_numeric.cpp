@@ -15,7 +15,7 @@
 bool SQJitNumericPlan::Build(SQFunctionProto *p,SQObjectPtr *entry,SQClosure *closure,
     const std::vector<SQInteger> &incoming) {
     lowered.Null();bindings.clear();temporary_writes.clear();
-    if(!p || !entry || !closure || p->_bgenerator || p->_varparams || p->_noutervalues || p->_ndefaultparams ||
+    if(!p || !entry || !closure || p->_bgenerator || p->_varparams || p->_noutervalues ||
        p->_nparameters<1 || p->_nparameters>SQJitLeafPlan::MAX_PARAMETERS || p->_nparameters>p->_stacksize ||
        p->_ninstructions<=0 || p->_ninstructions>2048 ||
        p->_stacksize<=0 || p->_stacksize>=SQJitLeafPlan::MAX_SCALAR_SLOTS)return false;

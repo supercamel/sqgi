@@ -37,7 +37,7 @@ struct Branch { SQInteger at, target; };
 bool single(Mask m) { return m.refs? !m.values && !(m.refs&(m.refs-1)): m.values && !(m.values&(m.values-1)); }
 }
 
-bool SQJitLocalGraphPlan::Build(SQFunctionProto *p, const std::vector<SQInteger> &incoming) {
+bool SQJitLocalGraphPlan::Build(SQFunctionProto *p, const std::vector<SQInteger> &incoming, SQObjectPtr *entry) {
     lowered.Null(); temporary_writes.clear(); string_length=array_length=false;
     if(!p || p->_ninstructions<=0 || p->_ninstructions>2048 || p->_bgenerator ||
        p->_varparams || p->_noutervalues || p->_ndefaultparams || p->_stacksize<=0 ||
@@ -161,7 +161,9 @@ bool SQJitLocalGraphPlan::Build(SQFunctionProto *p, const std::vector<SQInteger>
     if(slots+4>SQJitLeafPlan::MAX_SCALAR_SLOTS)return false;
     using State=std::vector<Mask>;
     std::vector<State> types(p->_ninstructions);
-    types[0].assign(slots,uninitialized);for(SQInteger n=1;n<p->_nparameters;++n)types[0][n]=integer_value;
+    types[0].assign(slots,uninitialized);
+    for(SQInteger n=1;n<p->_nparameters;++n)
+        types[0][n]=(entry && sq_type(entry[n])==OT_FLOAT)?float_value:integer_value;
     for(SQInteger n=p->_stacksize;n<slots;++n)types[0][n]=absent;
     auto cells=[&](Mask owners,Mask key,bool constant,SQInteger index){
         std::vector<SQInteger> result;

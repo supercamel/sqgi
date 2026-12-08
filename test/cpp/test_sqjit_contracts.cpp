@@ -411,6 +411,108 @@ static void loop_variant_tests(int &rc)
 #endif
 }
 
+static void audit_correctness_regressions(int &rc)
+{
+    for(bool enabled : {false, true}) {
+        SQVM *v = sq_open(1024);
+        sq_enabledebuginfo(v, SQTrue);
+        SQJitContext &ctx = sqjit_context(v->_sharedstate);
+        ctx.enabled = enabled;
+        ctx.threshold = 2;
+
+        CHECK(run(v, _SC(
+            // 1. Float NaN comparisons in proto and loop (<, <= must be false on NaN)
+            "function cmp_lt(a, b) { if(a < b) return 1; return 0; }\n"
+            "function cmp_le(a, b) { if(a <= b) return 1; return 0; }\n"
+            "function nan_loop(x) {\n"
+            "    local n = 0;\n"
+            "    while(x < 10.0) {\n"
+            "        n += 1;\n"
+            "        if(n == 2) x = 0.0 / 0.0;\n"
+            "        if(n > 5) return -1;\n"
+            "    }\n"
+            "    return n;\n"
+            "}\n"
+            "for(local i = 0; i < 6; i++) {\n"
+            "    if(cmp_lt(1.0, 2.0) != 1 || cmp_lt(2.0, 1.0) != 0) throw \"cmp_lt\";\n"
+            "    if(cmp_le(1.0, 1.0) != 1 || cmp_le(2.0, 1.0) != 0) throw \"cmp_le\";\n"
+            "    if(nan_loop(1.0) != 2) throw \"nan_loop\";\n"
+            "}\n"
+            "local nan = 0.0 / 0.0;\n"
+            "if(cmp_lt(nan, 1.0) != 0 || cmp_lt(1.0, nan) != 0) throw \"nan_lt\";\n"
+            "if(cmp_le(nan, 1.0) != 0 || cmp_le(1.0, nan) != 0) throw \"nan_le\";\n"
+
+            // 2. Discarded post-increment (_OP_PINCL with arg0 == 0xFF) in proto
+            "function discarded_pincl(n) {\n"
+            "    local x = n;\n"
+            "    x++;\n"
+            "    x++;\n"
+            "    return x;\n"
+            "}\n"
+            "for(local i = 0; i < 6; i++) {\n"
+            "    if(discarded_pincl(i) != i + 2) throw \"discarded_pincl\";\n"
+            "}\n"
+
+            // 3. Delayed integer constant across branch and loop exit
+            "function delayed_const_branch(c, x) {\n"
+            "    local a = 0;\n"
+            "    local b = 0;\n"
+            "    if(c) { a = 5; b = x + a; }\n"
+            "    else { a = 10; b = x; }\n"
+            "    return a * 100 + b;\n"
+            "}\n"
+            "function delayed_const_loop(n) {\n"
+            "    local a = 0;\n"
+            "    local b = 0;\n"
+            "    for(local i = 0; i < n; i++) { a = 5; b = i + a; }\n"
+            "    return a * 100 + b;\n"
+            "}\n"
+            "for(local i = 0; i < 6; i++) {\n"
+            "    if(delayed_const_branch(1, 3) != 508) throw \"delayed_const_branch_t\";\n"
+            "    if(delayed_const_branch(0, 3) != 1003) throw \"delayed_const_branch_f\";\n"
+            "    if(delayed_const_loop(4) != 508) throw \"delayed_const_loop\";\n"
+            "}\n"
+
+            // 4. Conditional write in loop (x not live-out, must preload 42)
+            "function cond_write_loop(n) {\n"
+            "    local x = 42;\n"
+            "    local s = 0;\n"
+            "    for(local i = 0; i < n; i++) {\n"
+            "        if(i == 3) x = 10;\n"
+            "        s += x;\n"
+            "    }\n"
+            "    return s;\n"
+            "}\n"
+            "for(local i = 0; i < 6; i++) {\n"
+            "    if(cond_write_loop(5) != 146) throw \"cond_write_loop\";\n"
+            "}\n"
+
+            // 5. Parameter reassigned to new array then guard failure
+            "function param_new_array_deopt(a, x) {\n"
+            "    local orig = a;\n"
+            "    a = [1, 2];\n"
+            "    return orig + a[0] + x;\n"
+            "}\n"
+            "for(local i = 0; i < 6; i++) {\n"
+            "    if(param_new_array_deopt(10, 5) != 16) throw \"param_new_array_warm\";\n"
+            "}\n"
+            "if(param_new_array_deopt(10, 2.5) != 13.5) throw \"param_new_array_deopt\";\n"
+
+            // 6. INT64_MIN / -1 must raise integer overflow in both proto and loop
+            "function div_proto(a, b) { return a / b; }\n"
+            "function div_loop(a, b, n) { local r = 0; for(local i = 0; i < n; i++) r = a / b; return r; }\n"
+            "for(local i = 0; i < 6; i++) {\n"
+            "    if(div_proto(10, 2) != 5 || div_loop(10, 2, 3) != 5) throw \"div_warm\";\n"
+            "}\n"
+            "local imin = -9223372036854775807 - 1;\n"
+            "local c1 = false; try { div_proto(imin, -1); } catch(e) { c1 = true; }\n"
+            "local c2 = false; try { div_loop(imin, -1, 2); } catch(e) { c2 = true; }\n"
+            "if(!c1 || !c2) throw \"int64_min_div_minus1\";\n"
+        )), enabled ? "audit correctness regressions (JIT)" : "audit correctness regressions (interpreter)");
+        sq_close(v);
+    }
+}
+
 int main()
 {
     int rc = 0;
@@ -621,6 +723,7 @@ int main()
     code.SetStub((void *)stub); // Releases mapping; destructor must not unmap stub.
     code.Reset();
     CHECK(!code && code.MappedSize() == 0, "reset releases ownership");
+    audit_correctness_regressions(rc);
     if(!rc) puts("[OK] JIT compilation, execution, fallback and ownership contracts");
     return rc ? 1 : 0;
 }

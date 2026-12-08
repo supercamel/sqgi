@@ -91,10 +91,9 @@ bool sqjit_x64_inline_leaf(SQJitNativeCodeBuffer &buf, SQFunctionProto *callee,
                 if(!sqjit_native_emit_mov_rcx_mem(&buf, right)) return false;
                 // The existing x86 remainder path admits positive divisors.
                 // Keep the same guard, avoiding zero and signed IDIV overflow.
-                if(!(in[i._arg1].constant && in[i._arg1].integer > 0) &&
-                    (!sqjit_native_emit_cmp_rcx_i32(&buf, 0) ||
-                     !sqjit_native_emit_setcc_rax(&buf, 0x9f) ||
-                     !sqjit_native_emit_cmp_rax_i32(&buf, 1) || !guard())) return false;
+                if(!sqjit_native_emit_cmp_rcx_i32(&buf, 0) ||
+                    !sqjit_native_emit_setcc_rax(&buf, 0x9f) ||
+                    !sqjit_native_emit_cmp_rax_i32(&buf, 1) || !guard()) return false;
                 if(!sqjit_native_emit_mov_rax_mem(&buf, left) || !sqjit_native_emit_idiv_rcx(&buf) ||
                     (i.op == _OP_MOD && !sqjit_native_emit_mov_rax_rdx(&buf)) ||
                     !sqjit_native_emit_mov_mem_rax(&buf, dst)) return false;

@@ -65,6 +65,7 @@ bool SQJitDynamicArrayPlan::Build(SQFunctionProto *p,const std::vector<SQInteger
             code[ip]=SQInstruction(SQJIT_OP_VECTOR_LEN,i._arg0==255?p->_stacksize:(SQInteger)i._arg0);
         else return false;
         code[prep]=SQInstruction(_OP_LINE);prepared[prep]=true;
+        temporary_writes.push_back(prep);
     }
     if(!append)return false;
     for(SQInteger ip=0;ip<p->_ninstructions;++ip)if(p->_instructions[ip].op==_OP_PREPCALLK && !prepared[ip])return false;

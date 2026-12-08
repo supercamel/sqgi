@@ -362,7 +362,10 @@ struct Scalars {
         LLVMBuildStore(b,call_arguments,member(offsetof(Call,arguments)));
         LLVMBuildStore(b,number(0),member(offsetof(Call,result)));
         LLVMBuildStore(b,number(1000000),member(offsetof(Call,fuel)));
-        LLVMBuildStore(b,number(0),member(offsetof(Call,error_line)));
+        static_assert(sizeof(Call) == 32 && offsetof(Call, error_line) == 24 && offsetof(Call, error_function) == 28,
+            "sqkernel::Call layout mismatch");
+        LLVMBuildStore(b,tag(0),member(offsetof(Call,error_line)));
+        LLVMBuildStore(b,tag(0),member(offsetof(Call,error_function)));
         LLVMTypeRef arguments[]={ptr,ptr};auto ft=LLVMFunctionType(i32,arguments,2,false);
         auto descriptor=LLVMConstIntToPtr(number(reinterpret_cast<uintptr_t>(&o.kernel)),ptr);
         LLVMValueRef args[]={descriptor,call_storage};
@@ -464,8 +467,8 @@ struct Scalars {
         case _OP_NOT:case _OP_JZ: {
             int source=i.op==_OP_JZ?a:r;
             auto t=type(source),v=bits(source);
-            auto raw=sizeof(SQFloat)==8?v:LLVMBuildTrunc(b,v,i32,"");
-            auto zero=LLVMBuildFCmp(b,LLVMRealOEQ,LLVMBuildBitCast(b,raw,fp,""),LLVMConstReal(fp,0),"");
+            uint64_t abs_mask=sizeof(SQFloat)==8?UINT64_C(0x7fffffffffffffff):UINT64_C(0x7fffffff);
+            auto zero=eq(LLVMBuildAnd(b,v,number(abs_mask),""),number(0));
             auto falsy=LLVMBuildOr(b,eq(v,number(0)),both(eq(t,tag(OT_FLOAT)),zero),"");
             if(i.op==_OP_JZ){tick();LLVMBuildCondBr(b,falsy,jump,next);return true;}
             guard(scalar(a),fallback);store(a,tag(OT_BOOL),LLVMBuildZExt(b,falsy,i64,""));break;
@@ -583,14 +586,14 @@ std::unique_ptr<Code> lower(SQFunctionProto *p,const std::vector<Observation> *o
         LLVMPositionBuilderAtEnd(b,fallback);finish(n);
         LLVMPositionBuilderAtEnd(b,blocks[n]);
         if(observed && ins.op==_OP_CALL){
-            const Observation *found=nullptr;for(const auto &o:*observed)if(o.pc==n)found=&o;
+            const Observation *found=nullptr;for(const auto &o:code->observed)if(o.pc==n)found=&o;
             if(!found)throw std::runtime_error("missing kernel profile");
-            if(prepared_method(*found))scalar.method_kernel(*found,size_t(found-observed->data()),ins,target(n+1),fallback,flush);
+            if(prepared_method(*found))scalar.method_kernel(*found,size_t(found-code->observed.data()),ins,target(n+1),fallback,flush);
             else scalar.inline_kernel(*found,ins,target(n+1),fallback);
             ++code->lowered;++code->direct;continue;
         }
         if(observed && ins.op==_OP_PREPCALLK){
-            const Observation *found=nullptr;for(const auto &o:*observed)if(o.prep==n)found=&o;
+            const Observation *found=nullptr;for(const auto &o:code->observed)if(o.prep==n)found=&o;
             if(!found)throw std::runtime_error("missing method profile");
             scalar.prepare_method(*found,ins,target(n+1),fallback);
             ++code->lowered;++code->direct;continue;
@@ -614,9 +617,7 @@ std::unique_ptr<Code> lower(SQFunctionProto *p,const std::vector<Observation> *o
     char *message=nullptr;
     if(LLVMVerifyModule(ir.module,LLVMReturnStatusAction,&message)){std::string s(message);LLVMDisposeMessage(message);throw std::runtime_error(s);}
     LLVMDisposeMessage(message);
-    auto options=LLVMCreatePassBuilderOptions();
-    auto optimized=LLVMRunPasses(ir.module,"default<O2>",nullptr,options);
-    LLVMDisposePassBuilderOptions(options);checked(optimized);
+    checked(sqgi_llvm::run_o2_passes(ir.module,LLVMOrcLLJITGetTripleString(code->jit)));
     if(std::getenv("SQGI_SQUIRREL_DUMP_IR"))LLVMDumpModule(ir.module);
     auto module=LLVMOrcCreateNewThreadSafeModule(ir.module,ir.ts);ir.module=nullptr;
     checked(sqgi_llvm::add_module(code->jit, module));

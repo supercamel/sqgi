@@ -14,7 +14,7 @@ SQJitContext::SQJitContext()
     : enabled(truthy(getenv("SQGI_JIT"), true)), precise_exits(truthy(getenv("SQGI_JIT_PRECISE_EXITS"))),
       trace(false), trace_stats(false),
       collect_stats(false), threshold(1000), proto_tick(0), loop_tick(0), active_vm(NULL), active_logs(NULL),
-      diagnostics(NULL)
+      llvm_jit_owner(NULL), llvm_jit_release(NULL), diagnostics(NULL)
 {
     const char *value = getenv("SQGI_JIT_TRACE");
     trace_stats = value && strcmp(value, "stats") == 0;
@@ -29,6 +29,9 @@ SQJitContext::SQJitContext()
 
 SQJitContext::~SQJitContext()
 {
+    if(llvm_jit_release) llvm_jit_release(llvm_jit_owner);
+    llvm_jit_owner = NULL;
+    llvm_jit_release = NULL;
     sqjit_diag_dump_stats(*this);
     delete diagnostics;
 }

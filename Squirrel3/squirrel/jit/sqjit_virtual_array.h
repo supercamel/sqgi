@@ -9,7 +9,7 @@
 // this list explicit rather than weakening the shared bytecode effect facts.
 inline bool sqjit_native_scalar_opcode(SQOpcode op) {
     switch(op) {
-    case _OP_LOAD: case _OP_LOADINT: case _OP_LOADFLOAT: case _OP_LOADBOOL:
+    case _OP_LINE: case _OP_LOAD: case _OP_LOADINT: case _OP_LOADFLOAT: case _OP_LOADBOOL:
     case _OP_LOADNULLS: case _OP_DLOAD: case _OP_MOVE: case _OP_DMOVE:
     case _OP_ADD: case _OP_SUB: case _OP_MUL: case _OP_DIV: case _OP_MOD:
     case _OP_BITW: case _OP_NEG: case _OP_NOT: case _OP_BWNOT:

@@ -1740,6 +1740,18 @@ SQInteger SQVM::FallBackGet(const SQObjectPtr &self,const SQObjectPtr &key,SQObj
     case OT_INSTANCE: {
         SQObjectPtr closure;
         if(_delegable(self)->GetMetaMethod(this, MT_GET, closure)) {
+#ifdef SQ_ENABLE_JIT
+            if(sq_type(closure) == OT_CLOSURE) {
+                SQClosure *jitclosure = _closure(closure);
+                SQFunctionProto *jitproto = jitclosure->_function;
+                if(jitproto && jitproto->_jit && jitproto->_jit->_entry) {
+                    SQObjectPtr args[2] = {self, key};
+                    if(sqjit_try_execute_closure(this, jitclosure, args, 2, dest)) {
+                        return FALLBACK_OK;
+                    }
+                }
+            }
+#endif
             Push(self);Push(key);
             _nmetamethodscall++;
             AutoDec ad(&_nmetamethodscall);
@@ -1810,6 +1822,18 @@ SQInteger SQVM::FallBackSet(const SQObjectPtr &self,const SQObjectPtr &key,const
         SQObjectPtr closure;
         SQObjectPtr t;
         if(_delegable(self)->GetMetaMethod(this, MT_SET, closure)) {
+#ifdef SQ_ENABLE_JIT
+            if(sq_type(closure) == OT_CLOSURE) {
+                SQClosure *jitclosure = _closure(closure);
+                SQFunctionProto *jitproto = jitclosure->_function;
+                if(jitproto && jitproto->_jit && jitproto->_jit->_entry) {
+                    SQObjectPtr args[3] = {self, key, val};
+                    if(sqjit_try_execute_closure(this, jitclosure, args, 3, t)) {
+                        return FALLBACK_OK;
+                    }
+                }
+            }
+#endif
             Push(self);Push(key);Push(val);
             _nmetamethodscall++;
             AutoDec ad(&_nmetamethodscall);
@@ -2028,6 +2052,19 @@ bool SQVM::CallMetaMethod(SQObjectPtr &closure,SQMetaMethod SQ_UNUSED_ARG(mm),SQ
 {
     //SQObjectPtr closure;
 
+#ifdef SQ_ENABLE_JIT
+    if(sq_type(closure) == OT_CLOSURE) {
+        SQClosure *jitclosure = _closure(closure);
+        SQFunctionProto *jitproto = jitclosure->_function;
+        if(jitproto && jitproto->_jit && jitproto->_jit->_entry) {
+            if(sqjit_try_execute_closure(this, jitclosure,
+                &_stack._vals[_top - nparams], nparams, outres)) {
+                Pop(nparams);
+                return true;
+            }
+        }
+    }
+#endif
     _nmetamethodscall++;
     if(Call(closure, nparams, _top - nparams, outres, SQFalse)) {
         _nmetamethodscall--;
