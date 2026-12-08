@@ -11,7 +11,7 @@ For the clean-break v3 CLI and strict JSON manifest format, start with
 [Packaging With sqgipkg3 (Schema v3)](sqgipkg3.md). For legacy v2 manifests,
 start with [simple manifests and native Windows packaging](10-simple-manifests.md).
 
-For coding agents, use the [sqgipkg skill](../../skills/sqgipkg/SKILL.md). It gives
+For coding agents, use the [sqgipkg skill](https://github.com/supercamel/sqgi/blob/master/skills/sqgipkg/SKILL.md) (`skills/sqgipkg/SKILL.md` in the source tree). It gives
 a compact CLI workflow, an unattended build entry point, and a platform recipe.
 The Markdown also works as instructions for agents without skill support.
 To make it available to Codex across projects, copy `skills/sqgipkg` into
