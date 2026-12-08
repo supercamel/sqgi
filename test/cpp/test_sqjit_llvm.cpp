@@ -43,6 +43,21 @@ static SQJitObservation observation(SQVM *v, const SQChar *name) {
     }
     sq_pop(v, 1); return result;
 }
+static SQJitObservation observe_method(SQVM *v, const SQChar *cls_name, const SQChar *method_name) {
+    SQJitObservation result = {};
+    SQInteger top = sq_gettop(v);
+    sq_pushroottable(v);
+    sq_pushstring(v, cls_name, -1);
+    if(SQ_SUCCEEDED(sq_get(v, -2))) {
+        sq_pushstring(v, method_name, -1);
+        if(SQ_SUCCEEDED(sq_rawget(v, -2))) {
+            HSQOBJECT object; sq_getstackobj(v, -1, &object);
+            if(sq_type(object) == OT_CLOSURE) sqjit_observe_proto(_closure(object)->_function, result);
+        }
+    }
+    sq_settop(v, top);
+    return result;
+}
 static SQInteger release_count(SQUserPointer pointer, SQInteger) { ++**static_cast<int **>(pointer); return 0; }
 static void hook(HSQUIRRELVM, SQInteger, const SQChar *, SQInteger, const SQChar *) {}
 static SQInteger invalid_loop_exit(SQObjectPtr *stack,SQInteger *next,SQClosure *) {
@@ -1167,6 +1182,264 @@ if(llvm_rec_cursor_parse("(4)", bad_st, 3) != 9 || bad_st[0] != 3) throw "llvm_r
                 auto o = observation(v, name);
                 CHECK(o.compilation.compiled && o.direct.successes + o.frame.successes > 0);
             }
+        }
+        // Class method compilation, inheritance, polymorphism, and guard/rollback proof
+        CHECK(run(v, _SC(R"clsmeth(
+class JitCounter {
+    count = 0;
+    step = 1;
+    constructor(start, step) {
+        this.count = start;
+        this.step = step;
+    }
+    function advance(n) {
+        local total = 0;
+        for(local i = 0; i < n; i++) {
+            this.count = this.count + this.step;
+            total += this.count;
+        }
+        return total;
+    }
+    function read() {
+        return this.count;
+    }
+}
+class JitVec3 {
+    x = 0.0;
+    y = 0.0;
+    z = 0.0;
+    constructor(x, y, z) {
+        this.x = x; this.y = y; this.z = z;
+    }
+    function dot(other) {
+        return this.x * other.x + this.y * other.y + this.z * other.z;
+    }
+    function add_scaled(other, s) {
+        this.x = this.x + other.x * s;
+        this.y = this.y + other.y * s;
+        this.z = this.z + other.z * s;
+        return this.x + this.y + this.z;
+    }
+    function norm_sq() {
+        return this.x * this.x + this.y * this.y + this.z * this.z;
+    }
+}
+class JitArrayRow {
+    values = null;
+    constructor(a, b, c) {
+        this.values = [a, b, c];
+    }
+    function weighted_sum(w, reps) {
+        local s = 0.0;
+        for(local i = 0; i < reps; i++) s += this.values[i % 3] * w;
+        return s;
+    }
+    function bump(delta) {
+        this.values[0] = this.values[0] + delta;
+        this.values[1] = this.values[1] + delta;
+        this.values[2] = this.values[2] + delta;
+        return this.values[0] + this.values[1] + this.values[2];
+    }
+}
+class JitBase {
+    base_val = 10;
+    constructor(v) { this.base_val = v; }
+    function compute(n) {
+        local s = 0;
+        for(local i = 0; i < n; i++) s += this.base_val + i;
+        return s;
+    }
+    function inherited_read() {
+        return this.base_val * 2;
+    }
+}
+class JitDerived extends JitBase {
+    extra = 5;
+    constructor(v, e) {
+        base.constructor(v);
+        this.extra = e;
+    }
+    function compute(n) {
+        local s = 0;
+        for(local i = 0; i < n; i++) s += this.base_val + this.extra + i;
+        return s;
+    }
+}
+class JitStaticBox {
+    static FACTOR = 7;
+    v = 0;
+    constructor(v) { this.v = v; }
+    function scaled_sum(n) {
+        local s = 0;
+        for(local i = 0; i < n; i++) s += this.v * JitStaticBox.FACTOR + i;
+        return s;
+    }
+}
+class JitMetaBox {
+    x = 1;
+    gets = 0;
+    sets = 0;
+    function _get(k) { this.gets++; return 99; }
+    function _set(k, v) { this.sets++; return v; }
+    function read_missing() { return this.missing + this.x; }
+}
+
+for(local iter = 0; iter < 20; iter++) {
+    local c = JitCounter(10, 3);
+    if(c.advance(5) != 95 || c.read() != 25) throw "JitCounter";
+    local a = JitVec3(1.5, 2.0, 3.5), b = JitVec3(2.0, -1.0, 4.0);
+    if(a.dot(b) != 15.0) throw "JitVec3.dot";
+    if(a.add_scaled(b, 0.5) != 9.5 || a.x != 2.5 || a.y != 1.5 || a.z != 5.5) throw "JitVec3.add_scaled";
+    if(b.norm_sq() != 21.0) throw "JitVec3.norm_sq";
+    local r = JitArrayRow(1.0, 2.0, 3.0);
+    if(r.weighted_sum(2.5, 6) != 30.0) throw "JitArrayRow.weighted_sum";
+    if(r.bump(1.5) != 10.5 || r.values[2] != 4.5) throw "JitArrayRow.bump";
+    local jb = JitBase(10), jd = JitDerived(10, 5);
+    if(jb.compute(4) != 46 || jd.compute(4) != 66) throw "JitBase/JitDerived.compute";
+    if(jb.inherited_read() != 20 || jd.inherited_read() != 20) throw "JitBase.inherited_read";
+    local sb = JitStaticBox(3);
+    if(sb.scaled_sum(4) != 90) throw "JitStaticBox.scaled_sum";
+}
+// Polymorphic receiver & guard fallback checks on compiled methods
+local tbl_counter = { count = 100, step = 5 };
+if(JitCounter.advance.call(tbl_counter, 3) != 330 || tbl_counter.count != 115) throw "JitCounter.call(table)";
+local bad_vec = JitVec3(1.0, 2.0, 3.0);
+local bad_other = JitVec3(1.0, "nan", 3.0);
+local vec_caught = false;
+try { bad_vec.add_scaled(bad_other, 2.0); } catch(e) { vec_caught = true; }
+// First field mutation before failure must remain visible (exact Squirrel semantics)
+if(!vec_caught || bad_vec.x != 3.0 || bad_vec.y != 2.0 || bad_vec.z != 3.0) throw "JitVec3 rollback";
+local mb = JitMetaBox();
+for(local iter = 0; iter < 10; iter++) {
+    if(mb.read_missing() != 100) throw "JitMetaBox._get";
+}
+if(mb.gets != 10) throw "JitMetaBox.gets count";
+)clsmeth")));
+        if(ctx.enabled) {
+            struct MethodSpec { const SQChar *cls; const SQChar *method; bool expect_loop; };
+            const MethodSpec methods[] = {
+                {_SC("JitCounter"), _SC("read"), false},
+                {_SC("JitVec3"), _SC("dot"), false},
+                {_SC("JitVec3"), _SC("norm_sq"), false},
+                {_SC("JitBase"), _SC("inherited_read"), false},
+                {_SC("JitCounter"), _SC("advance"), true},
+                {_SC("JitArrayRow"), _SC("weighted_sum"), true},
+                {_SC("JitBase"), _SC("compute"), true},
+                {_SC("JitDerived"), _SC("compute"), true},
+                {_SC("JitStaticBox"), _SC("scaled_sum"), true},
+            };
+            for(const auto &m : methods) {
+                auto o = observe_method(v, m.cls, m.method);
+                bool ok = m.expect_loop
+                    ? (o.loop.successes > 0)
+                    : (o.compilation.compiled && (o.direct.successes + o.frame.successes > 0));
+                if(!ok) {
+                    scprintf(_SC("class method coverage: %s.%s compiled=%d backend=%d direct=%d frame=%d loop=%d reason=%s\n"),
+                        m.cls, m.method, (int)o.compilation.compiled, (int)o.compilation.backend,
+                        (int)o.direct.successes, (int)o.frame.successes, (int)o.loop.successes,
+                        o.compilation.reason ? o.compilation.reason : "none");
+                }
+                CHECK(ok);
+            }
+            // Mutating whole-function methods compile natively under precise_exits too.
+            ctx.precise_exits = true;
+            CHECK(run(v, _SC(R"clsprecise(
+class JitMutVec3 {
+    x = 0.0; y = 0.0; z = 0.0;
+    constructor(x, y, z) { this.x = x; this.y = y; this.z = z; }
+    function add_scaled(other, s) {
+        this.x = this.x + other.x * s;
+        this.y = this.y + other.y * s;
+        this.z = this.z + other.z * s;
+        return this.x + this.y + this.z;
+    }
+    function clamp(lo, hi) {
+        if(this.x < lo) this.x = lo; else if(this.x > hi) this.x = hi;
+        if(this.y < lo) this.y = lo; else if(this.y > hi) this.y = hi;
+        if(this.z < lo) this.z = lo; else if(this.z > hi) this.z = hi;
+        return this.x + this.y + this.z;
+    }
+}
+class JitMutArrayRow {
+    values = null;
+    constructor(a, b, c) { this.values = [a, b, c]; }
+    function bump(delta) {
+        this.values[0] = this.values[0] + delta;
+        this.values[1] = this.values[1] + delta;
+        this.values[2] = this.values[2] + delta;
+        return this.values[0] + this.values[1] + this.values[2];
+    }
+}
+class JitChainA {
+    a = 1;
+    constructor(a) { this.a = a; }
+    function sum() { return this.a; }
+    function inc_a(d) { this.a = this.a + d; return this.a; }
+}
+class JitChainB extends JitChainA {
+    b = 2;
+    constructor(a, b) { base.constructor(a); this.b = b; }
+    function sum() { return base.sum() + this.b; }
+}
+class JitChainC extends JitChainB {
+    c = 3;
+    constructor(a, b, c) { base.constructor(a, b); this.c = c; }
+    function sum() { return base.sum() + this.c; }
+}
+class JitWeakFieldBox {
+    ref_field = null;
+    function read_ref() { return this.ref_field; }
+}
+for(local i = 0; i < 10; i++) {
+    local a = JitMutVec3(1.5, 2.0, 3.5), b = JitMutVec3(2.0, -1.0, 4.0);
+    if(a.add_scaled(b, 0.5) != 9.5 || a.x != 2.5 || a.y != 1.5 || a.z != 5.5) throw "JitMutVec3";
+    local c = JitMutVec3(-5.0, 2.5, 9.0);
+    if(c.clamp(0.0, 4.0) != 6.5 || c.x != 0.0 || c.y != 2.5 || c.z != 4.0) throw "JitMutVec3.clamp";
+    local r = JitMutArrayRow(1.0, 2.0, 3.0);
+    if(r.bump(1.5) != 10.5 || r.values[2] != 4.5) throw "JitMutArrayRow";
+    // 3-level inheritance + polymorphic inherited method calls
+    local ca = JitChainA(1), cb = JitChainB(1, 2), cc = JitChainC(1, 2, 3);
+    if(ca.sum() != 1 || cb.sum() != 3 || cc.sum() != 6) throw "JitChain.sum";
+    if(ca.inc_a(10) != 11 || cb.inc_a(10) != 11 || cc.inc_a(10) != 11) throw "JitChain.inc_a";
+    // Bound method via bindenv
+    local bound = JitMutVec3.clamp.bindenv(c);
+    if(bound(1.0, 3.0) != 6.5 || c.x != 1.0 || c.z != 3.0) throw "JitMutVec3.bindenv";
+}
+// Ephemeral receiver (_uiRef == 1 at _OP_RETURN) must side-exit safely without premature release
+if(JitMutVec3(1.5, 2.0, 3.5).add_scaled(JitMutVec3(2.0, -1.0, 4.0), 0.5) != 9.5) throw "ephemeral receiver";
+// Weakref field dereference inside compiled class method
+local wf = JitWeakFieldBox();
+local target = [42];
+wf.ref_field = target.weakref();
+for(local i = 0; i < 6; i++) {
+    if(wf.read_ref() != target) throw "JitWeakFieldBox live";
+}
+target = null;
+if(wf.read_ref() != null) throw "JitWeakFieldBox dead";
+local bad_a = JitMutVec3(1.0, 2.0, 3.0), bad_b = JitMutVec3(1.0, "oops", 3.0);
+local mut_caught = false;
+try { bad_a.add_scaled(bad_b, 2.0); } catch(e) { mut_caught = true; }
+if(!mut_caught || bad_a.x != 3.0 || bad_a.y != 2.0 || bad_a.z != 3.0) throw "JitMutVec3 rollback";
+)clsprecise")));
+            for(const auto &m : {MethodSpec{_SC("JitMutVec3"), _SC("add_scaled"), false},
+                                 MethodSpec{_SC("JitMutVec3"), _SC("clamp"), false},
+                                 MethodSpec{_SC("JitMutArrayRow"), _SC("bump"), false},
+                                 MethodSpec{_SC("JitChainA"), _SC("inc_a"), false}}) {
+                auto o = observe_method(v, m.cls, m.method);
+                if(!o.compilation.compiled || o.compilation.backend != SQ_JIT_BACKEND_LLVM ||
+                   o.direct.successes + o.frame.successes == 0) {
+                    scprintf(_SC("precise class method coverage: %s.%s compiled=%d backend=%d direct=%d/%d frame=%d/%d side=%d guard=%d loop=%d reason=%s\n"),
+                        m.cls, m.method, (int)o.compilation.compiled, (int)o.compilation.backend,
+                        (int)o.direct.successes, (int)o.direct.attempts,
+                        (int)o.frame.successes, (int)o.frame.attempts,
+                        (int)o.frame.side_exits, (int)o.frame.guard_failures,
+                        (int)o.loop.successes,
+                        o.compilation.reason ? o.compilation.reason : "none");
+                }
+                CHECK(o.compilation.compiled && o.compilation.backend == SQ_JIT_BACKEND_LLVM &&
+                      (o.direct.successes + o.frame.successes > 0));
+            }
+            ctx.precise_exits = false;
         }
         sq_close(v);
     }

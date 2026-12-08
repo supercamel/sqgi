@@ -22,6 +22,19 @@ static SQJitObservation observe(SQVM *v, const SQChar *name)
     if(SQ_SUCCEEDED(sq_get(v,-2))) { HSQOBJECT value; sq_getstackobj(v,-1,&value); sqjit_observe_proto(_closure(value)->_function,o); }
     sq_settop(v,top); return o;
 }
+static SQJitObservation observe_method(SQVM *v, const SQChar *cls, const SQChar *method)
+{
+    SQJitObservation o={}; SQInteger top=sq_gettop(v);
+    sq_pushroottable(v); sq_pushstring(v,cls,-1);
+    if(SQ_SUCCEEDED(sq_get(v,-2))) {
+        sq_pushstring(v,method,-1);
+        if(SQ_SUCCEEDED(sq_rawget(v,-2))) {
+            HSQOBJECT value; sq_getstackobj(v,-1,&value);
+            if(sq_type(value)==OT_CLOSURE) sqjit_observe_proto(_closure(value)->_function,o);
+        }
+    }
+    sq_settop(v,top); return o;
+}
 static SQInteger fake_length(HSQUIRRELVM v) { sq_pushinteger(v,9); return 1; }
 int main()
 {
@@ -65,6 +78,18 @@ int main()
             "a=ArrayVector(1.25,2.5,3.75);if(array_update(a,a)!=7.5 || a.values[0]!=2.5 || a.values[1]!=5.0) throw \"aliased member arrays\";\n"
             "local owner={values=[1.25,null]};caught=false;try{borrowed_after_write(owner)}catch(e){caught=true};if(!caught || owner.values!=0) throw \"displaced owner fallback\";\n"
         )),"native array-backed methods and fallback");
+        CHECK(run(v,_SC(
+            "class MethodVec { x=0.0; y=0.0; values=null; constructor(x,y){this.x=x;this.y=y;this.values=[x,y]}\n"
+            "  function dot(other) { return this.x*other.x+this.y*other.y }\n"
+            "  function shift(dx,dy) { this.x=this.x+dx; this.y=this.y+dy; return this.x+this.y }\n"
+            "  function bump(d) { this.values[0]=this.values[0]+d; this.values[1]=this.values[1]+d; return this.values[0]+this.values[1] }\n"
+            "}\n"
+            "for(local j=0;j<5;j++) { local a=MethodVec(1.5,2.5),b=MethodVec(2.0,4.0);\n"
+            "  if(a.dot(b)!=13.0) throw \"method dot\";\n"
+            "  if(a.shift(0.5,-1.5)!=3.0 || a.x!=2.0 || a.y!=1.0) throw \"method shift\";\n"
+            "  if(a.bump(1.0)!=6.0 || a.values[1]!=3.5) throw \"method bump\"; }\n"
+            "local t={x=3.0,y=4.0}; if(MethodVec.dot.call(t,t)!=25.0) throw \"method polymorphic call\";\n"
+        )),"class methods execute and guard cleanly");
 #if SQJIT_HAS_X64_NATIVE
         if(enabled) {
             CHECK(observe(v,_SC("array_dot")).frame.successes>0 && observe(v,_SC("array_dot")).direct.successes>0,"array member dot executes natively");
@@ -77,6 +102,9 @@ int main()
             CHECK(observe(v,_SC("transfer")).loop.successes>0,"object transfers execute natively");
             CHECK(observe(v,_SC("transfer")).loop.guard_failures>0,"late guard actually uses native rollback");
             CHECK(observe(v,_SC("numeric")).frame.successes>0,"instance field arithmetic executes natively");
+            CHECK(observe_method(v,_SC("MethodVec"),_SC("dot")).direct.successes>0,"class method dot executes natively");
+            CHECK(observe_method(v,_SC("MethodVec"),_SC("shift")).direct.successes>0,"class method field mutation executes natively");
+            CHECK(observe_method(v,_SC("MethodVec"),_SC("bump")).direct.successes>0,"class method array mutation executes natively");
         }
 #endif
         // A replaced default delegate must remain observable after compilation.
