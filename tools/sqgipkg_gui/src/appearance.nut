@@ -106,31 +106,36 @@ local function languages(e) {
     if (Gio.File.new_for_path(GLib.canonicalize_filename(initial, e.base_dir)).query_exists(null)) scan_folder()
 }
 local function render(e) {
-    e.content.append(W.heading("Application theme"))
-    e.content.append(W.label("Choose the GTK theme requested by the packaged app. Adwaita is built into GTK. Custom themes must be bundled separately; apps using their own styling may ignore this setting."))
+    local theme_card = W.card("Application theme", "Choose the GTK theme requested by the packaged app. Adwaita is built into GTK.")
     local value = e.document.get(["gtk_theme"]), choices = [null, "Adwaita", "Adwaita:dark"], selection = 0
     if (value != null) { selection = choices.find(value); if (selection == null) selection = 3 }
     local picker = W.dropdown(["Automatic — let GTK choose", "Adwaita — light", "Adwaita — dark", "Custom theme"]), custom = W.entry(typeof(value) == "string" ? value : "")
     picker.set_selected(selection); custom.set_placeholder_text("Installed GTK theme name"); custom.set_visible(selection == 3)
     picker.connect("notify::selected", function(_property, ...) { custom.set_visible(picker.get_selected() == 3) })
-    e.content.append(picker); e.content.append(custom)
+    local row = W.box(false, 8)
+    picker.set_hexpand(true); row.append(picker)
     local apply = W.button("Apply theme", function() { e.safe(function() {
         local index = picker.get_selected()
         if (index == 0) e.document.unset(["gtk_theme"])
         else { local theme = index == 3 ? strip(custom.get_text()) : choices[index]; if (theme == "") throw "Enter a custom theme name."; e.document.set(["gtk_theme"], theme) }
         e.refresh()
-    }) }); e.content.append(apply)
-    e.content.append(W.label("Windows and platform overrides in Advanced take precedence. Existing dark preference, icon theme and font settings are preserved there."))
-    e.content.append(W.heading("Application languages"))
-    e.content.append(W.label("Select which existing gettext translations to include in your packages. The application chooses the language at runtime."))
+    }) })
+    row.append(apply)
+    theme_card.append(row); theme_card.append(custom)
+    e.content.append(theme_card)
+
+    local lang_card = W.card("Application languages", "Bundle compiled gettext (.mo) translations into your packages.")
     local rules = e.document.get(["files"])
     if (typeof(rules) == "array") foreach (rule in rules)
         if (typeof(rule) == "table" && "from" in rule && simple(rule, rule.from, "usr/share/locale")) {
             local summary = "Bundled from " + rule.from + ": "
             foreach (i, code in selected(e.document.get([]), rule.from)) summary += (i ? ", " : "") + code
-            e.content.append(W.label(summary))
+            lang_card.append(W.dim_label(summary))
         }
-    local button = W.button("Choose languages…", function() { languages(e) }); e.content.append(button)
+    local button = W.button("Choose languages…", function() { languages(e) })
+    button.set_halign(Gtk.Align.start)
+    lang_card.append(button)
+    e.content.append(lang_card)
     e.widgets["common.theme"] <- picker; e.widgets["common.theme.custom"] <- custom; e.widgets["common.theme.apply"] <- apply; e.widgets["common.languages"] <- button
 }
 return { render = render, scan = scan, selected = selected, write_languages = write_languages, resource_overlap = resource_overlap }

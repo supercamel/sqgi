@@ -1,0 +1,211 @@
+/* SQGI Manifest Studio — clean, theme-adaptive GTK 4 stylesheet */
+
+window.manifest-studio {
+    background-color: @window_bg_color;
+}
+
+headerbar.studio-header {
+    padding: 4px 10px;
+}
+
+.studio-title {
+    font-weight: 700;
+    font-size: 14px;
+}
+
+.studio-subtitle {
+    font-size: 11px;
+    opacity: 0.72;
+}
+
+/* Sidebar */
+.studio-sidebar {
+    background-color: alpha(@view_bg_color, 0.55);
+    border-right: 1px solid @borders;
+    padding: 12px 10px;
+    min-width: 220px;
+}
+
+.studio-sidebar entry {
+    border-radius: 8px;
+    margin-bottom: 6px;
+}
+
+button.nav-item {
+    border: none;
+    background: transparent;
+    box-shadow: none;
+    border-radius: 8px;
+    padding: 8px 12px;
+    font-weight: 500;
+    transition: background-color 120ms ease;
+}
+
+button.nav-item:hover {
+    background-color: alpha(@accent_bg_color, 0.10);
+}
+
+button.nav-item.active {
+    background-color: alpha(@accent_bg_color, 0.18);
+    color: @accent_color;
+    font-weight: 700;
+}
+
+/* Main content area */
+.studio-content {
+    padding: 20px 28px 28px 28px;
+}
+
+.section-title {
+    font-size: 20px;
+    font-weight: 700;
+    margin-bottom: 2px;
+}
+
+.section-subtitle {
+    font-size: 13px;
+    opacity: 0.72;
+    margin-bottom: 8px;
+}
+
+.dim-caption {
+    font-size: 12px;
+    opacity: 0.68;
+}
+
+/* Cards */
+.studio-card {
+    background-color: @view_bg_color;
+    border: 1px solid @borders;
+    border-radius: 12px;
+    padding: 16px 18px;
+    margin-bottom: 4px;
+}
+
+.card-title {
+    font-size: 14px;
+    font-weight: 700;
+}
+
+/* Welcome hero */
+.welcome-hero {
+    padding: 36px 28px;
+}
+
+.welcome-card {
+    background-color: @view_bg_color;
+    border: 1px solid @borders;
+    border-radius: 16px;
+    padding: 32px 36px;
+}
+
+.welcome-title {
+    font-size: 24px;
+    font-weight: 800;
+}
+
+.welcome-subtitle {
+    font-size: 14px;
+    opacity: 0.78;
+}
+
+/* Badges / pills */
+.badge {
+    border-radius: 999px;
+    padding: 2px 9px;
+    font-size: 11px;
+    font-weight: 700;
+}
+
+.badge-muted {
+    background-color: alpha(@borders, 0.45);
+}
+
+.badge-accent {
+    background-color: alpha(@accent_bg_color, 0.18);
+    color: @accent_color;
+}
+
+.badge-ok {
+    background-color: alpha(@success_color, 0.18);
+    color: @success_color;
+}
+
+.badge-warn {
+    background-color: alpha(@warning_color, 0.20);
+    color: @warning_color;
+}
+
+.badge-error {
+    background-color: alpha(@error_color, 0.18);
+    color: @error_color;
+}
+
+/* Diagnostics & outputs */
+.diag-row {
+    background-color: @view_bg_color;
+    border: 1px solid @borders;
+    border-left: 4px solid @borders;
+    border-radius: 8px;
+    padding: 10px 12px;
+}
+
+.diag-error {
+    border-left-color: @error_color;
+}
+
+.diag-warning {
+    border-left-color: @warning_color;
+}
+
+.diag-info {
+    border-left-color: @accent_color;
+}
+
+.command-box {
+    background-color: alpha(@borders, 0.22);
+    border: 1px solid @borders;
+    border-radius: 8px;
+    padding: 10px 12px;
+    font-family: monospace;
+    font-size: 12px;
+}
+
+/* Raw JSON & build log views */
+textview.code-view {
+    font-family: monospace;
+    font-size: 13px;
+    padding: 8px;
+}
+
+scrolledwindow.code-frame {
+    border: 1px solid @borders;
+    border-radius: 10px;
+}
+
+/* Advanced setting row */
+.setting-row {
+    padding: 8px 10px;
+    border-radius: 8px;
+    border: 1px solid transparent;
+}
+
+.setting-row:hover {
+    background-color: alpha(@borders, 0.18);
+    border-color: @borders;
+}
+
+/* Status bar */
+.studio-statusbar {
+    border-top: 1px solid @borders;
+    background-color: alpha(@view_bg_color, 0.65);
+    padding: 6px 14px;
+    font-size: 12px;
+}
+
+/* Wizard header */
+.wizard-step-bar {
+    padding-bottom: 8px;
+    border-bottom: 1px solid @borders;
+    margin-bottom: 8px;
+}

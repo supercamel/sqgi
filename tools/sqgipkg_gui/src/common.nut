@@ -16,10 +16,10 @@ local Desktop = import("desktop_metadata.nut")
 local Android = import("android.nut")
 
 function text_control(parent, title, help, value, path_kind = null, directory = null) {
-    local body = W.box(), input = W.entry(value), label = W.heading(title)
-    label.set_mnemonic_widget(input); body.append(label); body.append(W.label(help))
-    local row = W.box(false); row.append(input); body.append(row)
-    if (path_kind != null) row.append(W.button(path_kind == "folder" ? "Choose folder…" : "Choose file…", function() {
+    local body = W.box(true, 6), input = W.entry(value), label = W.heading(title)
+    label.set_mnemonic_widget(input); body.append(label); body.append(W.dim_label(help))
+    local row = W.box(false, 6); row.append(input); body.append(row)
+    if (path_kind != null) row.append(W.button(path_kind == "folder" ? "Browse…" : "Browse…", function() {
         local directory_path = typeof(directory) == "function" ? directory() : directory
         W.choose(parent, path_kind == "folder" ? Gtk.FileChooserAction.select_folder : Gtk.FileChooserAction.open, directory_path, function(filename) {
             local relative = Gio.File.new_for_path(directory_path).get_relative_path(Gio.File.new_for_path(filename))
@@ -72,16 +72,20 @@ class Common {
     function scalar(key, title, help, path_kind = null) {
         local e = editor, value = e.document.get([key]), self = this
         if (e.document.has([key]) && typeof(value) != "string") { this.expert(key, title + " uses a custom value. It is preserved in the full editor."); return }
+        local card = W.card(null, null)
         local control = text_control(e.window, title, help, value == null ? "" : value, path_kind, e.base_dir)
-        control.input.set_placeholder_text("Not set — sqgipkg will resolve this")
-        local apply = W.button("Apply", function() { self.mutate(function() { e.document.set([key], control.input.get_text()) }) })
+        control.input.set_placeholder_text("Auto (press Enter or click Apply)")
+        local do_apply = function() { self.mutate(function() { e.document.set([key], control.input.get_text()) }) }
+        control.input.connect("activate", do_apply)
+        local apply = W.button("Apply", do_apply)
         control.row.append(apply)
-        local reset = W.button("Use automatic value", function() { self.mutate(function() { e.document.unset([key]) }) })
+        local reset = W.button("Reset", function() { self.mutate(function() { e.document.unset([key]) }) })
+        reset.set_tooltip_text("Use automatic value")
         reset.set_sensitive(e.document.has([key])); control.row.append(reset)
-        control.body.append(W.label(e.document.has([key]) ? "Set in this manifest. Apply records edits; Save writes the file." : "Not set. Review shows the effective value after resolving the plan."))
+        card.append(control.body)
         e.widgets["common." + key + ".value"] <- control.input; e.widgets["common." + key + ".apply"] <- apply
         e.widgets["common." + key + ".reset"] <- reset
-        e.content.append(control.body)
+        e.content.append(card)
     }
     function application() {
         Desktop.render(editor)
@@ -113,12 +117,20 @@ class Common {
         local e = editor, self = this, values = e.document.get(["features"])
         if (e.document.has(["features"]) && typeof(values) != "array") { this.expert("features", "Feature declarations use a custom value. Review can check it."); return }
         if (values == null) values = []
-        e.content.append(W.heading("What does the application use?"))
-        e.content.append(W.label("Select dependencies to include explicitly. Review also checks imports in your scripts. Include dynamically loaded features here when inspection cannot find them."))
+        local card = W.card("Features & Capabilities", "Explicitly bundle runtime stacks (auto-detected from literal imports as well).")
         local known = [
             ["gtk4", "GTK 4 — desktop windows and controls"], ["gstreamer", "GStreamer — audio and video"],
             ["gdk-pixbuf", "GdkPixbuf — image loading"], ["soup3", "Soup 3 — HTTP networking"]
-        ], keys = []
+        ]
+        if (e.is_v3()) {
+            known.extend([
+                ["adwaita", "Libadwaita — modern GNOME adaptive widgets (Linux & Windows)"],
+                ["svg", "SVG / librsvg — vector icon rendering (Linux, Windows & Android)"],
+                ["gee", "libgee — GObject collection library (Linux, Windows & Android)"],
+                ["gtksourceview5", "GtkSourceView 5 — syntax-highlighting editor widget"]
+            ])
+        }
+        local keys = []
         foreach (item in known) {
             local key = item[0], check = Gtk.CheckButton.new_with_label(item[1]); keys.push(key)
             check.set_active(values.find(key) != null)
@@ -129,27 +141,30 @@ class Common {
                 else if (!check.get_active()) while ((index = next.find(key)) != null) next.remove(index)
                 e.document.set(["features"], next)
             }) })
-            e.widgets["common.feature." + key] <- check; e.content.append(check)
+            e.widgets["common.feature." + key] <- check; card.append(check)
         }
-        foreach (value in values) if (keys.find(value) == null) e.content.append(W.label("Other declaration preserved: " + D.pretty(value)))
+        foreach (value in values) if (keys.find(value) == null) card.append(W.dim_label("Other feature preserved: " + D.pretty(value)))
+        e.content.append(card)
     }
     function targets() {
         local e = editor, self = this, existing = O.read(e.document.get([]))
-        if (e.capabilities == null) e.content.append(W.label("Output choices are waiting for sqgipkg capabilities."))
+        if (e.capabilities == null) e.content.append(W.dim_label("Waiting for packager capabilities…"))
         else if (existing.selection == null) this.expert("target", existing.reason)
         else {
+            local card = W.card(null, null)
             local control = target_control(e.capabilities, existing.selection)
             local apply = W.button("Apply output choices", function() { self.mutate(function() {
                 e.document.set([], O.write(e.document.get([]), control.selection(), e.capabilities))
             }) })
-            control.body.append(apply); e.content.append(control.body)
+            apply.add_css_class("suggested-action")
+            apply.set_halign(Gtk.Align.start)
+            control.body.append(apply); card.append(control.body); e.content.append(card)
             foreach (key, check in control.checks) e.widgets["common.output." + key] <- check
             e.widgets["common.output.format"] <- control.format; e.widgets["common.target.apply"] <- apply
             e.widgets["common.output.android_format"] <- control.android_format
         }
         Android.render(e)
-        e.content.append(W.label("Review lists the exact outputs and package folders. Advanced retains custom build recipes and platform settings."))
-        this.scalar("output", "Save packages in", "Base folder for your packages. Multiple outputs get separate platform and architecture folders.", "folder")
+        this.scalar("output", "Save packages in", "Base directory for built packages (each platform/CPU gets its own subfolder).", "folder")
     }
     function files() {
         this.assets()

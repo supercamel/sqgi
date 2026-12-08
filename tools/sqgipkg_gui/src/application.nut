@@ -1,4 +1,4 @@
-// C-EDIT: author manifests; C-PKG-06: inspect exclusively through sqgipkg.
+// C-EDIT: author manifests; C-PKG-06: inspect exclusively through sqgipkg / sqgipkg3.
 local Gtk = import("Gtk", "4.0")
 local Gdk = import("Gdk", "4.0")
 local Gio = import("Gio")
@@ -16,6 +16,16 @@ local N = import("native_application.nut")
 local L = import("native_library.nut")
 local Common = import("common.nut")
 
+local SECTION_META = {
+    ["Application"]          = { label = "Application",            icon = "applications-system-symbolic",              subtitle = "App identity, entry point, and declared capabilities" },
+    ["Files"]                = { label = "Files & Assets",         icon = "folder-documents-symbolic",                 subtitle = "Extra resources, script directories, and file rules" },
+    ["Targets"]              = { label = "Targets",                icon = "computer-symbolic",                         subtitle = "Linux AppImage, Windows installer, and Android APK/AAB" },
+    ["Runtime/native code"]  = { label = "Runtime & Native",       icon = "system-run-symbolic",                       subtitle = "SQGI runtime choice, native libraries, and Ooblerg packages" },
+    ["Appearance/installer"] = { label = "Appearance & Languages", icon = "preferences-desktop-appearance-symbolic",   subtitle = "GTK theme, translations, and installer metadata" },
+    ["Review"]               = { label = "Review & Build",         icon = "emblem-ok-symbolic",                        subtitle = "Validate manifest, inspect plan, and build packages" },
+    ["Manifest"]             = { label = "Manifest JSON",          icon = "text-x-generic-symbolic",                   subtitle = "Direct JSON editor with live syntax checking and undo" }
+}
+
 class Application {
     app = null
     window = null
@@ -30,6 +40,12 @@ class Application {
     section = "Application"
     content = null
     status = null
+    header_title = null
+    header_subtitle = null
+    schema_badge = null
+    dirty_badge = null
+    sidebar_box = null
+    nav_buttons = null
     search = null
     advanced = null
     json_view = null
@@ -39,10 +55,11 @@ class Application {
     welcome = false
     closing = false
     constructor(application, filename = null) {
-        app = application; widgets = {}; inspection = B.Inspection(); build_job = J.Build()
+        app = application; widgets = {}; nav_buttons = {}; inspection = B.Inspection(); build_job = J.Build()
         document = filename == null ? D.Document() : D.open_document(filename)
         welcome = filename == null
         base_dir = filename == null ? GLib.get_current_dir() : GLib.path_get_dirname(document.path)
+        W.load_css()
         this.build_window()
         this.attach_document()
         local self = this
@@ -52,54 +69,133 @@ class Application {
             self.update_status("Ready. Create a manifest or open an existing project.")
         }).catch(function(e) { self.update_status("Error: " + e) })
     }
+    function is_v3() {
+        return document != null && document.valid && document.get(["schema_version"]) == 3
+    }
     function build_window() {
         local self = this
-        window = Gtk.ApplicationWindow.new(app); window.set_title("SQGI Manifest Studio")
-        window.set_default_size(1050, 760)
-        local root = W.padded(W.box()); window.set_child(root)
-        local toolbar = W.box(false)
-        local actions = [
-            ["New", function() { self.guard(function() { self.new_project() }) }],
-            ["Open…", function() { self.guard(function() { self.open_dialog() }) }],
-            ["Save", function() { self.save() }],
-            ["Save As…", function() { self.save(true) }],
-            ["Undo", function() { self.document.undo(); self.refresh() }],
-            ["Redo", function() { self.document.redo(); self.refresh() }]
-        ]
-        foreach (action in actions) {
-            local name = action[0], callback = action[1]
-            widgets[name] <- W.button(name, function() { self.safe(callback) }); toolbar.append(widgets[name])
+        window = Gtk.ApplicationWindow.new(app)
+        window.set_title("SQGI Manifest Studio")
+        window.add_css_class("manifest-studio")
+        window.set_default_size(1120, 780)
+
+        // Modern HeaderBar
+        local header = Gtk.HeaderBar.new()
+        header.add_css_class("studio-header")
+        local left_bar = W.box(false, 4)
+        foreach (action in [
+            ["New", "document-new-symbolic", "New project manifest", function() { self.guard(function() { self.new_project() }) }],
+            ["Open…", "document-open-symbolic", "Open an existing sqgipkg.json", function() { self.guard(function() { self.open_dialog() }) }],
+            ["Undo", "edit-undo-symbolic", "Undo last change", function() { self.document.undo(); self.refresh() }],
+            ["Redo", "edit-redo-symbolic", "Redo change", function() { self.document.redo(); self.refresh() }]
+        ]) {
+            local name = action[0], tip = action[2], callback = action[3]
+            local btn = W.button(name, function() { self.safe(callback) })
+            btn.set_tooltip_text(tip)
+            widgets[name] <- btn
+            left_bar.append(btn)
         }
-        root.append(toolbar)
-        widgets.toolbar <- toolbar
-        local headline = W.label("SQGI Manifest Studio"); headline.add_css_class("title-1"); root.append(headline)
-        root.append(W.label("Describe your application, check the choices, and save a packaging manifest."))
-        local searchbar = W.box(false)
-        search = W.entry(); search.set_placeholder_text("Find a setting — for example installer, runtime, or a schema key…")
-        searchbar.append(search); root.append(searchbar)
+        header.pack_start(left_bar)
+        widgets.toolbar <- left_bar
+
+        local title_box = W.box(true, 0)
+        title_box.set_valign(Gtk.Align.center)
+        local title_row = W.box(false, 8)
+        title_row.set_halign(Gtk.Align.center)
+        header_title = Gtk.Label.new("SQGI Manifest Studio")
+        header_title.add_css_class("studio-title")
+        schema_badge = W.badge("v2", "muted")
+        dirty_badge = W.badge("Saved", "ok")
+        title_row.append(header_title)
+        title_row.append(schema_badge)
+        title_row.append(dirty_badge)
+        header_subtitle = Gtk.Label.new("")
+        header_subtitle.add_css_class("studio-subtitle")
+        header_subtitle.set_halign(Gtk.Align.center)
+        title_box.append(title_row)
+        title_box.append(header_subtitle)
+        header.set_title_widget(title_box)
+
+        local right_bar = W.box(false, 4)
+        local quick_check = W.button("Check", function() { self.safe(function() { self.navigate("Review"); self.inspect("check") }) })
+        quick_check.set_tooltip_text("Validate manifest and check project prerequisites")
+        widgets["header.check"] <- quick_check
+        right_bar.append(quick_check)
+        foreach (action in [
+            ["Save", "Save manifest (Ctrl+S)", true, function() { self.save() }],
+            ["Save As…", "Save manifest to a new location", false, function() { self.save(true) }]
+        ]) {
+            local name = action[0], tip = action[1], primary = action[2], callback = action[3]
+            local btn = W.button(name, function() { self.safe(callback) })
+            btn.set_tooltip_text(tip)
+            if (primary) btn.add_css_class("suggested-action")
+            widgets[name] <- btn
+            right_bar.append(btn)
+        }
+        header.pack_end(right_bar)
+        widgets.right_bar <- right_bar
+        window.set_titlebar(header)
+
+        local root = W.box(true, 0)
+        window.set_child(root)
+
+        // Split layout: styled sidebar + scrollable content column
+        local layout = Gtk.Paned.new(Gtk.Orientation.horizontal)
+        layout.set_vexpand(true)
+
+        sidebar_box = W.box(true, 6)
+        sidebar_box.add_css_class("studio-sidebar")
+        local searchbar = W.box(false, 4)
+        search = W.entry()
+        search.set_placeholder_text("Search settings…")
+        searchbar.append(search)
+        sidebar_box.append(searchbar)
         widgets.searchbar <- searchbar
         search.connect("changed", function() { self.render_content() })
-        local layout = Gtk.Paned.new(Gtk.Orientation.horizontal)
-        local navigation = W.box()
+
+        local nav_list = W.box(true, 3)
         foreach (name in C.sections) {
             local section_name = name
-            navigation.append(W.button(name == "Appearance/installer" ? "Appearance / languages" : name, function() { self.navigate(section_name) }))
+            local meta = section_name in SECTION_META ? SECTION_META[section_name] : { label = section_name, icon = "preferences-system-symbolic" }
+            local btn = W.nav_button(meta.icon, meta.label, section_name == section, function() { self.navigate(section_name) })
+            nav_buttons[section_name] <- btn
+            nav_list.append(btn)
         }
-        layout.set_start_child(navigation); layout.set_resize_start_child(false)
-        widgets.navigation <- navigation
-        content = W.padded(W.box()); layout.set_end_child(W.scroll(content)); layout.set_vexpand(true)
+        sidebar_box.append(nav_list)
+        widgets.navigation <- sidebar_box
+        layout.set_start_child(sidebar_box)
+        layout.set_resize_start_child(false)
+        layout.set_shrink_start_child(false)
+
+        content = W.box(true, 14)
+        content.add_css_class("studio-content")
+        layout.set_end_child(W.scroll(content))
         root.append(layout)
-        status = W.label(""); status.set_selectable(true); root.append(status)
+
+        // Compact bottom status bar
+        local statusbar = W.box(false, 8)
+        statusbar.add_css_class("studio-statusbar")
+        status = W.label("")
+        status.set_selectable(true)
+        status.set_hexpand(true)
+        statusbar.append(status)
+        root.append(statusbar)
+
         window.connect("close-request", function() {
             if (self.closing) return false
             self.guard(function() {
                 self.closing = true
-                // Let the original close-request finish before issuing the guarded close.
                 GLib.idle_add(GLib.PRIORITY_DEFAULT_IDLE, function() { self.window.close(); return false })
             })
             return true
         })
         window.present()
+    }
+    function update_nav_highlight() {
+        foreach (name, btn in nav_buttons) {
+            if (name == section) btn.add_css_class("active")
+            else btn.remove_css_class("active")
+        }
     }
     function safe(action) { try { action() } catch (e) { this.update_status("Error: " + e) } }
     function attach_document() {
@@ -109,16 +205,47 @@ class Application {
     }
     function update_status(message = null) {
         local name = document.path == null ? "Unsaved manifest" : document.path
-        status.set_text((document.dirty ? "Modified • " : "Saved • ") + name + "\n" +
-            (!document.valid ? "JSON error: " + document.error : message == null ? "Project paths are relative to " + base_dir : message))
+        local app_name = (document.valid && typeof(document.get(["name"])) == "string" && document.get(["name"]) != "") ? document.get(["name"]) : "SQGI Manifest Studio"
+        header_title.set_text(welcome ? "SQGI Manifest Studio" : app_name)
+        header_subtitle.set_text(welcome ? "Package SQGI & GTK 4 apps for Linux, Windows, and Android" : name)
+        local v3 = this.is_v3()
+        schema_badge.set_visible(!welcome)
+        schema_badge.set_text(v3 ? "v3" : "v2")
+        schema_badge.remove_css_class("badge-accent"); schema_badge.remove_css_class("badge-muted")
+        schema_badge.add_css_class(v3 ? "badge-accent" : "badge-muted")
+
+        dirty_badge.set_visible(!welcome)
+        foreach (cls in ["badge-ok", "badge-warn", "badge-error"]) dirty_badge.remove_css_class(cls)
+        if (!document.valid) { dirty_badge.set_text("JSON Error"); dirty_badge.add_css_class("badge-error") }
+        else if (document.dirty) { dirty_badge.set_text("Modified"); dirty_badge.add_css_class("badge-warn") }
+        else { dirty_badge.set_text("Saved"); dirty_badge.add_css_class("badge-ok") }
+
+        status.set_text((document.dirty ? "Modified • " : "Saved • ") + name + "  —  " +
+            (!document.valid ? "JSON error: " + document.error : message == null ? "Base: " + base_dir : message))
         if (welcome) status.set_text(message == null ? "Choose a project to begin." : message)
         widgets.Save.set_sensitive(document.valid)
         widgets["Save As…"].set_sensitive(document.valid)
         widgets.Undo.set_sensitive(document.history.len() > 0)
         widgets.Redo.set_sensitive(document.future.len() > 0)
+        widgets["header.check"].set_visible(!welcome)
+        widgets["header.check"].set_sensitive(document.valid && !inspection.busy)
     }
     function refresh() { this.render_content(); this.update_status() }
-    function navigate(name) { welcome = false; section = name; search.set_text(""); this.render_content() }
+    function navigate(name) { welcome = false; section = name; search.set_text(""); this.update_nav_highlight(); this.render_content() }
+    function migrate_to_v3() {
+        if (!B.has_cli3) { this.update_status("sqgipkg3 is not available in this installation."); return }
+        if (!document.valid || inspection.busy) return
+        local self = this, snapshot = document.text, directory = base_dir
+        this.update_status("Migrating manifest to Schema v3 with sqgipkg3…")
+        inspection.run("migrate", snapshot, directory, false, null, document.path).then(function(res) {
+            self.document.edit_json(res.text)
+            self.results = { check = null, explain = null }
+            self.refresh()
+            self.update_status("Migrated to Schema v3. Review changes and click Save to write sqgipkg.json.")
+        }).catch(function(e) {
+            self.update_status("Migration failed: " + e)
+        })
+    }
     function fix_setting(path) {
         if (path.len() >= 2 && path[0] == "native" && typeof(path[1]) == "integer") {
             local value = document.get([]), recipes = document.get(["native"]), index = path[1]
@@ -159,6 +286,7 @@ class Application {
     function open_path(path) {
         local opened = D.open_document(path)
         document = opened; base_dir = GLib.path_get_dirname(document.path); section = "Application"; welcome = false
+        this.update_nav_highlight()
         this.attach_document()
     }
     function save(as_copy = false, after = null) {
@@ -187,154 +315,294 @@ class Application {
             } else write(null)
         })
     }
+    function render_welcome() {
+        local self = this
+        local wrap = W.box(true, 16)
+        wrap.add_css_class("welcome-hero")
+        wrap.set_halign(Gtk.Align.center)
+        wrap.set_valign(Gtk.Align.center)
+        wrap.set_vexpand(true)
+
+        local card = W.box(true, 16)
+        card.add_css_class("welcome-card")
+        card.set_size_request(560, -1)
+
+        local icon_path = GLib.build_filenamev([GLib.path_get_dirname(GLib.path_get_dirname(GLib.canonicalize_filename(__FILE__, null))), "assets", "org.sqgi.ManifestStudio.svg"])
+        if (GLib.file_test(icon_path, GLib.FileTest.exists)) {
+            local icon = Gtk.Image.new_from_file(icon_path)
+            icon.set_pixel_size(64)
+            icon.set_halign(Gtk.Align.start)
+            card.append(icon)
+        }
+
+        local title = W.label("Make your project ready to package")
+        title.add_css_class("welcome-title")
+        card.append(title)
+
+        local sub = W.label("Configure Squirrel or native GTK 4 apps for Linux AppImage, Windows installer, and Android APK/AAB in one sqgipkg.json manifest.")
+        sub.add_css_class("welcome-subtitle")
+        card.append(sub)
+
+        local badges = W.box(false, 6)
+        badges.append(W.badge("Linux AppImage", "muted"))
+        badges.append(W.badge("Windows NSIS / Dir", "muted"))
+        badges.append(W.badge("Android APK / AAB", "muted"))
+        if (B.has_cli3) badges.append(W.badge("sqgipkg3 v3 ready", "accent"))
+        card.append(badges)
+
+        local actions = W.box(false, 10)
+        actions.set_margin_top(8)
+        local start = W.button("Set up a project", function() { self.safe(function() { self.new_project() }) })
+        start.add_css_class("suggested-action")
+        start.set_sensitive(capabilities != null)
+        widgets["welcome.new"] <- start
+        actions.append(start)
+        actions.append(W.button("Open a manifest…", function() { self.safe(function() { self.open_dialog() }) }))
+        card.append(actions)
+
+        wrap.append(card)
+        content.append(wrap)
+    }
+    function render_manifest_json() {
+        local self = this
+        local meta = SECTION_META["Manifest"]
+        content.append(W.section_header(meta.label, meta.subtitle))
+
+        local bar = W.box(false, 8)
+        bar.append(W.badge(document.valid ? "Valid JSON" : "Syntax error", document.valid ? "ok" : "error"))
+        if (this.is_v3()) bar.append(W.badge("Schema v3 (sqgipkg3)", "accent"))
+        else bar.append(W.badge("Schema v2 (sqgipkg)", "muted"))
+        local spacer = W.box(false, 0); spacer.set_hexpand(true); bar.append(spacer)
+        local fmt = W.button("Format JSON", function() { self.safe(function() {
+            if (!self.document.valid) throw "Fix JSON syntax before formatting."
+            self.document.edit_json(D.pretty(self.document.get([])))
+            self.refresh()
+        }) })
+        fmt.set_sensitive(document.valid)
+        bar.append(fmt)
+        if (!this.is_v3() && B.has_cli3) {
+            local mig = W.button("Migrate to v3", function() { self.safe(function() { self.migrate_to_v3() }) })
+            mig.set_sensitive(document.valid && !inspection.busy)
+            bar.append(mig)
+        }
+        content.append(bar)
+
+        json_view = W.textview(document.text, true)
+        json_view.set_vexpand(true)
+        local view = json_view
+        local frame = W.scroll(view)
+        frame.add_css_class("code-frame")
+        frame.set_min_content_height(420)
+        content.append(frame)
+
+        local edit_depth = 0
+        local apply_draft = function() {
+            if (!self.rendering) { self.document.edit_json(W.contents(view)); self.update_status() }
+        }
+        view.get_buffer().connect("begin-user-action", function() { edit_depth++ })
+        view.get_buffer().connect("end-user-action", function() { edit_depth--; if (edit_depth == 0) apply_draft() })
+        view.get_buffer().connect("changed", function() { if (edit_depth == 0) apply_draft() })
+
+        local diff_exp = Gtk.Expander.new("Changes since last save")
+        local changes = ""
+        try { changes = D.pretty(document.changes()) } catch (_) { changes = "The original file contains invalid JSON; save a corrected document to establish a baseline." }
+        local diff_lbl = W.label(changes); diff_lbl.add_css_class("command-box")
+        diff_exp.set_child(diff_lbl)
+        content.append(diff_exp)
+    }
     function render_content() {
         if (rendering) return
         rendering = true
         W.clear(content); json_view = null
         local self = this, query = search.get_text().tolower()
-        foreach (key in ["toolbar", "searchbar", "navigation"]) widgets[key].set_visible(!welcome)
+        foreach (key in ["toolbar", "searchbar", "navigation", "right_bar"]) {
+            if (key in widgets) widgets[key].set_visible(!welcome)
+        }
+        this.update_nav_highlight()
         if (welcome && query == "") {
-            content.append(W.heading("Make your project ready to package"))
-            content.append(W.label("Choose your script or native application, where it should run, and any extra files it needs. We will save these choices in sqgipkg.json. Review lets you check your choices and build packages with sqgipkg."))
-            local start = W.button("Set up a project", function() { self.safe(function() { self.new_project() }) })
-            start.add_css_class("suggested-action")
-            start.set_sensitive(capabilities != null); content.append(start); widgets["welcome.new"] <- start
-            content.append(W.button("Open a manifest…", function() { self.safe(function() { self.open_dialog() }) }))
+            this.render_welcome()
         } else if (section == "Manifest" && query == "") {
-            content.append(W.label("Manifest JSON — invalid drafts remain editable and undoable. Unknown fields are preserved."))
-            json_view = W.textview(document.text, true); json_view.set_vexpand(true)
-            local view = json_view
-            content.append(W.scroll(view))
-            local edit_depth = 0
-            local apply_draft = function() {
-                if (!self.rendering) { self.document.edit_json(W.contents(view)); self.update_status() }
+            this.render_manifest_json()
+        } else if (section == "Review" && query == "") {
+            this.render_review()
+        } else {
+            local meta = section in SECTION_META ? SECTION_META[section] : { label = section, subtitle = "" }
+            content.append(W.section_header(query == "" ? meta.label : "Matching settings", query == "" ? meta.subtitle : "Filtering all manifest fields matching '" + query + "'"))
+            if (!document.valid) {
+                local warn = W.box(false, 8); warn.add_css_class("diag-row"); warn.add_css_class("diag-error")
+                warn.append(W.label("Invalid JSON in Manifest tab — fix or undo before editing settings."))
+                content.append(warn)
             }
-            view.get_buffer().connect("begin-user-action", function() { edit_depth++ })
-            view.get_buffer().connect("end-user-action", function() { edit_depth--; if (edit_depth == 0) apply_draft() })
-            view.get_buffer().connect("changed", function() { if (edit_depth == 0) apply_draft() })
-            content.append(W.label("Changes since last save"))
-            local changes = ""
-            try { changes = D.pretty(document.changes()) } catch (_) { changes = "The original file contains invalid JSON; save a corrected document to establish a baseline." }
-            content.append(W.label(changes))
-        } else if (section == "Review" && query == "") this.render_review()
-        else {
-            content.append(W.heading(query == "" ? (section == "Appearance/installer" ? "Appearance / languages" : section) : "Matching settings — Edit opens the field or its containing object"))
-            if (!document.valid) content.append(W.label("Fix or undo the invalid JSON in Manifest before editing settings."))
             if (query == "" && document.valid) Common.Common(this).render(section)
-            local rows = W.box(), count = 0, configured = 0
+            local rows = W.box(true, 4), count = 0, configured = 0
             local properties = C.schema["$defs"].manifest.properties
             local ordered = []
             foreach (key, _ in properties) ordered.push(key)
             ordered.sort()
             foreach (key in ordered) {
-                local field = key, field_spec = properties[key], meta = C.info("manifest", field)
-                local matches = query != "" && (field.tolower().find(query) != null || meta.label.tolower().find(query) != null || meta.help.tolower().find(query) != null)
-                // Nested keys are searchable through their root object, without flattening authored paths.
+                local field = key, field_spec = properties[key], fmeta = C.info("manifest", field)
+                local matches = query != "" && (field.tolower().find(query) != null || fmeta.label.tolower().find(query) != null || fmeta.help.tolower().find(query) != null)
                 if (query != "" && !matches) matches = sqgi.json.stringify(C.resolve(field_spec)).tolower().find(query) != null
                 if (query != "" && !matches) foreach (id, nested in C.metadata.fields) {
                     if ((id.tolower().find(query) != null || nested.label.tolower().find(query) != null || nested.help.tolower().find(query) != null) &&
                         C.contains_definition(field_spec, id.slice(0, id.find(".")))) matches = true
                 }
-                if (query != "" ? !matches : meta.section != section) continue
+                if (query != "" ? !matches : fmeta.section != section) continue
                 count++; if (document.has([field])) configured++
-                local preview = document.has([field]) ? sqgi.json.stringify(document.get([field])) : "Default / unset"
-                if (GLib.utf8_strlen(preview, -1) > 100) preview = GLib.utf8_substring(preview, 0, 100) + "…"
-                local row = W.box(false), title = W.label(meta.label + "  [" + field + "]\n" + preview)
-                title.set_hexpand(true); title.set_tooltip_text(meta.help); row.append(title)
+                local preview = document.has([field]) ? sqgi.json.stringify(document.get([field])) : "Default"
+                if (GLib.utf8_strlen(preview, -1) > 90) preview = GLib.utf8_substring(preview, 0, 90) + "…"
+                local row = W.box(false, 10); row.add_css_class("setting-row")
+                local text_col = W.box(true, 2); text_col.set_hexpand(true)
+                local title = W.heading(fmeta.label + "  (" + field + ")")
+                title.set_tooltip_text(fmeta.help)
+                local val = W.dim_label(preview)
+                text_col.append(title); text_col.append(val)
+                row.append(text_col)
                 local edit = W.button(document.has([field]) ? "Edit…" : "Set…", function() { self.safe(function() { self.fields.edit([field], field_spec) }) })
-                edit.set_sensitive(document.valid); widgets["field." + field] <- edit; row.append(edit)
+                edit.set_valign(Gtk.Align.center); edit.set_sensitive(document.valid); widgets["field." + field] <- edit; row.append(edit)
                 local reset = W.button("Reset", function() { self.safe(function() { self.document.unset([field]); self.refresh() }) })
-                reset.set_sensitive(document.valid && document.has([field])); row.append(reset)
+                reset.set_valign(Gtk.Align.center); reset.set_sensitive(document.valid && document.has([field])); row.append(reset)
                 rows.append(row)
             }
-            if (query != "") { content.append(rows); if (!count) content.append(W.label("No matching settings. Try a task name such as installer, files, or runtime.")) }
-            else {
-                local details = Gtk.Expander.new("Advanced configuration — " + configured + " configured, " + count + " available")
-                local body = W.box(); body.append(W.label("Full manifest controls, including aliases and custom values. Reset removes an override; resolve the plan to see what sqgipkg uses afterwards.")); body.append(rows)
+            if (query != "") {
+                local card = W.card(null, null)
+                card.append(rows)
+                if (!count) card.append(W.dim_label("No matching settings. Try a keyword such as installer, files, or runtime."))
+                content.append(card)
+            } else {
+                local details = Gtk.Expander.new("Advanced configuration (" + configured + " configured, " + count + " available)")
+                local body = W.card(null, "All schema overrides for this section. Reset removes an override.")
+                body.append(rows)
                 details.set_child(body); content.append(details); widgets["advanced"] <- details
             }
         }
         rendering = false
     }
     function render_review() {
-        local self = this, buttons = W.box(false)
+        local self = this, v3 = this.is_v3()
         local native_app = document.get(["entry", "type"]) == "native"
-        content.append(W.heading("Review your packaging manifest"))
-        content.append(W.label("Check validates local inputs; Resolve plan explains the selected outputs. Neither builds a package. You can save a draft with unresolved issues."))
+        local meta = SECTION_META["Review"]
+        content.append(W.section_header(meta.label, meta.subtitle))
+
+        // Action card
+        local action_card = W.card("Actions", "Check validates local inputs; Resolve plan previews every output target.")
+        local buttons = W.box(false, 8)
         foreach (action in ["check", "explain"]) {
             local command = action
             local button = W.button(action == "check" ? "Check project" : "Resolve plan", function() { self.inspect(command) })
             if (action == "check") button.add_css_class("suggested-action")
             button.set_sensitive(document.valid && !inspection.busy); widgets[action] <- button; buttons.append(button)
         }
-        local cancel = W.button("Cancel inspection", function() { self.inspection.cancel() }); cancel.set_sensitive(inspection.busy); buttons.append(cancel)
-        widgets["inspection.cancel"] <- cancel; content.append(buttons)
-        local runtime = W.button(native_app ? "Configure native build…" : "Configure runtime…", function() { self.navigate("Runtime/native code") })
-        runtime.set_sensitive(document.valid); widgets["review.runtime"] <- runtime; content.append(runtime)
+        local cancel = W.button("Cancel", function() { self.inspection.cancel() })
+        cancel.set_sensitive(inspection.busy); cancel.set_visible(inspection.busy)
+        widgets["inspection.cancel"] <- cancel; buttons.append(cancel)
+        local runtime = W.button(native_app ? "Native build…" : "Runtime…", function() { self.navigate("Runtime/native code") })
+        runtime.set_sensitive(document.valid); widgets["review.runtime"] <- runtime; buttons.append(runtime)
+        if (!v3 && B.has_cli3) {
+            local mig = W.button("Migrate to v3", function() { self.safe(function() { self.migrate_to_v3() }) })
+            mig.set_sensitive(document.valid && !inspection.busy)
+            buttons.append(mig)
+        }
+        action_card.append(buttons)
+
+        // Build & CLI command card
         local ready = document.valid && document.path != null && !document.dirty
-        content.append(W.label(ready ? "Manifest saved. Building may download dependencies and run your project’s build commands. Checks do not prove the finished package runs on another machine." :
-            "Save this draft before copying a packaging command. Unsaved changes have not been written to disk."))
-        local save = W.button("Save manifest", function() { self.save() }); save.set_sensitive(document.valid); content.append(save)
-        if (ready) content.append(W.label("From the project directory:\n" + B.printable(B.command("build", document.path))))
+        local build_card = W.card("Build & CLI", ready ? "Manifest saved and ready to package." : "Save this draft before building or copying the CLI command.")
+        local build_row = W.box(false, 8)
         local build = W.button("Build selected packages…", function() { self.safe(function() { self.start_build() }) })
         build.add_css_class("suggested-action")
         build.set_sensitive(ready && !inspection.busy && !build_job.busy && build_job.available())
-        widgets["review.build"] <- build; content.append(build)
-        if (build_job.revision != null) {
-            content.append(W.label("Last build: " + build_job.state + "\nManifest: " + build_job.revision.path))
-            content.append(W.button("Show last build log…", function() { self.show_build(self.build_job.revision, false) }))
+        widgets["review.build"] <- build; build_row.append(build)
+        if (!ready) {
+            local save = W.button("Save manifest", function() { self.save() }); save.set_sensitive(document.valid); build_row.append(save)
         }
-        if (!build_job.available()) content.append(W.label("Build supervision is unavailable in this installation. Copy the command below to build in a terminal."))
-        local copy = W.button("Copy packaging command", function() { self.safe(function() {
+        local copy = W.button("Copy command", function() { self.safe(function() {
             local revision = self.document.build_revision()
-            local command = B.printable(B.command("build", revision.path))
+            local command = B.printable(B.command("build", revision.path, self.is_v3()))
             local provider = Gdk.ContentProvider.new_for_bytes("text/plain;charset=utf-8", GLib.Bytes.new(command))
             if (!self.window.get_clipboard().set_content(provider)) throw "The clipboard could not accept the packaging command"
-            self.update_status("Copied the command for the saved manifest. Run it from the project directory.")
-        }) }); copy.set_sensitive(ready); widgets["review.copy"] <- copy; content.append(copy)
+            self.update_status("Copied the command for the saved manifest.")
+        }) }); copy.set_sensitive(ready); widgets["review.copy"] <- copy; build_row.append(copy)
+        if (build_job.revision != null) {
+            build_row.append(W.button("Show last build log…", function() { self.show_build(self.build_job.revision, false) }))
+        }
+        build_card.append(build_row)
+        if (ready) {
+            local cmd_lbl = W.label(B.printable(B.command("build", document.path, v3)))
+            cmd_lbl.set_selectable(true); cmd_lbl.add_css_class("command-box")
+            build_card.append(cmd_lbl)
+        }
+        if (build_job.revision != null) {
+            build_card.append(W.dim_label("Last build: " + build_job.state + " (" + build_job.revision.path + ")"))
+        }
+        if (!build_job.available()) build_card.append(W.dim_label("Build supervision is unavailable here. Run the copied command in a terminal."))
+        content.append(action_card)
+        content.append(build_card)
+
+        // Diagnostics & Status
+        local diag_card = W.card("Validation & Plan")
         local plan_record = null
         foreach (action in ["check", "explain"]) {
             local record = results[action], state = G.state(action, record, document, base_dir)
+            local state_row = W.box(false, 8)
+            local pill_variant = state.find("Passed") != null || state.find("Ready") != null ? "ok" :
+                state.find("Not ") != null ? "muted" : state.find("failed") != null || state.find("issue") != null ? "error" : "warn"
+            state_row.append(W.badge(action == "check" ? "CHECK" : "PLAN", pill_variant))
             local label = W.label((action == "check" ? "Validation: " : "Plan: ") + state)
-            widgets["review." + action + ".state"] <- label; content.append(label)
+            label.set_hexpand(true)
+            widgets["review." + action + ".state"] <- label
+            state_row.append(label)
+            diag_card.append(state_row)
             if (record == null || record.pending || record.error != null) continue
             local current = G.current(record, document, base_dir)
-            local info = W.box(), info_count = 0
+            local info = W.box(true, 4), info_count = 0
             if ("diagnostics" in record.result) foreach (diagnostic in record.result.diagnostics) {
                 local item = diagnostic
-                local row = W.box(false), message = W.label(item.severity.toupper() + ": " + item.message)
+                local sev = item.severity.tolower()
+                local row = W.box(false, 10)
+                row.add_css_class("diag-row")
+                row.add_css_class(sev == "error" ? "diag-error" : sev == "warning" ? "diag-warning" : "diag-info")
+                local message = W.label(item.severity.toupper() + ": " + item.message)
                 message.set_hexpand(true); row.append(message)
-                if (item.path.len()) {
+                if ("path" in item && item.path.len()) {
                     local edit = W.button("Fix setting…", function() { self.safe(function() { self.fix_setting(item.path) }) })
-                    edit.set_sensitive(document.valid && current); row.append(edit)
+                    edit.set_valign(Gtk.Align.center); edit.set_sensitive(document.valid && current); row.append(edit)
                 }
-                if (item.severity == "info") { info.append(row); info_count++ } else content.append(row)
+                if (sev == "info") { info.append(row); info_count++ } else diag_card.append(row)
             }
-            if (info_count) { local details = Gtk.Expander.new("Checks performed — " + info_count); details.set_child(info); content.append(details) }
+            if (info_count) { local details = Gtk.Expander.new("Checks performed (" + info_count + ")"); details.set_child(info); diag_card.append(details) }
             if (current && "configurations" in record.result && record.result.configurations.len()) plan_record = record
         }
+        content.append(diag_card)
+
+        // Resolved Output Cards
         local suggested_features = {}, output_index = 0
         if (plan_record != null) foreach (plan in plan_record.result.configurations) {
+            local out_card = W.card(null, null)
+            local top = W.box(false, 8)
+            top.append(W.badge(plan.architecture, "accent"))
             local summary = W.label(G.target_label(plan.target) + " · " + plan.architecture + "\nPackages go in: " + plan.output)
-            content.append(summary)
+            summary.set_hexpand(true)
+            top.append(summary)
+            out_card.append(top)
             widgets["review.output." + output_index] <- summary
-            local output_details = W.box()
+
+            local output_details = W.box(true, 6)
             local android = "android" in plan
             local entry = android && plan.entry_type == "native" ? plan.entry.library + " → " + plan.entry.symbol : plan.entry
             output_details.append(W.label(plan.name + "\nStarts: " + entry))
-            output_details.append(W.label(android ? "Android SDK: " + plan.android.sdk + " · minimum API " + plan.android.min_sdk + " · " + plan.android.variant +
-                (plan.runtime.recipe ? "\nRuntime: selected SQGI sources with pinned GNOME libraries; JIT and typed kernels disabled." : "\nRuntime: pinned SQGI/GNOME packages; JIT and typed kernels disabled.") : native_app ? "Starts a native executable; no SQGI runtime is needed." :
-                (plan.runtime.recipe ? "Runtime: build SQGI from the selected source/revision. Revision: " + plan.runtime.revision :
-                ("package" in plan.runtime && plan.runtime.package != null ? "Runtime: prebuilt SQGI from Ooblerg. Binary capabilities have not been verified." :
-                "Runtime: existing build or installed SQGI. Binary capabilities have not been verified."))))
+            output_details.append(W.dim_label(android ? "Android SDK: " + plan.android.sdk + " · API " + plan.android.min_sdk + " · " + plan.android.variant :
+                native_app ? "Native executable — no SQGI runtime needed." :
+                (plan.runtime.recipe ? "Runtime: SQGI source build (" + plan.runtime.revision + ")" :
+                ("package" in plan.runtime && plan.runtime.package != null ? "Runtime: prebuilt SQGI from Ooblerg." :
+                "Runtime: local/installed SQGI."))))
             if ("ooblerg_packages" in plan && plan.ooblerg_packages.len())
-                output_details.append(W.label("Linux dependencies: Ubuntu " + plan.linux_suite + " plus Ooblerg: " + G.list_text(plan.ooblerg_packages)))
+                output_details.append(W.dim_label("Linux deps: Ubuntu " + plan.linux_suite + " + Ooblerg: " + G.list_text(plan.ooblerg_packages)))
             foreach (project in plan.native) if ("package" in project && project.package != "")
-                output_details.append(W.label(project.name + ": use Ooblerg " + project.package + " for this output; source recipe kept."))
-            output_details.append(W.label("Declared features: " + G.list_text(plan.features) + "\nExtra assets: " + G.list_text(plan.resources) +
-                "\nScript directories: " + G.list_text(plan.script_dirs)))
+                output_details.append(W.dim_label(project.name + ": Ooblerg " + project.package))
+            output_details.append(W.dim_label("Features: " + G.list_text(plan.features) + "  •  Assets: " + G.list_text(plan.resources) + "  •  Scripts: " + G.list_text(plan.script_dirs)))
             if ("import_evidence" in plan.discovery) foreach (item in plan.discovery.import_evidence) {
-                output_details.append(W.label("Import found: " + item.namespace + " in " + item.file))
+                output_details.append(W.dim_label("Import: " + item.namespace + " in " + item.file))
                 local names = { Gtk = "gtk4", Gst = "gstreamer", GdkPixbuf = "gdk-pixbuf", Soup = "soup3" }
                 if (!(item.namespace in names)) continue
                 local feature = names[item.namespace], declared = document.get(["features"])
@@ -348,22 +616,26 @@ class Application {
                     }) }))
                 }
             }
-            local evidence = Gtk.Expander.new("Package details and complete plan")
-            local details = W.box()
-            details.append(W.label("Static inspection cannot prove all dynamically loaded files are included. " + plan.generated_outputs))
-            details.append(W.label("Resolved plan, including native commands and dependencies:\n" + D.pretty(plan)))
+            local evidence = Gtk.Expander.new("Complete resolved JSON")
+            local details = W.box(true, 6)
+            details.append(W.dim_label(plan.generated_outputs))
+            local plan_lbl = W.label(D.pretty(plan)); plan_lbl.add_css_class("command-box")
+            details.append(plan_lbl)
             evidence.set_child(details); output_details.append(evidence)
             local expanded = Gtk.Expander.new("Launch, files and dependency details")
-            expanded.set_child(output_details); content.append(expanded)
+            expanded.set_child(output_details); out_card.append(expanded)
             widgets["review.output.details." + output_index] <- expanded
+            content.append(out_card)
             output_index++
-        } else content.append(W.label("Run Check project or Resolve plan to see what starts, output architectures, runtime and file evidence."))
-        local reference = Gtk.Expander.new("Technical details and CLI reference"), listing = W.box()
-        if (capabilities != null) listing.append(W.label("Editor runtime: SQGI " + capabilities.runtime.sqgi_version +
-            ", JIT " + (capabilities.runtime.jit ? "enabled" : "disabled") + ", kernels " + capabilities.runtime.kernel_backend +
-            ". This is the editor runtime, not proof of the packaged runtime's capabilities."))
+        } else {
+            content.append(W.dim_label("Run Check project or Resolve plan to preview output architectures, runtime, and detected imports."))
+        }
+
+        local reference = Gtk.Expander.new("Technical details and CLI reference"), listing = W.card(null, null)
+        if (capabilities != null) listing.append(W.dim_label("Editor runtime: SQGI " + capabilities.runtime.sqgi_version +
+            ", JIT " + (capabilities.runtime.jit ? "enabled" : "disabled") + ", kernels " + capabilities.runtime.kernel_backend))
         local keys = []; foreach (key, _ in C.metadata.cli) keys.push(key); keys.sort()
-        foreach (key in keys) listing.append(W.label("--" + key + " (" + C.metadata.cli[key].classification + ")\n" + C.metadata.cli[key].description))
+        foreach (key in keys) listing.append(W.dim_label("--" + key + " (" + C.metadata.cli[key].classification + "): " + C.metadata.cli[key].description))
         reference.set_child(listing); content.append(reference)
     }
     function start_build() {
@@ -375,13 +647,19 @@ class Application {
         if (build_dialog != null) { build_dialog.present(); return }
         local dialog = Gtk.Window.new()
         build_dialog = dialog
-        dialog.set_title("Build selected packages"); dialog.set_transient_for(window); dialog.set_modal(true)
-        dialog.set_default_size(850, 600)
-        local body = W.padded(W.box()), label = W.label("Starting build…")
-        local details = W.label("Manifest: " + revision.path + "\nBuild output is not a target runtime test.")
-        local view = W.textview(""), location = W.label("")
-        local output_list = W.box(), action_error = W.label("")
-        local error_details = Gtk.Expander.new("Technical details"), raw_error = W.label("")
+        dialog.set_title("Build Packages")
+        dialog.set_transient_for(window); dialog.set_modal(true)
+        dialog.set_default_size(880, 620)
+        local body = W.padded(W.box(true, 10))
+        local header_card = W.card(null, null)
+        local label = W.heading("Starting build…")
+        local details = W.dim_label("Manifest: " + revision.path)
+        header_card.append(label); header_card.append(details)
+
+        local view = W.textview(""), location = W.dim_label("")
+        local output_list = W.box(true, 6), action_error = W.label("")
+        action_error.add_css_class("diag-row"); action_error.add_css_class("diag-error")
+        local error_details = Gtk.Expander.new("Technical details"), raw_error = W.dim_label("")
         error_details.set_child(raw_error); error_details.set_visible(false); action_error.set_visible(false)
         local show_error = function(message, error) {
             action_error.set_text(message); action_error.set_visible(true)
@@ -390,15 +668,22 @@ class Application {
         local follow = Gtk.CheckButton.new_with_label("Follow new output")
         follow.set_active(true)
         local log_scroll = W.scroll(view)
+        log_scroll.add_css_class("code-frame")
         local adjustment = log_scroll.get_vadjustment()
         local follow_end = function() {
             if (follow.get_active()) adjustment.set_value(adjustment.get_upper() - adjustment.get_page_size())
         }
         adjustment.connect("changed", follow_end)
         local cancel = W.button("Cancel build", function() { self.safe(function() { self.build_job.cancel() }) })
+        cancel.add_css_class("destructive-action")
         local close = W.button("Close", function() { if (!self.build_job.busy) dialog.close() })
-        local actions = W.box(false); actions.append(cancel); actions.append(close)
-        body.append(label); body.append(details); body.append(output_list); body.append(action_error); body.append(error_details); body.append(follow); body.append(log_scroll); body.append(location); body.append(actions)
+        local actions = W.box(false, 8)
+        actions.append(follow)
+        local sp = W.box(false, 0); sp.set_hexpand(true); actions.append(sp)
+        actions.append(cancel); actions.append(close)
+
+        body.append(header_card); body.append(output_list); body.append(action_error); body.append(error_details)
+        body.append(log_scroll); body.append(location); body.append(actions)
         dialog.set_child(body)
         widgets["build.state"] <- label; widgets["build.log"] <- view
         widgets["build.action.error"] <- action_error; widgets["build.action.details"] <- error_details
@@ -425,9 +710,15 @@ class Application {
             close.set_sensitive(!self.build_job.busy)
             W.clear(output_list)
             if (!self.build_job.busy) {
-                if (self.build_job.result_error != null) output_list.append(W.label(self.build_job.result_error))
+                if (self.build_job.result_error != null) {
+                    local err = W.label(self.build_job.result_error)
+                    err.add_css_class("diag-row"); err.add_css_class("diag-error")
+                    output_list.append(err)
+                }
                 if (self.build_job.outputs != null) foreach (index, item in self.build_job.outputs) {
-                    local output = item, row = W.box(false), name = W.label(item.label + "\n" + item.path)
+                    local output = item, row = W.box(false, 10)
+                    row.add_css_class("studio-card")
+                    local name = W.label(item.label + "\n" + item.path)
                     name.set_hexpand(true); name.set_selectable(true); row.append(name)
                     local reveal = W.button("Open folder", function() {
                         action_error.set_visible(false); error_details.set_visible(false)
@@ -442,6 +733,7 @@ class Application {
                                 throw "No application accepted the folder"
                         } catch (error) { show_error("Could not open the folder. Copy the path above and open it in your file manager.", error) }
                     })
+                    reveal.set_valign(Gtk.Align.center)
                     row.append(reveal)
                     self.widgets["build.output." + index] <- name; self.widgets["build.reveal." + index] <- reveal
                     output_list.append(row)
@@ -467,25 +759,27 @@ class Application {
             record.pending = false; record.error = e.tostring()
             self.render_content(); self.update_status("Inspection did not finish: " + e)
         })
-        this.render_content(); this.update_status("Inspecting locally with sqgipkg. No application or build hooks are executed.")
+        this.render_content(); this.update_status("Inspecting locally. No application or build hooks are executed.")
     }
     function new_project() {
-        if (capabilities == null) { this.update_status("Wait for sqgipkg capabilities, or fix the reported startup error."); return }
+        if (capabilities == null) { this.update_status("Wait for capabilities, or fix the reported startup error."); return }
         local self = this, step = 0, candidate = null
-        local dialog = Gtk.Dialog.new(); dialog.set_title("Set up your application"); dialog.set_transient_for(window); dialog.set_modal(true); dialog.set_default_size(720, 660)
+        local dialog = Gtk.Dialog.new(); dialog.set_title("Set up your application"); dialog.set_transient_for(window); dialog.set_modal(true); dialog.set_default_size(720, 640)
         dialog.add_button("Cancel", Gtk.ResponseType.cancel)
-        local body = W.padded(W.box()), controls = W.box(false), error = W.label("")
+        local body = W.padded(W.box(true, 12)), controls = W.box(false, 8), error = W.label("")
+        controls.set_margin_start(12); controls.set_margin_end(12); controls.set_margin_bottom(12)
+        error.set_margin_start(12); error.set_margin_end(12)
         dialog.get_content_area().append(W.scroll(body)); dialog.get_content_area().append(error); dialog.get_content_area().append(controls)
         local directory = W.entry(base_dir), names = [], labels = []
         foreach (item in G.templates) { names.push(item.key); labels.push(item.label) }
-        local template = W.dropdown(labels), template_help = W.label(G.templates[0].help)
+        local template = W.dropdown(labels), template_help = W.dim_label(G.templates[0].help)
         template.connect("notify::selected", function(_, ...) { template_help.set_text(G.templates[template.get_selected()].help) })
-        local name_control = Common.text_control(dialog, "Application name", "The name people will see for your application.", "My application")
-        local entry_control = Common.text_control(dialog, "Main script", "The Squirrel script that starts your app. Paths start at your project directory.", "main.nut", "file", function() { return directory.get_text() })
-        local executable_control = Common.text_control(dialog, "Built executable", "Name relative to the build directory, such as verminal or src/verminal. sqgipkg resolves each selected CPU and adds .exe for Windows.", "my-app")
+        local name_control = Common.text_control(dialog, "Application name", "Display name for your application.", "My application")
+        local entry_control = Common.text_control(dialog, "Main script", "Squirrel entry script relative to the project folder.", "main.nut", "file", function() { return directory.get_text() })
+        local executable_control = Common.text_control(dialog, "Built executable", "Path inside the build folder (e.g. src/my-app).", "my-app")
         local build_system = W.dropdown(["Meson", "CMake"])
         local native_app = function() { return names[template.get_selected()] == "native-application" }
-        local output_control = Common.text_control(dialog, "Save packages in", "This folder receives packages when you build from Review or run sqgipkg. It does not contain the manifest.", "dist", "folder", function() { return directory.get_text() })
+        local output_control = Common.text_control(dialog, "Save packages in", "Destination directory for built packages.", "dist", "folder", function() { return directory.get_text() })
         local name = name_control.input, entry = entry_control.input, output = output_control.input
         local target_control = Common.target_control(capabilities, O.defaults(capabilities))
         local redraw = null
@@ -530,7 +824,9 @@ class Application {
             } catch (e) { error.set_text("Error: " + e) }
         })
         local back = W.button("Back", function() { if (step > 0) { step--; redraw() } })
-        next.add_css_class("suggested-action"); controls.append(back); controls.append(next)
+        next.add_css_class("suggested-action")
+        local sp = W.box(false, 0); sp.set_hexpand(true)
+        controls.append(back); controls.append(sp); controls.append(next)
         widgets["wizard.error"] <- error; widgets["wizard.next"] <- next; widgets["wizard.back"] <- back
         widgets["wizard.directory"] <- directory; widgets["wizard.name"] <- name; widgets["wizard.entry"] <- entry
         widgets["wizard.template"] <- template
@@ -539,33 +835,45 @@ class Application {
         widgets["wizard.output.format"] <- target_control.format
         redraw = function() {
             W.clear(body); back.set_sensitive(step > 0); next.set_label(step == 3 ? "Save manifest" : "Next")
-            body.append(W.heading((step + 1) + " of 4 — " + ["Choose your project", "Describe your app", "Choose your outputs", "Review your choices"][step]))
+            local hdr = W.box(false, 8); hdr.add_css_class("wizard-step-bar")
+            hdr.append(W.badge("Step " + (step + 1) + " / 4", "accent"))
+            hdr.append(W.heading(["Choose your project", "Describe your app", "Choose your outputs", "Review your choices"][step]))
+            body.append(hdr)
             if (step == 0) {
-                local label = W.label("Project directory — contains your source and the new sqgipkg.json"); label.set_mnemonic_widget(directory)
-                body.append(label); body.append(directory)
-                body.append(W.button("Choose project folder…", function() { W.choose(dialog, Gtk.FileChooserAction.select_folder, directory.get_text(), function(path) { directory.set_text(path) }) }))
-                local template_label = W.label("What kind of application is this?"); template_label.set_mnemonic_widget(template)
-                body.append(template_label); body.append(template); body.append(template_help)
+                local c = W.card("Project folder", "Directory containing your source and new sqgipkg.json")
+                local drow = W.box(false, 8); drow.append(directory)
+                drow.append(W.button("Browse…", function() { W.choose(dialog, Gtk.FileChooserAction.select_folder, directory.get_text(), function(path) { directory.set_text(path) }) }))
+                c.append(drow); body.append(c)
+                local tc = W.card("Application template", "Pick a starting point; you can customize everything later.")
+                tc.append(template); tc.append(template_help); body.append(tc)
             } else if (step == 1) {
-                body.append(name_control.body)
+                local c = W.card("Application details")
+                c.append(name_control.body)
                 if (native_app()) {
-                    body.append(executable_control.body)
-                    local label = W.heading("Application build system"); label.set_mnemonic_widget(build_system)
-                    body.append(label); body.append(build_system)
-                    body.append(W.label("The project directory must contain meson.build or CMakeLists.txt. Library dependencies and extra build options can be configured after saving."))
-                } else body.append(entry_control.body)
+                    c.append(executable_control.body)
+                    local label = W.heading("Build system"); label.set_mnemonic_widget(build_system)
+                    c.append(label); c.append(build_system)
+                    c.append(W.dim_label("Requires meson.build or CMakeLists.txt in the project folder."))
+                } else c.append(entry_control.body)
+                body.append(c)
             } else if (step == 2) {
-                body.append(target_control.body); body.append(output_control.body)
-                body.append(W.label("You can change this selection later in Targets. Review shows every selected output before you package."))
+                local c = W.card(null, null)
+                c.append(target_control.body)
+                body.append(c)
+                local oc = W.card(null, null)
+                oc.append(output_control.body)
+                body.append(oc)
             } else {
+                local sc = W.card("Summary")
                 local summary = W.label(name.get_text() + "\nStarts: " + (native_app() ? executable_control.input.get_text() + " (built native executable)" : entry.get_text()) + "\nProject: " + directory.get_text() +
                     "\nApplication type: " + G.templates[template.get_selected()].label + "\nOutputs:\n" + O.summary(target_control.selection()) +
                     "\nPackages go in: " + output.get_text())
-                body.append(summary); self.widgets["wizard.summary"] <- summary
-                body.append(W.label((native_app() ? "Builds the application with " + (build_system.get_selected() == 0 ? "Meson" : "CMake") + " for each output. No SQGI runtime is needed. " : "The entry script and its literal imports are included. Add folders in Files for scripts selected dynamically. ") + "Extra assets can be added in Files. No package has been built and inputs have not been checked yet."))
-                body.append(W.label("Save to " + GLib.build_filenamev([directory.get_text(), "sqgipkg.json"]) +
-                    "\nNext: Check project in Review to find missing inputs and inspect the actual outputs. You can save this draft before resolving issues. Existing files are never overwritten."))
-                local details = Gtk.Expander.new("Manifest JSON (optional)"); details.set_child(W.label(candidate.text)); body.append(details)
+                sc.append(summary); self.widgets["wizard.summary"] <- summary
+                sc.append(W.dim_label("Save to " + GLib.build_filenamev([directory.get_text(), "sqgipkg.json"])))
+                body.append(sc)
+                local details = Gtk.Expander.new("Preview Manifest JSON")
+                local pv = W.label(candidate.text); pv.add_css_class("command-box")
+                details.set_child(pv); body.append(details)
             }
         }
         dialog.connect("response", function(_) { dialog.destroy() })

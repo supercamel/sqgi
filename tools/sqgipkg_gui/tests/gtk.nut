@@ -165,12 +165,21 @@ app.connect("activate", function() {
                     require(editor.widgets["review.output." + i].get_text().find(plans[i].architecture) != null, "compact output names its architecture")
                     require(!editor.widgets["review.output.details." + i].get_expanded(), "output evidence starts collapsed")
                 }
-                local sibling = editor.widgets["review.copy"].get_next_sibling(), found_output = false
-                while (sibling != null) {
-                    try { if (sibling.get_text() == editor.widgets["review.output.0"].get_text()) found_output = true } catch (_) {}
-                    sibling = sibling.get_next_sibling()
+                local preorder = function(root, out, fn) {
+                    out.push(root)
+                    local ch = root.get_first_child()
+                    while (ch != null) { fn(ch, out, fn); ch = ch.get_next_sibling() }
                 }
-                require(found_output, "packaging action precedes resolved detail")
+                local nodes = []
+                preorder(editor.content, nodes, preorder)
+                local copy_label = editor.widgets["review.copy"].get_label()
+                local output_text = editor.widgets["review.output.0"].get_text()
+                local copy_pos = -1, output_pos = -1
+                foreach (idx, node in nodes) {
+                    try { if (copy_pos == -1 && node.get_label() == copy_label) copy_pos = idx } catch (_) {}
+                    try { if (output_pos == -1 && node.get_text() == output_text) output_pos = idx } catch (_) {}
+                }
+                require(copy_pos != -1 && output_pos != -1 && copy_pos < output_pos, "packaging action precedes resolved detail")
             }
             capture("compact-review")
         },
