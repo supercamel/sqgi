@@ -194,6 +194,9 @@ SQSharedState::~SQSharedState()
     _array_len_closure.Null();
     _array_append_closure.Null();
     _array_push_closure.Null();
+    _empty_string.Null();
+    for(SQInteger i = 0; i < 128; ++i) _ascii_char_strings[i].Null();
+    for(SQInteger i = 0; i < 100; ++i) _small_int_strings[i].Null();
     _string_default_delegate.Null();
     _number_default_delegate.Null();
     _closure_default_delegate.Null();
@@ -749,4 +752,32 @@ void SQStringTable::Remove(SQString *bs)
         s = s->_next;
     }
     assert(0);//if this fail something is wrong
+}
+
+
+const SQObjectPtr &SQSharedState::InitEmptyString()
+{
+    _empty_string = SQString::Create(this, _SC(""), 0);
+    return _empty_string;
+}
+
+const SQObjectPtr &SQSharedState::InitAsciiCharString(unsigned char c)
+{
+    SQChar ch = (SQChar)c;
+    _ascii_char_strings[c] = SQString::Create(this, &ch, 1);
+    return _ascii_char_strings[c];
+}
+
+const SQObjectPtr &SQSharedState::InitSmallIntString(SQInteger n)
+{
+    SQChar buf[4];
+    SQInteger len = 0;
+    if(n >= 10) {
+        buf[len++] = (SQChar)(_SC('0') + (n / 10));
+        buf[len++] = (SQChar)(_SC('0') + (n % 10));
+    } else {
+        buf[len++] = (SQChar)(_SC('0') + n);
+    }
+    _small_int_strings[n] = SQString::Create(this, buf, len);
+    return _small_int_strings[n];
 }

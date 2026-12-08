@@ -7,7 +7,8 @@
 #include "sqclass.h"
 
 static inline bool sq_member_cache_hit(SQMemberCache *cache,
-    const SQObjectPtr &self, const SQObjectPtr &key, SQObjectPtr &dest)
+    const SQObjectPtr &self, const SQObjectPtr &key, SQObjectPtr &dest,
+    SQSharedState *ss = NULL)
 {
     if(!cache || cache->_kind == SQ_MEMBER_CACHE_EMPTY ||
         cache->_index < 0) {
@@ -20,6 +21,21 @@ static inline bool sq_member_cache_hit(SQMemberCache *cache,
         // or deleted field misses normally, even if the old index is reused.
         return sq_type(self) == OT_TABLE &&
             _table(self)->GetCachedSlot(cache->_index, key, dest);
+    }
+
+    if(cache->_kind == SQ_MEMBER_CACHE_STRING_DELEGATE_SLOT) {
+        return ss && sq_type(self) == OT_STRING &&
+            _table(ss->_string_default_delegate)->GetCachedSlot(cache->_index, key, dest);
+    }
+
+    if(cache->_kind == SQ_MEMBER_CACHE_NUMBER_DELEGATE_SLOT) {
+        return ss && (sq_type(self) == OT_INTEGER || sq_type(self) == OT_FLOAT) &&
+            _table(ss->_number_default_delegate)->GetCachedSlot(cache->_index, key, dest);
+    }
+
+    if(cache->_kind == SQ_MEMBER_CACHE_ARRAY_DELEGATE_SLOT) {
+        return ss && sq_type(self) == OT_ARRAY &&
+            _table(ss->_array_default_delegate)->GetCachedSlot(cache->_index, key, dest);
     }
 
     if(sq_type(cache->_owner) != OT_CLASS) {
@@ -63,7 +79,8 @@ static inline bool sq_member_cache_hit(SQMemberCache *cache,
 }
 
 static inline bool sq_member_cache_fill(SQMemberCache *cache,
-    const SQObjectPtr &self, const SQObjectPtr &key, SQObjectPtr &dest)
+    const SQObjectPtr &self, const SQObjectPtr &key, SQObjectPtr &dest,
+    SQSharedState *ss = NULL)
 {
     SQClass *klass = NULL;
     bool instance = false;
@@ -82,6 +99,42 @@ static inline bool sq_member_cache_fill(SQMemberCache *cache,
         if(cache) {
             cache->_owner.Null();
             cache->_kind = SQ_MEMBER_CACHE_TABLE_SLOT;
+            cache->_index = index;
+        }
+        return true;
+    }
+    else if(ss && sq_type(self) == OT_STRING && sq_type(key) == OT_STRING) {
+        SQInteger index = -1;
+        if(!_table(ss->_string_default_delegate)->GetCacheSlot(key, index, dest)) {
+            return false;
+        }
+        if(cache) {
+            cache->_owner.Null();
+            cache->_kind = SQ_MEMBER_CACHE_STRING_DELEGATE_SLOT;
+            cache->_index = index;
+        }
+        return true;
+    }
+    else if(ss && (sq_type(self) == OT_INTEGER || sq_type(self) == OT_FLOAT) && sq_type(key) == OT_STRING) {
+        SQInteger index = -1;
+        if(!_table(ss->_number_default_delegate)->GetCacheSlot(key, index, dest)) {
+            return false;
+        }
+        if(cache) {
+            cache->_owner.Null();
+            cache->_kind = SQ_MEMBER_CACHE_NUMBER_DELEGATE_SLOT;
+            cache->_index = index;
+        }
+        return true;
+    }
+    else if(ss && sq_type(self) == OT_ARRAY && sq_type(key) == OT_STRING) {
+        SQInteger index = -1;
+        if(!_table(ss->_array_default_delegate)->GetCacheSlot(key, index, dest)) {
+            return false;
+        }
+        if(cache) {
+            cache->_owner.Null();
+            cache->_kind = SQ_MEMBER_CACHE_ARRAY_DELEGATE_SLOT;
             cache->_index = index;
         }
         return true;

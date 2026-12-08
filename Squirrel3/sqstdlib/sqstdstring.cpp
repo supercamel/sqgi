@@ -276,9 +276,13 @@ static SQInteger _string_split(HSQUIRRELVM v)
     if(sq_gettop(v)>3) {
         sq_getbool(v,4,&skipempty);
     }
+    if(sepsize == 1 && seps[0] != _SC('\0')) {
+        extern SQInteger sq_internal_split_single_char(HSQUIRRELVM v, const SQChar *str, SQChar sep0, SQBool skipempty);
+        return sq_internal_split_single_char(v, str, seps[0], skipempty);
+    }
     const SQChar *start = str;
-    const SQChar *end = str;
     sq_newarray(v,0);
+    const SQChar *end = str;
     while(*end != '\0')
     {
         SQChar cur = *end;

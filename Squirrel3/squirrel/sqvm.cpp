@@ -28,6 +28,11 @@
 
 extern bool sq_nativeclosure_is_array_append(SQNativeClosure *nclosure);
 extern bool sq_nativeclosure_is_default_len(SQNativeClosure *nclosure);
+extern bool sq_nativeclosure_is_default_tostring(SQNativeClosure *nclosure);
+extern bool sq_nativeclosure_is_string_slice(SQNativeClosure *nclosure);
+extern bool sq_nativeclosure_is_string_find(SQNativeClosure *nclosure);
+extern bool sq_nativeclosure_is_string_tolower(SQNativeClosure *nclosure);
+extern bool sq_nativeclosure_is_string_toupper(SQNativeClosure *nclosure);
 
 static inline SQMemberCache *sq_vm_member_cache_for(SQFunctionProto *func, SQInteger ip)
 {
@@ -351,10 +356,17 @@ bool SQVM::ToString(const SQObjectPtr &o,SQObjectPtr &res)
         scsprintf(_sp(sq_rsl(NUMBER_MAX_CHAR+1)),sq_rsl(NUMBER_MAX_CHAR),_SC("%g"),_float(o));
         break;
     case OT_INTEGER: {
+        SQInteger val = _integer(o);
+        if((SQUnsignedInteger)val < 100) {
+            res = _ss(this)->GetSmallIntString(val);
+            return true;
+        }
         SQChar buffer[NUMBER_MAX_CHAR + 1];
         SQInteger length;
-        const SQChar *digits = IntegerString(_integer(o), buffer + NUMBER_MAX_CHAR, length);
-        res = SQString::Create(_ss(this), digits, length);
+        const SQChar *digits = IntegerString(val, buffer + NUMBER_MAX_CHAR, length);
+        SQString *s = SQString::CreateUninterned(_ss(this), length, length);
+        memcpy(s->_val, digits, sq_rsl(length));
+        res = s;
         return true;
     }
     case OT_BOOL:
@@ -389,14 +401,49 @@ bool SQVM::ToString(const SQObjectPtr &o,SQObjectPtr &res)
 
 bool SQVM::StringCat(const SQObjectPtr &str,const SQObjectPtr &obj,SQObjectPtr &dest)
 {
+    if(sq_type(str) == OT_STRING && sq_type(obj) == OT_STRING) {
+        SQInteger l = _string(str)->_len;
+        SQInteger ol = _string(obj)->_len;
+        if(l == 0) {
+            dest = obj;
+            return true;
+        }
+        if(ol == 0) {
+            dest = str;
+            return true;
+        }
+        SQInteger newlen = l + ol;
+        SQInteger alloclen = (&dest == &str) ? (newlen + (newlen >> 1) + 16) : newlen;
+        SQString *res = SQString::CreateUninterned(_ss(this), newlen, alloclen);
+        memcpy(res->_val, _stringval(str), sq_rsl(l));
+        memcpy(res->_val + l, _stringval(obj), sq_rsl(ol));
+        dest = res;
+        return true;
+    }
+    if(sq_type(str) == OT_STRING && sq_type(obj) == OT_INTEGER) {
+        SQChar buffer[NUMBER_MAX_CHAR + 1];
+        SQInteger ol = 0;
+        const SQChar *digits = IntegerString(_integer(obj), buffer + NUMBER_MAX_CHAR, ol);
+        SQInteger l = _string(str)->_len;
+        SQInteger newlen = l + ol;
+        SQInteger alloclen = (&dest == &str) ? (newlen + (newlen >> 1) + 16) : newlen;
+        SQString *res = SQString::CreateUninterned(_ss(this), newlen, alloclen);
+        if(l > 0) memcpy(res->_val, _stringval(str), sq_rsl(l));
+        memcpy(res->_val + l, digits, sq_rsl(ol));
+        dest = res;
+        return true;
+    }
     SQObjectPtr a, b;
     if(!ToString(str, a)) return false;
     if(!ToString(obj, b)) return false;
     SQInteger l = _string(a)->_len , ol = _string(b)->_len;
-    SQChar *s = _sp(sq_rsl(l + ol + 1));
-    memcpy(s, _stringval(a), sq_rsl(l));
-    memcpy(s + l, _stringval(b), sq_rsl(ol));
-    dest = SQString::Create(_ss(this), _spval, l + ol);
+    if(l == 0) { dest = b; return true; }
+    if(ol == 0) { dest = a; return true; }
+    SQInteger newlen = l + ol;
+    SQString *res = SQString::CreateUninterned(_ss(this), newlen, newlen);
+    memcpy(res->_val, _stringval(a), sq_rsl(l));
+    memcpy(res->_val + l, _stringval(b), sq_rsl(ol));
+    dest = res;
     return true;
 }
 
@@ -1010,6 +1057,129 @@ exception_restore:
                                 SQ_VM_NEXT(_OP_CALL);
                             }
                         }
+                        if((arg3 == 2 || arg3 == 3) && sq_nativeclosure_is_string_find(_nativeclosure(clo))) {
+                            SQObjectPtr &self = STK(arg2);
+                            SQObjectPtr &sub = STK(arg2 + 1);
+                            if(sq_type(self) == OT_STRING && sq_type(sub) == OT_STRING &&
+                                (arg3 == 2 || sq_type(STK(arg2 + 2)) == OT_INTEGER)) {
+                                SQInteger start_idx = arg3 == 3 ? _integer(STK(arg2 + 2)) : 0;
+                                SQInteger hlen = _string(self)->_len;
+                                if(start_idx >= 0 && start_idx < hlen) {
+                                    const SQChar *hay = _stringval(self);
+                                    const SQChar *needle = _stringval(sub);
+                                    SQInteger nlen = _string(sub)->_len;
+                                    const SQChar *ret = (nlen == 1 && needle[0] != _SC('\0'))
+                                        ? scstrchr(hay + start_idx, needle[0])
+                                        : scstrstr(hay + start_idx, needle);
+                                    if(sarg0 != -1) {
+                                        if(ret) {
+                                            SQInteger found = (SQInteger)(ret - hay);
+                                            TARGET = found;
+                                        } else {
+                                            TARGET.Null();
+                                        }
+                                    }
+                                } else if(sarg0 != -1) {
+                                    TARGET.Null();
+                                }
+                                SQ_VM_NEXT(_OP_CALL);
+                            }
+                        }
+                        if((arg3 == 2 || arg3 == 3) && sq_nativeclosure_is_string_slice(_nativeclosure(clo))) {
+                            SQObjectPtr &self = STK(arg2);
+                            if(sq_type(self) == OT_STRING && sq_type(STK(arg2 + 1)) == OT_INTEGER &&
+                                (arg3 == 2 || sq_type(STK(arg2 + 2)) == OT_INTEGER)) {
+                                SQInteger slen = _string(self)->_len;
+                                SQInteger sidx = _integer(STK(arg2 + 1));
+                                SQInteger eidx = arg3 == 3 ? _integer(STK(arg2 + 2)) : slen;
+                                if(sidx < 0) sidx += slen;
+                                if(eidx < 0) eidx += slen;
+                                if(sidx >= 0 && eidx >= sidx && eidx <= slen) {
+                                    if(sarg0 != -1) {
+                                        SQInteger rlen = eidx - sidx;
+                                        if(rlen == 0) {
+                                            TARGET = _ss(this)->GetEmptyString();
+                                        } else if(rlen == slen) {
+                                            TARGET = self;
+                                        } else if(rlen == 1 && (unsigned char)_stringval(self)[sidx] < 128) {
+                                            unsigned char ch = (unsigned char)_stringval(self)[sidx];
+                                            TARGET = _ss(this)->GetAsciiCharString(ch);
+                                        } else {
+                                            SQString *res = SQString::CreateUninterned(_ss(this), rlen, rlen);
+                                            memcpy(res->_val, _stringval(self) + sidx, sq_rsl(rlen));
+                                            TARGET = res;
+                                        }
+                                    }
+                                    SQ_VM_NEXT(_OP_CALL);
+                                }
+                            }
+                        }
+                        if(arg3 == 1 && sq_type(STK(arg2)) == OT_STRING) {
+                            SQNativeClosure *nc = _nativeclosure(clo);
+                            if(sq_nativeclosure_is_string_tolower(nc)) {
+                                if(sarg0 != -1) {
+                                    SQObjectPtr &self = STK(arg2);
+                                    SQInteger slen = _string(self)->_len;
+                                    if(slen == 0) {
+                                        TARGET = self;
+                                    } else {
+                                        const SQChar *src = _stringval(self);
+                                        SQString *res = SQString::CreateUninterned(_ss(this), slen, slen);
+                                        SQChar *dst = res->_val;
+                                        for(SQInteger i = 0; i < slen; ++i) {
+                                            SQChar c = src[i];
+                                            dst[i] = (c >= _SC('A') && c <= _SC('Z')) ? (SQChar)(c + (_SC('a') - _SC('A'))) : c;
+                                        }
+                                        TARGET = res;
+                                    }
+                                }
+                                SQ_VM_NEXT(_OP_CALL);
+                            }
+                            if(sq_nativeclosure_is_string_toupper(nc)) {
+                                if(sarg0 != -1) {
+                                    SQObjectPtr &self = STK(arg2);
+                                    SQInteger slen = _string(self)->_len;
+                                    if(slen == 0) {
+                                        TARGET = self;
+                                    } else {
+                                        const SQChar *src = _stringval(self);
+                                        SQString *res = SQString::CreateUninterned(_ss(this), slen, slen);
+                                        SQChar *dst = res->_val;
+                                        for(SQInteger i = 0; i < slen; ++i) {
+                                            SQChar c = src[i];
+                                            dst[i] = (c >= _SC('a') && c <= _SC('z')) ? (SQChar)(c - (_SC('a') - _SC('A'))) : c;
+                                        }
+                                        TARGET = res;
+                                    }
+                                }
+                                SQ_VM_NEXT(_OP_CALL);
+                            }
+                        }
+                        if(arg3 == 1 && sq_nativeclosure_is_default_tostring(_nativeclosure(clo))) {
+                            SQObjectPtr &self = STK(arg2);
+                            if(sq_type(self) == OT_INTEGER) {
+                                if(sarg0 != -1) {
+                                    SQInteger val = _integer(self);
+                                    if((SQUnsignedInteger)val < 100) {
+                                        TARGET = _ss(this)->GetSmallIntString(val);
+                                    } else {
+                                        SQChar buffer[NUMBER_MAX_CHAR + 1];
+                                        SQInteger length;
+                                        const SQChar *digits = IntegerString(val, buffer + NUMBER_MAX_CHAR, length);
+                                        SQString *res = SQString::CreateUninterned(_ss(this), length, length);
+                                        memcpy(res->_val, digits, sq_rsl(length));
+                                        TARGET = res;
+                                    }
+                                }
+                                SQ_VM_NEXT(_OP_CALL);
+                            }
+                            if(sq_type(self) == OT_STRING) {
+                                if(sarg0 != -1) {
+                                    TARGET = self;
+                                }
+                                SQ_VM_NEXT(_OP_CALL);
+                            }
+                        }
                         bool suspend;
 						bool tailcall;
                         _GUARD(CallNative(_nativeclosure(clo), arg3, _stackbase+arg2, clo, (SQInt32)sarg0, suspend, tailcall));
@@ -1100,8 +1270,8 @@ exception_restore:
                         (SQInteger)((ci->_ip - 1) -
                         _closure(ci->_closure)->_function->_instructions)) : NULL;
                     if(member_cache &&
-                        (sq_member_cache_hit(member_cache, o, key, temp_reg) ||
-                        sq_member_cache_fill(member_cache, o, key, temp_reg))) {
+                        (sq_member_cache_hit(member_cache, o, key, temp_reg, _ss(this)) ||
+                        sq_member_cache_fill(member_cache, o, key, temp_reg, _ss(this)))) {
                         STK(arg3) = o;
                         _Swap(TARGET,temp_reg);
                         SQ_VM_NEXT(_OP_PREPCALLK);
@@ -1120,9 +1290,9 @@ exception_restore:
                     (SQInteger)((ci->_ip - 1) - func->_instructions));
                 if(!(member_cache &&
                     (sq_member_cache_hit(member_cache, STK(arg2),
-                    ci->_literals[arg1], temp_reg) ||
+                    ci->_literals[arg1], temp_reg, _ss(this)) ||
                     sq_member_cache_fill(member_cache, STK(arg2),
-                    ci->_literals[arg1], temp_reg))) &&
+                    ci->_literals[arg1], temp_reg, _ss(this)))) &&
                     !Get(STK(arg2), ci->_literals[arg1], temp_reg, 0,arg2)) {
                     SQ_THROW();
                 }
@@ -1152,6 +1322,15 @@ exception_restore:
             }
 #ifdef SQ_VM_THREADED
             SQ_VM_CASE(_OP_GET) {
+                if(sq_type(STK(arg1)) == OT_STRING && sq_type(STK(arg2)) == OT_INTEGER) {
+                    SQString *str = _string(STK(arg1));
+                    SQInteger index = _integer(STK(arg2));
+                    if((SQUnsignedInteger)index < (SQUnsignedInteger)str->_len) {
+                        SQInteger ch = (SQInteger)((SQUnsignedInteger)(unsigned char)str->_val[index]);
+                        TARGET = ch;
+                        SQ_VM_NEXT(_OP_GET);
+                    }
+                }
                 // Dynamic table keys and instance fields need no VM fallback
                 // when the slot already exists. Retain/dereference the value
                 // before replacing TARGET, which may itself own the receiver.
@@ -1166,6 +1345,15 @@ exception_restore:
             }
 #else
             SQ_VM_CASE(_OP_GET)
+                if(sq_type(STK(arg1)) == OT_STRING && sq_type(STK(arg2)) == OT_INTEGER) {
+                    SQString *str = _string(STK(arg1));
+                    SQInteger index = _integer(STK(arg2));
+                    if((SQUnsignedInteger)index < (SQUnsignedInteger)str->_len) {
+                        SQInteger ch = (SQInteger)((SQUnsignedInteger)(unsigned char)str->_val[index]);
+                        TARGET = ch;
+                        SQ_VM_NEXT(_OP_GET);
+                    }
+                }
                 if(!(sq_type(STK(arg1)) == OT_ARRAY && sq_type(STK(arg2)) == OT_INTEGER &&
                     _array(STK(arg1))->Get(_integer(STK(arg2)), temp_reg)) &&
                     !Get(STK(arg1), STK(arg2), temp_reg, 0,arg1)) { SQ_THROW(); }

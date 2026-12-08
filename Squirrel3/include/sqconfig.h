@@ -89,6 +89,7 @@ typedef wchar_t SQChar;
 #define scstrtoul   wcstoul
 #define scvsprintf  vswprintf
 #define scstrstr    wcsstr
+#define scstrchr    wcschr
 #define scprintf    wprintf
 
 #ifdef _WIN32
@@ -138,6 +139,7 @@ typedef char SQChar;
 #define scstrtoul   strtoul
 #define scvsprintf  vsnprintf
 #define scstrstr    strstr
+#define scstrchr    strchr
 #define scisspace   isspace
 #define scisdigit   isdigit
 #define scisprint   isprint

@@ -64,12 +64,13 @@ bool SQJitLocalGraphPlan::Build(SQFunctionProto *p, const std::vector<SQInteger>
         case _OP_MOVE:case _OP_DMOVE:case _OP_GET:case _OP_GETK:case _OP_SET:
         case _OP_NEWSLOT:case _OP_APPENDARRAY:case _OP_CALL:
         case _OP_ADD:case _OP_SUB:case _OP_MUL:case _OP_DIV:case _OP_MOD:case _OP_NEG:
+        case _OP_BITW:case _OP_BWNOT:case _OP_NOT:case _OP_AND:case _OP_OR:
         case _OP_EQ:case _OP_NE:case _OP_CMP:case _OP_JCMP:case _OP_JZ:case _OP_JMP:
         case _OP_RETURN:case _OP_INCL:case _OP_PINCL:break;
         default:return false;
         }
     }
-    if(allocations<2 || allocations>64)return false;
+    if(allocations<1 || allocations>64)return false;
     SQBytecodeAnalysis analysis;
     if(!analysis.Build(p->_instructions,p->_ninstructions,p->_stacksize))return false;
     std::vector<SQInteger> tokens(p->_nliterals,-1), representatives;
@@ -154,8 +155,9 @@ bool SQJitLocalGraphPlan::Build(SQFunctionProto *p, const std::vector<SQInteger>
             if(i.op==_OP_DMOVE)shape[i._arg2]=i._arg3==i._arg0?shape[i._arg0]:old[i._arg3];
         }
     }
-    // Keep established simple aggregate plans first; this pass handles graphs.
-    if(!nested)return false;
+    // Keep established simple aggregate plans first; this pass handles graphs
+    // and local string-literal arrays with .len() / byte indexing.
+    bool string_index=false;
     SQInteger slots=p->_stacksize;
     for(auto &g:graph){if(g.keys.empty())return false;g.base=slots;slots+=g.keys.size();}
     if(slots+4>SQJitLeafPlan::MAX_SCALAR_SLOTS)return false;
@@ -199,7 +201,12 @@ bool SQJitLocalGraphPlan::Build(SQFunctionProto *p, const std::vector<SQInteger>
         case _OP_LOADNULLS:for(SQInteger n=0;n<i._arg1;++n)out[i._arg0+n]=null_value;break;
         case _OP_LOAD:case _OP_DLOAD:out[i._arg0]=literal_type(i._arg1);if(i.op==_OP_DLOAD)out[i._arg2]=literal_type(i._arg3);break;
         case _OP_MOVE:case _OP_DMOVE:out[i._arg0]=in[i._arg1];if(i.op==_OP_DMOVE)out[i._arg2]=i._arg3==i._arg0?out[i._arg0]:in[i._arg3];break;
-        case _OP_GET:case _OP_GETK:{Mask value=0;for(auto cell:member(ip,in))value|=in[cell]&~absent;out[i._arg0]=value;break;}
+        case _OP_GET:case _OP_GETK:{
+            SQInteger recv=i.op==_OP_GETK?i._arg2:i._arg1;
+            Mask value=0;for(auto cell:member(ip,in))value|=in[cell]&~absent;
+            if(in[recv]&strings)value|=integer_value;
+            out[i._arg0]=value;break;
+        }
         case _OP_SET:{auto targets=member(ip,in);for(auto cell:targets){if(targets.size()==1)out[cell]=in[i._arg3];else out[cell]|=in[i._arg3];}if(i._arg0!=255)out[i._arg0]=in[i._arg3];break;}
         case _OP_PREPCALLK:out[i._arg0]=callable;out[i._arg3]=in[i._arg2];break;
         default:break;
@@ -242,7 +249,14 @@ bool SQJitLocalGraphPlan::Build(SQFunctionProto *p, const std::vector<SQInteger>
         case _OP_MOVE:case _OP_DMOVE:allow(i._arg1);if(i.op==_OP_DMOVE)allow(i._arg3);break;
         case _OP_GET:case _OP_GETK:case _OP_SET:{
             SQInteger owner=i.op==_OP_GETK?i._arg2:i._arg1;Mask key=i.op==_OP_GETK?literal_type(i._arg1):s[i._arg2];
-            if(!s[owner] || (s[owner]&~objects) || !key)return false;
+            bool allow_str=i.op!=_OP_SET;
+            if(!s[owner] || (s[owner]&~(allow_str?(objects|strings):objects)) || !key)return false;
+            if(s[owner]&strings){
+                if(key&~integer_value)return false;
+                for(size_t n=0;n<representatives.size();++n)
+                    if((s[owner]&string_bit(n)) && _string(p->_literals[representatives[n]])->_len>32)return false;
+                string_index=true;
+            }
             for(size_t a=0;a<graph.size();++a)if(s[owner]&object_bit(a))
                 if(key&~(graph[a].table?strings:scalar))return false;
             allow(owner);if(i.op!=_OP_GETK)allow(i._arg2);if(i.op==_OP_SET)allow(i._arg3);break;
@@ -268,6 +282,7 @@ bool SQJitLocalGraphPlan::Build(SQFunctionProto *p, const std::vector<SQInteger>
         case _OP_LOADNULLS:
         case _OP_LINE:case _OP_LOADINT:case _OP_LOADFLOAT:case _OP_LOADBOOL:case _OP_LOAD:case _OP_DLOAD:
         case _OP_ADD:case _OP_SUB:case _OP_MUL:case _OP_DIV:case _OP_MOD:case _OP_NEG:
+        case _OP_BITW:case _OP_BWNOT:case _OP_NOT:case _OP_AND:case _OP_OR:
         case _OP_EQ:case _OP_NE:case _OP_CMP:case _OP_JCMP:case _OP_JZ:case _OP_JMP:
         case _OP_RETURN:case _OP_INCL:case _OP_PINCL:break;
         default:return false;
@@ -277,6 +292,7 @@ bool SQJitLocalGraphPlan::Build(SQFunctionProto *p, const std::vector<SQInteger>
             if(!s[r] || (s[r]&uninitialized) || ((s[r]&~scalar) && !permitted.test(r)))return false;
         }
     }
+    if(!nested && !string_length && !string_index)return false;
     SQInteger index=slots++, owner=slots++, compare=slots++, constant=slots++;
     std::vector<SQInstruction> code;std::vector<Branch> branches;
     std::vector<SQInteger> offsets(p->_ninstructions);
@@ -323,6 +339,19 @@ bool SQJitLocalGraphPlan::Build(SQFunctionProto *p, const std::vector<SQInteger>
                     done.push_back(code.size());emit(_OP_JMP);if(next>=0)patch(next);
                 }
                 fail();if(next_owner>=0)patch(next_owner);
+            }
+            if(i.op!=_OP_SET){
+                for(size_t n=0;n<representatives.size();++n)if(owners&string_bit(n)){
+                    SQInteger next_owner=-1;if(!single(owners))next_owner=test(owner,n);
+                    SQString *str=_string(p->_literals[representatives[n]]);
+                    for(SQInteger e=0;e<str->_len;++e){
+                        if(fixed[ip] && indices[ip]!=e)continue;
+                        SQInteger next=-1;if(!fixed[ip])next=test(index,e);
+                        emit(_OP_LOADINT,i._arg0,(SQInteger)(unsigned char)str->_val[e]);
+                        done.push_back(code.size());emit(_OP_JMP);if(next>=0)patch(next);
+                    }
+                    fail();if(next_owner>=0)patch(next_owner);
+                }
             }
             fail();for(auto at:done)patch(at);
         }else if(i.op==_OP_PREPCALLK){

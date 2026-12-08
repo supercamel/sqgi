@@ -937,9 +937,138 @@ local saved_sin = sin;
 sin = function(x) { return 1.0; };
 if(fabs(math_inline_caller(2) - 0.8) > 1e-9) throw "math_inline_caller guard";
 sin = saved_sin;
+
+function bitwise_and_not(n) {
+    local x = 0x12345678;
+    for(local i = 0; i < n; i++) {
+        x = ((x ^ (x << 5)) ^ (x >>> 7)) & 0x7FFFFFFF;
+        if(!((x & 1) == 0)) x = (~x) & 0x7FFFFFFF;
+    }
+    return x;
+}
+function self_rec_fib(k) {
+    if(k <= 1) return k;
+    return self_rec_fib(k - 1) + self_rec_fib(k - 2);
+}
+function self_rec_tak(x, y, z) {
+    if(y >= x) return z;
+    return self_rec_tak(self_rec_tak(x - 1, y, z), self_rec_tak(y - 1, z, x), self_rec_tak(z - 1, x, y));
+}
+for(local j = 0; j < 20; j++) {
+    if(bitwise_and_not(16) != 1884966788) throw "bitwise_and_not";
+    if(self_rec_fib(10) != 55) throw "self_rec_fib";
+    if(self_rec_tak(7, 3, 0) != 1) throw "self_rec_tak";
+}
+local saved_fib = self_rec_fib;
+self_rec_fib = function(k) { return k * 10; };
+if(saved_fib(4) != 50) throw "self_rec_fib guard";
+self_rec_fib = saved_fib;
+
+function multi_float_vectors(n) {
+    local a = array(8, 0.0);
+    local b = array(8, 1.5);
+    local idx = array(8, 0);
+    local total = 0.0;
+    for(local r = 0; r < n; r++) {
+        for(local k = 0; k < 8; k++) {
+            idx[k] = (k + r) & 7;
+            a[k] = k.tofloat() * 0.5 + b[idx[k]];
+        }
+        total += a[0] + a[7];
+    }
+    return total;
+}
+function make_outer_fn(scale, bias) {
+    return function(x) { return x * scale + bias; };
+}
+function outer_closure_apply(offset, fn) {
+    local s = 0;
+    for(local k = 0; k < 8; k++) s += fn(offset + k);
+    return s;
+}
+function string_byte_hash(n) {
+    local words = ["ab12", "cd34", "ef56", "gh78"];
+    local total = 0;
+    for(local i = 0; i < n; i++) {
+        local s = words[i & 3];
+        local len = s.len();
+        for(local k = 0; k < len; k++) total += s[k];
+    }
+    return total;
+}
+local of1 = make_outer_fn(3, 7);
+local of2 = make_outer_fn(5, -2);
+local other_fn = function(x) { return x + 100; };
+for(local j = 0; j < 20; j++) {
+    if(fabs(multi_float_vectors(4) - 26.0) > 1e-9) throw "multi_float_vectors";
+    if(outer_closure_apply(2, of1) != 188) throw "outer_closure_apply 1";
+    if(outer_closure_apply(2, of2) != 204) throw "outer_closure_apply 2";
+    if(string_byte_hash(8) != 2448) throw "string_byte_hash";
+}
+if(outer_closure_apply(2, other_fn) != 844) throw "outer_closure_apply guard";
+function string_param_glob(pat, text) {
+    local plen = pat.len();
+    local tlen = text.len();
+    local pi = 0, ti = 0, star_p = -1, star_t = 0;
+    while(ti < tlen) {
+        if(pi < plen && (pat[pi] == '?' || pat[pi] == text[ti])) { pi++; ti++; }
+        else if(pi < plen && pat[pi] == '*') { star_p = pi; star_t = ti; pi++; }
+        else if(star_p != -1) { pi = star_p + 1; star_t++; ti = star_t; }
+        else return 0;
+    }
+    while(pi < plen && pat[pi] == '*') pi++;
+    return pi == plen ? 1 : 0;
+}
+function string_param_at(s, idx) {
+    return s[idx] + s.len();
+}
+for(local j = 0; j < 20; j++) {
+    if(string_param_glob("foo*bar?baz", "foo123barXbaz") != 1) throw "string_param_glob match";
+    if(string_param_glob("foo*bar?baz", "foo123barXXbaz") != 0) throw "string_param_glob mismatch";
+    if(string_param_at("abcd", 2) != ('c' + 4)) throw "string_param_at";
+}
+// Guard fallbacks: non-string parameter & negative/OOB string index
+if(string_param_at([10, 20, 30], 1) != 23) throw "string_param_at array fallback";
+if(string_param_at("abcd", -1) != ('d' + 4)) throw "string_param_at neg fallback";
+local oob_caught = false;
+try { string_param_at("abcd", 10); } catch(e) { oob_caught = true; }
+if(!oob_caught) throw "string_param_at oob fallback";
+// Fast string VM/stdlib ops & uninterned equality/table-key/delegate-mutation safety
+function string_fast_ops_check() {
+    local s = "";
+    for(local i = 0; i < 6; i++) s += (i % 2 == 0 ? "ab" : "cd");
+    if(s != "abcdabcdabcd" || s.len() != 12) throw "uninterned concat";
+    local tbl = { abcdabcdabcd = 77 };
+    if(tbl[s] != 77) throw "uninterned table key";
+    local sl = s.slice(2, 6);
+    if(sl != "cdab" || s.slice(0, 12) != s || s.slice(3, 3) != "" || s.slice(0, 1) != "a" || s.slice(-2) != "cd") throw "string slice";
+    local slice_err = false;
+    try { s.slice(5, 2); } catch(e) { slice_err = true; }
+    if(!slice_err) throw "string slice error";
+    if(s.find("c") != 2 || s.find("c", 3) != 6 || s.find("z") != null || s.find("cd", 3) != 6 || s.find("a", 99) != null) throw "string find";
+    local mc = "Hello_123_XYZ";
+    if(mc.tolower() != "hello_123_xyz" || mc.toupper() != "HELLO_123_XYZ") throw "string case";
+    if("".tolower() != "" || "".toupper() != "") throw "string case empty";
+    if((0).tostring() != "0" || (7).tostring() != "7" || (99).tostring() != "99" || (12345).tostring() != "12345" || (-42).tostring() != "-42") throw "int tostring";
+    if(("x" + 42) != "x42") throw "str plus int";
+    local joined = ["alpha", "beta", null, "gamma"].join("|");
+    if(joined != "alpha|beta||gamma") throw "array join";
+    if(["a", 1, "b"].join("-") != "a-1-b") throw "array join mixed";
+    if([].join(",") != "") throw "array join empty";
+    return 1;
+}
+for(local j = 0; j < 20; j++) {
+    if(string_fast_ops_check() != 1) throw "string_fast_ops_check";
+}
+// Verify SQ_MEMBER_CACHE_STRING_DELEGATE_SLOT respects delegate mutations
+local saved_find = string_delegate.find;
+string_delegate.find = function(sub, start = 0) { return 999; };
+if("abc".find("b") != 999) { string_delegate.find = saved_find; throw "string delegate mutation"; }
+string_delegate.find = saved_find;
+if("abc".find("b") != 1) throw "string delegate restore";
 )optkernels")));
         if(ctx.enabled){
-            for(auto name : {_SC("short_circuit_neg_float"), _SC("math_dload_helper"), _SC("math_inline_caller"), _SC("local_array_comparith"), _SC("fixed_array_sieve")}) {
+            for(auto name : {_SC("short_circuit_neg_float"), _SC("math_dload_helper"), _SC("math_inline_caller"), _SC("local_array_comparith"), _SC("fixed_array_sieve"), _SC("bitwise_and_not"), _SC("self_rec_fib"), _SC("self_rec_tak"), _SC("multi_float_vectors"), _SC("outer_closure_apply"), _SC("string_byte_hash"), _SC("string_param_glob"), _SC("string_param_at")}) {
                 auto o = observation(v, name);
                 CHECK(o.compilation.compiled && o.direct.successes + o.frame.successes > 0);
             }

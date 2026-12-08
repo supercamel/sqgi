@@ -24,7 +24,8 @@ public:
         SQJitSlotKind result;
     };
     static bool Eligible(SQFunctionProto *proto, bool scalar_loops = false);
-    bool Build(SQFunctionProto *proto, const std::vector<SQJitSlotKind> &arguments, bool scalar_loops = false);
+    bool Build(SQFunctionProto *proto, const std::vector<SQJitSlotKind> &arguments, bool scalar_loops = false,
+               const std::vector<SQJitSlotKind> &outers = {});
     std::vector<Instruction> instructions;
     SQJitSlotKind return_kind = SQ_JIT_SLOT_UNKNOWN; // Unknown for mixed returns.
     // LLVM scalar regions can publish the type at each return independently.

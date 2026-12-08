@@ -538,6 +538,11 @@ static SQInteger default_delegate_tostring(HSQUIRRELVM v)
     return 1;
 }
 
+bool sq_nativeclosure_is_default_tostring(SQNativeClosure *nclosure)
+{
+    return nclosure && nclosure->_function == default_delegate_tostring;
+}
+
 static SQInteger obj_delegate_weakref(HSQUIRRELVM v)
 {
     sq_weakref(v,1);
@@ -1162,6 +1167,46 @@ static SQInteger array_join(HSQUIRRELVM v)
         sq_getstringandsize(v, 2, &sep, &sep_len);
     }
     SQInteger size = a->Size();
+    if(size == 0) {
+        v->Push(_ss(v)->GetEmptyString());
+        return 1;
+    }
+    SQInteger total_len = sep_len * (size - 1);
+    bool all_str_or_null = true;
+    for(SQInteger i = 0; i < size; ++i) {
+        const SQObjectPtr &elem = a->_values[i];
+        SQObjectType t = sq_type(elem);
+        if(t == OT_STRING) {
+            total_len += _string(elem)->_len;
+        } else if(t != OT_NULL) {
+            all_str_or_null = false;
+            break;
+        }
+    }
+    if(all_str_or_null) {
+        if(total_len == 0) {
+            v->Push(_ss(v)->GetEmptyString());
+            return 1;
+        }
+        SQString *res = SQString::CreateUninterned(_ss(v), total_len, total_len);
+        SQChar *dst = res->_val;
+        for(SQInteger i = 0; i < size; ++i) {
+            if(i > 0 && sep_len > 0) {
+                memcpy(dst, sep, sq_rsl(sep_len));
+                dst += sep_len;
+            }
+            const SQObjectPtr &elem = a->_values[i];
+            if(sq_type(elem) == OT_STRING) {
+                SQInteger elen = _string(elem)->_len;
+                if(elen > 0) {
+                    memcpy(dst, _stringval(elem), sq_rsl(elen));
+                    dst += elen;
+                }
+            }
+        }
+        v->Push(res);
+        return 1;
+    }
     std::basic_string<SQChar> out;
     SQObjectPtr temp, str_obj;
     for(SQInteger i = 0; i < size; ++i) {
@@ -1176,7 +1221,50 @@ static SQInteger array_join(HSQUIRRELVM v)
             out.append(_stringval(str_obj), (size_t)_string(str_obj)->_len);
         }
     }
-    v->Push(SQString::Create(_ss(v), out.data(), (SQInteger)out.size()));
+    SQInteger out_len = (SQInteger)out.size();
+    if(out_len == 0) {
+        v->Push(_ss(v)->GetEmptyString());
+        return 1;
+    }
+    SQString *res = SQString::CreateUninterned(_ss(v), out_len, out_len);
+    memcpy(res->_val, out.data(), sq_rsl(out_len));
+    v->Push(res);
+    return 1;
+}
+
+SQInteger sq_internal_split_single_char(HSQUIRRELVM v, const SQChar *str, SQChar sep0, SQBool skipempty)
+{
+    SQSharedState *ss = _ss(v);
+    SQArray *arr = SQArray::Create(ss, 0);
+    arr->Reserve(8);
+    const SQChar *start = str;
+    const SQChar *hit;
+    while((hit = scstrchr(start, sep0)) != NULL) {
+        SQInteger tok_len = (SQInteger)(hit - start);
+        if(!skipempty || tok_len > 0) {
+            if(tok_len == 0) {
+                arr->Append(ss->GetEmptyString());
+            } else if(tok_len == 1 && (unsigned char)start[0] < 128) {
+                arr->Append(ss->GetAsciiCharString((unsigned char)start[0]));
+            } else {
+                SQString *tok = SQString::CreateUninterned(ss, tok_len, tok_len);
+                memcpy(tok->_val, start, sq_rsl(tok_len));
+                arr->Append(SQObjectPtr(tok));
+            }
+        }
+        start = hit + 1;
+    }
+    if(*start != _SC('\0')) {
+        SQInteger tok_len = (SQInteger)scstrlen(start);
+        if(tok_len == 1 && (unsigned char)start[0] < 128) {
+            arr->Append(ss->GetAsciiCharString((unsigned char)start[0]));
+        } else {
+            SQString *tok = SQString::CreateUninterned(ss, tok_len, tok_len);
+            memcpy(tok->_val, start, sq_rsl(tok_len));
+            arr->Append(SQObjectPtr(tok));
+        }
+    }
+    v->Push(arr);
     return 1;
 }
 
@@ -1370,7 +1458,18 @@ static SQInteger string_slice(HSQUIRRELVM v)
     if(eidx < 0)eidx = slen + eidx;
     if(eidx < sidx) return sq_throwerror(v,_SC("wrong indexes"));
     if(eidx > slen || sidx < 0) return sq_throwerror(v, _SC("slice out of range"));
-    v->Push(SQString::Create(_ss(v),&_stringval(o)[sidx],eidx-sidx));
+    SQInteger rlen = eidx - sidx;
+    if(rlen == 0) {
+        v->Push(_ss(v)->GetEmptyString());
+    } else if(rlen == slen) {
+        v->Push(o);
+    } else if(rlen == 1 && (unsigned char)_stringval(o)[sidx] < 128) {
+        v->Push(_ss(v)->GetAsciiCharString((unsigned char)_stringval(o)[sidx]));
+    } else {
+        SQString *res = SQString::CreateUninterned(_ss(v), rlen, rlen);
+        memcpy(res->_val, &_stringval(o)[sidx], sq_rsl(rlen));
+        v->Push(res);
+    }
     return 1;
 }
 
@@ -1381,7 +1480,12 @@ static SQInteger string_find(HSQUIRRELVM v)
     if(((top=sq_gettop(v))>1) && SQ_SUCCEEDED(sq_getstring(v,1,&str)) && SQ_SUCCEEDED(sq_getstring(v,2,&substr))){
         if(top>2)sq_getinteger(v,3,&start_idx);
         if((sq_getsize(v,1)>start_idx) && (start_idx>=0)){
-            ret=scstrstr(&str[start_idx],substr);
+            SQInteger sublen = sq_getsize(v, 2);
+            if(sublen == 1 && substr[0] != _SC('\0')) {
+                ret = scstrchr(&str[start_idx], substr[0]);
+            } else {
+                ret = scstrstr(&str[start_idx], substr);
+            }
             if(ret){
                 sq_pushinteger(v,(SQInteger)(ret-str));
                 return 1;
@@ -1392,7 +1496,10 @@ static SQInteger string_find(HSQUIRRELVM v)
     return sq_throwerror(v,_SC("invalid param"));
 }
 
-#define STRING_TOFUNCZ(func) static SQInteger string_##func(HSQUIRRELVM v) \
+static inline SQChar sq_ascii_tolower(SQChar c) { return (c >= _SC('A') && c <= _SC('Z')) ? (SQChar)(c + (_SC('a') - _SC('A'))) : c; }
+static inline SQChar sq_ascii_toupper(SQChar c) { return (c >= _SC('a') && c <= _SC('z')) ? (SQChar)(c - (_SC('a') - _SC('A'))) : c; }
+
+#define STRING_TOFUNCZ(func, asciifunc) static SQInteger string_##func(HSQUIRRELVM v) \
 {\
     SQInteger sidx,eidx; \
     SQObjectPtr str; \
@@ -1402,18 +1509,25 @@ static SQInteger string_find(HSQUIRRELVM v)
     if(eidx < 0)eidx = slen + eidx; \
     if(eidx < sidx) return sq_throwerror(v,_SC("wrong indexes")); \
     if(eidx > slen || sidx < 0) return sq_throwerror(v,_SC("slice out of range")); \
-    SQInteger len=_string(str)->_len; \
+    if(slen == 0 || sidx == eidx) { v->Push(str); return 1; } \
     const SQChar *sthis=_stringval(str); \
-    SQChar *snew=(_ss(v)->GetScratchPad(sq_rsl(len))); \
-    memcpy(snew,sthis,sq_rsl(len));\
-    for(SQInteger i=sidx;i<eidx;i++) snew[i] = func(sthis[i]); \
-    v->Push(SQString::Create(_ss(v),snew,len)); \
+    SQString *res = SQString::CreateUninterned(_ss(v), slen, slen); \
+    SQChar *snew = res->_val; \
+    if(sidx > 0) memcpy(snew, sthis, sq_rsl(sidx)); \
+    for(SQInteger i=sidx;i<eidx;i++) snew[i] = asciifunc(sthis[i]); \
+    if(eidx < slen) memcpy(snew + eidx, sthis + eidx, sq_rsl(slen - eidx)); \
+    v->Push(res); \
     return 1; \
 }
 
 
-STRING_TOFUNCZ(tolower)
-STRING_TOFUNCZ(toupper)
+STRING_TOFUNCZ(tolower, sq_ascii_tolower)
+STRING_TOFUNCZ(toupper, sq_ascii_toupper)
+
+bool sq_nativeclosure_is_string_slice(SQNativeClosure *nclosure) { return nclosure && nclosure->_function == string_slice; }
+bool sq_nativeclosure_is_string_find(SQNativeClosure *nclosure) { return nclosure && nclosure->_function == string_find; }
+bool sq_nativeclosure_is_string_tolower(SQNativeClosure *nclosure) { return nclosure && nclosure->_function == string_tolower; }
+bool sq_nativeclosure_is_string_toupper(SQNativeClosure *nclosure) { return nclosure && nclosure->_function == string_toupper; }
 
 static const SQChar *sq_find_substr(const SQChar *hay, SQInteger hlen, const SQChar *needle, SQInteger nlen)
 {
