@@ -151,8 +151,96 @@ function array_float_kernel(n) {
   for(let i=0;i<n;i++) sum+=a[i%4];
   return sum;
 }
-const checks=[['array_read',200,500,0],['array_float',200,400,0.0005],['direct_call',400,193938,0],['branch_call',400,39196,0],['float_call',400,5.0551181102362204,1e-12],['numeric_loop',400,2500508,0],['vector',120,0.021712587807413163,1e-12],['dynamic_member',160,186190,0],['dynamic_key_get_set',200,470622,0],['object_member_write_fallback',120,82710,0],['array_append',300,134408,0],['array_write',300,461837,0],['math_intrinsic',80,1161.3127449959120,1e-9],['math_variable',80,122.66761111643609,1e-9],['matrix',200,-0.31467322972993278,1e-12]];
-const kernels={direct_call:direct_call_kernel,branch_call:branch_call_kernel,float_call:float_call_kernel,numeric_loop:numeric_loop_kernel,vector:vector_kernel,dynamic_member:dynamic_member_kernel,dynamic_key_get_set:dynamic_key_get_set_kernel,object_member_write_fallback:object_member_write_fallback_kernel,array_append:array_append_kernel,array_write:array_write_kernel,array_read:array_read_kernel,array_float:array_float_kernel,math_intrinsic:math_intrinsic_kernel,math_variable:math_variable_kernel,matrix:matrix_kernel};
+function mandelbrot_kernel(n) {
+  let total=0;
+  for(let i=0;i<n;i++) {
+    const cx=-2.0+(i%64)*0.046875;
+    const cy=-1.2+(Math.floor(i/64)%64)*0.0375;
+    let zx=0.0,zy=0.0,k=0;
+    while(k<32 && zx*zx+zy*zy<=4.0) {
+      const nx=zx*zx-zy*zy+cx;
+      zy=2.0*zx*zy+cy;
+      zx=nx;
+      k++;
+    }
+    total+=k;
+  }
+  return total;
+}
+function nbody_step_kernel(n) {
+  const px=[0.0,1.0,-1.0,0.25],py=[0.0,0.5,-0.5,1.25],pz=[0.0,-0.25,0.75,-0.5];
+  const vx=[0.0,-0.1,0.1,0.05],vy=[0.0,0.2,-0.15,-0.05],vz=[0.0,0.05,-0.05,0.1];
+  const m=[1.0,0.25,0.125,0.0625];
+  for(let s=0;s<n;s++) {
+    for(let i=0;i<4;i++) {
+      for(let j=i+1;j<4;j++) {
+        const dx=px[j]-px[i],dy=py[j]-py[i],dz=pz[j]-pz[i];
+        const d2=dx*dx+dy*dy+dz*dz+0.01;
+        const inv=0.005/(d2*Math.sqrt(d2));
+        const fi=m[j]*inv,fj=m[i]*inv;
+        vx[i]+=dx*fi;vy[i]+=dy*fi;vz[i]+=dz*fi;
+        vx[j]-=dx*fj;vy[j]-=dy*fj;vz[j]-=dz*fj;
+      }
+    }
+    for(let i=0;i<4;i++) {
+      px[i]+=vx[i]*0.005;py[i]+=vy[i]*0.005;pz[i]+=vz[i]*0.005;
+    }
+  }
+  let total=0.0;
+  for(let i=0;i<4;i++) total+=px[i]+py[i]*2.0+pz[i]*3.0+vx[i]*0.5+vy[i]*0.25+vz[i]*0.125;
+  return total;
+}
+function sieve_primes_kernel(n) {
+  const flags=new Array(64).fill(0);
+  let total=0;
+  for(let i=0;i<n;i++) {
+    const limit=48+(i%17);
+    for(let k=0;k<limit;k++) flags[k]=1;
+    flags[0]=0;flags[1]=0;
+    for(let p=2;p*p<limit;p++) {
+      if(flags[p]) {
+        for(let m=p*p;m<limit;m+=p) flags[m]=0;
+      }
+    }
+    for(let k=2;k<limit;k++) if(flags[k]) total+=k;
+  }
+  return total;
+}
+function gcd_collatz_kernel(n) {
+  let total=0;
+  for(let i=0;i<n;i++) {
+    let a=1000+i*7,b=357+(i%97)*13;
+    while(b!==0) { const t=a%b; a=b; b=t; }
+    let x=1+(i%127)+(a%16),steps=0;
+    while(x>1) {
+      if((x%2)===0) x=x/2;
+      else x=x*3+1;
+      steps++;
+    }
+    total+=a+steps;
+  }
+  return total;
+}
+function rk4_acc(x,v,t) {
+  return -4.0*x-0.15*v+0.5*Math.sin(1.5*t);
+}
+function rk4_oscillator_kernel(n) {
+  let x=1.0,v=0.0,t=0.0,checksum=0.0;
+  const dt=0.01;
+  for(let i=0;i<n;i++) {
+    const k1x=v,k1v=rk4_acc(x,v,t);
+    const k2x=v+0.5*dt*k1v,k2v=rk4_acc(x+0.5*dt*k1x,k2x,t+0.5*dt);
+    const k3x=v+0.5*dt*k2v,k3v=rk4_acc(x+0.5*dt*k2x,k3x,t+0.5*dt);
+    const k4x=v+dt*k3v,k4v=rk4_acc(x+dt*k3x,k4x,t+dt);
+    x+=(dt/6.0)*(k1x+2.0*k2x+2.0*k3x+k4x);
+    v+=(dt/6.0)*(k1v+2.0*k2v+2.0*k3v+k4v);
+    t+=dt;
+    checksum+=x*0.25+v*0.125;
+  }
+  return checksum+x*3.0+v*5.0;
+}
+const checks=[['array_read',200,500,0],['array_float',200,400,0.0005],['direct_call',400,193938,0],['branch_call',400,39196,0],['float_call',400,5.0551181102362204,1e-12],['numeric_loop',400,2500508,0],['vector',120,0.021712587807413163,1e-12],['dynamic_member',160,186190,0],['dynamic_key_get_set',200,470622,0],['object_member_write_fallback',120,82710,0],['array_append',300,134408,0],['array_write',300,461837,0],['math_intrinsic',80,1161.3127449959120,1e-9],['math_variable',80,122.66761111643609,1e-9],['matrix',200,-0.31467322972993278,1e-12],['mandelbrot',200,487,0],['nbody_step',100,2.695290069457108,1e-10],['sieve_primes',100,38820,0],['gcd_collatz',200,7856,0],['rk4_oscillator',200,-14.764228869821293,1e-9]];
+const kernels={direct_call:direct_call_kernel,branch_call:branch_call_kernel,float_call:float_call_kernel,numeric_loop:numeric_loop_kernel,vector:vector_kernel,dynamic_member:dynamic_member_kernel,dynamic_key_get_set:dynamic_key_get_set_kernel,object_member_write_fallback:object_member_write_fallback_kernel,array_append:array_append_kernel,array_write:array_write_kernel,array_read:array_read_kernel,array_float:array_float_kernel,math_intrinsic:math_intrinsic_kernel,math_variable:math_variable_kernel,matrix:matrix_kernel,mandelbrot:mandelbrot_kernel,nbody_step:nbody_step_kernel,sieve_primes:sieve_primes_kernel,gcd_collatz:gcd_collatz_kernel,rk4_oscillator:rk4_oscillator_kernel};
 for(const [name,n,expected,epsilon] of checks) {
   const actual=kernels[name](n);
   if(!Number.isFinite(actual)||Math.abs(actual-expected)>epsilon) throw new Error(`${name}: ${actual} expected ${expected}`);

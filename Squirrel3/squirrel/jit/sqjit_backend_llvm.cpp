@@ -40,16 +40,37 @@
 #endif
 extern bool sq_nativeclosure_is_default_len(SQNativeClosure *);
 extern bool sq_nativeclosure_is_array_append(SQNativeClosure *);
+extern bool sq_nativeclosure_is_base_array(SQNativeClosure *);
 
 namespace {
-struct NumericVector { SQInteger *data; SQUnsignedInteger size,capacity; };
-void vector_init(NumericVector *v){v->data=nullptr;v->size=v->capacity=0;}
-void vector_destroy(NumericVector *v){std::free(v->data);}
+struct NumericVector { SQInteger *data; SQUnsignedInteger size,capacity; SQInteger inline_buf[64]; };
+void vector_init(NumericVector *v){v->data=v->inline_buf;v->size=0;v->capacity=64;}
+void vector_destroy(NumericVector *v){if(v->data && v->data!=v->inline_buf)std::free(v->data);}
 SQInteger vector_grow_append(NumericVector *v,SQInteger value){
     if(v->capacity>SIZE_MAX/(2*sizeof(SQInteger)))return 0;
     SQUnsignedInteger capacity=v->capacity?v->capacity*2:8;
-    void *data=std::realloc(v->data,capacity*sizeof(SQInteger));if(!data)return 0;
-    v->data=(SQInteger *)data;v->capacity=capacity;v->data[v->size++]=value;return 1;
+    SQInteger *data=nullptr;
+    if(v->data==v->inline_buf){
+        data=(SQInteger *)std::malloc(capacity*sizeof(SQInteger));
+        if(!data)return 0;
+        if(v->size)std::memcpy(data,v->inline_buf,v->size*sizeof(SQInteger));
+    }else{
+        data=(SQInteger *)std::realloc(v->data,capacity*sizeof(SQInteger));
+        if(!data)return 0;
+    }
+    v->data=data;v->capacity=capacity;v->data[v->size++]=value;return 1;
+}
+SQInteger vector_init_fill(NumericVector *v,SQInteger count,SQInteger fill){
+    if(count<0 || (SQUnsignedInteger)count>SIZE_MAX/sizeof(SQInteger))return 0;
+    SQUnsignedInteger n=(SQUnsignedInteger)count;
+    if(n>v->capacity){
+        SQInteger *data=(SQInteger *)std::malloc(n*sizeof(SQInteger));
+        if(!data)return 0;
+        if(v->data && v->data!=v->inline_buf)std::free(v->data);
+        v->data=data;v->capacity=n;
+    }
+    for(SQUnsignedInteger i=0;i<n;++i)v->data[i]=fill;
+    v->size=n;return 1;
 }
 SQInteger vector_bindings_match(SQSharedState *ss){
     return sq_type(ss->_array_append_closure)==OT_NATIVECLOSURE && sq_nativeclosure_is_array_append(_nativeclosure(ss->_array_append_closure)) &&
@@ -68,9 +89,16 @@ struct Artifact {
     std::vector<SQJitNumericBinding> numeric_bindings;
     std::vector<SQJitClassBinding> class_bindings;
     SQJitInputBindings input_bindings;
+    SQObjectPtr array_ctor_key;
     ~Artifact() { if(shared_jit && rt) shared_jit->remove_rt(rt); }
     static void release(void *p) { delete static_cast<Artifact *>(p); }
 };
+SQInteger array_ctor_match(Artifact *artifact,SQObjectPtr *stack,SQClosure *closure){
+    if(!closure || closure->_env || sq_type(stack[0])!=OT_TABLE)return 0;
+    SQObjectPtr val;
+    return _table(stack[0])->GetRaw(artifact->array_ctor_key,val) && sq_type(val)==OT_NATIVECLOSURE &&
+        !_nativeclosure(val)->_env && sq_nativeclosure_is_base_array(_nativeclosure(val));
+}
 SQInteger temporary_safe(SQJitContext *context) {
     return !context->active_vm || SQJitWriteLog::CanReleaseInContext(*context, context->active_vm->temp_reg);
 }
@@ -189,7 +217,7 @@ bool lower(SQFunctionProto *p, SQObjectPtr *stack, SQClosure *closure, SQJitNati
         p=graph.Lowered();temporary_writes=graph.temporary_writes;
     }
     SQJitDynamicArrayPlan dynamic;
-    if(!SQJitLeafPlan::Eligible(p,true) && dynamic.Build(p,temporary_writes)){
+    if(!SQJitLeafPlan::Eligible(p,true) && dynamic.Build(p,temporary_writes,stack,closure)){
         p=dynamic.Lowered();temporary_writes=dynamic.temporary_writes;
     }
     if(!stack || !native || !SQJitLeafPlan::Eligible(p, true))
@@ -221,8 +249,15 @@ bool lower(SQFunctionProto *p, SQObjectPtr *stack, SQClosure *closure, SQJitNati
     std::unique_ptr<Artifact> artifact(new Artifact);
     artifact->bindings = std::move(inlining.bindings);
     artifact->numeric_bindings=std::move(numeric.bindings);
+    for(const auto &nb : inlining.numeric_bindings) {
+        bool dup = false;
+        for(const auto &ex : artifact->numeric_bindings)
+            if(ex.kind == nb.kind && sq_type(ex.key) == sq_type(nb.key) && _rawval(ex.key) == _rawval(nb.key)) { dup = true; break; }
+        if(!dup) artifact->numeric_bindings.push_back(nb);
+    }
     artifact->class_bindings=std::move(objects.bindings);
     artifact->input_bindings=std::move(inputs.bindings);
+    artifact->array_ctor_key=dynamic.array_ctor_key;
     LLVMErrorRef jit_err = LLVMErrorSuccess;
     artifact->shared_jit = sqgi_llvm::get_or_create_shared_jit(sqjit_context(p->_sharedstate), &jit_err);
     checked(jit_err);
@@ -293,6 +328,10 @@ bool lower(SQFunctionProto *p, SQObjectPtr *stack, SQClosure *closure, SQJitNati
     if(vector){
         auto result=helper_call((uintptr_t)&vector_bindings_match,word,{LLVMConstIntToPtr(integer((uintptr_t)p->_sharedstate),pointer)});
         guard(LLVMBuildICmp(b,LLVMIntNE,result,integer(0),"array_bindings_valid"));
+        if(sq_type(artifact->array_ctor_key)==OT_STRING){
+            auto ctor_ok=helper_call((uintptr_t)&array_ctor_match,word,{LLVMConstIntToPtr(integer((uintptr_t)artifact.get()),pointer),LLVMGetParam(fn,0),LLVMGetParam(fn,2)});
+            guard(LLVMBuildICmp(b,LLVMIntNE,ctor_ok,integer(0),"array_ctor_valid"));
+        }
     }
     if(!temporary_writes.empty()) {
         // GET/PREPCALL normally overwrite the VM's temporary. A potentially final, observable
@@ -380,7 +419,8 @@ bool lower(SQFunctionProto *p, SQObjectPtr *stack, SQClosure *closure, SQJitNati
         const auto &i = p->_instructions[ip];
         bool terminal = false;
         switch(i.op) {
-        case SQJIT_OP_VECTOR_APPEND:case SQJIT_OP_VECTOR_GET:case SQJIT_OP_VECTOR_LEN:{
+        case SQJIT_OP_VECTOR_APPEND:case SQJIT_OP_VECTOR_GET:case SQJIT_OP_VECTOR_LEN:
+        case SQJIT_OP_VECTOR_SET:case SQJIT_OP_VECTOR_ALLOC:{
             if(!vector)return attempt.Reject(ip,SQ_JIT_REJECT_OPCODE,"missing private vector");
             auto field=[&](size_t offset){auto n=integer(offset);return LLVMBuildGEP2(b,byte,vector,&n,1,"vector_field");};
             auto sizep=field(offsetof(NumericVector,size)),datap=field(offsetof(NumericVector,data));
@@ -391,6 +431,18 @@ bool lower(SQFunctionProto *p, SQObjectPtr *stack, SQClosure *closure, SQJitNati
                 guard(LLVMBuildICmp(b,LLVMIntULT,index,size,"index_valid"));
                 auto data=LLVMBuildLoad2(b,pointer,datap,"elements"),cell=LLVMBuildGEP2(b,word,data,&index,1,"element");
                 store(i._arg0,LLVMBuildLoad2(b,word,cell,"value"));break;
+            }
+            if(i.op==SQJIT_OP_VECTOR_SET){
+                auto index=load(i._arg1),value=load(i._arg2);
+                guard(LLVMBuildICmp(b,LLVMIntULT,index,size,"index_valid"));
+                auto data=LLVMBuildLoad2(b,pointer,datap,"elements"),cell=LLVMBuildGEP2(b,word,data,&index,1,"element");
+                LLVMBuildStore(b,value,cell);store(i._arg0,value);break;
+            }
+            if(i.op==SQJIT_OP_VECTOR_ALLOC){
+                auto count=load(i._arg1),fill=load(i._arg2);
+                auto ok=helper_call((uintptr_t)&vector_init_fill,word,{vector,count,fill});
+                guard(LLVMBuildICmp(b,LLVMIntNE,ok,integer(0),"vector_allocated"));
+                store(i._arg0,integer(0));break;
             }
             auto value=load(i._arg1),capacity=LLVMBuildLoad2(b,word,field(offsetof(NumericVector,capacity)),"capacity");
             auto fast=LLVMAppendBasicBlockInContext(c,fn,"append"),grow=LLVMAppendBasicBlockInContext(c,fn,"grow"),done=LLVMAppendBasicBlockInContext(c,fn,"appended");
@@ -443,7 +495,15 @@ bool lower(SQFunctionProto *p, SQObjectPtr *stack, SQClosure *closure, SQJitNati
             store(i._arg1, LLVMBuildAdd(b, old, integer((signed char)i._arg3), "increment"));
             break;
         }
-        case _OP_NEG: store(i._arg0, LLVMBuildNeg(b, load(i._arg1), "negate")); break;
+        case _OP_NEG: {
+            if(plan.instructions[ip].result == SQ_JIT_SLOT_FLOAT) {
+                auto v = LLVMBuildFNeg(b, LLVMBuildBitCast(b, load(i._arg1), real, "fneg_in"), "fneg");
+                store(i._arg0, LLVMBuildBitCast(b, v, word, "fneg_bits"));
+            } else {
+                store(i._arg0, LLVMBuildNeg(b, load(i._arg1), "negate"));
+            }
+            break;
+        }
         case _OP_ADD: case _OP_SUB: case _OP_MUL: case _OP_DIV: case _OP_MOD: {
             auto left = load(i._arg2), right = load(i._arg1);
             LLVMValueRef value;
@@ -475,6 +535,15 @@ bool lower(SQFunctionProto *p, SQObjectPtr *stack, SQClosure *closure, SQJitNati
         }
         case _OP_CMP:
             store(i._arg0, LLVMBuildZExt(b, cmp(i._arg3, i._arg2, i._arg1, ip), word, "boolean")); break;
+        case _OP_AND: case _OP_OR: {
+            auto cond = LLVMBuildICmp(b, i.op == _OP_AND ? LLVMIntEQ : LLVMIntNE, load(i._arg2), integer(0), "short");
+            auto taken = LLVMAppendBasicBlockInContext(c, fn, "short_taken");
+            LLVMBuildCondBr(b, cond, taken, blocks[ip + 1]);
+            LLVMPositionBuilderAtEnd(b, taken);
+            store(i._arg0, load(i._arg2));
+            LLVMBuildBr(b, blocks[ip + 1 + i._arg1]);
+            terminal = true; break;
+        }
         case _OP_JCMP: case _OP_JZ: {
             auto condition = i.op == _OP_JCMP ? cmp(i._arg3, i._arg2, i._arg0, ip) :
                 LLVMBuildICmp(b, LLVMIntNE, load(i._arg0), integer(0), "truth");
@@ -517,13 +586,13 @@ bool lower(SQFunctionProto *p, SQObjectPtr *stack, SQClosure *closure, SQJitNati
         return attempt.Reject(-1, SQ_JIT_REJECT_RESOURCE, "LLVM IR verification failed");
     }
     LLVMDisposeMessage(error);
-    checked(sqgi_llvm::run_o2_passes(ir.module, LLVMOrcLLJITGetTripleString(jit)));
+    checked(artifact->shared_jit->run_o2_passes(ir.module));
     auto module = LLVMOrcCreateNewThreadSafeModule(ir.module, ir.thread); ir.module = nullptr;
     LLVMOrcExecutorAddress code = 0;
     {
         std::lock_guard<std::mutex> lock(artifact->shared_jit->mutex);
         artifact->rt = LLVMOrcJITDylibCreateResourceTracker(LLVMOrcLLJITGetMainJITDylib(jit));
-        checked(sqgi_llvm::add_module_with_rt(jit, artifact->rt, module));
+        checked(sqgi_llvm::add_module_with_rt(jit, artifact->rt, module, artifact->shared_jit->get_target_machine_locked()));
         checked(LLVMOrcLLJITLookup(jit, &code, entry_name.c_str()));
     }
     native->_code.SetExternal((void *)(uintptr_t)code, artifact.release(), Artifact::release);

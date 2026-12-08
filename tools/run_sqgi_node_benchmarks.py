@@ -11,7 +11,7 @@ import subprocess
 import sys
 
 FLOAT_KERNELS = {'float_call', 'array_float', 'vector', 'matrix',
-                 'math_intrinsic', 'math_variable'}
+                 'math_intrinsic', 'math_variable', 'nbody_step', 'rk4_oscillator'}
 
 
 def positive(value):
@@ -21,7 +21,7 @@ def positive(value):
     return result
 
 
-def parse(output, expected_count=15, float_kernels=FLOAT_KERNELS):
+def parse(output, expected_count=20, float_kernels=FLOAT_KERNELS):
     rows = {}
     for line in output.splitlines():
         fields = line.split('\t')

@@ -76,7 +76,7 @@ def main():
     if args.sqgi_baseline:
         binaries['sqgi_baseline'] = args.sqgi_baseline.resolve()
     sq_name, port_name, expected_count, float_kernels = {
-        'kernels': ('test_jit_perf_correctness.nut', 'jit_kernels', 15, FLOAT_KERNELS),
+        'kernels': ('test_jit_perf_correctness.nut', 'jit_kernels', 20, FLOAT_KERNELS),
         'applications': ('bench_application_workloads.nut', 'application_workloads', 8, {'filter_stream'}),
         'roots': ('bench_root_workloads.nut', 'root_workloads', 4, set()),
     }[args.suite]

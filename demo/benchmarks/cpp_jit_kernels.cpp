@@ -179,6 +179,101 @@ BENCH_NOINLINE double matrix(Int n) {
     return checksum+v[0]*3+v[1]*5+v[2]*7;
 }
 
+BENCH_NOINLINE Int mandelbrot(Int n) {
+    Int total=0;
+    for(Int i=0;i<n;++i) {
+        double cx=-2.0+double(i%64)*0.046875;
+        double cy=-1.2+double((i/64)%64)*0.0375;
+        double zx=0.0,zy=0.0;
+        Int k=0;
+        while(k<32 && zx*zx+zy*zy<=4.0) {
+            double nx=zx*zx-zy*zy+cx;
+            zy=2.0*zx*zy+cy;
+            zx=nx;
+            ++k;
+        }
+        total+=k;
+    }
+    return total;
+}
+
+BENCH_NOINLINE double nbody_step(Int n) {
+    double px[4]={0.0,1.0,-1.0,0.25},py[4]={0.0,0.5,-0.5,1.25},pz[4]={0.0,-0.25,0.75,-0.5};
+    double vx[4]={0.0,-0.1,0.1,0.05},vy[4]={0.0,0.2,-0.15,-0.05},vz[4]={0.0,0.05,-0.05,0.1};
+    const double m[4]={1.0,0.25,0.125,0.0625};
+    for(Int s=0;s<n;++s) {
+        for(Int i=0;i<4;++i) {
+            for(Int j=i+1;j<4;++j) {
+                double dx=px[j]-px[i],dy=py[j]-py[i],dz=pz[j]-pz[i];
+                double d2=dx*dx+dy*dy+dz*dz+0.01;
+                double inv=0.005/(d2*std::sqrt(d2));
+                double fi=m[j]*inv,fj=m[i]*inv;
+                vx[i]+=dx*fi;vy[i]+=dy*fi;vz[i]+=dz*fi;
+                vx[j]-=dx*fj;vy[j]-=dy*fj;vz[j]-=dz*fj;
+            }
+        }
+        for(Int i=0;i<4;++i) {
+            px[i]+=vx[i]*0.005;py[i]+=vy[i]*0.005;pz[i]+=vz[i]*0.005;
+        }
+    }
+    double total=0.0;
+    for(Int i=0;i<4;++i) total+=px[i]+py[i]*2.0+pz[i]*3.0+vx[i]*0.5+vy[i]*0.25+vz[i]*0.125;
+    return total;
+}
+
+BENCH_NOINLINE Int sieve_primes(Int n) {
+    Int flags[64]={};
+    Int total=0;
+    for(Int i=0;i<n;++i) {
+        Int limit=48+(i%17);
+        for(Int k=0;k<limit;++k) flags[k]=1;
+        flags[0]=0;flags[1]=0;
+        for(Int p=2;p*p<limit;++p) {
+            if(flags[p]) {
+                for(Int m=p*p;m<limit;m+=p) flags[m]=0;
+            }
+        }
+        for(Int k=2;k<limit;++k) if(flags[k]) total+=k;
+    }
+    return total;
+}
+
+BENCH_NOINLINE Int gcd_collatz(Int n) {
+    Int total=0;
+    for(Int i=0;i<n;++i) {
+        Int a=1000+i*7,b=357+(i%97)*13;
+        while(b!=0) { Int t=a%b; a=b; b=t; }
+        Int x=1+(i%127)+(a%16),steps=0;
+        while(x>1) {
+            if((x%2)==0) x=x/2;
+            else x=x*3+1;
+            ++steps;
+        }
+        total+=a+steps;
+    }
+    return total;
+}
+
+static inline double rk4_acc(double x,double v,double t) {
+    return -4.0*x-0.15*v+0.5*std::sin(1.5*t);
+}
+
+BENCH_NOINLINE double rk4_oscillator(Int n) {
+    double x=1.0,v=0.0,t=0.0,checksum=0.0;
+    const double dt=0.01;
+    for(Int i=0;i<n;++i) {
+        double k1x=v,k1v=rk4_acc(x,v,t);
+        double k2x=v+0.5*dt*k1v,k2v=rk4_acc(x+0.5*dt*k1x,k2x,t+0.5*dt);
+        double k3x=v+0.5*dt*k2v,k3v=rk4_acc(x+0.5*dt*k2x,k3x,t+0.5*dt);
+        double k4x=v+dt*k3v,k4v=rk4_acc(x+dt*k3x,k4x,t+dt);
+        x+=(dt/6.0)*(k1x+2.0*k2x+2.0*k3x+k4x);
+        v+=(dt/6.0)*(k1v+2.0*k2v+2.0*k3v+k4v);
+        t+=dt;
+        checksum+=x*0.25+v*0.125;
+    }
+    return checksum+x*3.0+v*5.0;
+}
+
 struct Kernel {
     const char *name;
     Int (*integer)(Int);
@@ -202,6 +297,11 @@ static const Kernel kernels[]={
     {"math_intrinsic",nullptr,math_intrinsic,1,80,1161.3127449959120,1e-9},
     {"math_variable",nullptr,math_variable,1,80,122.66761111643609,1e-9},
     {"matrix",nullptr,matrix,1,200,-0.31467322972993278,1e-12},
+    {"mandelbrot",mandelbrot,nullptr,1,200,487,0},
+    {"nbody_step",nullptr,nbody_step,1,100,2.695290069457108,1e-10},
+    {"sieve_primes",sieve_primes,nullptr,1,100,38820,0},
+    {"gcd_collatz",gcd_collatz,nullptr,1,200,7856,0},
+    {"rk4_oscillator",nullptr,rk4_oscillator,1,200,-14.764228869821293,1e-9},
 };
 volatile double sink=0;
 // Opaque call boundary prevents reuse/hoisting of a pure kernel across warmups
@@ -243,7 +343,7 @@ int main(int argc,char **argv) {
             if(!std::isfinite(actual) || std::fabs(actual-k.expected)>k.epsilon)
                 throw std::runtime_error(std::string(k.name)+": known checksum failed");
         }
-        if(check_only) {std::cout<<"All 15 known checksums passed\n";return 0;}
+        if(check_only) {std::cout<<"All 20 known checksums passed\n";return 0;}
         for(const auto &k:kernels) {
             Int n=iterations*k.scale;
             for(Int w=0;w<warmups;++w) sink=sink+(k.integer?double(invoke(k,n)):invoke_float(k,n));

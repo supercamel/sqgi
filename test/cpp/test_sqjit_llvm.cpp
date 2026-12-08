@@ -875,6 +875,75 @@ class_weak<-RootValue.weakref();RootValue=null;
                 CHECK(run(v,_SC("local caught=false;try{invalid_loop(invalid_state,3);}catch(e){caught=true;}if(!caught || invalid_state.count!=100)throw \"invalid continuation replayed effects\";")));
             }
         }
+        CHECK(run(v,_SC(R"optkernels(
+function short_circuit_neg_float(n) {
+    local count = 0;
+    for(local i = 0; i < n; i++) {
+        local x = -((i % 7).tofloat() * 0.25);
+        local y = -(x * 2.0);
+        local iter = 0;
+        while(iter < 10 && x * x + y * y <= 4.0) {
+            x = x * 0.5 + 0.1;
+            iter++;
+        }
+        if(iter == 10 || y > 2.0) count += iter;
+    }
+    return count;
+}
+function math_dload_helper(x, t) { return -2.0 * x + 0.5 * sin(1.5 * t); }
+function math_inline_caller(n) {
+    local s = 0.0;
+    for(local i = 0; i < n; i++) s += math_dload_helper(i * 0.1, i * 0.2);
+    return s;
+}
+function local_array_comparith(n) {
+    local a = [10.0, 20.0, 30.0, 40.0];
+    local b = [1.0, 2.0, 3.0, 4.0];
+    for(local i = 0; i < n; i++) {
+        local k = i % 4;
+        a[k] += b[k];
+        a[k] -= 0.5;
+        b[k] *= 1.25;
+        b[k] /= 1.25;
+    }
+    return a[0] + a[1] + a[2] + a[3];
+}
+function fixed_array_sieve(n) {
+    local flags = array(32, 0);
+    local total = 0;
+    for(local r = 0; r < n; r++) {
+        for(local k = 0; k < 32; k++) flags[k] = 1;
+        flags[0] = 0; flags[1] = 0;
+        for(local p = 2; p * p < 32; p++) {
+            if(flags[p]) for(local m = p * p; m < 32; m += p) flags[m] = 0;
+        }
+        for(local k = 2; k < 32; k++) if(flags[k]) total += k;
+    }
+    return total;
+}
+for(local j = 0; j < 20; j++) {
+    if(short_circuit_neg_float(10) != 70) throw "short_circuit_neg_float";
+    if(fabs(math_dload_helper(0.5, 0.25) - (-1.0 + 0.5 * sin(0.375))) > 1e-9) throw "math_dload_helper";
+    local mc = math_inline_caller(5);
+    if(fabs(mc - (-0.7122356621744577)) > 1e-9) throw "math_inline_caller";
+    if(fabs(local_array_comparith(8) - 116.0) > 1e-9) throw "local_array_comparith";
+    if(fixed_array_sieve(3) != 480) throw "fixed_array_sieve";
+}
+local saved_array = array;
+array = function(n, fill) { return saved_array(n, fill); };
+if(fixed_array_sieve(2) != 320) throw "fixed_array_sieve guard";
+array = saved_array;
+local saved_sin = sin;
+sin = function(x) { return 1.0; };
+if(fabs(math_inline_caller(2) - 0.8) > 1e-9) throw "math_inline_caller guard";
+sin = saved_sin;
+)optkernels")));
+        if(ctx.enabled){
+            for(auto name : {_SC("short_circuit_neg_float"), _SC("math_dload_helper"), _SC("math_inline_caller"), _SC("local_array_comparith"), _SC("fixed_array_sieve")}) {
+                auto o = observation(v, name);
+                CHECK(o.compilation.compiled && o.direct.successes + o.frame.successes > 0);
+            }
+        }
         sq_close(v);
     }
     return failures ? 1 : 0;

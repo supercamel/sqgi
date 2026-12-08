@@ -5,6 +5,7 @@
 #include "sqtable.h"
 #include "sqbytecode.h"
 #include "sqjit_leaf.h"
+#include "sqjit_numeric_ops.h"
 #include "sqjit_scalar_inline.h"
 #include <algorithm>
 
@@ -21,21 +22,24 @@ SQInstruction remap(SQInstruction i, SQInteger base, SQInteger literals) {
     case _OP_LOAD: i._arg0 += base; i._arg1 += literals; break;
     case _OP_DLOAD: i._arg0 += base; i._arg2 += base; i._arg1 += literals; i._arg3 += literals; break;
     case _OP_LOADINT: case _OP_LOADBOOL: case _OP_LOADFLOAT: i._arg0 += base; break;
-    case _OP_MOVE: case _OP_NEG: i._arg0 += base; i._arg1 += base; break;
+    case _OP_MOVE: case _OP_NEG: case SQJIT_OP_TOFLOAT: i._arg0 += base; i._arg1 += base; break;
     case _OP_DMOVE: i._arg0 += base; i._arg1 += base; i._arg2 += base; i._arg3 += base; break;
-    case _OP_ADD: case _OP_SUB: case _OP_MUL: case _OP_DIV: case _OP_MOD: case _OP_CMP:
+    case _OP_ADD: case _OP_SUB: case _OP_MUL: case _OP_DIV: case _OP_MOD: case _OP_CMP: case SQJIT_OP_MATH:
         i._arg0 += base; i._arg1 += base; i._arg2 += base; break;
+    case _OP_INCL: case _OP_PINCL:
+        if(i._arg0 != 0xff) i._arg0 += base;
+        i._arg1 += base; break;
     case _OP_EQ: case _OP_NE:
         i._arg0 += base; i._arg2 += base; i._arg1 += i._arg3 ? literals : base; break;
     case _OP_JZ: i._arg0 += base; break;
-    case _OP_JCMP: i._arg0 += base; i._arg2 += base; break;
+    case _OP_JCMP: case _OP_AND: case _OP_OR: i._arg0 += base; i._arg2 += base; break;
     default: assert(false); break;
     }
     return i;
 }
 }
 bool SQJitScalarInlinePlan::Build(SQFunctionProto *p, SQObjectPtr *entry, SQClosure *closure) {
-    bindings.clear(); temporary_writes.clear(); lowered.Null();
+    bindings.clear(); numeric_bindings.clear(); temporary_writes.clear(); lowered.Null();
     if(!p || !entry || !closure || closure->_env || p->_bgenerator || p->_varparams ||
        p->_ndefaultparams || p->_noutervalues || p->_nparameters < 1 ||
        p->_nparameters > SQJitLeafPlan::MAX_PARAMETERS || p->_nparameters > p->_stacksize || p->_ninstructions > 512 ||
@@ -45,6 +49,7 @@ bool SQJitScalarInlinePlan::Build(SQFunctionProto *p, SQObjectPtr *entry, SQClos
     if(!analysis.Build(p->_instructions, p->_ninstructions, p->_stacksize)) return false;
     std::vector<CallSite> sites(p->_ninstructions);
     std::vector<bool> preparations(p->_ninstructions, false);
+    std::vector<SQObjectPtr> lowered_callees;
     for(SQInteger ip = 0; ip < p->_ninstructions; ++ip) {
         const auto &i = p->_instructions[ip];
         if(analysis.facts[ip].writes.test(0) || analysis.facts[ip].target >= p->_ninstructions) return false;
@@ -77,12 +82,25 @@ bool SQJitScalarInlinePlan::Build(SQFunctionProto *p, SQObjectPtr *entry, SQClos
         if(sq_type(key) != OT_STRING || !_table(entry[0])->GetRaw(key, value) || sq_type(value) != OT_CLOSURE)
             return false;
         SQClosure *callee = _closure(value);
-        if(callee->_env || callee->_function->_nparameters != i._arg3 ||
-           !SQJitLeafPlan::Eligible(callee->_function)) return false;
-        for(SQInteger at = 0; at < callee->_function->_ninstructions; ++at) {
-            const auto &op = callee->_function->_instructions[at];
+        if(callee->_env || callee->_function->_nparameters != i._arg3) return false;
+        SQFunctionProto *callee_proto = callee->_function;
+        if(!SQJitLeafPlan::Eligible(callee_proto)) {
+            SQJitNumericPlan callee_numeric;
+            if(!callee_numeric.Build(callee_proto, entry, callee, {}) ||
+               !SQJitLeafPlan::Eligible(callee_numeric.Lowered(), true)) return false;
+            callee_proto = callee_numeric.Lowered();
+            lowered_callees.push_back(SQObjectPtr(callee_proto));
+            for(const auto &nb : callee_numeric.bindings) {
+                bool dup = false;
+                for(const auto &ex : numeric_bindings)
+                    if(ex.kind == nb.kind && sq_type(ex.key) == sq_type(nb.key) && _rawval(ex.key) == _rawval(nb.key)) { dup = true; break; }
+                if(!dup) numeric_bindings.push_back(nb);
+            }
+        }
+        for(SQInteger at = 0; at < callee_proto->_ninstructions; ++at) {
+            const auto &op = callee_proto->_instructions[at];
             if((op.op == _OP_EQ || op.op == _OP_NE) && op._arg3 &&
-               (op._arg1 < 0 || op._arg1 >= callee->_function->_nliterals)) return false;
+               (op._arg1 < 0 || op._arg1 >= callee_proto->_nliterals)) return false;
         }
         SQJitScalarBinding binding;
         binding.key = key;
@@ -95,7 +113,7 @@ bool SQJitScalarInlinePlan::Build(SQFunctionProto *p, SQObjectPtr *entry, SQClos
             }
         }
         if(!duplicate) bindings.push_back(binding);
-        sites[ip].prepare = prep; sites[ip].callee = callee->_function;
+        sites[ip].prepare = prep; sites[ip].callee = callee_proto;
         preparations[prep] = true;
     }
     if(bindings.empty()) return false;

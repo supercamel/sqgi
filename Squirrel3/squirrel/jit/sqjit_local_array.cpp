@@ -65,7 +65,7 @@ bool SQJitLocalArrayPlan::Build(SQFunctionProto *p, const std::vector<SQInteger>
         const auto &i = p->_instructions[ip];
         if(i.op != _OP_NEWOBJ) continue;
         if((i._arg3 != NOT_ARRAY && i._arg3 != NOT_TABLE) || ip >= first_control || i._arg0 < p->_nparameters ||
-           by_register[i._arg0] >= 0 || arrays.size() >= SQJitVirtualArrayPlan::MAX_ARRAYS) return false;
+           by_register[i._arg0] >= 0 || arrays.size() >= 16) return false;
         by_register[i._arg0] = arrays.size();
         LocalArray array = {i._arg0, ip, -1, 0, {}, {}, i._arg3==NOT_TABLE, false};
         arrays.push_back(array);
@@ -98,6 +98,11 @@ bool SQJitLocalArrayPlan::Build(SQFunctionProto *p, const std::vector<SQInteger>
             } else if(i.op == _OP_SET && i._arg1 == array.reg && i._arg2 != array.reg && i._arg3 != array.reg) {
                 if(array.tokens)return false; // String-key arrays are immutable.
                 // Private scalar cells, never externally visible heap writes.
+            } else if(i.op == _OP_COMPARITH &&
+                      (SQInteger)(((SQUnsignedInteger)i._arg1 >> 16) & 0xFFFF) == array.reg &&
+                      (SQInteger)(i._arg1 & 0xFFFF) != array.reg && i._arg2 != array.reg &&
+                      (i._arg3 == '+' || i._arg3 == '-' || i._arg3 == '*' || i._arg3 == '/' || i._arg3 == '%')) {
+                if(array.tokens)return false;
             } else return false; // No aliases, calls, nested arrays, returns or identity observations.
         }
         if(array.appends.empty()) return false;
@@ -159,6 +164,15 @@ bool SQJitLocalArrayPlan::Build(SQFunctionProto *p, const std::vector<SQInteger>
                 if((i.op==_OP_SET || i.op==_OP_NEWSLOT) && (types[ip][i._arg3]&TOKEN))return false;
             }
         }
+        if(i.op==_OP_COMPARITH) {
+            SQInteger self=((SQUnsignedInteger)i._arg1>>16)&0xFFFF, incr=i._arg1&0xFFFF;
+            SQInteger a=by_register[self];
+            if(a>=0 && ip>arrays[a].create && arrays[a].table) {
+                if(types[ip][i._arg2]!=TOKEN)return false;
+                allowed.set(i._arg2);
+                if(types[ip][incr]&TOKEN)return false;
+            }
+        }
         for(SQInteger r=0;r<p->_stacksize;++r)
             if(analysis.facts[ip].reads.test(r) && (types[ip][r]&TOKEN) && !allowed.test(r))return false;
         // Literal comparisons can otherwise bypass the register read facts.
@@ -185,11 +199,12 @@ bool SQJitLocalArrayPlan::Build(SQFunctionProto *p, const std::vector<SQInteger>
             case AAT_BOOL: emit(_OP_LOADBOOL, dst, i._arg1); break;
             default: return false;
             }
-        } else if((i.op == _OP_GET || i.op == _OP_SET || i.op == _OP_GETK) &&
-                  by_register[i.op == _OP_GETK ? i._arg2 : i._arg1] >= 0 &&
-                  ip>arrays[by_register[i.op == _OP_GETK ? i._arg2 : i._arg1]].create) {
+        } else if((i.op == _OP_GET || i.op == _OP_SET || i.op == _OP_GETK || i.op == _OP_COMPARITH) &&
+                  by_register[i.op == _OP_GETK ? i._arg2 : (i.op == _OP_COMPARITH ? (SQInteger)(((SQUnsignedInteger)i._arg1 >> 16) & 0xFFFF) : (SQInteger)i._arg1)] >= 0 &&
+                  ip>arrays[by_register[i.op == _OP_GETK ? i._arg2 : (i.op == _OP_COMPARITH ? (SQInteger)(((SQUnsignedInteger)i._arg1 >> 16) & 0xFFFF) : (SQInteger)i._arg1)]].create) {
             if(i.op != _OP_SET) temporary_writes.push_back(code.size());
-            const auto &array = arrays[by_register[i.op == _OP_GETK ? i._arg2 : i._arg1]];
+            SQInteger self_reg = i.op == _OP_GETK ? (SQInteger)i._arg2 : (i.op == _OP_COMPARITH ? (SQInteger)(((SQUnsignedInteger)i._arg1 >> 16) & 0xFFFF) : (SQInteger)i._arg1);
+            const auto &array = arrays[by_register[self_reg]];
             if(i.op == _OP_GETK) { if(array.table)emit(_OP_LOADINT,index,tokens[i._arg1]); else emit(_OP_LOAD, index, i._arg1); }
             else emit(_OP_MOVE, index, i._arg2);
             std::vector<SQInteger> done;
@@ -200,6 +215,11 @@ bool SQJitLocalArrayPlan::Build(SQFunctionProto *p, const std::vector<SQInteger>
                 if(i.op == _OP_SET) {
                     emit(_OP_MOVE, array.base + element, i._arg3);
                     if(i._arg0 != 255) emit(_OP_MOVE, i._arg0, i._arg3);
+                } else if(i.op == _OP_COMPARITH) {
+                    SQOpcode aop = i._arg3 == '+' ? _OP_ADD : i._arg3 == '-' ? _OP_SUB : i._arg3 == '*' ? _OP_MUL : i._arg3 == '/' ? _OP_DIV : _OP_MOD;
+                    SQInteger incr = i._arg1 & 0xFFFF;
+                    emit(aop, array.base + element, incr, array.base + element);
+                    if(i._arg0 != 255) emit(_OP_MOVE, i._arg0, array.base + element);
                 } else emit(_OP_MOVE, i._arg0, array.base + element);
                 done.push_back(code.size()); emit(_OP_JMP);
                 code[next]._arg1 = code.size() - next - 1;
@@ -223,7 +243,7 @@ bool SQJitLocalArrayPlan::Build(SQFunctionProto *p, const std::vector<SQInteger>
             if(analysis.facts[ip].target >= 0) branches.push_back({(SQInteger)code.size(), analysis.facts[ip].target});
             code.push_back(i);
         }
-        if(code.size() > 512) return false;
+        if((SQInteger)code.size() > SQJitLeafPlan::MAX_SCALAR_INSTRUCTIONS) return false;
     }
     for(const auto &branch : branches) code[branch.at]._arg1 = offsets[branch.target] - branch.at - 1;
     for(SQInteger ip : incoming_writes) {

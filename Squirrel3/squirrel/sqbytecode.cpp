@@ -39,6 +39,8 @@ SQBytecodeFacts sq_bytecode_facts(const SQInstruction &i, SQInteger ip, SQIntege
     case SQJIT_OP_VECTOR_APPEND: read(i._arg1); write(i._arg0); break;
     case SQJIT_OP_VECTOR_GET: if(!i._arg3)read(i._arg1); write(i._arg0); break;
     case SQJIT_OP_VECTOR_LEN: write(i._arg0); break;
+    case SQJIT_OP_VECTOR_SET: read(i._arg1); read(i._arg2); write(i._arg0); break;
+    case SQJIT_OP_VECTOR_ALLOC: read(i._arg1); read(i._arg2); write(i._arg0); break;
     case SQJIT_OP_INSTANCE: write(i._arg0); break;
     case SQJIT_OP_CLASS_GUARD: read(i._arg0); break;
     case SQJIT_OP_INPUT_LOAD: write(i._arg0); break;

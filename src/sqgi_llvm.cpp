@@ -617,7 +617,7 @@ std::unique_ptr<Code> lower(SQFunctionProto *p,const std::vector<Observation> *o
     char *message=nullptr;
     if(LLVMVerifyModule(ir.module,LLVMReturnStatusAction,&message)){std::string s(message);LLVMDisposeMessage(message);throw std::runtime_error(s);}
     LLVMDisposeMessage(message);
-    checked(sqgi_llvm::run_o2_passes(ir.module,LLVMOrcLLJITGetTripleString(code->jit)));
+    checked(sqgi_llvm::run_o2_passes(ir.module));
     if(std::getenv("SQGI_SQUIRREL_DUMP_IR"))LLVMDumpModule(ir.module);
     auto module=LLVMOrcCreateNewThreadSafeModule(ir.module,ir.ts);ir.module=nullptr;
     checked(sqgi_llvm::add_module(code->jit, module));

@@ -226,12 +226,130 @@ def array_float_kernel(n):
     return total
 
 
+def mandelbrot_kernel(n):
+    total = 0
+    for i in range(n):
+        cx = -2.0 + (i % 64) * 0.046875
+        cy = -1.2 + ((i // 64) % 64) * 0.0375
+        zx = 0.0
+        zy = 0.0
+        k = 0
+        while k < 32 and zx * zx + zy * zy <= 4.0:
+            nx = zx * zx - zy * zy + cx
+            zy = 2.0 * zx * zy + cy
+            zx = nx
+            k += 1
+        total += k
+    return total
+
+
+def nbody_step_kernel(n):
+    px = [0.0, 1.0, -1.0, 0.25]
+    py = [0.0, 0.5, -0.5, 1.25]
+    pz = [0.0, -0.25, 0.75, -0.5]
+    vx = [0.0, -0.1, 0.1, 0.05]
+    vy = [0.0, 0.2, -0.15, -0.05]
+    vz = [0.0, 0.05, -0.05, 0.1]
+    m = [1.0, 0.25, 0.125, 0.0625]
+    for _ in range(n):
+        for i in range(4):
+            for j in range(i + 1, 4):
+                dx = px[j] - px[i]
+                dy = py[j] - py[i]
+                dz = pz[j] - pz[i]
+                d2 = dx * dx + dy * dy + dz * dz + 0.01
+                inv = 0.005 / (d2 * math.sqrt(d2))
+                fi = m[j] * inv
+                fj = m[i] * inv
+                vx[i] += dx * fi
+                vy[i] += dy * fi
+                vz[i] += dz * fi
+                vx[j] -= dx * fj
+                vy[j] -= dy * fj
+                vz[j] -= dz * fj
+        for i in range(4):
+            px[i] += vx[i] * 0.005
+            py[i] += vy[i] * 0.005
+            pz[i] += vz[i] * 0.005
+    total = 0.0
+    for i in range(4):
+        total += px[i] + py[i] * 2.0 + pz[i] * 3.0 + vx[i] * 0.5 + vy[i] * 0.25 + vz[i] * 0.125
+    return total
+
+
+def sieve_primes_kernel(n):
+    flags = [0] * 64
+    total = 0
+    for i in range(n):
+        limit = 48 + (i % 17)
+        for k in range(limit):
+            flags[k] = 1
+        flags[0] = 0
+        flags[1] = 0
+        p = 2
+        while p * p < limit:
+            if flags[p]:
+                m = p * p
+                while m < limit:
+                    flags[m] = 0
+                    m += p
+            p += 1
+        for k in range(2, limit):
+            if flags[k]:
+                total += k
+    return total
+
+
+def gcd_collatz_kernel(n):
+    total = 0
+    for i in range(n):
+        a = 1000 + i * 7
+        b = 357 + (i % 97) * 13
+        while b != 0:
+            t = a % b
+            a = b
+            b = t
+        x = 1 + (i % 127) + (a % 16)
+        steps = 0
+        while x > 1:
+            if x % 2 == 0:
+                x = x // 2
+            else:
+                x = x * 3 + 1
+            steps += 1
+        total += a + steps
+    return total
+
+
+def rk4_acc(x, v, t):
+    return -4.0 * x - 0.15 * v + 0.5 * math.sin(1.5 * t)
+
+
+def rk4_oscillator_kernel(n):
+    x, v, t, dt, checksum = 1.0, 0.0, 0.0, 0.01, 0.0
+    for _ in range(n):
+        k1x = v
+        k1v = rk4_acc(x, v, t)
+        k2x = v + 0.5 * dt * k1v
+        k2v = rk4_acc(x + 0.5 * dt * k1x, k2x, t + 0.5 * dt)
+        k3x = v + 0.5 * dt * k2v
+        k3v = rk4_acc(x + 0.5 * dt * k2x, k3x, t + 0.5 * dt)
+        k4x = v + dt * k3v
+        k4v = rk4_acc(x + dt * k3x, k4x, t + dt)
+        x += (dt / 6.0) * (k1x + 2.0 * k2x + 2.0 * k3x + k4x)
+        v += (dt / 6.0) * (k1v + 2.0 * k2v + 2.0 * k3v + k4v)
+        t += dt
+        checksum += x * 0.25 + v * 0.125
+    return checksum + x * 3.0 + v * 5.0
+
+
 KERNEL_NAMES = ['direct_call', 'branch_call', 'float_call', 'numeric_loop', 'vector',
                 'dynamic_member', 'dynamic_key_get_set', 'object_member_write_fallback',
                 'array_append', 'array_write', 'array_read', 'array_float',
-                'math_intrinsic', 'math_variable', 'matrix']
+                'math_intrinsic', 'math_variable', 'matrix',
+                'mandelbrot', 'nbody_step', 'sieve_primes', 'gcd_collatz', 'rk4_oscillator']
 SCALED = {'direct_call', 'branch_call', 'float_call', 'numeric_loop', 'array_read', 'array_float'}
-CHECKS = [['array_read', 200, 500, 0], ['array_float', 200, 400, 0.0005], ['direct_call', 400, 193938, 0], ['branch_call', 400, 39196, 0], ['float_call', 400, 5.05511811023622, 1e-12], ['numeric_loop', 400, 2500508, 0], ['vector', 120, 0.021712587807413163, 1e-12], ['dynamic_member', 160, 186190, 0], ['dynamic_key_get_set', 200, 470622, 0], ['object_member_write_fallback', 120, 82710, 0], ['array_append', 300, 134408, 0], ['array_write', 300, 461837, 0], ['math_intrinsic', 80, 1161.312744995912, 1e-09], ['math_variable', 80, 122.66761111643609, 1e-09], ['matrix', 200, -0.3146732297299328, 1e-12]]
+CHECKS = [['array_read', 200, 500, 0], ['array_float', 200, 400, 0.0005], ['direct_call', 400, 193938, 0], ['branch_call', 400, 39196, 0], ['float_call', 400, 5.05511811023622, 1e-12], ['numeric_loop', 400, 2500508, 0], ['vector', 120, 0.021712587807413163, 1e-12], ['dynamic_member', 160, 186190, 0], ['dynamic_key_get_set', 200, 470622, 0], ['object_member_write_fallback', 120, 82710, 0], ['array_append', 300, 134408, 0], ['array_write', 300, 461837, 0], ['math_intrinsic', 80, 1161.312744995912, 1e-09], ['math_variable', 80, 122.66761111643609, 1e-09], ['matrix', 200, -0.3146732297299328, 1e-12], ['mandelbrot', 200, 487, 0], ['nbody_step', 100, 2.695290069457108, 1e-10], ['sieve_primes', 100, 38820, 0], ['gcd_collatz', 200, 7856, 0], ['rk4_oscillator', 200, -14.764228869821293, 1e-09]]
 
 
 def main():

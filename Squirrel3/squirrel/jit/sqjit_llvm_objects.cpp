@@ -613,13 +613,13 @@ bool compile(SQFunctionProto *p,SQInteger first,SQInteger last,SQInteger entry_i
         if(!terminal)LLVMBuildBr(b,destination(ip+1));
     }
     char *error=nullptr;bool invalid=LLVMVerifyModule(ir.module,LLVMReturnStatusAction,&error);LLVMDisposeMessage(error);if(invalid)return false;
-    checked(sqgi_llvm::run_o2_passes(ir.module,LLVMOrcLLJITGetTripleString(jit)));
+    checked(artifact->shared_jit->run_o2_passes(ir.module));
     auto module=LLVMOrcCreateNewThreadSafeModule(ir.module,ir.thread);ir.module=nullptr;
     LLVMOrcExecutorAddress address=0;
     {
         std::lock_guard<std::mutex> lock(artifact->shared_jit->mutex);
         artifact->rt=LLVMOrcJITDylibCreateResourceTracker(LLVMOrcLLJITGetMainJITDylib(jit));
-        checked(sqgi_llvm::add_module_with_rt(jit,artifact->rt,module));
+        checked(sqgi_llvm::add_module_with_rt(jit,artifact->rt,module,artifact->shared_jit->get_target_machine_locked()));
         checked(LLVMOrcLLJITLookup(jit,&address,entry_name.c_str()));
     }
     output->SetExternal((void*)(uintptr_t)address,artifact.release(),Artifact::release);return true;

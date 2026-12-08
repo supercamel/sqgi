@@ -273,13 +273,13 @@ bool sqjit_llvm_table_predicate_compile(SQFunctionProto *p,SQJitNative *native) 
     char *message=nullptr;
     if(LLVMVerifyModule(ir.module,LLVMReturnStatusAction,&message)){LLVMDisposeMessage(message);return false;}
     LLVMDisposeMessage(message);
-    checked(sqgi_llvm::run_o2_passes(ir.module,LLVMOrcLLJITGetTripleString(jit)));
+    checked(artifact->shared_jit->run_o2_passes(ir.module));
     auto module=LLVMOrcCreateNewThreadSafeModule(ir.module,ir.thread);ir.module=nullptr;
     LLVMOrcExecutorAddress code=0;
     {
         std::lock_guard<std::mutex> lock(artifact->shared_jit->mutex);
         artifact->rt=LLVMOrcJITDylibCreateResourceTracker(LLVMOrcLLJITGetMainJITDylib(jit));
-        checked(sqgi_llvm::add_module_with_rt(jit,artifact->rt,module));
+        checked(sqgi_llvm::add_module_with_rt(jit,artifact->rt,module,artifact->shared_jit->get_target_machine_locked()));
         checked(LLVMOrcLLJITLookup(jit,&code,entry_name.c_str()));
     }
     native->_code.SetExternal((void *)(uintptr_t)code,artifact.release(),Artifact::release);

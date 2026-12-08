@@ -330,6 +330,125 @@ function array_float_kernel(n) {
     return sum
 }
 
+function mandelbrot_kernel(n) {
+    local total = 0
+    for (local i = 0; i < n; i++) {
+        local cx = -2.0 + (i % 64) * 0.046875
+        local cy = -1.2 + ((i / 64) % 64) * 0.0375
+        local zx = 0.0
+        local zy = 0.0
+        local k = 0
+        while (k < 32 && zx * zx + zy * zy <= 4.0) {
+            local nx = zx * zx - zy * zy + cx
+            zy = 2.0 * zx * zy + cy
+            zx = nx
+            k++
+        }
+        total += k
+    }
+    return total
+}
+
+function nbody_step_kernel(n) {
+    local px = [0.0, 1.0, -1.0, 0.25]
+    local py = [0.0, 0.5, -0.5, 1.25]
+    local pz = [0.0, -0.25, 0.75, -0.5]
+    local vx = [0.0, -0.1, 0.1, 0.05]
+    local vy = [0.0, 0.2, -0.15, -0.05]
+    local vz = [0.0, 0.05, -0.05, 0.1]
+    local m  = [1.0, 0.25, 0.125, 0.0625]
+    for (local s = 0; s < n; s++) {
+        for (local i = 0; i < 4; i++) {
+            for (local j = i + 1; j < 4; j++) {
+                local dx = px[j] - px[i]
+                local dy = py[j] - py[i]
+                local dz = pz[j] - pz[i]
+                local d2 = dx * dx + dy * dy + dz * dz + 0.01
+                local inv = 0.005 / (d2 * sqrt(d2))
+                local fi = m[j] * inv
+                local fj = m[i] * inv
+                vx[i] += dx * fi; vy[i] += dy * fi; vz[i] += dz * fi
+                vx[j] -= dx * fj; vy[j] -= dy * fj; vz[j] -= dz * fj
+            }
+        }
+        for (local i = 0; i < 4; i++) {
+            px[i] += vx[i] * 0.005
+            py[i] += vy[i] * 0.005
+            pz[i] += vz[i] * 0.005
+        }
+    }
+    local total = 0.0
+    for (local i = 0; i < 4; i++) {
+        total += px[i] + py[i] * 2.0 + pz[i] * 3.0 + vx[i] * 0.5 + vy[i] * 0.25 + vz[i] * 0.125
+    }
+    return total
+}
+
+function sieve_primes_kernel(n) {
+    local flags = array(64, 0)
+    local total = 0
+    for (local i = 0; i < n; i++) {
+        local limit = 48 + (i % 17)
+        for (local k = 0; k < limit; k++) flags[k] = 1
+        flags[0] = 0
+        flags[1] = 0
+        for (local p = 2; p * p < limit; p++) {
+            if (flags[p]) {
+                for (local m = p * p; m < limit; m += p) flags[m] = 0
+            }
+        }
+        for (local k = 2; k < limit; k++) {
+            if (flags[k]) total += k
+        }
+    }
+    return total
+}
+
+function gcd_collatz_kernel(n) {
+    local total = 0
+    for (local i = 0; i < n; i++) {
+        local a = 1000 + i * 7
+        local b = 357 + (i % 97) * 13
+        while (b != 0) {
+            local t = a % b
+            a = b
+            b = t
+        }
+        local x = 1 + (i % 127) + (a % 16)
+        local steps = 0
+        while (x > 1) {
+            if ((x % 2) == 0) x = x / 2
+            else x = x * 3 + 1
+            steps++
+        }
+        total += a + steps
+    }
+    return total
+}
+
+function rk4_acc(x, v, t) {
+    return -4.0 * x - 0.15 * v + 0.5 * sin(1.5 * t)
+}
+
+function rk4_oscillator_kernel(n) {
+    local x = 1.0, v = 0.0, t = 0.0, dt = 0.01, checksum = 0.0
+    for (local i = 0; i < n; i++) {
+        local k1x = v
+        local k1v = rk4_acc(x, v, t)
+        local k2x = v + 0.5 * dt * k1v
+        local k2v = rk4_acc(x + 0.5 * dt * k1x, k2x, t + 0.5 * dt)
+        local k3x = v + 0.5 * dt * k2v
+        local k3v = rk4_acc(x + 0.5 * dt * k2x, k3x, t + 0.5 * dt)
+        local k4x = v + dt * k3v
+        local k4v = rk4_acc(x + dt * k3x, k4x, t + dt)
+        x += (dt / 6.0) * (k1x + 2.0 * k2x + 2.0 * k3x + k4x)
+        v += (dt / 6.0) * (k1v + 2.0 * k2v + 2.0 * k3v + k4v)
+        t += dt
+        checksum += x * 0.25 + v * 0.125
+    }
+    return checksum + x * 3.0 + v * 5.0
+}
+
 function run_correctness() {
     check_eq(array_read_kernel(200), 500, "array read checksum")
     approx(array_float_kernel(200), 400.0, 0.0005, "float array checksum")
@@ -348,6 +467,11 @@ function run_correctness() {
         "math intrinsic checksum")
     approx(math_variable_kernel(80), 122.66761111643609, 0.000000001, "variable math checksum")
     approx(matrix_kernel(200), -0.31467322972993278, 0.000000000001, "matrix kernel checksum")
+    check_eq(mandelbrot_kernel(200), 487, "mandelbrot checksum")
+    approx(nbody_step_kernel(100), 2.695290069457108, 0.0000000001, "nbody step checksum")
+    check_eq(sieve_primes_kernel(100), 38820, "sieve primes checksum")
+    check_eq(gcd_collatz_kernel(200), 7856, "gcd collatz checksum")
+    approx(rk4_oscillator_kernel(200), -14.764228869821293, 0.000000001, "rk4 oscillator checksum")
 }
 
 function bench_one(name, iterations, fn) {
@@ -384,6 +508,11 @@ if (has_arg("--bench")) {
     bench_one("math_intrinsic", iterations, math_intrinsic_kernel)
     bench_one("math_variable", iterations, math_variable_kernel)
     bench_one("matrix", iterations, matrix_kernel)
+    bench_one("mandelbrot", iterations, mandelbrot_kernel)
+    bench_one("nbody_step", iterations, nbody_step_kernel)
+    bench_one("sieve_primes", iterations, sieve_primes_kernel)
+    bench_one("gcd_collatz", iterations, gcd_collatz_kernel)
+    bench_one("rk4_oscillator", iterations, rk4_oscillator_kernel)
 }
 else {
     print("test_jit_perf_correctness.nut passed\n")

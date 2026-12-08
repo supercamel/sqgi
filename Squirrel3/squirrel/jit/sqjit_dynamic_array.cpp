@@ -1,5 +1,8 @@
 #include "sqpcheader.h"
+#include "sqvm.h"
 #include "sqfuncproto.h"
+#include "sqclosure.h"
+#include "sqtable.h"
 #include "sqstring.h"
 #include "sqbytecode.h"
 #include "sqjit_leaf.h"
@@ -7,23 +10,64 @@
 #include "sqjit_dynamic_array.h"
 #include <algorithm>
 
-bool SQJitDynamicArrayPlan::Build(SQFunctionProto *p,const std::vector<SQInteger> &incoming){
-    lowered.Null();temporary_writes.clear();
+extern bool sq_nativeclosure_is_base_array(SQNativeClosure *);
+
+bool SQJitDynamicArrayPlan::Build(SQFunctionProto *p,const std::vector<SQInteger> &incoming,
+                                  SQObjectPtr *entry,SQClosure *closure){
+    lowered.Null();temporary_writes.clear();array_ctor_key.Null();
     if(!p || p->_bgenerator || p->_varparams || p->_noutervalues || p->_ndefaultparams ||
        p->_ninstructions<=0 || p->_ninstructions>512 || p->_stacksize<=0 ||
        p->_stacksize>=SQJitLeafPlan::MAX_SCALAR_SLOTS || p->_nparameters<1 ||
        p->_nparameters>SQJitLeafPlan::MAX_PARAMETERS || p->_nparameters>p->_stacksize)return false;
-    SQInteger create=-1,array=-1;
+    SQBytecodeAnalysis analysis;
+    if(!analysis.Build(p->_instructions,p->_ninstructions,p->_stacksize))return false;
+    SQInteger create=-1,create_prep=-1,array=-1;
     for(SQInteger ip=0;ip<p->_ninstructions;++ip)if(p->_instructions[ip].op==_OP_NEWOBJ){
         const auto &i=p->_instructions[ip];
         if(create>=0 || i._arg3!=NOT_ARRAY || i._arg1!=0 || i._arg0<p->_nparameters)return false;
         create=ip;array=i._arg0;
     }
+    if(create<0 && entry && closure && sq_type(entry[0])==OT_TABLE && !closure->_env){
+        for(SQInteger ip=0;ip<p->_ninstructions;++ip){
+            const auto &i=p->_instructions[ip];
+            if(i.op!=_OP_CALL || i._arg3!=3 || i._arg0==255 || i._arg0<p->_nparameters)continue;
+            SQInteger prep=ip-1;
+            while(prep>=0){
+                if(analysis.leaders[prep+1])break;
+                if(analysis.facts[prep].writes.test(i._arg1))break;
+                if(analysis.facts[prep].writes.test(i._arg2)){prep=-1;break;}
+                --prep;
+            }
+            if(prep<0)continue;
+            const auto &op=p->_instructions[prep];
+            if(op.op!=_OP_PREPCALLK || op._arg2!=0 || op._arg0!=i._arg1 || op._arg3!=i._arg2 ||
+               op._arg0==op._arg3 || op._arg1<0 || op._arg1>=p->_nliterals)continue;
+            bool ok=true;
+            for(SQInteger at=prep+1;at<=ip;++at)if(analysis.leaders[at])ok=false;
+            for(SQInteger at=prep+1;at<ip;++at)
+                if(analysis.facts[at].reads.test(op._arg0) || analysis.facts[at].reads.test(op._arg3))ok=false;
+            if(ip+1<p->_ninstructions)for(SQInteger r:{(SQInteger)op._arg0,(SQInteger)op._arg3})
+                if(r!=i._arg0 && analysis.live_in[ip+1].test(r))ok=false;
+            if(!ok)continue;
+            const auto &key=p->_literals[op._arg1];
+            if(sq_type(key)!=OT_STRING || _string(key)->_len!=5 || memcmp(_stringval(key),_SC("array"),5*sizeof(SQChar)))continue;
+            SQObjectPtr val;
+            if(!_table(entry[0])->GetRaw(key,val) || sq_type(val)!=OT_NATIVECLOSURE ||
+               _nativeclosure(val)->_env || !sq_nativeclosure_is_base_array(_nativeclosure(val)))continue;
+            create=ip;create_prep=prep;array=i._arg0;array_ctor_key=key;
+            break;
+        }
+    }
     if(create<0)return false;
-    SQBytecodeAnalysis analysis;
-    if(!analysis.Build(p->_instructions,p->_ninstructions,p->_stacksize))return false;
     std::vector<SQInstruction> code(p->_instructions,p->_instructions+p->_ninstructions);
     std::vector<bool> prepared(p->_ninstructions,false);
+    if(create_prep>=0){
+        code[create_prep]=SQInstruction(_OP_LINE);
+        prepared[create_prep]=true;
+        temporary_writes.push_back(create_prep);
+        const auto &ci=p->_instructions[create];
+        code[create]=SQInstruction(SQJIT_OP_VECTOR_ALLOC,array,ci._arg2+1,ci._arg2+2);
+    }
     bool append=false;
     for(SQInteger ip=0;ip<p->_ninstructions;++ip){
         const auto &i=p->_instructions[ip];const auto &f=analysis.facts[ip];
@@ -36,6 +80,9 @@ bool SQJitDynamicArrayPlan::Build(SQFunctionProto *p,const std::vector<SQInteger
             }else if(i.op==_OP_GETK && i._arg2==array){
                 if(i._arg1<0 || i._arg1>=p->_nliterals || sq_type(p->_literals[i._arg1])!=OT_INTEGER)return false;
                 code[ip]=SQInstruction(SQJIT_OP_VECTOR_GET,i._arg0,i._arg1,0,1);temporary_writes.push_back(ip);
+            }else if(i.op==_OP_SET && i._arg1==array && i._arg2!=array && i._arg3!=array){
+                SQInteger dst=i._arg0==255?p->_stacksize:(SQInteger)i._arg0;
+                code[ip]=SQInstruction(SQJIT_OP_VECTOR_SET,dst,i._arg2,i._arg3);temporary_writes.push_back(ip);
             }else if(i.op!=_OP_PREPCALLK || i._arg2!=array)return false;
         }
         if(i.op==_OP_JCMP)temporary_writes.push_back(ip);
@@ -67,9 +114,9 @@ bool SQJitDynamicArrayPlan::Build(SQFunctionProto *p,const std::vector<SQInteger
         code[prep]=SQInstruction(_OP_LINE);prepared[prep]=true;
         temporary_writes.push_back(prep);
     }
-    if(!append)return false;
+    if(!append && create_prep<0)return false;
     for(SQInteger ip=0;ip<p->_ninstructions;++ip)if(p->_instructions[ip].op==_OP_PREPCALLK && !prepared[ip])return false;
-    code[create]=SQInstruction(_OP_LOADINT,array,0);
+    if(create_prep<0)code[create]=SQInstruction(_OP_LOADINT,array,0);
     for(auto ip:incoming){if(ip<0 || ip>=p->_ninstructions)return false;temporary_writes.push_back(ip);}
     std::sort(temporary_writes.begin(),temporary_writes.end());temporary_writes.erase(std::unique(temporary_writes.begin(),temporary_writes.end()),temporary_writes.end());
     auto result=SQFunctionProto::Create(p->_sharedstate,code.size(),p->_nliterals,p->_nparameters,0,0,0,0,0);

@@ -799,6 +799,11 @@ bool sq_nativeclosure_is_array_append(SQNativeClosure *nclosure)
     return nclosure && nclosure->_function == array_append;
 }
 
+bool sq_nativeclosure_is_base_array(SQNativeClosure *nclosure)
+{
+    return nclosure && nclosure->_function == base_array;
+}
+
 static SQInteger array_extend(HSQUIRRELVM v)
 {
     _array(stack_get(v,1))->Extend(_array(stack_get(v,2)));
