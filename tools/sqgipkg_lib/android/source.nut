@@ -2,16 +2,16 @@
 local C = import("common.nut"), S = import("sdk.nut"), E = import("elf.nut"), Exports = import("exports.nut")
 local GLib = import("GLib"), Environment = import("environment.nut")
 local HERE = GLib.path_get_dirname(C.absolute(__FILE__)), M = {}
-M.quote <- function(values) { local result = []; foreach (value in values) result.push(GLib.shell_quote(value.tostring())); return C.concat(result, " ") }
+M.quote <- function(values) { local result = []; foreach (value in values) result.push(GLib.shell_quote(value.tostring())); return result.join(" ") }
 M.cmake_flags <- function(values) {
     // CMake strips a quote pair enclosing an entire -D value. Keep a plain
     // leading flag and quote only arguments which need shell quoting.
     local result = ["-fPIC"]
     foreach (value in values) result.push(regexp("^[A-Za-z0-9_/.,=:+@%\\-]+$").match(value) ? value : GLib.shell_quote(value))
-    return C.concat(result, " ")
+    return result.join(" ")
 }
 M.meson_value <- function(value) {
-    if (typeof(value) == "array") { local items = []; foreach (item in value) items.push(M.meson_value(item)); return "[" + C.concat(items, ", ") + "]" }
+    if (typeof(value) == "array") { local items = []; foreach (item in value) items.push(M.meson_value(item)); return "[" + items.join(", ") + "]" }
     if (typeof(value) != "string") throw "Expected a string or array in the Android Meson cross file"
     local result = "'"
     for (local i = 0; i < value.len(); i++) {
@@ -158,11 +158,15 @@ M.build <- function(project, request, sdk_base, root, work, tools, inspection, s
     local cross = directory + "/android.ini", lines = ["[binaries]"]
     foreach (key, value in { c = cc, cpp = cxx, ar = bin + "/llvm-ar", strip = bin + "/llvm-strip", ["pkg-config"] = "/usr/bin/pkg-config", vala = "/usr/bin/valac",
         ["g-ir-scanner"] = env.GI_SCANNER, ["g-ir-compiler"] = env.GI_COMPILER, exe_wrapper = env.GI_RUNNER }) lines.push(key + " = " + M.meson_value(value))
+    foreach (host_tool in ["glib-compile-resources", "glib-compile-schemas", "glib-mkenums", "glib-genmarshal", "gdbus-codegen"]) {
+        local found = GLib.find_program_in_path(host_tool)
+        if (found != null && found != "") lines.push(host_tool + " = " + M.meson_value(found))
+    }
     lines.extend(["[host_machine]", "system = 'android'", "cpu_family = '" + (abi == "arm64-v8a" ? "aarch64" : "x86_64") + "'",
         "cpu = '" + (abi == "arm64-v8a" ? "armv8" : "x86_64") + "'", "endian = 'little'", "[properties]", "needs_exe_wrapper = true",
         "sys_root = " + M.meson_value(root), "pkg_config_libdir = " + M.meson_value(split(env.PKG_CONFIG_LIBDIR, ":")), "[built-in options]"])
     foreach (key, value in { c_args = cflags, cpp_args = cflags, vala_args = [env.VALAFLAGS], c_link_args = ldflags, cpp_link_args = ldflags }) lines.push(key + " = " + M.meson_value(value))
-    C.write(cross, C.concat(lines, "\n") + "\n")
+    C.write(cross, lines.join("\n") + "\n")
     local toolchain = tools.ndk + "/build/cmake/android.toolchain.cmake"
     env.MESON_CROSS_FILE <- cross; env.CMAKE_TOOLCHAIN_FILE <- toolchain
     local settings = [], options = C.get(project, "options", {})
@@ -201,7 +205,7 @@ M.build <- function(project, request, sdk_base, root, work, tools, inspection, s
     foreach (path in C.walk(directory)) if (!C.within(path, install) && C.is_file(path)) discovered.push(path)
     if (!output_libraries.len() && !has_libraries) foreach (path in discovered)
         if (regexp("\\.so(\\.[0-9]+)*$").search(path) && split(path, "/").find("CMakeFiles") == null) output_libraries.push(path)
-    if (!output_typelibs.len()) foreach (path in discovered) if (C.ends(path, ".typelib")) output_typelibs.push(path)
+    if (!output_typelibs.len()) foreach (path in discovered) if (path.ends_with(".typelib")) output_typelibs.push(path)
     foreach (path in output_libraries) {
         local target = "/usr/lib/" + GLib.path_get_basename(path)
         if (!(target in destinations)) { installed[path] <- target; destinations[target] <- true }
@@ -222,9 +226,9 @@ M.build <- function(project, request, sdk_base, root, work, tools, inspection, s
             local normalized = install + "/.normalized/" + basename, adjustment = E.remove_build_rpath(path, normalized, [directory, root], tools.readelf)
             if (adjustment != null) { installed[normalized] <- installed[path]; delete installed[path]; normalizations[basename] <- adjustment; path = normalized }
             local record = E.inspect(path, abi, tools.readelf)
-            if (!C.ends(basename, ".so") || record.soname != basename) throw "Android native libraries need unversioned .so names and matching SONAMEs: " + path
+            if (!basename.ends_with(".so") || record.soname != basename) throw "Android native libraries need unversioned .so names and matching SONAMEs: " + path
             native_libraries[basename] <- true
-        } else if (C.ends(basename, ".typelib")) native_namespaces[basename.slice(0, basename.len() - 8)] <- true
+        } else if (basename.ends_with(".typelib")) native_namespaces[basename.slice(0, basename.len() - 8)] <- true
     }
     Exports.export_files(root, name, installed)
     local gi = C.get(project, "gi")

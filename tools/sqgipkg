@@ -32,7 +32,8 @@ if (args.len() > 0 && (args[0] == "--help" || args[0] == "-h" || args[0] == "hel
           "  --platform OS         linux, windows or android\n" +
           "  --arch ARCH           Architecture or Android ABI, e.g. x86_64 or arm64-v8a\n" +
           "  --serial SERIAL       Select an Android emulator or phone\n" +
-          "  --help-all            Full reference, including sysroot and installer options\n\n" +
+          "  --verbose             Print per-package dependency details as well as progress\n" +
+          "  --help-all            Full reference, including sysroot and installer options\n" +
           "Examples:\n" +
           "  sqgipkg init gtk4\n" +
           "  sqgipkg setup --platform android --emulator --accept-licenses\n" +
@@ -53,23 +54,8 @@ if (args.len() > 0) {
     else if (command == "migrate") args[0] = "--migrate-android"
     else if (command == "init") {
         args[0] = "--init"
-        if (args.len() == 1 || args[1].slice(0, 1) == "-") args.insert(1, "simple")
+        if (args.len() == 1 || (args[1].len() > 0 && args[1].slice(0, 1) == "-")) args.insert(1, "simple")
     }
 }
-local normalized = []
-try {
-for (local i = 0; i < args.len(); i++) {
-    if (args[i] == "--") {
-        for (; i < args.len(); i++) normalized.push(args[i])
-        break
-    }
-    normalized.push(args[i])
-}
-} catch (e) {
-    if (args.find("--json") == null) throw e
-    print(sqgi.json.stringify({ protocol_version = 1, ok = false, configurations = [],
-        diagnostics = [{ severity = "error", code = "arguments", path = [], message = e.tostring() }] }) + "\n")
-    return 1
-}
-local pkg = Main.SqgiPkg(normalized)
-return pkg.run(normalized)
+local pkg = Main.SqgiPkg()
+return pkg.run(args)

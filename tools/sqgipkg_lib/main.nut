@@ -7,7 +7,7 @@ class SqgiPkg extends Base.SqgiPkgProtocol {
     long_options = null
     short_options = null
 
-    constructor(args) {
+    constructor(args = null) {
         this.option_entries = []
         this.long_options = {}
         this.short_options = {}
@@ -41,6 +41,7 @@ class SqgiPkg extends Base.SqgiPkgProtocol {
         this.add_option("android-variant", 0, GLib.OptionArg.string, "Android debug or externally signed release build", "VARIANT")
 
         this.add_option("build-result", 0, GLib.OptionArg.string, "Write versioned build outputs to a new JSON file", "FILE")
+        this.add_option("verbose", 'v', GLib.OptionArg.none, "Also print per-package dependency details (always retained in a log)", null)
         this.add_option("json", 0, GLib.OptionArg.none, "Versioned JSON inspection output", null)
         this.add_option("packages", 0, GLib.OptionArg.none, "Browse Ooblerg package metadata (may fetch catalog)", null)
         this.add_option("package-target", 0, GLib.OptionArg.string, "Ooblerg catalog target triplet (defaults to Windows x86_64)", "TARGET")
@@ -239,6 +240,7 @@ class SqgiPkg extends Base.SqgiPkgProtocol {
     }
 
     function execute_options(args, option_dict) {
+        verbose_output = this.option_present(option_dict, "verbose")
         if (this.option_present(option_dict, "migrate-android")) return this.migrate_android_project(args, option_dict)
         if (this.option_present(option_dict, "from-sqgi")) this.fail("--from-sqgi requires migrate")
         local action = this.option_value(option_dict, "command")
@@ -311,6 +313,7 @@ class SqgiPkg extends Base.SqgiPkgProtocol {
 
             this.validate_options(opts)
             if (result_path != null) this.begin_build_result(opts, result_path)
+            if (!opts.clean && opts.target != "clean") this.print_wait_guidance()
 
             if (opts.clean || opts.target == "clean") {
                 this.clean_project(opts)
@@ -328,10 +331,6 @@ class SqgiPkg extends Base.SqgiPkgProtocol {
                 this.build_windows_sysroot(opts)
             } else if (opts.target == "all" || opts.target == "appimage-all") {
                 this.build_all(opts)
-            } else if (opts.target == "appdir") {
-                this.fail("--target appdir is reserved but not implemented yet")
-            } else if (opts.target == "tarball") {
-                this.fail("--target tarball is reserved but not implemented yet")
             } else {
                 this.fail("unknown target: " + opts.target)
             }
@@ -341,6 +340,7 @@ class SqgiPkg extends Base.SqgiPkgProtocol {
         } catch (e) {
             try { this.finish_build_result("failed") } catch (report_error) { print("Cannot write build result: " + report_error + "\n") }
             print(e + "\n")
+            stdout.flush()
             return 1
         }
     }
@@ -371,7 +371,7 @@ class SqgiPkg extends Base.SqgiPkgProtocol {
         local options_done = false
         for (local i = 0; i < args.len(); i++) {
             local arg = args[i]
-            if (options_done || arg == "-" || !this.starts_with(arg, "-")) {
+            if (options_done || arg == "-" || !arg.starts_with("-")) {
                 positional.push(arg)
                 continue
             }
@@ -382,14 +382,17 @@ class SqgiPkg extends Base.SqgiPkgProtocol {
             }
             local entry = null
             local value = null
-            if (this.starts_with(arg, "--")) {
+            if (arg.starts_with("--")) {
                 local parts = this.split_once(arg.slice(2), "=")
                 if (parts[0] in this.long_options) entry = this.long_options[parts[0]]
                 value = parts[1]
             } else {
                 local short_name = arg.slice(1, 2)
                 if (short_name in this.short_options) entry = this.short_options[short_name]
-                if (arg.len() > 2) value = arg.slice(2)
+                if (arg.len() > 2) {
+                    value = arg.slice(2)
+                    if (value.starts_with("=")) value = value.slice(1)
+                }
             }
             if (entry == null) this.fail("unknown option: " + arg)
             if (entry.kind == GLib.OptionArg.none) {

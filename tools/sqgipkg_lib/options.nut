@@ -1,5 +1,4 @@
 local GLib = import("GLib")
-local Gio = import("Gio")
 local Base = import("core.nut")
 
 class SqgiPkgOptions extends Base.SqgiPkgCore {
@@ -21,6 +20,7 @@ class SqgiPkgOptions extends Base.SqgiPkgCore {
             entry_executable = "",
             manifest = "",
             manifest_dir = "",
+            cli_option_dict = null,
             name = "",
             app_id = "",
             target = "",
@@ -44,6 +44,7 @@ class SqgiPkgOptions extends Base.SqgiPkgCore {
                 submodules = false
             },
             linux = {
+                runtime = "inherit",
                 ooblerg_packages = [],
                 ooblerg_repository = "https://ooblerg.xyz",
                 arches = [],
@@ -145,7 +146,7 @@ class SqgiPkgOptions extends Base.SqgiPkgCore {
         if (arg.len() >= 2 && arg.slice(0, 2) == "--" && arg.find("=") != null)
             return false
 
-        return this.array_contains([
+        return [
             "--name", "-n",
             "--app-id",
             "--manifest", "-m",
@@ -211,7 +212,7 @@ class SqgiPkgOptions extends Base.SqgiPkgCore {
             "--nsis-header-image",
             "--nsis-welcome-image",
             "--nsis-start-menu-folder"
-        ], arg)
+        ].contains(arg)
     }
 
     function extract_script_arg(args) {
@@ -239,6 +240,10 @@ class SqgiPkgOptions extends Base.SqgiPkgCore {
         if (option_dict == null) return null
         if (typeof(option_dict) == "table") return this.table_get(option_dict, name, null)
         return option_dict.lookup_value(name, null)
+    }
+
+    function cli_has(opts, name) {
+        return opts.cli_option_dict != null && this.option_present(opts.cli_option_dict, name)
     }
 
     function option_present(option_dict, name) {
@@ -450,6 +455,7 @@ class SqgiPkgOptions extends Base.SqgiPkgCore {
 
     function parse_args(args, option_dict) {
         local opts = this.new_options()
+        opts.cli_option_dict = option_dict
         opts.script = this.extract_script_arg(args)
         this.apply_option_dict(opts, option_dict)
         this.apply_default_manifest(opts)

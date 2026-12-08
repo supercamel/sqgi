@@ -68,7 +68,9 @@ class SqgiPkgProtocol extends Base.SqgiPkgDevelopment {
                 if (this.option_present(options, flag)) this.fail("inspection cannot use --" + flag)
             local opts = this.parse_args(args, options)
             foreach (config in this.selected_configurations(opts)) {
-                diagnostic_target = config.target + ":" + config.appimage_arch
+                local arch = this.is_android(config) ? config.android.abi
+                    : (config.target.starts_with("win-") ? "x86_64" : config.appimage_arch)
+                diagnostic_target = config.target + ":" + arch
                 if (check) { this.validate_doctor_options(config); this.doctor(config) }
                 result.configurations.push(this.resolved_plan(config))
             }

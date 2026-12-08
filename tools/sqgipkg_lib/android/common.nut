@@ -20,7 +20,7 @@ M.with_progress <- function(sink, callback) {
     if (caught != null) throw caught
     return result
 }
-M.get <- function(value, key, fallback = null) { return typeof(value) == "table" && key in value ? value[key] : fallback }
+M.get <- function(value, key, fallback = null) { return typeof(value) == "table" ? value.get(key, fallback) : fallback }
 // Unsigned UTF-8 order matches Unicode code-point order in canonical JSON.
 // Squirrel's default string comparator can place high bytes before ASCII.
 M.sort_strings <- function(values) {
@@ -34,7 +34,7 @@ M.sort_strings <- function(values) {
     })
     return values
 }
-M.keys <- function(value) { local out = []; foreach (key, unused in value) out.push(key); return M.sort_strings(out) }
+M.keys <- function(value) { return M.sort_strings(value.keys()) }
 M.join <- function(parts) { return GLib.build_filenamev(parts) }
 M.absolute <- function(path) { return GLib.canonicalize_filename(path, null) }
 M.exists <- function(path) { return Gio.File.new_for_path(path).query_exists(null) }
@@ -50,9 +50,9 @@ M.children <- function(path) { return host.children(path) }
 M.remove <- function(path) { host.remove_tree(path) }
 M.chmod <- function(path, mode) { Gio.File.new_for_path(path).set_attribute_uint32("unix::mode", mode, Gio.FileQueryInfoFlags.nofollow_symlinks, null) }
 M.move <- function(source, destination) { Gio.File.new_for_path(source).move(Gio.File.new_for_path(destination), Gio.FileCopyFlags.overwrite, null, null) }
-M.concat <- function(values, separator = ",") { local out = ""; foreach (i, value in values) out += (i ? separator : "") + value; return out }
-M.starts <- function(value, prefix) { return value.len() >= prefix.len() && value.slice(0, prefix.len()) == prefix }
-M.ends <- function(value, suffix) { return value.len() >= suffix.len() && value.slice(value.len() - suffix.len()) == suffix }
+M.concat <- function(values, separator = ",") { return values.join(separator) }
+M.starts <- function(value, prefix) { return value.starts_with(prefix) }
+M.ends <- function(value, suffix) { return value.ends_with(suffix) }
 M.cache <- function() { return GLib.get_user_cache_dir() + "/sqgipkg/android" }
 M.process <- function(argv, env = null, capture = true, cwd = null) {
     local result = host.process(argv, cwd, env, capture)

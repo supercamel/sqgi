@@ -11,6 +11,76 @@ class SqgiPkgCore extends Host.SqgiPkgProvenance {
     authored_manifest = null
     authored_base_dir = null
     current_error_path = null
+    verbose_output = false
+    dependency_progress = null
+    wait_guidance_time = null
+    download_session = null
+
+    function progress_time() { return GLib.get_monotonic_time() }
+
+    function progress_message(message) {
+        if (!machine_output) { error("sqgipkg: " + message + "\n"); stderr.flush() }
+    }
+
+    function print_wait_guidance() {
+        local now = this.progress_time()
+        if (wait_guidance_time != null && now - wait_guidance_time < 120000000) return
+        wait_guidance_time = now
+        this.progress_message("This build runs automatically; no intervention is needed while it is running.")
+        this.progress_message("If your execution tool supports it, wait for process completion. Otherwise, check again in 120 seconds; avoid repeatedly reading the log. Silence between progress updates is normal.")
+    }
+
+    function begin_dependency_progress(label, total) {
+        local dir = GLib.build_filenamev([GLib.get_user_cache_dir(), "sqgipkg", "logs"])
+        this.mkdir_p(dir)
+        local path = GLib.build_filenamev([dir, "dependencies-" + GLib.uuid_string_random() + ".log"])
+        local stream = Gio.File.new_for_path(path).create(Gio.FileCreateFlags.private, null)
+        local now = this.progress_time()
+        dependency_progress = { label = label, total = total, completed = 0,
+            started = now, updated = now, log_path = path, stream = stream, status = "running" }
+        this.progress_message(label + ": " + total + " package(s), including cached entries. ETA unknown.")
+        this.progress_message("Dependency details: " + path + " (use --verbose to also print each package)")
+        this.print_wait_guidance()
+        this.publish_dependency_progress()
+    }
+
+    function publish_dependency_progress() {
+        if (dependency_progress == null) return
+        local p = dependency_progress
+        // Package counts are not a reliable time estimate: archive sizes and
+        // cache hits differ. Keep ETA explicitly unknown until it is measured.
+        local summary = { kind = "linux-dependencies", status = p.status,
+            completed = p.completed, total = p.total, log_path = p.log_path,
+            elapsed_seconds = ((this.progress_time() - p.started) / 1000000).tointeger(),
+            eta_seconds = null, poll_after_seconds = p.status == "running" ? 120 : 0 }
+        if ("report_dependency_progress" in this) this.report_dependency_progress(summary)
+    }
+
+    function advance_dependency_progress() {
+        if (dependency_progress == null) return
+        local p = dependency_progress, now = this.progress_time()
+        p.completed++
+        if (now - p.updated >= 60000000) {
+            p.updated = now
+            this.progress_message(p.label + ": " + p.completed + "/" + p.total + " packages ready; continuing automatically.")
+            this.print_wait_guidance()
+            this.publish_dependency_progress()
+        }
+    }
+
+    function finish_dependency_progress(status) {
+        if (dependency_progress == null) return
+        local p = dependency_progress
+        p.status = status
+        try { p.stream.close(null) } catch (_) {}
+        dependency_progress = null
+        this.progress_message(p.label + ": " + status + " (" + p.completed + "/" + p.total + "). Dependency details: " + p.log_path)
+        // Publish the terminal state without leaving suppression enabled if a
+        // later phase or error handler writes a diagnostic.
+        dependency_progress = p
+        try { this.publish_dependency_progress() } catch (e) { dependency_progress = null; throw e }
+        dependency_progress = null
+    }
 
     function source_path(filename, data = null, path = null) {
         if (path == null) { path = []; data = authored_manifest }
@@ -64,7 +134,13 @@ class SqgiPkgCore extends Host.SqgiPkgProvenance {
     }
 
     function info(message) {
-        if (!machine_output) { print("sqgipkg: " + message + "\n"); stdout.flush() }
+        if (dependency_progress != null) {
+            dependency_progress.stream.write_all("sqgipkg: " + message + "\n", null)
+            dependency_progress.stream.flush(null)
+        }
+        if (!machine_output && (dependency_progress == null || verbose_output)) {
+            print("sqgipkg: " + message + "\n"); stdout.flush()
+        }
     }
 
     function path_exists(path) {
@@ -100,21 +176,11 @@ class SqgiPkgCore extends Host.SqgiPkgProvenance {
     }
 
     function replace_char(value, needle, replacement) {
-        local out = ""
-        for (local i = 0; i < value.len(); i++) {
-            local ch = value.slice(i, i + 1)
-            out += (ch == needle) ? replacement : ch
-        }
-        return out
+        return value.replace(needle, replacement)
     }
 
     function shell_quote(value) {
-        local out = "'"
-        for (local i = 0; i < value.len(); i++) {
-            local ch = value.slice(i, i + 1)
-            out += (ch == "'") ? "'\\''" : ch
-        }
-        return out + "'"
+        return "'" + value.replace("'", "'\\''") + "'"
     }
 
     function shell_export(name, value) {
@@ -182,9 +248,8 @@ class SqgiPkgCore extends Host.SqgiPkgProvenance {
     }
 
     function strip_trailing_slashes(path) {
-        while (path.len() > 1 && path.slice(path.len() - 1) == "/")
-            path = path.slice(0, path.len() - 1)
-        return path
+        local trimmed = path.rstrip("/")
+        return trimmed.len() == 0 && path.len() > 0 ? "/" : trimmed
     }
 
     function abs_path(path) {
@@ -254,7 +319,7 @@ class SqgiPkgCore extends Host.SqgiPkgProvenance {
     function elf_appimage_arch(path) {
         if (!this.executable_available("readelf")) return null
 
-        local output = this.run_shell_output("readelf -h " + this.shell_quote(path))
+        local output = this.run_shell_output("LC_ALL=C readelf -h " + this.shell_quote(path))
         if (output == null) return null
 
         foreach (line in this.split_lines(output)) {
@@ -301,6 +366,38 @@ class SqgiPkgCore extends Host.SqgiPkgProvenance {
         return status >= 200 && status < 300
     }
 
+    function download_jobs() {
+        local value = GLib.getenv("SQGIPKG_DOWNLOAD_JOBS")
+        if (value == null || value == "") return 6
+        local valid = value.len() <= 2
+        foreach (ch in value) if (ch < '0' || ch > '9') valid = false
+        if (valid) {
+            local count = value.tointeger()
+            if (count >= 1 && count <= 32) return count
+        }
+        this.fail("SQGIPKG_DOWNLOAD_JOBS must be an integer between 1 and 32")
+    }
+
+    function http_session() {
+        if (download_session == null) {
+            local Soup = import("Soup", "3.0")
+            // Session owns the connection pool. Keep it for the whole build.
+            download_session = sqgi.new_object(Soup.Session, {
+                "max-conns": 32, "max-conns-per-host": 32 })
+            download_session.set_user_agent("sqgipkg")
+        }
+        download_session.timeout = this.download_timeout_seconds()
+        return download_session
+    }
+
+    function check_download_length(message, total, url) {
+        local Soup = import("Soup", "3.0")
+        local headers = message.get_response_headers(), encoding = headers.get_one("Content-Encoding")
+        if ((encoding == null || encoding == "identity") &&
+                headers.get_encoding() == Soup.Encoding.content_length && total != headers.get_content_length())
+            throw "incomplete response while downloading " + url
+    }
+
     function copy_file(source, dest) {
         local in_file = Gio.File.new_for_path(source)
         local out_file = Gio.File.new_for_path(dest)
@@ -309,14 +406,12 @@ class SqgiPkgCore extends Host.SqgiPkgProvenance {
     }
 
     function download_url_to_file(url, dest) {
-        if (this.starts_with(url, "file://"))
+        if (url.starts_with("file://"))
             return this.copy_file(url.slice(7), dest)
 
         // Load the network dependency only when a network download is needed.
         local Soup = import("Soup", "3.0")
-        local session = Soup.Session.new()
-        session.timeout = this.download_timeout_seconds()
-        session.user_agent = "sqgipkg"
+        local session = this.http_session()
 
         local message = Soup.Message.new("GET", url)
         message.get_request_headers().replace("Accept-Encoding", "identity")
@@ -331,12 +426,7 @@ class SqgiPkgCore extends Host.SqgiPkgProvenance {
         try {
             out_stream = Gio.File.new_for_path(dest).replace(null, false, Gio.FileCreateFlags.none, null)
             local total = out_stream.splice(in_stream, Gio.OutputStreamSpliceFlags.none, null)
-            local headers = message.get_response_headers(), encoding = headers.get_one("Content-Encoding")
-            // A premature EOF can be reported as a successful stream read.
-            // Content-Length measures encoded bytes if the server compresses.
-            if ((encoding == null || encoding == "identity") &&
-                    headers.get_encoding() == Soup.Encoding.content_length && total != headers.get_content_length())
-                throw "incomplete response while downloading " + url
+            this.check_download_length(message, total, url)
             in_stream.close(null)
             out_stream.close(null)
             return total
@@ -351,8 +441,7 @@ class SqgiPkgCore extends Host.SqgiPkgProvenance {
         if (!force && this.path_exists(dest)) return
 
         this.mkdir_p(this.dirname(dest))
-        local tmp = dest + ".download"
-        if (this.path_exists(tmp)) remove(tmp)
+        local tmp = dest + "." + GLib.uuid_string_random() + ".download"
 
         try {
             this.download_url_to_file(url, tmp)
@@ -361,6 +450,59 @@ class SqgiPkgCore extends Host.SqgiPkgProvenance {
             if (this.path_exists(tmp)) remove(tmp)
             this.fail(description + " failed: " + e)
         }
+    }
+
+    async function download_file_async(item) {
+        this.mkdir_p(this.dirname(item.dest))
+        local tmp = item.dest + "." + GLib.uuid_string_random() + ".download"
+        local input = null, output = null
+        try {
+            if (item.url.starts_with("file://")) {
+                this.copy_file(item.url.slice(7), tmp)
+            } else {
+                local Soup = import("Soup", "3.0")
+                local message = Soup.Message.new("GET", item.url)
+                message.get_request_headers().replace("Accept-Encoding", "identity")
+                input = await this.http_session().send_async(message, GLib.PRIORITY_DEFAULT)
+                if (!this.http_status_is_success(message.get_status()))
+                    throw "HTTP status " + message.get_status() + " while downloading " + item.url
+                output = Gio.File.new_for_path(tmp).replace(null, false, Gio.FileCreateFlags.none, null)
+                local total = await output.splice_async(input, Gio.OutputStreamSpliceFlags.none, GLib.PRIORITY_DEFAULT)
+                this.check_download_length(message, total, item.url)
+                input.close(null); input = null
+                output.close(null); output = null
+            }
+            if (this.table_get(item, "sha256", "") != "" && this.file_sha256(tmp) != item.sha256)
+                throw "download checksum mismatch: " + item.url
+            Gio.File.new_for_path(tmp).move(Gio.File.new_for_path(item.dest), Gio.FileCopyFlags.overwrite, null, null)
+        } catch (e) {
+            if (input != null) try { input.close(null) } catch (_) {}
+            if (output != null) try { output.close(null) } catch (_) {}
+            if (this.path_exists(tmp)) remove(tmp)
+            throw e
+        }
+    }
+
+    function download_files(items) {
+        if (items.len() == 0) return
+        local jobs = this.download_jobs(), pkg = this
+        local state = { next = 0, failure = null, done = false }
+        local loop = GLib.MainLoop.new(null, false), tasks = []
+        local worker = async function() {
+            while (state.failure == null && state.next < items.len()) {
+                local item = items[state.next++]
+                try { await pkg.download_file_async(item) }
+                catch (e) { state.failure = item.description + " failed: " + e }
+            }
+        }
+        for (local i = 0; i < jobs && i < items.len(); i++) tasks.push(worker())
+        // Workers catch failures so every in-flight transfer is drained and
+        // cleaned up before returning to the synchronous packaging pipeline.
+        sqgi.all(tasks).then(function(_) { state.done = true; loop.quit() }).catch(function(e) {
+            state.failure = e; state.done = true; loop.quit()
+        })
+        if (!state.done) loop.run()
+        if (state.failure != null) this.fail(state.failure)
     }
 
     function download_latest_appimagetool(cache_dir) {
@@ -392,106 +534,62 @@ class SqgiPkgCore extends Host.SqgiPkgProvenance {
     }
 
     function trim_dashes(value) {
-        while (value.len() > 0 && value.slice(0, 1) == "-") value = value.slice(1)
-        while (value.len() > 0 && value.slice(value.len() - 1) == "-") value = value.slice(0, value.len() - 1)
-        return value
+        return value.strip("-")
     }
 
     function split_once(value, needle) {
-        for (local i = 0; i < value.len(); i++) {
-            if (value.slice(i, i + 1) == needle) {
-                return [value.slice(0, i), value.slice(i + 1)]
-            }
-        }
-        return [value, null]
+        local parts = value.split(needle, 2)
+        return parts.len() == 2 ? parts : [value, null]
     }
 
     function split_lines(value) {
-        local out = []
-        local start = 0
-        for (local i = 0; i <= value.len(); i++) {
-            if (i == value.len() || value.slice(i, i + 1) == "\n") {
-                local line = value.slice(start, i)
-                if (line.len() > 0 && line.slice(line.len() - 1) == "\r")
-                    line = line.slice(0, line.len() - 1)
-                if (line.len() > 0) out.push(line)
-                start = i + 1
-            }
-        }
-        return out
+        return value.split_lines().filter(@(i, line) line.len() > 0)
     }
 
     function split_path(value) {
-        if (this.host_windows()) value = this.replace_char(value, "\\", "/")
-        local out = []
-        local start = 0
-        for (local i = 0; i <= value.len(); i++) {
-            if (i == value.len() || value.slice(i, i + 1) == "/") {
-                if (i > start) out.push(value.slice(start, i))
-                start = i + 1
-            }
-        }
-        return out
+        if (this.host_windows()) value = value.replace("\\", "/")
+        return value.split("/").filter(@(i, part) part.len() > 0)
     }
 
     function starts_with(value, prefix) {
-        return value.len() >= prefix.len() && value.slice(0, prefix.len()) == prefix
+        return value.starts_with(prefix)
     }
 
     function ends_with(value, suffix) {
-        return value.len() >= suffix.len() && value.slice(value.len() - suffix.len()) == suffix
+        return value.ends_with(suffix)
     }
 
     function replace_suffix(value, suffix, replacement) {
-        if (!this.ends_with(value, suffix)) return value
+        if (!value.ends_with(suffix)) return value
         return value.slice(0, value.len() - suffix.len()) + replacement
-    }
-
-    function append_value(list, value) {
-        list.push(value)
     }
 
     function append_values(list, values) {
         if (values == null) return
-        if (typeof(values) == "array") {
-            foreach (value in values) list.push(value)
-        } else {
-            list.push(values)
-        }
+        if (typeof(values) == "array") list.extend(values)
+        else list.push(values)
     }
 
     function array_copy(list) {
-        local out = []
-        foreach (value in list) out.push(value)
-        return out
+        return list.slice()
     }
 
     function array_join(a, b) {
-        local out = this.array_copy(a)
-        foreach (value in b) out.push(value)
+        local out = a.slice()
+        out.extend(b)
         return out
     }
 
     function array_contains(list, value) {
-        foreach (item in list) {
-            if (item == value) return true
-        }
-        return false
+        return list.contains(value)
     }
 
     function join_strings(list, separator) {
-        local out = ""
-        foreach (i, value in list) {
-            if (i > 0) out += separator
-            out += value
-        }
-        return out
+        return list.join(separator)
     }
 
     function table_get(table, key, fallback = null) {
-        if (typeof table == "table") {
-            return table.rawin(key) ? table.rawget(key) : fallback
-        }
+        if (typeof table == "table") return table.get(key, fallback)
         try {
             return table[key]
         } catch (e) {
@@ -533,7 +631,7 @@ class SqgiPkgCore extends Host.SqgiPkgProvenance {
     }
 
     function relative_dest(dest) {
-        dest = this.replace_char(dest, "\\", "/")
+        dest = dest.replace("\\", "/")
         if (dest.len() >= 2 && dest.slice(1, 2) == ":") this.fail("include destination must be relative: " + dest)
         if (dest.len() == 0) this.fail("empty destination in include spec")
         if (GLib.path_is_absolute(dest)) this.fail("include destination must be relative: " + dest)
@@ -591,7 +689,7 @@ class SqgiPkgCore extends Host.SqgiPkgProvenance {
             }
         }
 
-        out = this.trim_dashes(out)
+        out = out.strip("-")
         return (out.len() == 0) ? "sqgi-app" : out
     }
 
@@ -603,7 +701,9 @@ class SqgiPkgCore extends Host.SqgiPkgProvenance {
             local ch = raw.slice(i, i + 1)
             local c = ch[0]
             local control = c < 32 || c == 127
-            if (ch == "/" || control) {
+            local bad = ch == "/" || ch == "\\" || ch == ":" || ch == "*" ||
+                ch == "?" || ch == "\"" || ch == "<" || ch == ">" || ch == "|"
+            if (bad || control) {
                 if (!last_dash) {
                     out += "-"
                     last_dash = true
@@ -614,7 +714,7 @@ class SqgiPkgCore extends Host.SqgiPkgProvenance {
             }
         }
 
-        out = this.trim_dashes(out)
+        out = out.strip("-")
         return (out.len() == 0) ? "sqgi-app" : out
     }
 

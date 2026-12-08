@@ -13,9 +13,32 @@ VARIABLES = ['SQGI_ANDROID_KEYSTORE', 'SQGI_ANDROID_KEY_ALIAS',
              'SQGI_ANDROID_STORE_PASSWORD', 'SQGI_ANDROID_KEY_PASSWORD']
 
 
+def preferences_home():
+    selected, locations = None, []
+    for name in ('ANDROID_USER_HOME', 'ANDROID_PREFS_ROOT', 'ANDROID_SDK_HOME'):
+        value = os.environ.get(name)
+        if not value:
+            continue
+        path = Path(os.path.abspath(value))
+        if name != 'ANDROID_USER_HOME':
+            if not path.is_dir():
+                raise ValueError(name + ' must name an existing parent directory; use ANDROID_USER_HOME to select a new Android preferences directory')
+            path /= '.android'
+        locations.append(f'{name} resolves to {path}')
+        if selected is not None and selected != path:
+            raise ValueError('Conflicting Android preferences directories: ' + '; '.join(locations) +
+                             '. Set ANDROID_USER_HOME and unset ANDROID_PREFS_ROOT / ANDROID_SDK_HOME; the deprecated variables name its parent.')
+        selected = path
+    selected = selected if selected is not None else Path.home() / '.android'
+    if selected.exists() and not selected.is_dir():
+        raise ValueError('Android preferences path is not a directory: ' + str(selected))
+    return selected
+
+
 def configured(variant):
     if variant not in ('debug', 'release'):
         raise ValueError('Android variant must be debug or release')
+    preferences_home()
     supplied = any(os.environ.get(name) for name in VARIABLES)
     if supplied or variant == 'release':
         missing = [name for name in VARIABLES if not os.environ.get(name)]
@@ -27,7 +50,8 @@ def configured(variant):
 
 
 def environment(java):
-    env = dict(os.environ, JAVA_HOME=str(java), LC_ALL='C.UTF-8', LANG='C.UTF-8')
+    env = dict(os.environ, JAVA_HOME=str(java), LC_ALL='C.UTF-8', LANG='C.UTF-8',
+               ANDROID_USER_HOME=str(preferences_home()))
     if env.get('SQGI_ANDROID_KEYSTORE'):
         env['SQGI_ANDROID_KEYSTORE'] = str(Path(env['SQGI_ANDROID_KEYSTORE']).resolve())
     return env
@@ -36,7 +60,7 @@ def environment(java):
 def signing_environment(java):
     env = environment(java)
     if not configured('debug'):
-        env.update(SQGI_ANDROID_KEYSTORE=str(Path.home() / '.android/debug.keystore'),
+        env.update(SQGI_ANDROID_KEYSTORE=str(Path(env['ANDROID_USER_HOME']) / 'debug.keystore'),
                    SQGI_ANDROID_KEY_ALIAS='androiddebugkey', SQGI_ANDROID_STORE_PASSWORD='android',
                    SQGI_ANDROID_KEY_PASSWORD='android')
     return env

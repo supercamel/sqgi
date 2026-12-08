@@ -12,9 +12,9 @@ local M = {}
 M.native_java <- function(sdk, destination) {
     // Compile only inventoried companion sources from native packages.
     local prefix = "usr/share/sqgi-android/java/"
-    foreach (name, unused in sdk.metadata.files) if (C.starts(name, prefix)) {
+    foreach (name, unused in sdk.metadata.files) if (name.starts_with(prefix)) {
         local relative = C.relative(name.slice(prefix.len()))
-        if (!C.ends(relative, ".java") || C.starts(relative, "org/gtk/") || C.starts(relative, "org/sqgi/android/"))
+        if (!relative.ends_with(".java") || relative.starts_with("org/gtk/") || relative.starts_with("org/sqgi/android/"))
             throw "Invalid or reserved native Java export: " + name
         local target = destination + "/" + relative
         if (C.exists(target)) throw "Native Java export conflicts with a wrapper source: " + name
@@ -74,12 +74,12 @@ M.prepare <- function(request, sdk, work, tools) {
     C.copy(HERE + "/fonts.conf", assets + "/fonts.conf")
     local schemas = assets + "/share/glib-2.0/schemas"; C.mkdir(schemas)
     foreach (item in C.children(sdk.prefix + "/share/glib-2.0/schemas"))
-        if (!item.directory && C.ends(item.name, ".xml")) C.copy(item.path, schemas + "/" + item.name)
+        if (!item.directory && item.name.ends_with(".xml")) C.copy(item.path, schemas + "/" + item.name)
     C.process(["/usr/bin/glib-compile-schemas", "--strict", schemas])
     // Native packages may export runtime data separately from their headers,
     // build metadata and documentation. Include only inventoried SDK files.
     local data_prefix = "usr/share/sqgi-android/runtime/"
-    foreach (name, unused in sdk.metadata.files) if (C.starts(name, data_prefix)) {
+    foreach (name, unused in sdk.metadata.files) if (name.starts_with(data_prefix)) {
         local target = assets + "/share/" + C.relative(name.slice(data_prefix.len()))
         if (C.exists(target)) throw "Native runtime data conflicts with a wrapper asset: " + name
         C.copy(sdk.root + "/" + name, target)
@@ -118,7 +118,7 @@ M.package <- function(request, prepared, work, abis, tools = null) {
     local command = [T.gradle(C.get(request, "offline", false)), "--no-daemon", "--console=plain", "--no-configuration-cache", "--dependency-verification=strict"]
     if (tools.aapt2 != null) command.push("-Pandroid.aapt2FromMavenOverride=" + tools.aapt2)
     if (C.get(request, "offline", false)) command.push("--offline")
-    command.extend(["-p", project, "-PruntimeAbis=" + C.concat(abis), "-PruntimeInput=" + prepared, ":app:" + task])
+    command.extend(["-p", project, "-PruntimeAbis=" + abis.join(","), "-PruntimeInput=" + prepared, ":app:" + task])
     C.process(command, env, false)
     local suffix = request.format, output = project + "/app/build/outputs/" + (suffix == "apk" ? "apk" : "bundle") + "/" + variant + "/app-" + variant + "." + suffix
     if (suffix == "aab" && variant == "debug") output = Signing.sign_debug_bundle(output, work + "/app-debug-signed.aab", java)

@@ -32,7 +32,7 @@ class SqgiPkgWindowsOoblerg extends Base.SqgiPkgWindowsPackages {
             packages = opts.windows.packages, build_packages = opts.windows.build_packages, locked = null }
         if (this.locked_inputs != null) {
             request.locked = []
-            foreach (key, value in this.locked_inputs) if (this.starts_with(key, "ooblerg:") && value.target == "x86_64-w64-mingw32") request.locked.push(value)
+            foreach (key, value in this.locked_inputs) if (key.starts_with("ooblerg:") && value.target == "x86_64-w64-mingw32") request.locked.push(value)
         }
         this.mkdir_p(opts.output_dir)
         local path = GLib.build_filenamev([opts.output_dir, ".ooblerg-request.json"]), output = path + ".result"
@@ -57,7 +57,7 @@ class SqgiPkgWindowsOoblerg extends Base.SqgiPkgWindowsPackages {
     function stage_windows_package(opts, windir, name) {
         foreach (path in opts.windows.ooblerg_packages[name]) {
             local dest = this.windows_package_dest(path, "mingw64")
-            if (this.starts_with(path, "mingw64/share/licenses/")) dest = path.slice(8)
+            if (path.starts_with("mingw64/share/licenses/")) dest = path.slice(8)
             if (dest == null) continue
             this.copy_into_appdir(GLib.build_filenamev([opts.windows.sysroot, path]), windir, dest, "Ooblerg " + name)
             this.report_windows_package_dest(opts, dest)

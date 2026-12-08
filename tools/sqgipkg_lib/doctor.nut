@@ -1,5 +1,4 @@
 local GLib = import("GLib")
-local Gio = import("Gio")
 local Base = import("templates.nut")
 
 class SqgiPkgDoctor extends Base.SqgiPkgTemplates {
@@ -85,7 +84,7 @@ class SqgiPkgDoctor extends Base.SqgiPkgTemplates {
 
         local arch = this.normalize_appimage_arch(this.table_get(config, "arch", opts.appimage_arch))
         if (arch != this.normalize_appimage_arch(this.machine_arch()))
-            return this.abs_path("build-" + arch)
+            return this.abs_path("build-linux-" + arch)
         return this.abs_path(opts.build_dir)
     }
 
@@ -134,7 +133,7 @@ class SqgiPkgDoctor extends Base.SqgiPkgTemplates {
     function doctor(opts) {
         local errors = 0
         local warnings = []
-        local windows_target = this.starts_with(opts.target, "win-")
+        local windows_target = opts.target.starts_with("win-")
         if (!windows_target) this.apply_linux_ooblerg_defaults(opts)
         local script_abs = opts.script == "" ? "" : this.abs_path(opts.script)
 
@@ -201,25 +200,25 @@ class SqgiPkgDoctor extends Base.SqgiPkgTemplates {
         }
         if (opts.desktop_icon != "")
             errors = this.doctor_path(errors, "desktop icon", opts.desktop_icon)
-        if (opts.windows.nsis_license != "")
-            errors = this.doctor_path(errors, "NSIS license", opts.windows.nsis_license)
-        if (opts.windows.nsis_icon != "")
-            errors = this.doctor_path(errors, "NSIS icon", opts.windows.nsis_icon)
-        if (opts.windows.nsis_header_image != "")
-            errors = this.doctor_path(errors, "NSIS header image", opts.windows.nsis_header_image)
-        if (opts.windows.nsis_welcome_image != "")
-            errors = this.doctor_path(errors, "NSIS welcome image", opts.windows.nsis_welcome_image)
-        foreach (font in opts.windows.fonts) {
-            local path = this.table_get(font, "path", "")
-            local registry_name = this.table_get(font, "registry_name", "")
-            errors = this.doctor_path(errors, "Windows font", path)
-            if (registry_name == "") {
-                this.diagnostic("error", "Windows font requires registry_name: " + path, this.source_path(path), "font_registry")
-                errors = errors + 1
-            }
-        }
 
         if (windows_target) {
+            if (opts.windows.nsis_license != "")
+                errors = this.doctor_path(errors, "NSIS license", opts.windows.nsis_license)
+            if (opts.windows.nsis_icon != "")
+                errors = this.doctor_path(errors, "NSIS icon", opts.windows.nsis_icon)
+            if (opts.windows.nsis_header_image != "")
+                errors = this.doctor_path(errors, "NSIS header image", opts.windows.nsis_header_image)
+            if (opts.windows.nsis_welcome_image != "")
+                errors = this.doctor_path(errors, "NSIS welcome image", opts.windows.nsis_welcome_image)
+            foreach (font in opts.windows.fonts) {
+                local path = this.table_get(font, "path", "")
+                local registry_name = this.table_get(font, "registry_name", "")
+                errors = this.doctor_path(errors, "Windows font", path)
+                if (registry_name == "") {
+                    this.diagnostic("error", "Windows font requires registry_name: " + path, this.source_path(path), "font_registry")
+                    errors = errors + 1
+                }
+            }
             errors = this.doctor_projects(errors, warnings, opts.windows.native_dependencies)
             errors = this.doctor_projects(errors, warnings, opts.windows.native_projects)
             foreach (path in this.array_join(opts.windows.libraries, opts.windows.typelibs))
@@ -237,7 +236,7 @@ class SqgiPkgDoctor extends Base.SqgiPkgTemplates {
         if (!windows_target && opts.report.used_gtk && opts.gtk_data.len() == 0 && opts.typelibs.len() == 0 && !linux_auto_runtime)
             warnings.push("GTK import detected; package may rely on host GTK assets and typelibs")
 
-        if (opts.entry_type == "sqgi" && !windows_target) {
+        if (opts.entry_type == "sqgi" && !windows_target && opts.linux.runtime != "package") {
             if (!this.path_exists(GLib.build_filenamev([opts.build_dir, "sqgi"])))
                 warnings.push("sqgi binary not found in build_dir yet: " + opts.build_dir)
             if (!this.path_exists(GLib.build_filenamev([opts.build_dir, "libsqgi.so.1"])))

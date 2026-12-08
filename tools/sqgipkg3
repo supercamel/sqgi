@@ -1,0 +1,219 @@
+#!/usr/bin/env sqgi
+// sqgipkg3 — clean-break v3 packaging CLI for SQGI applications.
+
+local GLib = import("GLib")
+local Cli = import("sqgipkg3_lib/cli.nut")
+local Resolve = import("sqgipkg3_lib/resolve.nut")
+local Templates = import("sqgipkg3_lib/templates.nut")
+local Migrate = import("sqgipkg3_lib/migrate.nut")
+local Main = import("sqgipkg_lib/main.nut")
+local AndroidSetup = import("sqgipkg_lib/android/setup.nut")
+local AndroidEmulator = import("sqgipkg_lib/android/emulator.nut")
+
+local function format_error(e) {
+    if (typeof(e) == "table" && "kind" in e && e.kind == "schema_error") {
+        local loc = e.path.len() > 0 ? "/" + e.path.join("/") : "/"
+        return "manifest schema error at " + loc + ": " + e.message
+    }
+    return e.tostring()
+}
+
+local function print_json_error(e) {
+    local path = (typeof(e) == "table" && "path" in e) ? e.path : []
+    local msg = (typeof(e) == "table" && "message" in e) ? e.message : e.tostring()
+    print(sqgi.json.stringify({
+        schema_version = 3,
+        ok = false,
+        diagnostics = [{ severity = "error", path = path, message = msg }]
+    }) + "\n")
+}
+
+local args = []
+foreach (arg in vargv) args.push(arg)
+
+local parsed = null
+try {
+    parsed = Cli.parse(args)
+} catch (e) {
+    if (args.contains("--json")) print_json_error(e)
+    else print("sqgipkg3: " + format_error(e) + "\n")
+    return 1
+}
+
+if (parsed.help) {
+    print(Cli.help())
+    return 0
+}
+
+local command = parsed.command
+local flags = parsed.flags
+local engine = Resolve.create_engine()
+
+try {
+    // 1. init
+    if (command == "init") {
+        local template_name = parsed.positional.len() > 0 ? parsed.positional[0] : "minimal"
+        local manifest_path = flags.get("manifest", "sqgipkg.json")
+        if (engine.path_exists(manifest_path)) throw "manifest already exists: " + manifest_path
+        local doc = Templates.generate(template_name, engine.abs_path("."))
+        engine.write_file(manifest_path, sqgi.json.stringify(doc, 2) + "\n")
+        print("sqgipkg3: created " + manifest_path + " (" + template_name + ")\n")
+        return 0
+    }
+
+    // 2. migrate
+    if (command == "migrate") {
+        local src = parsed.positional.len() > 0 ? parsed.positional[0] : flags.get("manifest", "sqgipkg.json")
+        if (!engine.path_exists(src)) throw "manifest not found: " + src
+        local result = Migrate.convert(sqgi.json.parse(engine.read_file(src)))
+        local rendered = sqgi.json.stringify(result.manifest, 2) + "\n"
+        if (flags.get("write", false)) {
+            engine.write_file(src, rendered)
+            print("sqgipkg3: migrated " + src + " to schema_version 3\n")
+        } else {
+            print(rendered)
+        }
+        return 0
+    }
+
+    // 3. setup (Android toolchain)
+    if (command == "setup") {
+        local check = flags.get("check", false)
+        local json = flags.get("json", false)
+        if (json && !check) throw "setup --json requires --check"
+        if (check && flags.get("accept-licenses", false)) throw "setup --check cannot use --accept-licenses"
+        return AndroidSetup.run({
+            check = check,
+            json = json,
+            emulator = flags.get("emulator", false),
+            native = flags.get("native", false),
+            accept = flags.get("accept-licenses", false),
+            offline = flags.get("offline", false),
+        })
+    }
+
+    // 4. emulator
+    if (command == "emulator") {
+        AndroidEmulator.run(
+            flags.get("port", AndroidEmulator.default_port),
+            flags.get("headless", false),
+            flags.get("stop", false),
+            flags.get("gpu", null)
+        )
+        return 0
+    }
+
+    // 5. packages (Ooblerg catalog)
+    if (command == "packages") {
+        local platform = flags.get("platform", engine.host_windows() ? "windows" : "linux")
+        local arch = flags.get("arch", platform == "android" ? "arm64-v8a" : "x86_64")
+        local target = platform == "windows" ? "x86_64-w64-mingw32"
+            : (platform == "android"
+                ? (arch == "x86_64" ? "x86_64-linux-android" : "aarch64-linux-android")
+                : (arch == "aarch64" ? "aarch64-linux-gnu" : "x86_64-linux-gnu"))
+        local opt_dict = {}
+        if (flags.get("refresh", false)) opt_dict["refresh-packages"] <- true
+        if (flags.get("offline", false)) opt_dict["no-android-download"] <- true
+        local catalog = target.ends_with("-android")
+            ? engine.android_catalog(["--"], opt_dict, target)
+            : engine.ooblerg_catalog(flags.get("refresh", false), target)
+        print(sqgi.json.stringify(catalog) + "\n")
+        return catalog.ok ? 0 : 1
+    }
+
+    // Manifest-driven commands
+    local manifest_path = flags.get("manifest", "sqgipkg.json")
+    local loaded = Resolve.load_manifest(engine, manifest_path)
+    local opts = Resolve.resolve(engine, loaded, parsed)
+
+    // 6. explain
+    if (command == "explain") {
+        if (flags.get("json", false)) {
+            engine.machine_output = true
+            engine.diagnostics = []
+            local configs = []
+            foreach (cfg in engine.selected_configurations(opts))
+                configs.push(engine.resolved_plan(cfg))
+            print(sqgi.json.stringify({
+                schema_version = 3,
+                ok = true,
+                platform = opts.platform,
+                configurations = configs,
+                diagnostics = []
+            }, 2) + "\n")
+            return 0
+        }
+        engine.explain(opts)
+        return 0
+    }
+
+    // 7. check
+    if (command == "check") {
+        if (flags.get("json", false)) {
+            engine.machine_output = true
+            engine.diagnostics = []
+            Resolve.check_host_tools(engine, opts, false)
+            local configs = []
+            foreach (cfg in engine.selected_configurations(opts)) {
+                engine.validate_doctor_options(cfg)
+                engine.doctor(cfg)
+                configs.push(engine.resolved_plan(cfg))
+            }
+            local ok = true
+            foreach (d in engine.diagnostics) if (d.severity == "error") ok = false
+            print(sqgi.json.stringify({
+                schema_version = 3,
+                ok = ok,
+                platform = opts.platform,
+                configurations = configs,
+                diagnostics = engine.diagnostics
+            }, 2) + "\n")
+            return ok ? 0 : 1
+        }
+        Resolve.check_host_tools(engine, opts, true)
+        engine.validate_doctor_options(opts)
+        return engine.check_selected(opts)
+    }
+
+    // 8. clean
+    if (command == "clean") {
+        opts.clean = true
+        engine.clean_project(opts)
+        return 0
+    }
+
+    // 9. Android & preview development commands
+    if (command == "preview" || Cli.ANDROID_DEV_COMMANDS.contains(command)) {
+        local dev_opts = {}
+        if (flags.get("logs-once", false)) dev_opts["logs-once"] <- true
+        if ("artifact" in flags) dev_opts.artifact <- flags.artifact
+        return engine.development_action(opts, command, dev_opts, function() {
+            local reloaded = Resolve.load_manifest(engine, manifest_path)
+            return Resolve.resolve(engine, reloaded, parsed)
+        })
+    }
+
+    // 10. build
+    Resolve.check_host_tools(engine, opts, true)
+    engine.validate_options(opts)
+    engine.print_wait_guidance()
+    if (engine.is_android(opts)) {
+        foreach (cfg in engine.selected_configurations(opts)) engine.build_android(cfg)
+    } else if (opts.target == "appimage") {
+        engine.build_selected_appimage(opts)
+    } else if (opts.target == "appimage-all") {
+        engine.build_all(opts)
+    } else if (opts.target == "win-dir") {
+        engine.build_windows_dir(opts)
+    } else if (opts.target == "win-nsis") {
+        engine.build_windows_nsis(opts)
+    } else {
+        throw "unsupported target: " + opts.target
+    }
+    return 0
+} catch (e) {
+    if (flags.get("json", false)) print_json_error(e)
+    else print("sqgipkg3: " + format_error(e) + "\n")
+    stdout.flush()
+    return 1
+}

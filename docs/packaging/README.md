@@ -7,7 +7,16 @@ data, themes, AppImages, Windows staging, Android packages, and multi-architectu
 Use these pages when you want a guided path. Use `tools/README.md` in the source
 tree when you need the complete field reference.
 
-For the shortest configuration path, start with [simple manifests and native Windows packaging](10-simple-manifests.md).
+For the clean-break v3 CLI and strict JSON manifest format, start with
+[Packaging With sqgipkg3 (Schema v3)](sqgipkg3.md). For legacy v2 manifests,
+start with [simple manifests and native Windows packaging](10-simple-manifests.md).
+
+For coding agents, use the [sqgipkg skill](../../skills/sqgipkg/SKILL.md). It gives
+a compact CLI workflow, an unattended build entry point, and a platform recipe.
+The Markdown also works as instructions for agents without skill support.
+To make it available to Codex across projects, copy `skills/sqgipkg` into
+`${CODEX_HOME:-$HOME/.codex}/skills/` and start a new session. Invoke it with
+`$sqgipkg`, or let the agent select it for a packaging task.
 
 For Android, start with the [setup and first-app guide](android.md#first-app-on-ubuntu-2404).
 `sqgipkg` prepares the toolchain and emulator, downloads pinned Ooblerg

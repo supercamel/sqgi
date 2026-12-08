@@ -55,7 +55,7 @@ M.gradle <- function(offline = false) {
         local archive = A.Zip(path)
         foreach (entry, unused in archive.entries) {
             local normalized = C.relative(entry)
-            if (normalized != name && !C.starts(normalized, name + "/")) throw "Unexpected Gradle archive path"
+            if (normalized != name && !normalized.starts_with(name + "/")) throw "Unexpected Gradle archive path"
             if ((unused.mode & 61440) == 40960) throw "Unexpected Gradle archive symlink"
         }
         // The archive is checksum-pinned and its complete path table validated.
@@ -82,7 +82,7 @@ M.identity <- function(request) {
     roots.zipalign <- Environment.tool_identity_root(selected.zipalign)
     local here = GLib.path_get_dirname(C.absolute(__FILE__))
     foreach (item in C.children(GLib.path_get_dirname(here)))
-        if (!item.directory && C.ends(item.name, ".nut")) roots["frontend/" + item.name] <- item.path
+        if (!item.directory && item.name.ends_with(".nut")) roots["frontend/" + item.name] <- item.path
     // Capture the loaded SQGI/GLib/GI runtime as well as the launcher binary.
     foreach (line in split(C.read("/proc/self/maps"), "\n")) {
         local slash = line.find("/")
@@ -91,12 +91,12 @@ M.identity <- function(request) {
         local selected_library = false
         foreach (prefix in ["libsqgi.", "libglib-2.0.", "libgobject-2.0.", "libgio-2.0.", "libgirepository-1.0.", "libffi.",
             "libstdc++.", "libgcc_s.", "libc.so", "libm.so"])
-            if (C.starts(name, prefix)) selected_library = true
+            if (name.starts_with(prefix)) selected_library = true
         if (selected_library && C.is_file(path)) roots["host-library/" + name] <- path
     }
     foreach (path in C.walk(here)) {
         local name = path.slice(here.len() + 1)
-        if (C.ends(name, ".nut") || C.ends(name, ".c") || C.ends(name, ".h") || name == "fonts.conf" || C.starts(name, "template/"))
+        if (name.ends_with(".nut") || name.ends_with(".c") || name.ends_with(".h") || name == "fonts.conf" || name.starts_with("template/"))
             roots["backend/" + name] <- path
     }
     local xml = Environment.xmllint()

@@ -43,8 +43,10 @@ Java_org_sqgi_android_GtkApplication_configureNative(JNIEnv *env, jclass klass,
     {
         if (!(*env)->ExceptionCheck(env)) {
             jclass error = (*env)->FindClass(env, "java/lang/IllegalStateException");
-            (*env)->ThrowNew(env, error, "Invalid SQGI native entry context");
-            (*env)->DeleteLocalRef(env, error);
+            if (error) {
+                (*env)->ThrowNew(env, error, "Invalid SQGI native entry context");
+                (*env)->DeleteLocalRef(env, error);
+            }
         }
         return;
     }

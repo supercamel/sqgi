@@ -4,7 +4,7 @@ local M = { MARKER = ".sqgipkg-ooblerg.json", TARGETS = { ["x86_64-linux-android
 M.relative_path <- function(value, prefix = null) {
     if (typeof(value) != "string" || value.find(":") != null) throw "Invalid repository path"
     local path = C.relative(value)
-    if (prefix != null && path != prefix && !C.starts(path, prefix + "/")) throw "Package path is outside " + prefix + ": " + value
+    if (prefix != null && path != prefix && !path.starts_with(prefix + "/")) throw "Package path is outside " + prefix + ": " + value
     return path
 }
 M.validate_entry <- function(value) {
@@ -29,7 +29,7 @@ class Repository {
     url = null; cache = null; download = null; refresh = null; target = null
     constructor(origin, directory, allow_download = true, force_refresh = false, triplet = "x86_64-linux-android") {
         if (!(triplet in M.TARGETS)) throw "Unsupported Ooblerg target: " + triplet
-        url = origin; while (C.ends(url, "/")) url = url.slice(0, url.len() - 1)
+        url = origin; while (url.ends_with("/")) url = url.slice(0, url.len() - 1)
         if (!regexp("^(https?|file)://").search(url)) throw "Ooblerg repository requires an https, http or file URL"
         cache = C.absolute(directory) + "/" + C.digest(url).slice(0, 20)
         download = allow_download; refresh = force_refresh; target = triplet
@@ -95,7 +95,7 @@ M.extract <- function(archive, root, owners, package, target) {
         C.mkdir(GLib.path_get_dirname(destination)); C.write(destination, member.data)
         C.chmod(destination, member.mode & 73 ? 493 : 420)
         local data = member.data
-        if (C.starts(data, "\x7fELF") && (data.len() < 20 || data.slice(4, 6) != "\x02\x01" || C.uint_le(data, 18, 2) != M.TARGETS[target]))
+        if (data.starts_with("\x7fELF") && (data.len() < 20 || data.slice(4, 6) != "\x02\x01" || C.uint_le(data, 18, 2) != M.TARGETS[target]))
             throw "Wrong ELF architecture for " + target + ": " + path
         owners[path] <- path; paths.push(path)
     })
@@ -145,14 +145,14 @@ M.prepare <- function(request, validate = null) {
         }
         local runtime_names = [], provided = {}, required = {}
         foreach (entry in runtime) runtime_names.push(entry.name)
-        foreach (package in prepared) foreach (path in package.files) if (C.ends(path, ".pc")) {
+        foreach (package in prepared) foreach (path in package.files) if (path.ends_with(".pc")) {
             local name = GLib.path_get_basename(path); provided[name.slice(0, name.len() - 3)] <- true
             foreach (line in split(C.read(staging + "/" + path), "\n")) {
-                if (C.starts(line, "Requires:") || C.starts(line, "Requires.private:"))
+                if (line.starts_with("Requires:") || line.starts_with("Requires.private:"))
                     foreach (token in split(line.slice(line.find(":") + 1), " ,\t\r"))
                         if (regexp("^[A-Za-z_][A-Za-z0-9_.+\\-]*$").match(token)) required[token] <- true
-                if (C.starts(line, "Libs.private:")) foreach (token in split(line, " \t\r"))
-                    if (C.starts(token, "-l") && regexp("^[A-Za-z_][A-Za-z0-9_.+\\-]*$").match(token.slice(2))) required[token.slice(2)] <- true
+                if (line.starts_with("Libs.private:")) foreach (token in split(line, " \t\r"))
+                    if (token.starts_with("-l") && regexp("^[A-Za-z_][A-Za-z0-9_.+\\-]*$").match(token.slice(2))) required[token.slice(2)] <- true
             }
         }
         foreach (name in C.keys(required)) if (name in provided || ["m", "dl", "pthread"].find(name) != null) delete required[name]

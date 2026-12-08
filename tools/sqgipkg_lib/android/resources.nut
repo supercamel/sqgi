@@ -21,11 +21,11 @@ M.services <- function(sdk) {
         if (typeof(name) != "string" || !regexp("^[A-Za-z][A-Za-z0-9_]*(\\.[A-Za-z][A-Za-z0-9_]*)+(\\$[A-Za-z][A-Za-z0-9_]*)?$").match(name))
             throw "Invalid Android component class"
         local outer = split(name, "$", true)[0]
-        local java = "usr/share/sqgi-android/java/" + C.concat(split(outer, ".", true), "/") + ".java"
+        local java = "usr/share/sqgi-android/java/" + split(outer, ".", true).join("/") + ".java"
         if (!(java in sdk.metadata.files)) throw "Android component lacks inventoried Java source: " + name
     }
-    foreach (path in C.keys(sdk.metadata.files)) if (C.starts(path, prefix)) {
-        if (!C.ends(path, ".json")) throw "Invalid Android service metadata filename"
+    foreach (path in C.keys(sdk.metadata.files)) if (path.starts_with(prefix)) {
+        if (!path.ends_with(".json")) throw "Invalid Android service metadata filename"
         local descriptor = sqgi.json.parse(C.read(sdk.root + "/" + path))
         if (C.get(descriptor, "schema") != 1 || typeof(C.get(descriptor, "services")) != "array")
             throw "Invalid Android service metadata"

@@ -44,7 +44,7 @@ class SqgiPkgLinuxDeps extends Base.SqgiPkgStaging {
     }
 
     function linux_has_cross_build_work(opts) {
-        if (opts.runtime_recipe) return true
+        if (opts.runtime_recipe && opts.linux.runtime != "package") return true
         foreach (project in opts.native_projects) if (this.table_get(project, "linux_package", "") == "" && this.table_get(project, "build_system", "") != "") return true
         local config = this.linux_current_config(opts)
         if (opts.linux.build.len() > 0) return true
@@ -135,11 +135,6 @@ class SqgiPkgLinuxDeps extends Base.SqgiPkgStaging {
         return [root + "/usr/lib/" + triplet + "/pkgconfig", root + "/usr/share/pkgconfig", root + "/usr/lib/pkgconfig"]
     }
 
-    function linux_pkg_config_sysroot_libdir(opts) {
-        local dirs = this.linux_pkg_config_sysroot_dirs(opts)
-        return dirs[0] + ":" + dirs[1] + ":" + dirs[2]
-    }
-
     function linux_pkg_config_overlay_dir(opts) {
         return GLib.build_filenamev([this.linux_cross_dir(opts), "pkgconfig"])
     }
@@ -219,7 +214,7 @@ class SqgiPkgLinuxDeps extends Base.SqgiPkgStaging {
         foreach (line in this.split_lines(text)) {
             local replaced = false
             foreach (name, value in overrides) {
-                if (this.starts_with(line, name + "=")) {
+                if (line.starts_with(name + "=")) {
                     out += name + "=" + value + "\n"
                     replaced = true
                     break
@@ -323,7 +318,7 @@ class SqgiPkgLinuxDeps extends Base.SqgiPkgStaging {
             "\n" +
             "[properties]\n" +
             sysroot_property +
-            "pkg_config_libdir = ['" + this.replace_char(this.linux_pkg_config_libdir(opts), ":", "', '") + "']\n" +
+            "pkg_config_libdir = ['" + this.linux_pkg_config_libdir(opts).replace(":", "', '") + "']\n" +
             "\n" +
             "[host_machine]\n" +
             "system = 'linux'\n" +
@@ -375,14 +370,14 @@ class SqgiPkgLinuxDeps extends Base.SqgiPkgStaging {
 
         local triplet = this.linux_current_triplet(opts)
         foreach (line in this.split_lines(this.read_file(cache))) {
-            if (this.starts_with(line, "CMAKE_C_COMPILER:") &&
+            if (line.starts_with("CMAKE_C_COMPILER:") &&
                     line.find(triplet + "-gcc") == null) {
                 this.fail("stale CMake build directory for Linux " + this.linux_current_arch(opts) +
                     ": " + cache + " uses " + line +
                     "; remove the build directory or reconfigure with SQGI_LINUX_CMAKE_TOOLCHAIN=" +
                     this.linux_cmake_toolchain_path(opts))
             }
-            if (this.starts_with(line, "CMAKE_CXX_COMPILER:") &&
+            if (line.starts_with("CMAKE_CXX_COMPILER:") &&
                     line.find(triplet + "-g++") == null) {
                 this.fail("stale CMake build directory for Linux " + this.linux_current_arch(opts) +
                     ": " + cache + " uses " + line +
@@ -406,6 +401,7 @@ class SqgiPkgLinuxDeps extends Base.SqgiPkgStaging {
     }
 
     function validate_linux_build_dir_state(opts) {
+        if (opts.linux.runtime == "package" && !this.linux_has_cross_build_work(opts)) return
         if (!this.linux_current_is_cross(opts)) return
         this.validate_linux_cmake_build_dir_state(opts)
         this.validate_linux_meson_build_dir_state(opts)
@@ -539,6 +535,11 @@ class SqgiPkgLinuxDeps extends Base.SqgiPkgStaging {
     function apply_linux_package_defaults(opts) {
         if (!this.linux_auto_runtime_packages_enabled(opts)) return
 
+        if (opts.linux.runtime == "package") {
+            foreach (name in ["libgirepository-1.0-1", "libffi8", "libcairo2", "libllvm18"])
+                this.append_unique(opts.linux.deb.packages, name)
+        }
+
         if (opts.entry_type == "sqgi")
             this.append_unique(opts.linux.deb.packages, "gir1.2-glib-2.0")
 
@@ -610,13 +611,13 @@ class SqgiPkgLinuxDeps extends Base.SqgiPkgStaging {
                 local rest = line.slice(quoted_pos + quoted.len())
                 local end = rest.find("'")
                 if (end != null) name = rest.slice(0, end)
-            } else if (this.starts_with(line, "Package ")) {
+            } else if (line.starts_with("Package ")) {
                 local rest = line.slice("Package ".len())
                 local end = rest.find(" ")
                 if (end != null) name = rest.slice(0, end)
             }
 
-            if (name != null && name != "" && !this.array_contains(out, name))
+            if (name != null && name != "" && !out.contains(name))
                 out.push(name)
         }
         return out
@@ -666,7 +667,7 @@ class SqgiPkgLinuxDeps extends Base.SqgiPkgStaging {
         }
 
         local output = this.run_shell_output(
-            "apt-cache depends --no-recommends --no-suggests --no-conflicts --no-breaks --no-replaces --no-enhances " +
+            "LC_ALL=C apt-cache depends --no-recommends --no-suggests --no-conflicts --no-breaks --no-replaces --no-enhances " +
             this.shell_quote(package_name)
         )
         this.apt_depends_cache[package_name] <- output == null ? false : output
@@ -676,23 +677,10 @@ class SqgiPkgLinuxDeps extends Base.SqgiPkgStaging {
     function linux_apt_package_architecture_from_output(output) {
         if (output == null) return null
         foreach (line in this.split_lines(output)) {
-            if (this.starts_with(line, "Architecture: "))
+            if (line.starts_with("Architecture: "))
                 return line.slice("Architecture: ".len())
         }
         return null
-    }
-
-    function linux_apt_arch_all_show(package_name) {
-        if (package_name.find(":") == null) return null
-
-        local package_base = this.split_once(package_name, ":")[0]
-        local output = this.linux_apt_package_show(package_base)
-        return this.linux_apt_package_architecture_from_output(output) == "all" ? output : null
-    }
-
-    function linux_apt_package_available(package_name) {
-        if (this.linux_apt_package_show(package_name) != null) return true
-        return this.linux_apt_arch_all_show(package_name) != null
     }
 
     function default_linux_repo_index_cache_dir() {
@@ -748,10 +736,6 @@ class SqgiPkgLinuxDeps extends Base.SqgiPkgStaging {
             "/" + target.component +
             "/binary-" + target.arch +
             "/Packages." + suffix
-    }
-
-    function linux_repo_archive_url(target, filename) {
-        return this.strip_trailing_slashes(target.uri) + "/" + filename
     }
 
     function linux_repo_cache_name(value) {
@@ -925,35 +909,20 @@ class SqgiPkgLinuxDeps extends Base.SqgiPkgStaging {
         return { path = match.path, uri = uri, package_name = match.package_name, arch = match.arch }
     }
 
-    function split_lines_keep_empty(value) {
-        local out = []
-        local start = 0
-        for (local i = 0; i <= value.len(); i++) {
-            if (i == value.len() || value.slice(i, i + 1) == "\n") {
-                local line = value.slice(start, i)
-                if (line.len() > 0 && line.slice(line.len() - 1) == "\r")
-                    line = line.slice(0, line.len() - 1)
-                out.push(line)
-                start = i + 1
-            }
-        }
-        return out
-    }
-
     function linux_deb_stanza_fields(stanza) {
         local fields = {}
         local current = null
-        foreach (line in this.split_lines_keep_empty(stanza)) {
+        foreach (line in stanza.split_lines()) {
             if (line == "") continue
-            if ((this.starts_with(line, " ") || this.starts_with(line, "\t")) && current != null) {
-                fields[current] = fields[current] + " " + this.trim_space(line)
+            if ((line.starts_with(" ") || line.starts_with("\t")) && current != null) {
+                fields[current] = fields[current] + " " + line.strip(" \t")
                 continue
             }
 
             local parts = this.split_once(line, ":")
             if (parts[1] == null) continue
             current = parts[0]
-            fields[current] <- this.trim_space(parts[1])
+            fields[current] <- parts[1].strip(" \t")
         }
         return fields
     }
@@ -982,7 +951,7 @@ class SqgiPkgLinuxDeps extends Base.SqgiPkgStaging {
         local path = ""
         local stanza = ""
         foreach (i, line in lines) {
-            if (i == 0 && this.starts_with(line, "SqgiPkg-Index-File: ")) {
+            if (i == 0 && line.starts_with("SqgiPkg-Index-File: ")) {
                 path = line.slice("SqgiPkg-Index-File: ".len())
                 continue
             }
@@ -1022,7 +991,7 @@ class SqgiPkgLinuxDeps extends Base.SqgiPkgStaging {
         local path = ""
         local stanza = ""
         foreach (i, line in lines) {
-            if (i == 0 && this.starts_with(line, "SqgiPkg-Index-File: ")) {
+            if (i == 0 && line.starts_with("SqgiPkg-Index-File: ")) {
                 path = line.slice("SqgiPkg-Index-File: ".len())
                 continue
             }
@@ -1042,7 +1011,7 @@ class SqgiPkgLinuxDeps extends Base.SqgiPkgStaging {
 
     function linux_repo_package_show(opts, package_name) {
         if (this.repo_index_cache == null) this.repo_index_cache = {}
-        local cache_key = "package:" + this.linux_current_deb_arch(opts) + ":" + package_name
+        local cache_key = "package:" + this.linux_sysroot_cache_key(opts) + ":" + (opts.linux.deb.refresh ? "1" : "0") + ":" + package_name
         if (cache_key in this.repo_index_cache) {
             local cached = this.repo_index_cache[cache_key]
             return cached == false ? null : cached
@@ -1098,7 +1067,7 @@ class SqgiPkgLinuxDeps extends Base.SqgiPkgStaging {
             else if (ch == ")" && paren_depth > 0) paren_depth--
 
             if (ch == "," && paren_depth == 0) {
-                local trimmed = this.trim_space(item)
+                local trimmed = item.strip(" \t")
                 if (trimmed != "") out.push(trimmed)
                 item = ""
             } else {
@@ -1106,7 +1075,7 @@ class SqgiPkgLinuxDeps extends Base.SqgiPkgStaging {
             }
         }
 
-        local trimmed = this.trim_space(item)
+        local trimmed = item.strip(" \t")
         if (trimmed != "") out.push(trimmed)
         return out
     }
@@ -1193,14 +1162,6 @@ class SqgiPkgLinuxDeps extends Base.SqgiPkgStaging {
         return this.sanitize_id(key)
     }
 
-    function trim_space(value) {
-        while (value.len() > 0 && (value.slice(0, 1) == " " || value.slice(0, 1) == "\t"))
-            value = value.slice(1)
-        while (value.len() > 0 && (value.slice(value.len() - 1) == " " || value.slice(value.len() - 1) == "\t"))
-            value = value.slice(0, value.len() - 1)
-        return value
-    }
-
     function linux_deb_sysroot_metadata_dir(opts) {
         local sysroot = this.linux_current_sysroot(opts)
         if (sysroot == "") return ""
@@ -1210,7 +1171,7 @@ class SqgiPkgLinuxDeps extends Base.SqgiPkgStaging {
     function linux_deb_sysroot_package_metadata(opts, package_name) {
         local dir = this.linux_deb_sysroot_metadata_dir(opts)
         if (dir == "") return ""
-        return GLib.build_filenamev([dir, this.replace_char(package_name, "/", "_")])
+        return GLib.build_filenamev([dir, package_name.replace("/", "_")])
     }
 
     function linux_deb_sysroot_package_installed(opts, package_name) {
@@ -1271,23 +1232,26 @@ class SqgiPkgLinuxDeps extends Base.SqgiPkgStaging {
         local architecture = ""
         local filename = ""
         local repo_uri = ""
+        local sha256 = ""
 
         foreach (line in this.split_lines(output)) {
-            if (this.starts_with(line, "Package: "))
+            if (line.starts_with("Package: "))
                 package_field = line.slice("Package: ".len())
-            else if (this.starts_with(line, "Version: "))
+            else if (line.starts_with("Version: "))
                 version = line.slice("Version: ".len())
-            else if (this.starts_with(line, "Architecture: "))
+            else if (line.starts_with("Architecture: "))
                 architecture = line.slice("Architecture: ".len())
-            else if (this.starts_with(line, "Filename: "))
+            else if (line.starts_with("Filename: "))
                 filename = line.slice("Filename: ".len())
-            else if (this.starts_with(line, "SqgiPkg-Repo-URI: "))
+            else if (line.starts_with("SqgiPkg-Repo-URI: "))
                 repo_uri = line.slice("SqgiPkg-Repo-URI: ".len())
+            else if (line.starts_with("SHA256: "))
+                sha256 = line.slice("SHA256: ".len())
         }
 
         local basename = null
         if (package_field != "" && version != "" && architecture != "")
-            basename = package_field + "_" + this.replace_char(version, ":", "%3a") + "_" + architecture + ".deb"
+            basename = package_field + "_" + version.replace(":", "%3a") + "_" + architecture + ".deb"
         else if (filename != "")
             basename = this.basename(filename)
         if (basename == null) return null
@@ -1305,6 +1269,7 @@ class SqgiPkgLinuxDeps extends Base.SqgiPkgStaging {
             repo_uri = repo_uri,
             basename = basename,
             download_package = download_package,
+            sha256 = sha256,
             download_url = repo_uri == "" || filename == "" ? null : (this.strip_trailing_slashes(repo_uri) + "/" + filename)
         }
     }
@@ -1319,37 +1284,83 @@ class SqgiPkgLinuxDeps extends Base.SqgiPkgStaging {
         return metadata == null ? null : metadata.download_url
     }
 
-    function linux_deb_archive_basename(opts, package_name) {
-        local metadata = this.linux_deb_archive_metadata(opts, package_name)
-        return metadata == null ? null : metadata.basename
+    function linux_deb_expected_hash(package_name, metadata) {
+        if (this.locked_inputs != null) return this.locked_inputs["deb:" + package_name].sha256
+        return this.table_get(metadata, "sha256", "")
+    }
+
+    function linux_deb_cache_path(opts, metadata) {
+        local arch = this.linux_current_deb_arch(opts)
+        local cache_dir = GLib.build_filenamev([this.linux_package_cache(opts), metadata.architecture == "all" ? "all" : arch])
+        this.mkdir_p(cache_dir)
+        local archive = GLib.build_filenamev([cache_dir, metadata.basename])
+        // Existing per-architecture caches remain usable after the upgrade.
+        if (metadata.architecture == "all" && !opts.linux.deb.refresh && !this.path_exists(archive)) {
+            local root = Gio.File.new_for_path(this.linux_package_cache(opts))
+            local dirs = root.enumerate_children("standard::name,standard::type", Gio.FileQueryInfoFlags.none, null)
+            local info = null
+            while ((info = dirs.next_file(null)) != null) {
+                if (info.get_file_type() != Gio.FileType.directory || info.get_name() == "all") continue
+                local legacy = GLib.build_filenamev([this.linux_package_cache(opts), info.get_name(), metadata.basename])
+                if (this.path_exists(legacy)) {
+                    this.download_file("file://" + legacy, archive, "migrating cached Linux package")
+                    break
+                }
+            }
+            dirs.close(null)
+        }
+        return archive
+    }
+
+    function prefetch_linux_debs(opts, ordered) {
+        local queue = [], seen = {}, selected = []
+        opts.linux_downloaded_archives <- {}
+        foreach (name in ordered) {
+            if (!opts.locked && !opts.write_lock && !opts.linux.deb.refresh && this.linux_deb_sysroot_package_installed(opts, name)) continue
+            local metadata = this.linux_deb_archive_metadata(opts, name)
+            if (metadata == null) this.fail("cannot find apt metadata for Linux package: " + name)
+            local archive = this.linux_deb_cache_path(opts, metadata)
+            if (archive in seen) continue
+            seen[archive] <- true
+            if (metadata.download_url == null || (!opts.linux.deb.refresh && this.path_exists(archive))) continue
+            this.info("downloading Linux package " + name)
+            queue.push({ url = metadata.download_url, dest = archive,
+                description = "downloading Linux package " + name,
+                sha256 = this.linux_deb_expected_hash(name, metadata) })
+            selected.push(archive)
+        }
+        this.download_files(queue)
+        foreach (archive in selected) opts.linux_downloaded_archives[archive] <- true
     }
 
     function linux_download_deb(opts, package_name) {
-        local arch = this.linux_current_deb_arch(opts)
-        local cache_dir = GLib.build_filenamev([this.linux_package_cache(opts), arch])
-        this.mkdir_p(cache_dir)
 
         local metadata = this.linux_deb_archive_metadata(opts, package_name)
         if (metadata == null)
             this.fail("cannot find apt metadata for Linux package: " + package_name)
-        local basename = metadata.basename
-
-        local archive = GLib.build_filenamev([cache_dir, basename])
-        if (opts.linux.deb.refresh && this.path_exists(archive)) remove(archive)
-        if (!this.path_exists(archive)) {
+        local arch = this.linux_current_deb_arch(opts)
+        local archive = this.linux_deb_cache_path(opts, metadata), cache_dir = this.dirname(archive)
+        if (!("linux_downloaded_archives" in opts)) opts.linux_downloaded_archives <- {}
+        local refresh = opts.linux.deb.refresh && !(archive in opts.linux_downloaded_archives)
+        if (refresh || !this.path_exists(archive)) {
             this.info("downloading Linux package " + package_name)
             if (metadata.download_url != null) {
-                this.download_file(metadata.download_url, archive,
-                    "downloading Linux package " + package_name, true)
+                this.download_files([{ url = metadata.download_url, dest = archive,
+                    description = "downloading Linux package " + package_name,
+                    sha256 = this.linux_deb_expected_hash(package_name, metadata) }])
             } else {
                 this.run_shell_in_dir("apt-get download " + this.shell_quote(metadata.download_package), cache_dir,
                     "downloading Linux package " + package_name)
             }
+            opts.linux_downloaded_archives[archive] <- true
         }
         if (!this.path_exists(archive) && metadata.download_url == null)
             archive = this.linux_find_cached_deb(cache_dir, package_name, arch, archive)
         if (!this.path_exists(archive))
             this.fail("downloaded Linux package archive was not found: " + archive)
+        local expected = this.linux_deb_expected_hash(package_name, metadata)
+        if (expected != "" && this.file_sha256(archive) != expected)
+            this.fail((opts.locked ? "locked input changed: deb:" : "Linux package checksum mismatch: ") + package_name)
         if (this.active_inputs != null)
             this.record_input("deb:" + package_name, { metadata = metadata, sha256 = this.file_sha256(archive) })
         return archive
@@ -1399,14 +1410,24 @@ class SqgiPkgLinuxDeps extends Base.SqgiPkgStaging {
         foreach (line in this.split_lines(output)) {
             local link_pos = line.find(" -> ")
             if (link_pos != null) line = line.slice(0, link_pos)
-            local pos = null
-            for (local i = line.len() - 1; i >= 0; i--) {
+            // dpkg-deb -c columns: perms owner/group size date time path
+            local field = 0
+            local in_space = true
+            local path_pos = null
+            for (local i = 0; i < line.len(); i++) {
                 local ch = line.slice(i, i + 1)
-                if (ch == " " || ch == "\t") { pos = i; break }
+                local sp = ch == " " || ch == "\t"
+                if (in_space && !sp) {
+                    field++
+                    if (field == 6) { path_pos = i; break }
+                    in_space = false
+                } else if (!in_space && sp) {
+                    in_space = true
+                }
             }
-            local path = pos == null ? line : line.slice(pos + 1)
+            local path = path_pos == null ? line : line.slice(path_pos)
             path = this.normalize_package_path(path)
-            if (path.len() == 0 || this.ends_with(path, "/")) continue
+            if (path.len() == 0 || path.ends_with("/")) continue
             out.push(path)
         }
 
@@ -1515,11 +1536,11 @@ class SqgiPkgLinuxDeps extends Base.SqgiPkgStaging {
     }
 
     function linux_dependency_package_name(opts, dep) {
-        dep = this.trim_space(dep)
+        dep = dep.strip(" \t")
         if (dep.len() == 0) return null
-        if (this.starts_with(dep, "|")) dep = this.trim_space(dep.slice(1))
+        if (dep.starts_with("|")) dep = dep.slice(1).strip(" \t")
         if (dep.len() == 0) return null
-        if (this.starts_with(dep, "<")) return null
+        if (dep.starts_with("<")) return null
 
         local out = ""
         for (local i = 0; i < dep.len(); i++) {
@@ -1528,7 +1549,7 @@ class SqgiPkgLinuxDeps extends Base.SqgiPkgStaging {
             out += ch
         }
         if (out.len() == 0) return null
-        if (this.ends_with(out, ":any")) out = out.slice(0, out.len() - ":any".len())
+        if (out.ends_with(":any")) out = out.slice(0, out.len() - ":any".len())
         local arch_pos = out.find(":")
         if (arch_pos != null) {
             local explicit_arch = out.slice(arch_pos + 1)
@@ -1543,7 +1564,7 @@ class SqgiPkgLinuxDeps extends Base.SqgiPkgStaging {
         for (local i = 0; i < expr.len(); i++) {
             local ch = expr.slice(i, i + 1)
             if (ch == "|") {
-                local trimmed = this.trim_space(item)
+                local trimmed = item.strip(" \t")
                 if (trimmed != "") out.push(trimmed)
                 item = ""
             } else {
@@ -1551,7 +1572,7 @@ class SqgiPkgLinuxDeps extends Base.SqgiPkgStaging {
             }
         }
 
-        local trimmed = this.trim_space(item)
+        local trimmed = item.strip(" \t")
         if (trimmed != "") out.push(trimmed)
         return out
     }
@@ -1576,21 +1597,21 @@ class SqgiPkgLinuxDeps extends Base.SqgiPkgStaging {
     }
 
     function linux_dependency_line_is_alternative(line) {
-        line = this.trim_space(line)
-        return this.starts_with(line, "|")
+        line = line.strip(" \t")
+        return line.starts_with("|")
     }
 
     function linux_dependency_expr(line) {
-        line = this.trim_space(line)
-        if (this.starts_with(line, "|")) line = this.trim_space(line.slice(1))
-        if (this.starts_with(line, "Depends:")) return this.trim_space(line.slice("Depends:".len()))
-        if (this.starts_with(line, "PreDepends:")) return this.trim_space(line.slice("PreDepends:".len()))
+        line = line.strip(" \t")
+        if (line.starts_with("|")) line = line.slice(1).strip(" \t")
+        if (line.starts_with("Depends:")) return line.slice("Depends:".len()).strip(" \t")
+        if (line.starts_with("PreDepends:")) return line.slice("PreDepends:".len()).strip(" \t")
         return null
     }
 
     function linux_dependency_ignored_marker(line) {
-        line = this.trim_space(line)
-        if (this.starts_with(line, "|")) line = this.trim_space(line.slice(1))
+        line = line.strip(" \t")
+        if (line.starts_with("|")) line = line.slice(1).strip(" \t")
         foreach (marker in [
             "Recommends:",
             "Suggests:",
@@ -1599,15 +1620,15 @@ class SqgiPkgLinuxDeps extends Base.SqgiPkgStaging {
             "Replaces:",
             "Enhances:"
         ]) {
-            if (this.starts_with(line, marker)) return true
+            if (line.starts_with(marker)) return true
         }
         return false
     }
 
     function linux_dependency_is_virtual(dep) {
-        dep = this.trim_space(dep)
-        if (this.starts_with(dep, "|")) dep = this.trim_space(dep.slice(1))
-        return dep.len() >= 2 && this.starts_with(dep, "<")
+        dep = dep.strip(" \t")
+        if (dep.starts_with("|")) dep = dep.slice(1).strip(" \t")
+        return dep.len() >= 2 && dep.starts_with("<")
     }
 
     function linux_dependency_package_available(opts, package_name, available) {
@@ -1623,7 +1644,7 @@ class SqgiPkgLinuxDeps extends Base.SqgiPkgStaging {
         local alternative_group_satisfied = false
 
         foreach (line in this.split_lines(output)) {
-            local trimmed = this.trim_space(line)
+            local trimmed = line.strip(" \t")
             local expr = this.linux_dependency_expr(trimmed)
             if (expr != null) {
                 if (pending_virtual) {
@@ -1723,7 +1744,7 @@ class SqgiPkgLinuxDeps extends Base.SqgiPkgStaging {
                 if (!(key in this.locked_inputs)) this.fail("Linux package absent from lock: " + package_name)
             }
             local ordered = []
-            foreach (key, value in this.locked_inputs) if (this.starts_with(key, "deb:")) ordered.push(key.slice(4))
+            foreach (key, value in this.locked_inputs) if (key.starts_with("deb:")) ordered.push(key.slice(4))
             ordered.sort()
             return ordered
         }
@@ -1749,7 +1770,7 @@ class SqgiPkgLinuxDeps extends Base.SqgiPkgStaging {
                 this.linux_append_install_package(out, this.linux_pkg_config_module_package(module, opts), this.linux_current_deb_arch(opts))
         }
 
-        if (opts.runtime_recipe && opts.entry_type == "sqgi")
+        if (opts.runtime_recipe && opts.linux.runtime != "package" && opts.entry_type == "sqgi")
             this.linux_append_install_package(out, "llvm-18-dev", this.linux_current_deb_arch(opts))
 
         return out
@@ -1770,18 +1791,28 @@ class SqgiPkgLinuxDeps extends Base.SqgiPkgStaging {
         this.info("Linux Debian sysroot: " + sysroot)
 
         this.info("resolving Debian sysroot packages for " + this.linux_current_arch(opts) +
-            " from " + this.join_strings(seeds, ", "))
+            " from " + seeds.join(", "))
         local ordered = this.resolve_linux_deb_packages(opts, seeds)
         this.info("Debian sysroot package closure for " + this.linux_current_arch(opts) +
             ": " + ordered.len() + " package(s)")
 
-        foreach (package_name in ordered) {
-            // Frozen builds re-extract the verified archive into their private
-            // sysroot instead of trusting a previously modified extraction.
-            if (opts.locked || opts.linux.deb.refresh || !this.linux_deb_sysroot_package_installed(opts, package_name))
-                this.extract_linux_deb_to_sysroot(opts, package_name)
-            if (opts.write_lock) this.linux_download_deb(opts, package_name)
+        this.begin_dependency_progress("Preparing Linux " + this.linux_current_arch(opts) + " dependencies", ordered.len())
+        try {
+            this.prefetch_linux_debs(opts, ordered)
+            foreach (package_name in ordered) {
+                // Frozen builds re-extract the verified archive into their private
+                // sysroot instead of trusting a previously modified extraction.
+                if (opts.locked || opts.linux.deb.refresh || !this.linux_deb_sysroot_package_installed(opts, package_name))
+                    this.extract_linux_deb_to_sysroot(opts, package_name)
+                if (opts.write_lock) this.linux_download_deb(opts, package_name)
+                this.advance_dependency_progress()
+            }
+        } catch (e) {
+            this.info("Dependency preparation failed: " + e)
+            this.finish_dependency_progress("failed")
+            throw e
         }
+        this.finish_dependency_progress("complete")
 
         this.ensure_linux_sysroot_compat_links(opts)
     }
@@ -1923,7 +1954,7 @@ class SqgiPkgLinuxDeps extends Base.SqgiPkgStaging {
 
             if (host_packages.len() > 0) {
                 message += "\nOn Ubuntu, install the missing host build tools with:\n"
-                message += "  sudo apt install " + this.join_strings(host_packages, " ") + "\n"
+                message += "  sudo apt install " + host_packages.join(" ") + "\n"
             }
 
             if (target_packages.len() > 0) {
@@ -1936,7 +1967,7 @@ class SqgiPkgLinuxDeps extends Base.SqgiPkgStaging {
                     message += "\nOn Ubuntu, install the target architecture and likely packages with:\n"
                     message += "  sudo dpkg --add-architecture " + deb_arch + "\n"
                     message += "  sudo apt update\n"
-                    message += "  sudo apt install " + this.join_strings(target_packages, " ") + "\n"
+                    message += "  sudo apt install " + target_packages.join(" ") + "\n"
                 }
             }
         }
@@ -2020,8 +2051,8 @@ class SqgiPkgLinuxDeps extends Base.SqgiPkgStaging {
                     foreach (missing in this.linux_pkg_config_missing_modules(error_text))
                         this.append_unique(missing_pkg_config_deps, missing)
                     foreach (line in this.split_lines(error_text)) {
-                        line = this.trim_space(line)
-                        if (line != "" && !this.array_contains(pkg_config_errors, module + ": " + line))
+                        line = line.strip(" \t")
+                        if (line != "" && !pkg_config_errors.contains(module + ": " + line))
                             pkg_config_errors.push(module + ": " + line)
                     }
                     this.linux_append_install_package(install_packages, this.linux_pkg_config_module_package(module, opts), deb_arch)
@@ -2063,32 +2094,32 @@ class SqgiPkgLinuxDeps extends Base.SqgiPkgStaging {
 
     function linux_package_dest_for_file(opts, path) {
         path = this.normalize_package_path(path)
-        if (this.ends_with(path, ".a") || this.ends_with(path, ".la")) return null
+        if (path.ends_with(".a") || path.ends_with(".la")) return null
 
         local triplet = this.linux_current_triplet(opts)
         local usr_lib_triplet = "/usr/lib/" + triplet + "/"
         local lib_triplet = "/lib/" + triplet + "/"
-        if (this.starts_with(path, usr_lib_triplet))
+        if (path.starts_with(usr_lib_triplet))
             return GLib.build_filenamev(["usr", "lib", path.slice(usr_lib_triplet.len())])
-        if (this.starts_with(path, lib_triplet))
+        if (path.starts_with(lib_triplet))
             return GLib.build_filenamev(["usr", "lib", path.slice(lib_triplet.len())])
 
-        if (this.starts_with(path, "/usr/lib/"))
+        if (path.starts_with("/usr/lib/"))
             return GLib.build_filenamev(["usr", "lib", path.slice("/usr/lib/".len())])
-        if (this.starts_with(path, "/lib/"))
+        if (path.starts_with("/lib/"))
             return GLib.build_filenamev(["usr", "lib", path.slice("/lib/".len())])
 
-        if (this.starts_with(path, "/usr/share/")) {
+        if (path.starts_with("/usr/share/")) {
             local rel = path.slice("/usr/share/".len())
-            if (this.starts_with(rel, "doc/") ||
-                    this.starts_with(rel, "man/") ||
-                    this.starts_with(rel, "info/") ||
-                    this.starts_with(rel, "lintian/"))
+            if (rel.starts_with("doc/") ||
+                    rel.starts_with("man/") ||
+                    rel.starts_with("info/") ||
+                    rel.starts_with("lintian/"))
                 return null
             return GLib.build_filenamev(["usr", "share", rel])
         }
 
-        if (this.starts_with(path, "/etc/"))
+        if (path.starts_with("/etc/"))
             return GLib.build_filenamev(["usr", "etc", path.slice("/etc/".len())])
 
         return null
@@ -2106,30 +2137,30 @@ class SqgiPkgLinuxDeps extends Base.SqgiPkgStaging {
 
     function report_linux_package_dest(opts, dest_rel) {
         dest_rel = this.relative_dest(dest_rel)
-        if (this.starts_with(dest_rel, GLib.build_filenamev(["usr", "lib", "gstreamer-1.0"]) + "/")) {
-            if (this.ends_with(dest_rel, ".so")) this.report_inc(opts, "gstreamer_plugins")
+        if (dest_rel.starts_with(GLib.build_filenamev(["usr", "lib", "gstreamer-1.0"]) + "/")) {
+            if (dest_rel.ends_with(".so")) this.report_inc(opts, "gstreamer_plugins")
             return
         }
-        if (this.starts_with(dest_rel, GLib.build_filenamev(["usr", "lib", "girepository-1.0"]) + "/")) {
-            if (this.ends_with(dest_rel, ".typelib")) this.report_inc(opts, "typelibs")
+        if (dest_rel.starts_with(GLib.build_filenamev(["usr", "lib", "girepository-1.0"]) + "/")) {
+            if (dest_rel.ends_with(".typelib")) this.report_inc(opts, "typelibs")
             return
         }
-        if (this.starts_with(dest_rel, GLib.build_filenamev(["usr", "share", "glib-2.0", "schemas"]) + "/")) {
-            if (this.ends_with(dest_rel, ".xml")) this.report_inc(opts, "gsettings_schemas")
+        if (dest_rel.starts_with(GLib.build_filenamev(["usr", "share", "glib-2.0", "schemas"]) + "/")) {
+            if (dest_rel.ends_with(".xml")) this.report_inc(opts, "gsettings_schemas")
             return
         }
-        if (this.starts_with(dest_rel, GLib.build_filenamev(["usr", "lib", "gio", "modules"]) + "/")) {
-            if (this.ends_with(dest_rel, ".so")) this.report_inc(opts, "gio_modules")
+        if (dest_rel.starts_with(GLib.build_filenamev(["usr", "lib", "gio", "modules"]) + "/")) {
+            if (dest_rel.ends_with(".so")) this.report_inc(opts, "gio_modules")
             return
         }
-        if (this.starts_with(dest_rel, GLib.build_filenamev(["usr", "lib", "gdk-pixbuf-2.0"]) + "/")) {
-            if (this.ends_with(dest_rel, ".so")) this.report_inc(opts, "gdk_pixbuf_loaders")
+        if (dest_rel.starts_with(GLib.build_filenamev(["usr", "lib", "gdk-pixbuf-2.0"]) + "/")) {
+            if (dest_rel.ends_with(".so")) this.report_inc(opts, "gdk_pixbuf_loaders")
             return
         }
-        if (this.starts_with(dest_rel, GLib.build_filenamev(["usr", "share", "themes"]) + "/") ||
-                this.starts_with(dest_rel, GLib.build_filenamev(["usr", "share", "icons"]) + "/") ||
-                this.starts_with(dest_rel, GLib.build_filenamev(["usr", "share", "gtk-4.0"]) + "/") ||
-                this.starts_with(dest_rel, GLib.build_filenamev(["usr", "lib", "gtk-4.0"]) + "/")) {
+        if (dest_rel.starts_with(GLib.build_filenamev(["usr", "share", "themes"]) + "/") ||
+                dest_rel.starts_with(GLib.build_filenamev(["usr", "share", "icons"]) + "/") ||
+                dest_rel.starts_with(GLib.build_filenamev(["usr", "share", "gtk-4.0"]) + "/") ||
+                dest_rel.starts_with(GLib.build_filenamev(["usr", "lib", "gtk-4.0"]) + "/")) {
             this.report_inc(opts, "gtk_data")
         }
     }
@@ -2137,35 +2168,35 @@ class SqgiPkgLinuxDeps extends Base.SqgiPkgStaging {
     function linux_dependency_package_dest_selected(dest_rel, include_libraries) {
         dest_rel = this.relative_dest(dest_rel)
         local lib_prefix = GLib.build_filenamev(["usr", "lib"]) + "/"
-        if (include_libraries && this.starts_with(dest_rel, lib_prefix)) {
+        if (include_libraries && dest_rel.starts_with(lib_prefix)) {
             local lib_name = dest_rel.slice(lib_prefix.len())
             if (lib_name.find("/") == null &&
-                    (this.ends_with(lib_name, ".so") || lib_name.find(".so.") != null) &&
+                    (lib_name.ends_with(".so") || lib_name.find(".so.") != null) &&
                     !this.linux_system_library(lib_name))
                 return true
         }
-        if (this.starts_with(dest_rel, GLib.build_filenamev(["usr", "lib", "girepository-1.0"]) + "/"))
-            return this.ends_with(dest_rel, ".typelib")
-        if (this.starts_with(dest_rel, GLib.build_filenamev(["usr", "share", "glib-2.0", "schemas"]) + "/"))
-            return this.ends_with(dest_rel, ".xml")
-        if (this.starts_with(dest_rel, GLib.build_filenamev(["usr", "lib", "gio", "modules"]) + "/"))
-            return this.ends_with(dest_rel, ".so")
-        if (this.starts_with(dest_rel, GLib.build_filenamev(["usr", "lib", "gdk-pixbuf-2.0"]) + "/"))
+        if (dest_rel.starts_with(GLib.build_filenamev(["usr", "lib", "girepository-1.0"]) + "/"))
+            return dest_rel.ends_with(".typelib")
+        if (dest_rel.starts_with(GLib.build_filenamev(["usr", "share", "glib-2.0", "schemas"]) + "/"))
+            return dest_rel.ends_with(".xml")
+        if (dest_rel.starts_with(GLib.build_filenamev(["usr", "lib", "gio", "modules"]) + "/"))
+            return dest_rel.ends_with(".so")
+        if (dest_rel.starts_with(GLib.build_filenamev(["usr", "lib", "gdk-pixbuf-2.0"]) + "/"))
             return true
-        if (this.starts_with(dest_rel, GLib.build_filenamev(["usr", "lib", "gstreamer-1.0"]) + "/"))
-            return this.ends_with(dest_rel, ".so")
-        if (this.starts_with(dest_rel, GLib.build_filenamev(["usr", "lib", "gstreamer1.0"]) + "/"))
+        if (dest_rel.starts_with(GLib.build_filenamev(["usr", "lib", "gstreamer-1.0"]) + "/"))
+            return dest_rel.ends_with(".so")
+        if (dest_rel.starts_with(GLib.build_filenamev(["usr", "lib", "gstreamer1.0"]) + "/"))
             return true
-        if (this.starts_with(dest_rel, GLib.build_filenamev(["usr", "share", "mime"]) + "/"))
+        if (dest_rel.starts_with(GLib.build_filenamev(["usr", "share", "mime"]) + "/"))
             return true
         return false
     }
 
     function linux_development_file(path) {
-        if (this.starts_with(path, "/")) path = path.slice(1)
-        if (this.starts_with(path, "usr/include/")) return true
+        if (path.starts_with("/")) path = path.slice(1)
+        if (path.starts_with("usr/include/")) return true
         foreach (suffix in [".h", ".hpp", ".a", ".la", ".pc", ".vapi", ".gir"])
-            if (this.ends_with(path, suffix)) return true
+            if (path.ends_with(suffix)) return true
         foreach (directory in ["/pkgconfig/", "/cmake/", "/gir-1.0/", "/vala/"])
             if (path.find(directory) != null) return true
         return false
@@ -2225,7 +2256,7 @@ class SqgiPkgLinuxDeps extends Base.SqgiPkgStaging {
             foreach (package_name in packages) {
                 local package_for_arch = this.linux_package_name_for_arch(opts, package_name)
                 local package_base = this.split_once(package_for_arch, ":")[0]
-                if (!this.starts_with(package_base, "gir1.2-")) continue
+                if (!package_base.starts_with("gir1.2-")) continue
 
                 local output = this.linux_deb_package_depends(opts, package_for_arch)
                 if (output == null) continue
@@ -2253,13 +2284,13 @@ class SqgiPkgLinuxDeps extends Base.SqgiPkgStaging {
             name == "libresolv.so.2" ||
             name == "libutil.so.1" ||
             name == "libanl.so.1" ||
-            this.starts_with(name, "ld-linux") ||
-            this.starts_with(name, "linux-vdso") ||
-            this.starts_with(name, "libnss_")
+            name.starts_with("ld-linux") ||
+            name.starts_with("linux-vdso") ||
+            name.starts_with("libnss_")
     }
 
     function linux_elf_needed(path) {
-        local output = this.run_shell_output("readelf -d " + this.shell_quote(path))
+        local output = this.run_shell_output("LC_ALL=C readelf -d " + this.shell_quote(path))
         if (output == null) return []
 
         local out = []
@@ -2271,7 +2302,7 @@ class SqgiPkgLinuxDeps extends Base.SqgiPkgStaging {
             local end = rest.find("]")
             if (end == null) continue
             local name = rest.slice(0, end)
-            if (name != "" && !this.array_contains(out, name)) out.push(name)
+            if (name != "" && !out.contains(name)) out.push(name)
         }
         return out
     }
@@ -2279,7 +2310,7 @@ class SqgiPkgLinuxDeps extends Base.SqgiPkgStaging {
     function linux_bundled_library(appdir, name) {
         local libdir = GLib.build_filenamev([appdir, "usr", "lib"])
         if (!this.path_exists(libdir)) return null
-        local output = this.run_shell_output("find " + this.shell_quote(libdir) + " -name " + this.shell_quote(name) + " -print -quit")
+        local output = this.run_shell_output("find " + this.shell_quote(libdir) + " -maxdepth 1 -name " + this.shell_quote(name) + " -print -quit")
         if (output == null) return null
         local lines = this.split_lines(output)
         return lines.len() == 0 ? null : lines[0]
@@ -2294,8 +2325,8 @@ class SqgiPkgLinuxDeps extends Base.SqgiPkgStaging {
         local config = this.table_get(opts, "linux_current", null)
         local sysroot = config == null ? "" : this.table_get(config, "sysroot", "")
         if (sysroot == "") sysroot = opts.linux.sysroot
-        if (sysroot != "") roots.push(this.strip_trailing_slashes(sysroot))
-        if (!("linux_ooblerg" in opts)) roots.push("")
+        if (sysroot != "") roots.push(this.strip_trailing_slashes(this.abs_path(sysroot)))
+        if (!("linux_ooblerg" in opts) && !this.linux_current_is_cross(opts)) roots.push("")
 
         foreach (root in roots) {
             foreach (rel in [
@@ -2313,7 +2344,7 @@ class SqgiPkgLinuxDeps extends Base.SqgiPkgStaging {
                 "/lib"
             ]) {
                 local dir = root + rel
-                if (this.path_exists(dir) && !this.array_contains(out, dir)) out.push(dir)
+                if (this.path_exists(dir) && !out.contains(dir)) out.push(dir)
             }
         }
 
@@ -2348,6 +2379,7 @@ class SqgiPkgLinuxDeps extends Base.SqgiPkgStaging {
     function copy_linux_dependency_library(opts, appdir, name, src) {
         local dest = GLib.build_filenamev([appdir, "usr", "lib", name])
         if (this.path_exists(dest)) return dest
+        this.require_elf_appimage_arch(src, opts.appimage_arch, "Linux library dependency " + name)
         this.mkdir_p(this.dirname(dest))
         this.run_shell(
             "cp -aL " + this.shell_quote(src) + " " + this.shell_quote(dest),
@@ -2390,7 +2422,7 @@ class SqgiPkgLinuxDeps extends Base.SqgiPkgStaging {
                     local copied_path = this.copy_linux_dependency_library(opts, appdir, needed, resolved)
                     copied++
                     queue.push(copied_path)
-                } else if (!this.array_contains(missing, needed)) {
+                } else if (!missing.contains(needed)) {
                     missing.push(needed)
                 }
             }
@@ -2400,7 +2432,7 @@ class SqgiPkgLinuxDeps extends Base.SqgiPkgStaging {
             this.info("copied " + copied + " recursively resolved Linux ELF dependency/dependencies")
 
         if (missing.len() && "linux_ooblerg" in opts)
-            this.fail("Linux Ooblerg dependencies are missing from the Ubuntu 24.04 SDK: " + this.join_strings(missing, ", ") + "; add the corresponding Ubuntu packages to linux.packages")
+            this.fail("Linux Ooblerg dependencies are missing from the Ubuntu 24.04 SDK: " + missing.join(", ") + "; add the corresponding Ubuntu packages to linux.packages")
         foreach (name in missing)
             this.report_warn(opts, "Linux ELF dependency could not be resolved for " + opts.appimage_arch + ": " + name)
     }

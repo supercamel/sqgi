@@ -3,7 +3,7 @@ local C = import("common.nut"), R = import("repository.nut"), S = import("sdk.nu
 local M = {}
 local Wrapper = import("wrapper.nut")
 M.url <- function(origin, sdk_id, target, version = 3) {
-    while (C.ends(origin, "/")) origin = origin.slice(0, origin.len() - 1)
+    while (origin.ends_with("/")) origin = origin.slice(0, origin.len() - 1)
     if (!regexp("^[a-z0-9][a-z0-9.\\-]*$").match(sdk_id) || !(target in R.TARGETS)) throw "Invalid Android catalog identity"
     return origin + "/android/" + sdk_id + "/" + target + "/v" + version
 }
@@ -14,13 +14,13 @@ M.probe <- function(repo) {
     if (C.exists(path) && (!repo.refresh || !repo.download)) return true
     if (!repo.download) return false
     local url = repo.url + "/index.json"
-    if (C.starts(url, "file://") && !import("Gio").File.new_for_uri(url).query_exists(null)) return false
+    if (url.starts_with("file://") && !import("Gio").File.new_for_uri(url).query_exists(null)) return false
     C.mkdir(repo.cache)
     local temporary = path + "." + GLib.uuid_string_random(), error = null, found = false
     try {
         local status = strip(C.process(["curl", "--location", "--silent", "--show-error", "--connect-timeout", "15", "--max-time", "120",
             "--proto", "=http,https,file", "--proto-redir", "=http,https", "--output", temporary, "--write-out", "%{http_code}", url]))
-        if (status == "200" || (status == "000" && C.starts(url, "file://"))) { C.move(temporary, path); found = true }
+        if (status == "200" || (status == "000" && url.starts_with("file://"))) { C.move(temporary, path); found = true }
         else if (status != "404") throw "Android catalog download failed (HTTP " + status + "): " + url
     } catch (caught) { error = caught }
     C.remove(temporary)
@@ -93,7 +93,7 @@ M.load <- function(request) {
     }
     if (C.file_hash(path) != checksum) throw "Cached Android catalog checksum mismatch"
     local index = sqgi.json.parse(C.read(path)), entries = M.validate(index, request.abi, request.sdk_id)
-    if (!C.ends(repo.url, "/v" + index.schema)) throw "Android catalog schema differs from repository version"
+    if (!repo.url.ends_with("/v" + index.schema)) throw "Android catalog schema differs from repository version"
     return { repo = repo, index = index, entries = entries, sha256 = checksum, cached = cached }
 }
 return M

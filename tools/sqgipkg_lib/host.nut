@@ -72,8 +72,8 @@ class SqgiPkgHost {
         foreach (item in this.children(path)) {
             if (prune && item.directory && (item.name == ".git" || item.name == ".sqgipkg" ||
                     item.name == "build" || item.name == "dist" || item.name == "AppDir" ||
-                    this.starts_with(item.name, "build-") || this.starts_with(item.name, "dist-") ||
-                    this.ends_with(item.name, ".AppDir"))) continue
+                    item.name.starts_with("build-") || item.name.starts_with("dist-") ||
+                    item.name.ends_with(".AppDir"))) continue
             if (item.directory == directories && GLib.pattern_match_simple(pattern, item.name)) out.push(item.path)
             if (item.directory && depth != 1 && !item.symlink)
                 foreach (file in this.find_files(item.path, pattern, depth < 0 ? -1 : depth - 1, directories, prune)) out.push(file)

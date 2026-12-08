@@ -4,6 +4,7 @@ local Base = import("manifest.nut")
 
 class SqgiPkgScripts extends Base.SqgiPkgManifest {
     function copy_sqgi_runtime(opts, appdir) {
+        if (opts.linux.runtime == "package") return this.copy_linux_package_runtime(opts, appdir)
         local build_dir = opts.build_dir
         local sqgi_bin = GLib.build_filenamev([build_dir, "sqgi"])
         local libsqgi = GLib.build_filenamev([build_dir, "libsqgi.so.1"])
@@ -36,7 +37,7 @@ class SqgiPkgScripts extends Base.SqgiPkgManifest {
         )
 
         if (libsqgi != null && this.path_exists(libsqgi)) {
-            if (this.starts_with(libsqgi, build_dir)) {
+            if (libsqgi.starts_with(build_dir)) {
                 this.run_shell(
                     "cp -P " + this.shell_quote(build_dir) + "/libsqgi.so* " + this.shell_quote(GLib.build_filenamev([appdir, "usr", "lib"])) + "/",
                     "copying libsqgi"
@@ -167,10 +168,6 @@ class SqgiPkgScripts extends Base.SqgiPkgManifest {
         return null
     }
 
-    function import_literal_at(text, pos) {
-        return this.call_literal_at(text, pos, "import")
-    }
-
     function script_import_literals(src_abs) {
         return this.script_call_literals(src_abs, "import")
     }
@@ -181,7 +178,7 @@ class SqgiPkgScripts extends Base.SqgiPkgManifest {
 
     function script_call_literals(src_abs, name) {
         local out = []
-        if (!this.ends_with(src_abs, ".nut")) return out
+        if (!src_abs.ends_with(".nut")) return out
 
         local text = this.read_file(src_abs)
         local i = 0
@@ -242,7 +239,7 @@ class SqgiPkgScripts extends Base.SqgiPkgManifest {
 
             local parsed = this.call_literal_at(text, i, name)
             if (parsed != null) {
-                if (!this.array_contains(out, parsed.value)) out.push(parsed.value)
+                if (!out.contains(parsed.value)) out.push(parsed.value)
                 i = parsed.next
                 continue
             }
@@ -254,12 +251,12 @@ class SqgiPkgScripts extends Base.SqgiPkgManifest {
     }
 
     function normalize_script_import_path(path) {
-        while (this.starts_with(path, "./")) path = path.slice(2)
+        while (path.starts_with("./")) path = path.slice(2)
         return path
     }
 
     function is_local_script_import(path) {
-        if (!this.ends_with(path, ".nut")) return false
+        if (!path.ends_with(".nut")) return false
         if (path.find("://") != null) return false
         if (GLib.path_is_absolute(path) || this.is_windows_drive_path(path)) return false
         return true
@@ -288,10 +285,18 @@ class SqgiPkgScripts extends Base.SqgiPkgManifest {
     }
 
     function scan_script_imports(opts, src_abs) {
-        if (!this.ends_with(src_abs, ".nut")) return
+        if (!src_abs.ends_with(".nut")) return
         if (!("import_evidence" in opts.report)) opts.report.import_evidence <- []
+        local literals = this.script_import_literals(src_abs)
         foreach (feature in [["Gtk", "used_gtk"], ["Gst", "used_gst"], ["GdkPixbuf", "used_gdk_pixbuf"], ["Soup", "used_soup"]]) {
-            if (this.file_contains(src_abs, "import(\"" + feature[0]) || this.file_contains(src_abs, "import('" + feature[0])) {
+            local matched = false
+            foreach (imp in literals) {
+                if (imp == feature[0] || imp.starts_with(feature[0] + "-")) {
+                    matched = true
+                    break
+                }
+            }
+            if (matched) {
                 opts.report[feature[1]] = true
                 local evidence = { file = src_abs, namespace = feature[0], method = "literal import scan" }
                 local duplicate = false
@@ -349,7 +354,7 @@ class SqgiPkgScripts extends Base.SqgiPkgManifest {
     }
 
     function append_unique(list, value) {
-        if (!this.array_contains(list, value)) list.push(value)
+        if (!list.contains(value)) list.push(value)
     }
 
     function windows_project_has_build_steps(project) {
@@ -370,9 +375,9 @@ class SqgiPkgScripts extends Base.SqgiPkgManifest {
     }
 
     function apply_windows_package_defaults(opts) {
-        if (!this.starts_with(opts.target, "win-")) return
+        if (!opts.target.starts_with("win-")) return
         foreach (names in [opts.windows.packages, opts.windows.build_packages]) foreach (name in names) {
-            if (this.starts_with(name, "mingw-w64-") && name != "mingw-w64-runtime")
+            if (name.starts_with("mingw-w64-") && name != "mingw-w64-runtime")
                 this.fail("MSYS2 package names are no longer supported; use Ooblerg catalog names: " + name)
         }
 

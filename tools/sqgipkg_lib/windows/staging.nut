@@ -134,29 +134,14 @@ class SqgiPkgWindowsStaging extends Base.SqgiPkgWindowsOoblerg {
         return out
     }
 
-    function split_cache_lines(text) {
-        local out = []
-        local start = 0
-        for (local i = 0; i <= text.len(); i++) {
-            if (i == text.len() || text.slice(i, i + 1) == "\n") {
-                local line = text.slice(start, i)
-                if (line.len() > 0 && line.slice(line.len() - 1) == "\r")
-                    line = line.slice(0, line.len() - 1)
-                out.push(line)
-                start = i + 1
-            }
-        }
-        return out
-    }
-
     function gdk_pixbuf_cache_loader_name(line) {
         if (line.len() < 2 || line.slice(0, 1) != "\"") return null
         local end = line.find("\"", 1)
         if (end == null || end <= 1) return null
 
-        local path = this.replace_char(line.slice(1, end), "\\", "/")
+        local path = line.slice(1, end).replace("\\", "/")
         local lower = path.tolower()
-        if (!this.ends_with(lower, ".dll")) return null
+        if (!lower.ends_with(".dll")) return null
         if (lower.find("gdk-pixbuf-2.0/2.10.0/loaders/") == null) return null
         return this.basename(path)
     }
@@ -165,10 +150,10 @@ class SqgiPkgWindowsStaging extends Base.SqgiPkgWindowsOoblerg {
         local out = ""
         local keep_block = true
 
-        foreach (line in this.split_cache_lines(contents)) {
+        foreach (line in contents.split_lines()) {
             local loader_name = this.gdk_pixbuf_cache_loader_name(line)
             if (loader_name != null) {
-                keep_block = this.array_contains(loader_names, loader_name)
+                keep_block = loader_names.contains(loader_name)
                 if (keep_block)
                     out += this.windows_gdk_pixbuf_loader_cache_path(loader_name) + "\n"
             } else {
@@ -365,7 +350,7 @@ class SqgiPkgWindowsStaging extends Base.SqgiPkgWindowsOoblerg {
         local added = 0
 
         foreach (entry in this.windows_gdk_pixbuf_known_loader_entries()) {
-            if (!this.array_contains(loader_names, entry.name)) continue
+            if (!loader_names.contains(entry.name)) continue
 
             used[entry.name] <- true
             text += this.windows_gdk_pixbuf_loader_cache_path(entry.name) + "\n"
@@ -383,7 +368,7 @@ class SqgiPkgWindowsStaging extends Base.SqgiPkgWindowsOoblerg {
         if (unknown.len() > 0)
             this.report_warn(opts,
                 "no built-in gdk-pixbuf loader cache metadata for: " +
-                this.join_strings(unknown, ", "))
+                unknown.join(", "))
 
         return added == 0 ? "" : text
     }
@@ -411,7 +396,7 @@ class SqgiPkgWindowsStaging extends Base.SqgiPkgWindowsOoblerg {
                 this.read_file(source_cache),
                 loader_names
             )
-            if (rewritten_cache.find(loader_dir_rel + "/") != null) {
+            if (rewritten_cache.find(loader_dir_rel.replace("\\", "/") + "/") != null) {
                 this.write_file(cache, rewritten_cache)
                 this.info("staged Windows gdk-pixbuf loader cache: " + cache_rel)
                 return

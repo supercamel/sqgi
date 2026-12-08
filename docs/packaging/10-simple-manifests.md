@@ -13,6 +13,35 @@ sqgipkg build --platform windows
 `--help` shows the common workflow. `--help-all` contains the complete option
 reference, including cache settings and installer presentation.
 
+Builds print guidance for unattended callers: wait for process completion when
+the execution tool supports it, or check again after 120 seconds. Silence between
+updates does not mean that intervention is needed. This is advisory; an execution
+tool's timeout or completion notification still controls how its caller waits.
+
+Linux dependency preparation prints a package count, an update at most once per
+minute as packages finish, and a completion or failure summary. Detailed
+per-package messages are retained in a private log under
+`$XDG_CACHE_HOME/sqgipkg/logs` (or the platform's default user cache directory).
+The terminal prints the log path. Use `--verbose` to also print those details.
+Compiler output and other build phases keep their existing output behavior.
+
+Linux package archives are prefetched with six concurrent downloads. HTTP
+connections are reused; extraction remains sequential in dependency order.
+Set `SQGIPKG_DOWNLOAD_JOBS=1` for serial transfers, or choose a value from 1 to 32.
+`SQGIPKG_DOWNLOAD_TIMEOUT` controls the connection timeout in seconds (default
+300). Downloads stream to unique temporary files; incomplete responses and
+checksum mismatches fail before replacing the cached archive. Repository
+checksums are used when available; locked builds use their recorded checksums.
+Architecture-independent `.deb` files share the `linux-debs/all` cache directory.
+Existing archives in the old architecture directories can be reused.
+
+`--build-result FILE` also reports `poll_after_seconds` and `action_required`.
+During Linux dependency preparation, `progress.work` includes package counts,
+elapsed seconds, the detail-log path, and `eta_seconds: null`. Package counts
+mix cache hits with differently sized downloads, so no remaining-time estimate
+is invented. On success or failure, the suggested polling delay becomes zero;
+the process exit code and terminal build status remain authoritative.
+
 ## Describe the application
 
 ```json
@@ -78,6 +107,42 @@ fetching or building. `check` validates Windows payloads for Windows targets,
 and treats fetchable repositories/generated outputs differently from missing
 required local sources. Schema version 2 rejects unknown keys and invalid
 field types; unversioned legacy manifests warn about unknown keys.
+
+## Prebuilt Linux SQGI runtimes
+
+For a script application, select the published Ooblerg runtime instead of
+building SQGI from source:
+
+```json
+{
+  "schema_version": 2,
+  "name": "MyApp",
+  "app_id": "org.example.MyApp",
+  "features": ["gtk4"],
+  "platforms": {
+    "linux": {
+      "architectures": ["x86_64", "aarch64"],
+      "runtime": "package"
+    }
+  }
+}
+```
+
+Run `sqgipkg build --target appimage-all --write-lock` to build both AppImages.
+`linux.runtime: "package"` is an equivalent spelling. The default is `inherit`,
+which preserves the existing installed-runtime or source-recipe behavior.
+The packages target Ubuntu 24.04/noble and include JIT support. A package runtime
+overrides `runtime.sqgi` for Linux; its published revision is independent of that
+source setting. Use `inherit` for a specific source revision or `runtime.jit:
+false`. Package mode rejects native application entries and incompatible
+baselines. `check` and `explain` resolve this selection without downloads.
+
+This mode downloads runtime dependencies, including LLVM's shared library, but
+does not require LLVM development packages, a C++ compiler, or a runtime source
+checkout. Native source recipes added by the application still need their build
+tools. The interpreter and `libsqgi` are architecture-checked before staging;
+the SQGI editor, packaging tools, and headers are excluded from the AppImage.
+The existing package lock records and verifies the Ooblerg archives.
 
 ## GI metadata when cross-compiling
 

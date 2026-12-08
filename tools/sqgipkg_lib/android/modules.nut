@@ -35,8 +35,8 @@ M.validate_payload <- function(root, prepared, sdk_base, abi, readelf) {
         }
         local libraries = [], names = [], expected_libraries = clone module.libraries
         foreach (name, unused in module.files) {
-            if (C.starts(name, "usr/lib/") && C.ends(name, ".so")) libraries.push(GLib.path_get_basename(name))
-            if (C.starts(name, "usr/lib/girepository-1.0/") && C.ends(name, ".typelib")) {
+            if (name.starts_with("usr/lib/") && name.ends_with(".so")) libraries.push(GLib.path_get_basename(name))
+            if (name.starts_with("usr/lib/girepository-1.0/") && name.ends_with(".typelib")) {
                 local basename = GLib.path_get_basename(name); names.push(basename.slice(0, basename.len() - 8))
             }
         }
@@ -46,11 +46,11 @@ M.validate_payload <- function(root, prepared, sdk_base, abi, readelf) {
     local available = clone sdk_base.metadata.files
     foreach (name, record in files) available[name] <- record
     foreach (name, unused in files) {
-        local path = root + "/" + name, elf = C.starts(C.read(path), "\x7fELF")
-        if (!elf && C.starts(name, "usr/lib/") && GLib.path_get_basename(name).find(".so") != null) throw "Android module shared library is not ELF: " + name
+        local path = root + "/" + name, elf = C.read(path).starts_with("\x7fELF")
+        if (!elf && name.starts_with("usr/lib/") && GLib.path_get_basename(name).find(".so") != null) throw "Android module shared library is not ELF: " + name
         if (!elf) continue
         local record = E.inspect(path, abi, readelf)
-        if (C.ends(name, ".so") && record.soname != GLib.path_get_basename(name)) throw "Android module SONAME mismatch: " + name
+        if (name.ends_with(".so") && record.soname != GLib.path_get_basename(name)) throw "Android module SONAME mismatch: " + name
         foreach (dependency in record.needed) if (E.SYSTEM_LIBRARIES.find(dependency) == null && (dependency == "libz.so" || !("usr/lib/" + dependency in available)))
             throw "Missing/non-pinned Android module library: " + dependency
     }
@@ -100,7 +100,7 @@ M.resolve <- function(request, sdk_base, work, readelf) {
     local seeds = C.keys(seed_set)
     if (!seeds.len()) return null
     local catalog_lock = C.get(request, "catalog_lock"), module_lock = C.get(request, "modules_lock")
-    local unified = catalog_lock != null ? (C.ends(catalog_lock.repository, "/v2") || C.ends(catalog_lock.repository, "/v3")) : C.get(request, "module_set", "") == ""
+    local unified = catalog_lock != null ? (catalog_lock.repository.ends_with("/v2") || catalog_lock.repository.ends_with("/v3")) : C.get(request, "module_set", "") == ""
     if (unified) {
         if (catalog_lock != null && module_lock != null && (catalog_lock.repository != module_lock.repository || catalog_lock.sha256 != module_lock.sha256))
             throw "Android SDK and modules must use the same locked catalog"
@@ -113,7 +113,7 @@ M.resolve <- function(request, sdk_base, work, readelf) {
     identifiers.extend([release, sdk_id])
     foreach (name in identifiers) if (!regexp("^[A-Za-z0-9][A-Za-z0-9+_.\\-]*$").match(name)) throw "Invalid Android module/package identifier"
     local target = sdk_base.metadata.target.triplet, origin = request.repository
-    while (C.ends(origin, "/")) origin = origin.slice(0, origin.len() - 1)
+    while (origin.ends_with("/")) origin = origin.slice(0, origin.len() - 1)
     local url = origin + "/android/modules/" + sdk_id + "/" + release + "/" + target + "/v1"
     local repo = R.Repository(url, request.cache, !C.get(request, "offline", false), C.get(request, "refresh", false), target)
     local locked = C.get(request, "modules_lock"), checksum, index_path

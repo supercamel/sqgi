@@ -37,64 +37,64 @@ class SqgiPkgWindowsPackages extends Base.SqgiPkgWindowsEnv {
 
     function windows_package_dest(entry, prefix) {
         entry = this.normalize_package_entry(entry)
-        if (entry.len() == 0 || this.ends_with(entry, "/")) return null
+        if (entry.len() == 0 || entry.ends_with("/")) return null
 
         local prefix_slash = prefix + "/"
-        if (!this.starts_with(entry, prefix_slash)) return null
+        if (!entry.starts_with(prefix_slash)) return null
         local rel = entry.slice(prefix_slash.len())
 
-        if (this.starts_with(rel, "lib/")) foreach (suffix in [".a", ".lib", ".la", ".pc", ".h", ".hpp"])
-            if (this.ends_with(rel.tolower(), suffix)) return null
+        if (rel.starts_with("lib/")) foreach (suffix in [".a", ".lib", ".la", ".pc", ".h", ".hpp"])
+            if (rel.tolower().ends_with(suffix)) return null
 
-        if (this.starts_with(rel, "bin/") && this.ends_with(rel.tolower(), ".dll"))
+        if (rel.starts_with("bin/") && rel.tolower().ends_with(".dll"))
             return rel
-        if (this.dirname(rel) == "lib" && this.ends_with(rel.tolower(), ".dll"))
+        if (this.dirname(rel) == "lib" && rel.tolower().ends_with(".dll"))
             return "bin/" + this.basename(rel)
         if (rel == "bin/gdk-pixbuf-query-loaders.exe")
             return rel
         if (rel == "bin/gdbus.exe")
             return rel
-        if (this.starts_with(rel, "bin/gspawn-") && this.ends_with(rel, ".exe"))
+        if (rel.starts_with("bin/gspawn-") && rel.ends_with(".exe"))
             return rel
-        if (this.starts_with(rel, "lib/ossl-modules/"))
+        if (rel.starts_with("lib/ossl-modules/"))
             return rel
-        if (this.starts_with(rel, "lib/engines-3/"))
+        if (rel.starts_with("lib/engines-3/"))
             return rel
-        if (this.starts_with(rel, "lib/girepository-1.0/"))
+        if (rel.starts_with("lib/girepository-1.0/"))
             return rel
-        if (this.starts_with(rel, "lib/gstreamer-1.0/"))
+        if (rel.starts_with("lib/gstreamer-1.0/"))
             return rel
-        if (this.starts_with(rel, "libexec/gstreamer-1.0/"))
+        if (rel.starts_with("libexec/gstreamer-1.0/"))
             return rel
-        if (this.starts_with(rel, "lib/gio/modules/"))
+        if (rel.starts_with("lib/gio/modules/"))
             return rel
-        if (this.starts_with(rel, "lib/gdk-pixbuf-2.0/"))
+        if (rel.starts_with("lib/gdk-pixbuf-2.0/"))
             return rel
-        if (this.starts_with(rel, "share/fontconfig/"))
+        if (rel.starts_with("share/fontconfig/"))
             return rel
-        if (this.starts_with(rel, "share/gdal/"))
+        if (rel.starts_with("share/gdal/"))
             return rel
-        if (this.starts_with(rel, "share/glib-2.0/"))
+        if (rel.starts_with("share/glib-2.0/"))
             return rel
-        if (this.starts_with(rel, "share/gst-plugins-base/"))
+        if (rel.starts_with("share/gst-plugins-base/"))
             return rel
-        if (this.starts_with(rel, "share/gstreamer-1.0/"))
+        if (rel.starts_with("share/gstreamer-1.0/"))
             return rel
-        if (this.starts_with(rel, "share/icons/"))
+        if (rel.starts_with("share/icons/"))
             return rel
-        if (this.starts_with(rel, "share/icu/"))
+        if (rel.starts_with("share/icu/"))
             return rel
-        if (this.starts_with(rel, "share/locale/"))
+        if (rel.starts_with("share/locale/"))
             return rel
-        if (this.starts_with(rel, "share/themes/"))
+        if (rel.starts_with("share/themes/"))
             return rel
-        if (this.starts_with(rel, "share/gtk-"))
+        if (rel.starts_with("share/gtk-"))
             return rel
-        if (this.starts_with(rel, "share/gdk-pixbuf-2.0/"))
+        if (rel.starts_with("share/gdk-pixbuf-2.0/"))
             return rel
-        if (this.starts_with(rel, "share/mime/"))
+        if (rel.starts_with("share/mime/"))
             return rel
-        if (this.starts_with(rel, "etc/"))
+        if (rel.starts_with("etc/"))
             return rel
 
         return null
@@ -133,30 +133,30 @@ class SqgiPkgWindowsPackages extends Base.SqgiPkgWindowsEnv {
 
     function report_windows_package_dest(opts, dest_rel) {
         dest_rel = this.relative_dest(dest_rel)
-        if (this.starts_with(dest_rel, GLib.build_filenamev(["lib", "gstreamer-1.0"]) + "/")) {
-            if (this.ends_with(dest_rel, ".dll")) this.report_inc(opts, "gstreamer_plugins")
+        if (dest_rel.starts_with("lib/gstreamer-1.0/")) {
+            if (dest_rel.ends_with(".dll")) this.report_inc(opts, "gstreamer_plugins")
             return
         }
-        if (this.starts_with(dest_rel, GLib.build_filenamev(["lib", "girepository-1.0"]) + "/")) {
-            if (this.ends_with(dest_rel, ".typelib")) this.report_inc(opts, "typelibs")
+        if (dest_rel.starts_with("lib/girepository-1.0/")) {
+            if (dest_rel.ends_with(".typelib")) this.report_inc(opts, "typelibs")
             return
         }
-        if (this.starts_with(dest_rel, GLib.build_filenamev(["share", "glib-2.0", "schemas"]) + "/")) {
-            if (this.ends_with(dest_rel, ".xml")) this.report_inc(opts, "gsettings_schemas")
+        if (dest_rel.starts_with("share/glib-2.0/schemas/")) {
+            if (dest_rel.ends_with(".xml")) this.report_inc(opts, "gsettings_schemas")
             return
         }
-        if (this.starts_with(dest_rel, GLib.build_filenamev(["lib", "gio", "modules"]) + "/")) {
-            if (this.ends_with(dest_rel, ".dll")) this.report_inc(opts, "gio_modules")
+        if (dest_rel.starts_with("lib/gio/modules/")) {
+            if (dest_rel.ends_with(".dll")) this.report_inc(opts, "gio_modules")
             return
         }
-        if (this.starts_with(dest_rel, GLib.build_filenamev(["lib", "gdk-pixbuf-2.0"]) + "/")) {
-            if (this.ends_with(dest_rel, ".dll")) this.report_inc(opts, "gdk_pixbuf_loaders")
+        if (dest_rel.starts_with("lib/gdk-pixbuf-2.0/")) {
+            if (dest_rel.ends_with(".dll")) this.report_inc(opts, "gdk_pixbuf_loaders")
             return
         }
-        if (this.starts_with(dest_rel, GLib.build_filenamev(["share", "themes"]) + "/") ||
-                this.starts_with(dest_rel, GLib.build_filenamev(["share", "icons"]) + "/") ||
-                this.starts_with(dest_rel, GLib.build_filenamev(["share", "gtk-4.0"]) + "/") ||
-                this.starts_with(dest_rel, GLib.build_filenamev(["lib", "gtk-4.0"]) + "/")) {
+        if (dest_rel.starts_with("share/themes/") ||
+                dest_rel.starts_with("share/icons/") ||
+                dest_rel.starts_with("share/gtk-4.0/") ||
+                dest_rel.starts_with("lib/gtk-4.0/")) {
             this.report_inc(opts, "gtk_data")
         }
     }
@@ -164,10 +164,10 @@ class SqgiPkgWindowsPackages extends Base.SqgiPkgWindowsEnv {
 
     function windows_system_dll(name) {
         local n = name.tolower()
-        if (this.starts_with(n, "api-ms-win-")) return true
-        if (this.starts_with(n, "ext-ms-win-")) return true
-        if (this.starts_with(n, "api-ms-")) return true
-        if (this.starts_with(n, "ext-ms-")) return true
+        if (n.starts_with("api-ms-win-")) return true
+        if (n.starts_with("ext-ms-win-")) return true
+        if (n.starts_with("api-ms-")) return true
+        if (n.starts_with("ext-ms-")) return true
 
         local system = [
             "advapi32.dll", "avicap32.dll", "avrt.dll", "bcrypt.dll",
@@ -190,11 +190,7 @@ class SqgiPkgWindowsPackages extends Base.SqgiPkgWindowsEnv {
             "xinput9_1_0.dll",
             "bcryptprimitives.dll"
         ]
-        return this.array_contains(system, n)
-    }
-
-    function windows_dll_basename(path) {
-        return this.basename(path).tolower()
+        return system.contains(n)
     }
 
     function windows_dll_in_bundle(windir, dll_name) {
@@ -220,19 +216,11 @@ class SqgiPkgWindowsPackages extends Base.SqgiPkgWindowsEnv {
     function windows_sysroot_dll_name_candidates(dll_name) {
         local out = [dll_name]
         local lower = dll_name.tolower()
-        if (!this.starts_with(lower, "lib"))
+        if (!lower.starts_with("lib"))
             out.push("lib" + dll_name)
         else if (dll_name.len() > 3)
             out.push(dll_name.slice(3))
         return out
-    }
-
-    function windows_objdump_tool() {
-        local tool = this.executable_path("x86_64-w64-mingw32-objdump")
-        if (tool != null) return tool
-        tool = this.executable_path("objdump")
-        if (tool != null) return tool
-        this.fail("cannot resolve Windows DLL dependencies: install binutils-mingw-w64-x86-64 or provide objdump")
     }
 
     function windows_imported_dlls(path) {
@@ -265,7 +253,7 @@ class SqgiPkgWindowsPackages extends Base.SqgiPkgWindowsEnv {
         local out = []
         foreach (path in this.find_files(windir)) {
             local lower = path.tolower()
-            if (this.ends_with(lower, ".exe") || this.ends_with(lower, ".dll")) out.push(path)
+            if (lower.ends_with(".exe") || lower.ends_with(".dll")) out.push(path)
         }
         return out
     }
@@ -310,7 +298,7 @@ class SqgiPkgWindowsPackages extends Base.SqgiPkgWindowsEnv {
                         copied++
                         queue.push(copied_path)
                     }
-                } else if (!this.array_contains(missing, dll)) {
+                } else if (!missing.contains(dll)) {
                     missing.push(dll)
                 }
             }

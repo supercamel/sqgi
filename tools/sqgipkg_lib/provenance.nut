@@ -23,7 +23,7 @@ class SqgiPkgProvenance extends Host.SqgiPkgHost {
     }
 
     function input_target(opts) {
-        return this.starts_with(opts.target, "win-") ? "windows-x86_64-ooblerg" : "linux-" + opts.appimage_arch
+        return opts.target.starts_with("win-") ? "windows-x86_64-ooblerg" : "linux-" + opts.appimage_arch
     }
 
     function begin_inputs(opts) {
@@ -64,7 +64,7 @@ class SqgiPkgProvenance extends Host.SqgiPkgHost {
 
     function record_source(project) {
         if (this.active_inputs == null || project.repo == null || project.repo == "") return
-        local commit = this.replace_char(this.replace_char(this.process_output(["git", "-C", project.dir, "rev-parse", "HEAD"], true), "\n", ""), "\r", "")
+        local commit = this.process_output(["git", "-C", project.dir, "rev-parse", "HEAD"], true).replace("\n", "").replace("\r", "")
         local dirty = this.process_output(["git", "-C", project.dir, "status", "--porcelain", "--untracked-files=no"], true)
         if (this.locked_inputs != null && dirty.len()) this.fail("locked source has local modifications: " + project.name)
         this.record_input("source:" + project.name, { commit = commit, repo = project.repo, dirty = dirty.len() > 0 })

@@ -1,0 +1,282 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://sqgi.dev/schemas/sqgipkg3.schema.json",
+  "title": "SQGI Package Manifest (v3)",
+  "type": "object",
+  "required": ["schema_version", "name", "id", "entry"],
+  "additionalProperties": false,
+  "properties": {
+    "$schema": { "type": "string" },
+    "schema_version": {
+      "const": 3,
+      "description": "Manifest schema version (must be 3)."
+    },
+    "name": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Human-readable application name."
+    },
+    "id": {
+      "type": "string",
+      "pattern": "^[A-Za-z][A-Za-z0-9_]*(\\.[A-Za-z][A-Za-z0-9_-]*)+$",
+      "description": "Reverse-DNS application identifier (e.g. org.example.myapp)."
+    },
+    "version": {
+      "type": "string",
+      "pattern": "^[0-9A-Za-z][0-9A-Za-z._+\\-]*$",
+      "default": "0.1.0",
+      "description": "Application version string."
+    },
+    "icon": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Path to application icon (PNG/SVG)."
+    },
+    "entry": {
+      "description": "Entry Squirrel script path, or native executable entry specification.",
+      "oneOf": [
+        { "type": "string", "minLength": 1 },
+        {
+          "type": "object",
+          "required": ["type", "project", "executable"],
+          "additionalProperties": false,
+          "properties": {
+            "type": { "const": "native" },
+            "project": { "type": "string", "minLength": 1 },
+            "executable": { "type": "string", "minLength": 1 },
+            "android": {
+              "type": "object",
+              "required": ["library", "symbol"],
+              "additionalProperties": false,
+              "properties": {
+                "library": { "type": "string", "minLength": 1 },
+                "symbol": { "type": "string", "minLength": 1 },
+                "shutdown": { "type": "string", "minLength": 1 }
+              }
+            }
+          }
+        }
+      ]
+    },
+    "source_root": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Optional root directory for local Squirrel imports (defaults to directory containing entry)."
+    },
+    "assets": {
+      "type": "array",
+      "description": "App-relative asset files/directories automatically staged into each platform's app root.",
+      "items": { "$ref": "#/$defs/asset" }
+    },
+    "features": {
+      "type": "array",
+      "uniqueItems": true,
+      "description": "Optional explicit capability list (otherwise inferred from Squirrel imports).",
+      "items": { "enum": ["gtk4", "adwaita", "svg", "gee", "gtksourceview5", "gstreamer", "gdk-pixbuf", "soup3"] }
+    },
+    "gtk": {
+      "$ref": "#/$defs/gtk"
+    },
+    "runtime": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Optional SQGI runtime override (default uses prebuilt Ooblerg sqgi package).",
+      "properties": {
+        "source": { "type": "string", "minLength": 1 },
+        "sqgi": { "type": "string", "minLength": 1 },
+        "jit": { "type": "boolean", "default": true }
+      }
+    },
+    "native": {
+      "type": "array",
+      "description": "Native C/C++/Vala/Rust libraries or executables built alongside the app.",
+      "items": { "$ref": "#/$defs/native_project" }
+    },
+    "targets": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "linux": { "$ref": "#/$defs/linux_target" },
+        "windows": { "$ref": "#/$defs/windows_target" },
+        "android": { "$ref": "#/$defs/android_target" }
+      }
+    }
+  },
+  "$defs": {
+    "asset": {
+      "oneOf": [
+        { "type": "string", "minLength": 1 },
+        {
+          "type": "object",
+          "required": ["from"],
+          "additionalProperties": false,
+          "properties": {
+            "from": { "type": "string", "minLength": 1 },
+            "to": { "type": "string", "minLength": 1 },
+            "include": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+            "exclude": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+            "optional": { "type": "boolean", "default": false }
+          }
+        }
+      ]
+    },
+    "gtk": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "theme": { "type": "string" },
+        "icon_theme": { "type": "string" },
+        "font": { "type": "string" },
+        "dark": { "type": "boolean" },
+        "backend": { "type": "string" }
+      }
+    },
+    "native_project": {
+      "type": "object",
+      "required": ["name"],
+      "additionalProperties": false,
+      "properties": {
+        "name": { "type": "string", "minLength": 1 },
+        "dir": { "type": "string", "minLength": 1 },
+        "repo": { "type": "string", "minLength": 1 },
+        "ref": { "type": "string", "minLength": 1 },
+        "build_system": { "enum": ["meson", "cmake", "custom"], "default": "meson" },
+        "options": {
+          "type": "object",
+          "additionalProperties": { "type": ["string", "number", "boolean"] }
+        },
+        "build": { "type": "array", "items": { "type": "string" } },
+        "install": { "type": "array", "items": { "type": "string" } },
+        "targets": { "type": "array", "items": { "type": "string" } },
+        "depends_on": { "type": "array", "items": { "type": "string" } },
+        "platforms": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "description": "Restrict this native entry to specific platforms (defaults to all).",
+          "items": { "enum": ["linux", "windows", "android"] }
+        },
+        "host_tools": {
+          "type": "array",
+          "description": "Host CLI tools required at configure/build time (checked by sqgipkg3 check).",
+          "items": { "type": "string", "minLength": 1 }
+        },
+        "install_to_staging": {
+          "type": "boolean",
+          "description": "Run meson/cmake install into staging to bundle schemas, icons, and translations (default: true for native entry project)."
+        },
+        "stage": { "type": "boolean", "default": true },
+        "gi": {
+          "type": "object",
+          "required": ["namespace", "version", "library"],
+          "additionalProperties": false,
+          "properties": {
+            "namespace": { "type": "string", "minLength": 1 },
+            "version": { "type": "string", "minLength": 1 },
+            "library": { "type": "string", "minLength": 1 },
+            "strategy": { "enum": ["auto", "host", "target"], "default": "auto" }
+          }
+        },
+        "packages": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "linux": { "type": "string", "minLength": 1 },
+            "windows": { "type": "string", "minLength": 1 },
+            "android": { "type": "string", "minLength": 1 }
+          }
+        }
+      }
+    },
+    "linux_target": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "arches": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "enum": ["x86_64", "aarch64"] }
+        },
+        "baseline": { "enum": ["ubuntu-22.04", "ubuntu-24.04"], "default": "ubuntu-24.04" },
+        "packages": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+        "build_packages": {
+          "type": "array",
+          "description": "Build-only Debian -dev packages installed into the sysroot/SDK, never staged into AppDir.",
+          "items": { "type": "string", "minLength": 1 }
+        },
+        "deb_packages": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+        "desktop": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "comment": { "type": "string" },
+            "categories": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+            "terminal": { "type": "boolean" }
+          }
+        }
+      }
+    },
+    "windows_target": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "format": { "enum": ["installer", "dir"], "default": "installer" },
+        "console": { "type": "boolean", "default": false },
+        "packages": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+        "gtk": { "$ref": "#/$defs/gtk" },
+        "fonts": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["from", "name"],
+            "additionalProperties": false,
+            "properties": {
+              "from": { "type": "string", "minLength": 1 },
+              "name": { "type": "string", "minLength": 1 }
+            }
+          }
+        },
+        "installer": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "name": { "type": "string", "minLength": 1 },
+            "install_dir": { "type": "string", "minLength": 1 },
+            "license": { "type": "string", "minLength": 1 },
+            "icon": { "type": "string", "minLength": 1 },
+            "header": { "type": "string", "minLength": 1 },
+            "welcome": { "type": "string", "minLength": 1 },
+            "desktop_shortcut": { "type": "boolean", "default": true },
+            "start_menu_shortcut": { "type": "boolean", "default": true },
+            "start_menu_folder": { "type": "string", "minLength": 1 },
+            "autostart": { "type": "boolean", "default": false },
+            "side_by_side": { "type": "boolean", "default": false }
+          }
+        }
+      }
+    },
+    "android_target": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "arches": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "enum": ["arm64-v8a", "x86_64"] }
+        },
+        "format": { "enum": ["apk", "aab"], "default": "apk" },
+        "min_sdk": { "type": "integer", "minimum": 24, "maximum": 35, "default": 31 },
+        "version_code": { "type": "integer", "minimum": 1, "default": 1 },
+        "sdk": { "type": "string", "minLength": 1 },
+        "namespaces": {
+          "type": "array",
+          "description": "Additional GI namespaces to bundle on Android (e.g. GstApp-1.0).",
+          "items": { "type": "string", "minLength": 1 }
+        },
+        "packages": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+        "permissions": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+        "compiler": { "enum": ["none", "llvm"], "default": "none" }
+      }
+    }
+  }
+}

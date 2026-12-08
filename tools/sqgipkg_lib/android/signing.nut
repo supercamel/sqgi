@@ -4,6 +4,7 @@ local Environment = import("environment.nut")
 local M = { variables = ["SQGI_ANDROID_KEYSTORE", "SQGI_ANDROID_KEY_ALIAS", "SQGI_ANDROID_STORE_PASSWORD", "SQGI_ANDROID_KEY_PASSWORD"] }
 M.configured <- function(variant) {
     if (variant != "debug" && variant != "release") throw "Android variant must be debug or release"
+    Environment.preferences_home()
     local supplied = false, missing = []
     foreach (name in M.variables) {
         local value = GLib.getenv(name)
@@ -11,19 +12,21 @@ M.configured <- function(variant) {
         else supplied = true
     }
     if (supplied || variant == "release") {
-        if (missing.len()) throw "Android signing requires external environment settings: " + C.concat(missing, ", ")
+        if (missing.len()) throw "Android signing requires external environment settings: " + missing.join(", ")
         if (!C.is_file(GLib.getenv("SQGI_ANDROID_KEYSTORE"))) throw "SQGI_ANDROID_KEYSTORE must identify an existing keystore"
     }
     return supplied
 }
-M.environment <- function(java) { return { JAVA_HOME = java, LC_ALL = "C.UTF-8", LANG = "C.UTF-8" } }
+M.environment <- function(java) {
+    return { JAVA_HOME = java, LC_ALL = "C.UTF-8", LANG = "C.UTF-8", ANDROID_USER_HOME = Environment.preferences_home() }
+}
 M.signing_environment <- function(java) {
     local env = M.environment(java)
     if (M.configured("debug")) {
         foreach (name in M.variables) env[name] <- GLib.getenv(name)
         env.SQGI_ANDROID_KEYSTORE = C.realpath(env.SQGI_ANDROID_KEYSTORE)
     } else {
-        env.SQGI_ANDROID_KEYSTORE <- GLib.get_home_dir() + "/.android/debug.keystore"
+        env.SQGI_ANDROID_KEYSTORE <- env.ANDROID_USER_HOME + "/debug.keystore"
         env.SQGI_ANDROID_KEY_ALIAS <- "androiddebugkey"
         env.SQGI_ANDROID_STORE_PASSWORD <- "android"; env.SQGI_ANDROID_KEY_PASSWORD <- "android"
     }
@@ -75,7 +78,7 @@ M.verify_aab <- function(path, java, expected = null) {
     foreach (line in split(certificates, "\n")) {
         line = strip(line)
         if (regexp("^Signer #[0-9]+:$").match(line)) signers++
-        if (C.starts(line, "SHA256:")) sums.push(C.concat(split(strip(line.slice(7)), ":"), "").tolower())
+        if (line.starts_with("SHA256:")) sums.push(split(strip(line.slice(7)), ":").join("").tolower())
     }
     if (signers != 1 || !sums.len() || !regexp("^[0-9a-f]{64}$").match(sums[0]) || (expected != null && sums[0] != expected))
         throw "Bundle signing certificate differs from selected signing identity"

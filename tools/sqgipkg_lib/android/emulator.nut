@@ -67,8 +67,8 @@ M.run <- function(port, headless, stop, gpu = null) {
     if (E.host_arch() != "x86_64") throw "The bundled Android emulator requires Linux x86_64; deploy to a phone from ARM64"
     port = M.port(port)
     local selected_gpu = M.gpu(gpu)
-    local paths = M.paths(), sdk = E.paths().android_sdk, adb = sdk + "/platform-tools/adb", serial = "emulator-" + port
-    if (!C.is_file(adb)) throw "Missing Android platform-tools; run sqgipkg setup --platform android"
+    local paths = M.paths(), adb = E.adb(), serial = "emulator-" + port
+    if (adb == null || !C.is_file(adb)) throw "Missing Android platform-tools; run sqgipkg setup --platform android"
     local call = function(args) { local command = ["timeout", "10", adb, "-s", serial]; command.extend(args); return Host.process(command, null, null, true) }
     local active = call(["get-state"]).status == 0
     if (active) {
@@ -91,7 +91,7 @@ M.run <- function(port, headless, stop, gpu = null) {
         if (stop) return { serial = serial, stopped = true }
         foreach (line in split(C.process([adb, "devices"]), "\n")) {
             local fields = split(strip(line), "\t ")
-            if (fields.len() != 2 || fields[1] != "device" || !C.starts(fields[0], "emulator-")) continue
+            if (fields.len() != 2 || fields[1] != "device" || !fields[0].starts_with("emulator-")) continue
             local identity = Host.process(["timeout", "10", adb, "-s", fields[0], "emu", "avd", "name"], null, null, true)
             if (!identity.status && split(strip(identity.stdout), "\r\n").find(M.name) != null)
                 throw M.name + " is already running as " + fields[0] + "; use its --port"

@@ -1,0 +1,349 @@
+#!/usr/bin/env python3
+import json
+import os
+import pathlib
+import subprocess
+import sys
+import tempfile
+import unittest
+
+ROOT = pathlib.Path(__file__).resolve().parents[2]
+SQGI = pathlib.Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else ROOT / "build" / "sqgi"
+SQGIPKG3 = ROOT / "tools" / "sqgipkg3"
+SCHEMA = ROOT / "tools" / "sqgipkg3.schema.json"
+
+
+class SqgiPkg3Tests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory(prefix="sqgipkg3-test-")
+        self.root = pathlib.Path(self.tmp.name)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def run3(self, *args, cwd=None, ok=True):
+        proc = subprocess.run(
+            [str(SQGI), str(SQGIPKG3), *args],
+            cwd=cwd or self.root,
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+        if ok:
+            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        else:
+            self.assertNotEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        return proc.stdout
+
+    def test_schema_json_is_valid(self):
+        doc = json.loads(SCHEMA.read_text())
+        self.assertEqual(doc["properties"]["schema_version"]["const"], 3)
+
+    def test_help_and_cli_validation(self):
+        out = self.run3("--help")
+        self.assertIn("Usage: sqgipkg3", out)
+        self.assertIn("migrate", out)
+        self.assertIn("--offline", out)
+        # Unknown flag rejected
+        err = self.run3("check", "--no-such-flag", ok=False)
+        self.assertIn("unknown option", err)
+        # Command-scoped flag rejected on wrong command
+        err = self.run3("build", "--headless", ok=False)
+        self.assertIn("only valid for: emulator", err)
+        # Invalid platform rejected
+        err = self.run3("check", "--platform", "freebsd", ok=False)
+        self.assertIn("linux, windows, or android", err)
+
+    def test_init_all_templates_and_no_overwrite(self):
+        for tmpl in ("minimal", "gtk4", "multiplatform", "native"):
+            d = self.root / tmpl
+            d.mkdir()
+            self.run3("init", tmpl, cwd=d)
+            doc = json.loads((d / "sqgipkg.json").read_text())
+            self.assertEqual(doc["schema_version"], 3)
+            self.assertIn("name", doc)
+            self.assertIn("id", doc)
+            self.assertIn("entry", doc)
+            # Refuses to overwrite existing manifest
+            err = self.run3("init", tmpl, cwd=d, ok=False)
+            self.assertIn("already exists", err)
+
+    def test_strict_schema_rejects_v2_and_unknown_fields(self):
+        (self.root / "main.nut").write_text('print("hi\\n")\n')
+        # v2 rejected with migrate hint
+        (self.root / "sqgipkg.json").write_text(json.dumps({
+            "schema_version": 2, "name": "Demo", "app_id": "org.example.demo", "entry": "main.nut"
+        }))
+        out = self.run3("explain", "--json", ok=False)
+        data = json.loads(out)
+        self.assertFalse(data["ok"])
+        self.assertIn("sqgipkg3 migrate", data["diagnostics"][0]["message"])
+
+        # Unknown v1/v2 synonym rejected
+        (self.root / "sqgipkg.json").write_text(json.dumps({
+            "schema_version": 3, "name": "Demo", "id": "org.example.demo",
+            "entry": "main.nut", "linux_arches": ["x86_64"]
+        }))
+        out = self.run3("explain", "--json", ok=False)
+        data = json.loads(out)
+        self.assertFalse(data["ok"])
+        self.assertIn("unknown field: linux_arches", data["diagnostics"][0]["message"])
+
+        # Invalid reverse-DNS id rejected
+        (self.root / "sqgipkg.json").write_text(json.dumps({
+            "schema_version": 3, "name": "Demo", "id": "not-reverse-dns", "entry": "main.nut"
+        }))
+        out = self.run3("explain", "--json", ok=False)
+        data = json.loads(out)
+        self.assertFalse(data["ok"])
+        self.assertEqual(data["diagnostics"][0]["path"], ["id"])
+
+    def test_minimal_manifest_explain_and_auto_detection(self):
+        src = self.root / "src"
+        src.mkdir()
+        (src / "main.nut").write_text('local Gtk = import("Gtk")\n')
+        (self.root / "sqgipkg.json").write_text(json.dumps({
+            "schema_version": 3,
+            "name": "Minimal",
+            "id": "org.example.minimal",
+            "entry": "src/main.nut",
+        }))
+        out = self.run3("explain", "--json")
+        data = json.loads(out)
+        self.assertTrue(data["ok"])
+        self.assertEqual(data["schema_version"], 3)
+        self.assertEqual(data["platform"], "linux")
+        cfg = data["configurations"][0]
+        self.assertEqual(cfg["target"], "appimage")
+        self.assertEqual(cfg["runtime"]["package"], "sqgi")
+
+    def test_single_target_auto_selects_platform(self):
+        (self.root / "main.nut").write_text('print("win\\n")\n')
+        (self.root / "sqgipkg.json").write_text(json.dumps({
+            "schema_version": 3,
+            "name": "WinOnly",
+            "id": "org.example.winonly",
+            "entry": "main.nut",
+            "targets": {
+                "windows": { "format": "dir" }
+            }
+        }))
+        data = json.loads(self.run3("explain", "--json"))
+        self.assertTrue(data["ok"])
+        self.assertEqual(data["platform"], "windows")
+        self.assertEqual(data["configurations"][0]["target"], "win-dir")
+
+    def test_assets_flags_and_android_explain(self):
+        (self.root / "src").mkdir()
+        (self.root / "src" / "main.nut").write_text('print("app\\n")\n')
+        (self.root / "assets").mkdir()
+        (self.root / "assets" / "logo.txt").write_text("logo\n")
+        (self.root / "sqgipkg.json").write_text(json.dumps({
+            "schema_version": 3,
+            "name": "Multi",
+            "id": "org.example.multi",
+            "version": "2.3.4",
+            "entry": "src/main.nut",
+            "assets": [
+                "assets/logo.txt",
+                { "from": "assets", "to": "data", "include": ["*.txt"] }
+            ],
+            "targets": {
+                "linux": { "arches": ["x86_64", "aarch64"] },
+                "windows": { "format": "installer" },
+                "android": { "arches": ["arm64-v8a", "x86_64"], "format": "aab", "min_sdk": 31 }
+            }
+        }))
+        # Linux multi-arch explain
+        linux = json.loads(self.run3("explain", "--platform", "linux", "--json"))
+        self.assertEqual(len(linux["configurations"]), 2)
+        # Single arch filter
+        linux_arm = json.loads(self.run3("explain", "-p", "linux", "-a", "aarch64", "--offline", "--json"))
+        self.assertEqual(len(linux_arm["configurations"]), 1)
+        self.assertEqual(linux_arm["configurations"][0]["architecture"], "aarch64")
+        # Android explain with --release
+        android = json.loads(self.run3("explain", "-p", "android", "--release", "--json"))
+        self.assertEqual(android["platform"], "android")
+        self.assertEqual(android["configurations"][0]["target"], "android-aab")
+
+    def test_migrate_v2_to_v3_and_check(self):
+        (self.root / "src").mkdir()
+        (self.root / "src" / "main.nut").write_text('print("migrated\\n")\n')
+        (self.root / "data").mkdir()
+        (self.root / "data" / "info.txt").write_text("ok\n")
+        v2 = {
+            "schema_version": 2,
+            "name": "Legacy App",
+            "app_id": "org.example.legacy",
+            "entry": { "type": "sqgi", "path": "src/main.nut", "source_root": "src" },
+            "features": ["gtk4"],
+            "gtk_prefer_dark": True,
+            "desktop_categories": "Utility;Development;",
+            "files": [{ "from": "data", "to": "usr/share/sqgi/app/data", "include": ["*.txt"] }],
+            "linux": { "deb": { "suite": "noble" }, "ooblerg_packages": ["gtk4"] },
+            "windows": {
+                "nsis_options": { "version": "1.5.0", "side_by_side": True }
+            },
+            "platforms": {
+                "linux": { "architectures": ["x86_64"] },
+                "windows": { "format": "directory" },
+                "android": { "architectures": ["arm64-v8a"], "min_sdk": 31 }
+            }
+        }
+        (self.root / "sqgipkg.json").write_text(json.dumps(v2, indent=2))
+        # Dry-run migrate to stdout
+        migrated = json.loads(self.run3("migrate"))
+        self.assertEqual(migrated["schema_version"], 3)
+        self.assertEqual(migrated["id"], "org.example.legacy")
+        self.assertEqual(migrated["version"], "1.5.0")
+        self.assertEqual(migrated["gtk"]["dark"], True)
+        self.assertEqual(migrated["targets"]["linux"]["desktop"]["categories"], ["Utility", "Development"])
+        self.assertEqual(migrated["targets"]["windows"]["format"], "dir")
+        self.assertEqual(migrated["targets"]["windows"]["installer"]["side_by_side"], True)
+        self.assertEqual(migrated["targets"]["android"]["arches"], ["arm64-v8a"])
+
+        # In-place migrate with --write, then verify explain --json succeeds on the migrated file
+        self.run3("migrate", "--write")
+        after = json.loads(self.run3("explain", "-p", "linux", "--json"))
+        self.assertTrue(after["ok"])
+
+    def test_clean_removes_dist_and_build(self):
+        (self.root / "main.nut").write_text('print("x\\n")\n')
+        (self.root / "sqgipkg.json").write_text(json.dumps({
+            "schema_version": 3, "name": "Clean", "id": "org.example.clean", "entry": "main.nut"
+        }))
+        for d in ("dist", "dist-linux", "dist-windows", "dist-android", "build"):
+            (self.root / d).mkdir()
+            (self.root / d / "dummy").write_text("x")
+        self.run3("clean")
+        for d in ("dist", "dist-linux", "dist-windows", "dist-android", "build"):
+            self.assertFalse((self.root / d).exists(), f"{d} was not cleaned")
+
+    def test_setup_check_json(self):
+        proc = subprocess.run(
+            [str(SQGI), str(SQGIPKG3), "setup", "--check", "--json"],
+            cwd=self.root,
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+        # May return 0 or 1 depending on host Android SDK, but stdout MUST be pure valid JSON
+        data = json.loads(proc.stdout)
+        self.assertIn("checks", data)
+        self.assertIn("ok", data)
+
+    def test_android_only_native_and_extra_namespaces(self):
+        (self.root / "src").mkdir()
+        (self.root / "src" / "main.nut").write_text('local Gtk = import("Gtk")\n')
+        (self.root / "native_lib").mkdir()
+        (self.root / "sqgipkg.json").write_text(json.dumps({
+            "schema_version": 3,
+            "name": "AndroidNative",
+            "id": "org.example.andnat",
+            "entry": "src/main.nut",
+            "features": ["adwaita", "svg", "gee", "gtksourceview5", "gstreamer"],
+            "native": [
+                {
+                    "name": "shared_lib",
+                    "dir": "native_lib",
+                    "packages": { "linux": "shared", "windows": "shared", "android": "shared" }
+                },
+                {
+                    "name": "worker_pkg",
+                    "platforms": ["android"],
+                    "packages": { "android": "extras-worker" },
+                    "gi": { "namespace": "Worker", "version": "1.0", "library": "worker", "strategy": "target" }
+                }
+            ],
+            "targets": {
+                "linux": { "arches": ["x86_64"], "build_packages": ["libfoo-dev"] },
+                "windows": { "format": "dir" },
+                "android": { "arches": ["arm64-v8a"], "namespaces": ["GstApp-1.0"] }
+            }
+        }))
+        # Linux explain must NOT include Android-only worker_pkg, and MUST include librsvg2-common + adwaita
+        linux = json.loads(self.run3("explain", "-p", "linux", "--json"))
+        self.assertTrue(linux["ok"])
+        lcfg = linux["configurations"][0]
+        self.assertIn("librsvg2-common", lcfg["packages"])
+        self.assertIn("libadwaita-1-0", lcfg["packages"])
+        # Windows explain must NOT include Android-only worker_pkg, and MUST include librsvg + libadwaita
+        win = json.loads(self.run3("explain", "-p", "windows", "--json"))
+        self.assertTrue(win["ok"])
+        wcfg = win["configurations"][0]
+        self.assertIn("librsvg", wcfg["packages"])
+        self.assertIn("libadwaita", wcfg["packages"])
+        self.assertIn("adwaita-icon-theme", wcfg["packages"])
+        self.assertIn("gsettings-desktop-schemas", wcfg["packages"])
+        self.assertIn("libgee", wcfg["packages"])
+        self.assertIn("gtksourceview5", wcfg["packages"])
+        # Android explain MUST include GstApp-1.0 namespace, media-librsvg, extras-libgee, extras-gtksourceview5
+        android = json.loads(self.run3("explain", "-p", "android", "--json"))
+        self.assertTrue(android["ok"])
+        acfg = android["configurations"][0]
+        self.assertEqual(acfg["android"]["sdk"], "noble-android-r10")
+        self.assertIn("GstApp-1.0", acfg["android"]["namespaces"])
+        self.assertIn("media-librsvg", acfg["android"]["packages"])
+        self.assertIn("extras-libgee", acfg["android"]["packages"])
+        self.assertIn("extras-gtksourceview5", acfg["android"]["packages"])
+        self.assertNotIn("libadwaita", acfg["android"]["packages"])
+
+    def test_migrate_preserves_android_native_and_namespaces(self):
+        (self.root / "src").mkdir()
+        (self.root / "src" / "main.nut").write_text('print("ok\\n")\n')
+        (self.root / "lib").mkdir()
+        v2 = {
+            "schema_version": 2,
+            "name": "MigrateAndroid",
+            "app_id": "org.example.migand",
+            "entry": "src/main.nut",
+            "native": [{ "name": "sensor", "dir": "lib", "build_system": "meson" }],
+            "platforms": {
+                "android": {
+                    "architectures": ["arm64-v8a"],
+                    "namespaces": ["GstApp-1.0"],
+                    "native": [
+                        { "name": "sensor", "android_package": "extras-sensor" },
+                        {
+                            "name": "worker",
+                            "android_package": "extras-worker",
+                            "gi": { "namespace": "Worker", "version": "1.0", "library": "worker", "strategy": "target" }
+                        }
+                    ]
+                }
+            }
+        }
+        (self.root / "sqgipkg.json").write_text(json.dumps(v2))
+        migrated = json.loads(self.run3("migrate"))
+        self.assertEqual(migrated["targets"]["android"]["namespaces"], ["GstApp-1.0"])
+        by_name = {p["name"]: p for p in migrated["native"]}
+        self.assertEqual(by_name["sensor"]["packages"]["android"], "extras-sensor")
+        self.assertEqual(by_name["worker"]["platforms"], ["android"])
+        self.assertEqual(by_name["worker"]["packages"]["android"], "extras-worker")
+        self.assertEqual(by_name["worker"]["gi"]["namespace"], "Worker")
+
+    def test_host_tools_preflight_in_check(self):
+        (self.root / "main.nut").write_text('print("ok\\n")\n')
+        (self.root / "native_app").mkdir()
+        (self.root / "sqgipkg.json").write_text(json.dumps({
+            "schema_version": 3,
+            "name": "HostToolTest",
+            "id": "org.example.hosttool",
+            "entry": { "type": "native", "project": "app", "executable": "app" },
+            "native": [{
+                "name": "app",
+                "dir": "native_app",
+                "host_tools": ["definitely-not-a-real-host-tool-xyz"]
+            }],
+            "targets": { "linux": { "arches": ["x86_64"] } }
+        }))
+        out = self.run3("check", "--json", ok=False)
+        data = json.loads(out)
+        self.assertFalse(data["ok"])
+        self.assertTrue(any("definitely-not-a-real-host-tool-xyz" in d["message"] for d in data["diagnostics"]))
+
+
+if __name__ == "__main__":
+    suite = unittest.defaultTestLoader.loadTestsFromTestCase(SqgiPkg3Tests)
+    result = unittest.TextTestRunner(verbosity=2).run(suite)
+    sys.exit(0 if result.wasSuccessful() else 1)

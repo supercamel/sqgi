@@ -7,7 +7,7 @@ M.exact <- function(stream, size) {
         if (data.len() == 0) throw "Truncated Android image"
         parts.push(data); length += data.len()
     }
-    return C.concat(parts, "")
+    return parts.join("")
 }
 M.hex <- function(data) { local result = ""; foreach (byte in data) result += format("%02x", byte & 255); return result }
 M.checksum <- function(data, offset) {

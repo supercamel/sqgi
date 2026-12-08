@@ -1017,6 +1017,18 @@ if(Python3_Interpreter_FOUND)
     set_tests_properties(sqgi_test_native_sdk PROPERTIES LABELS "packaging" TIMEOUT 60)
     add_test(NAME sqgi_test_sqgipkg_ergonomics
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tools/sqgipkg_tests/test_ergonomics.py $<TARGET_FILE:sqgi-bin>)
+    add_test(NAME sqgi_test_sqgipkg_downloads
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tools/sqgipkg_tests/test_downloads.py $<TARGET_FILE:sqgi-bin>)
+    set_tests_properties(sqgi_test_sqgipkg_downloads PROPERTIES
+        LABELS "packaging" TIMEOUT 60 ENVIRONMENT "${SQGI_TEST_ENV}")
+    add_test(NAME sqgi_test_sqgipkg_linux_runtime
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tools/sqgipkg_tests/test_linux_runtime.py $<TARGET_FILE:sqgi-bin>)
+    set_tests_properties(sqgi_test_sqgipkg_linux_runtime PROPERTIES
+        LABELS "packaging" TIMEOUT 60 ENVIRONMENT "${SQGI_TEST_ENV}")
+    add_test(NAME sqgi_test_sqgipkg_progress
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tools/sqgipkg_tests/test_progress.py $<TARGET_FILE:sqgi-bin>)
+    set_tests_properties(sqgi_test_sqgipkg_progress PROPERTIES
+        LABELS "packaging" TIMEOUT 60 ENVIRONMENT "${SQGI_TEST_ENV}")
     # Android build/provisioning fixtures require the supported Linux host.
     # Shared manifest/GUI resolution remains in the cross-platform suites.
     if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND NOT CMAKE_CROSSCOMPILING)
@@ -1045,6 +1057,9 @@ if(Python3_Interpreter_FOUND)
         add_test(NAME sqgi_test_android_setup
             COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tools/sqgipkg_tests/test_android_setup.py $<TARGET_FILE:sqgi-bin>)
         set_tests_properties(sqgi_test_android_setup PROPERTIES LABELS "packaging;android" TIMEOUT 60)
+        add_test(NAME sqgi_test_android_signing
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tools/sqgipkg_tests/test_android_signing.py $<TARGET_FILE:sqgi-bin>)
+        set_tests_properties(sqgi_test_android_signing PROPERTIES LABELS "packaging;android" TIMEOUT 60)
     endif()
     set_tests_properties(sqgi_test_sqgipkg_ergonomics PROPERTIES
         LABELS "packaging" TIMEOUT 180 ENVIRONMENT "${SQGI_TEST_ENV}")

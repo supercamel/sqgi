@@ -33,7 +33,8 @@ class SqgiPkgRecipes extends Base.SqgiPkgScripts {
     }
 
     function prepare_native_sdk(opts) {
-        if (this.starts_with(opts.target, "win-")) return
+        if (opts.target.starts_with("win-")) return
+        if ("linux_ooblerg" in opts && !opts.linux_ooblerg.development) return
         if (!("linux_ooblerg" in opts)) {
             if (opts.native_projects.len() == 0) return
             if (opts.entry_type != "native" && opts.native_projects.len() < 2) return
@@ -63,7 +64,7 @@ class SqgiPkgRecipes extends Base.SqgiPkgScripts {
     }
 
     function recipe_environment(opts) {
-        if (this.starts_with(opts.target, "win-")) {
+        if (opts.target.starts_with("win-")) {
             local env = {}
             foreach (key in ["PKG_CONFIG_PATH", "PKG_CONFIG_LIBDIR", "PKG_CONFIG_SYSROOT_DIR", "PATH"])
                 if (GLib.getenv(key) != null) env[key] <- GLib.getenv(key)
@@ -88,7 +89,7 @@ class SqgiPkgRecipes extends Base.SqgiPkgScripts {
     }
 
     function recipe_target(opts) {
-        return this.starts_with(opts.target, "win-") ? "windows-x86_64-ooblerg" : "linux-" + opts.appimage_arch
+        return opts.target.starts_with("win-") ? "windows-x86_64-ooblerg" : "linux-" + opts.appimage_arch
     }
 
     function recipe_build_dir(opts, project) {
@@ -98,7 +99,7 @@ class SqgiPkgRecipes extends Base.SqgiPkgScripts {
 
     function resolve_native_recipe_entry(opts) {
         if (opts.entry_type != "native" || opts.entry_project == "") return
-        local windows = this.starts_with(opts.target, "win-")
+        local windows = opts.target.starts_with("win-")
         this.current_error_path = ["entry", "project"]
         local project = null
         foreach (item in (windows ? opts.windows.native_projects : opts.native_projects))
@@ -109,7 +110,7 @@ class SqgiPkgRecipes extends Base.SqgiPkgScripts {
             if (this.table_get(config, "entry_linux", "") != "")
                 this.fail("entry.project cannot be combined with architecture-specific entry_linux paths")
         local executable = opts.entry_executable
-        if (windows && !this.ends_with(executable.tolower(), ".exe")) executable += ".exe"
+        if (windows && !executable.tolower().ends_with(".exe")) executable += ".exe"
         local path = GLib.build_filenamev([this.recipe_build_dir(opts, project), executable])
         if (windows) opts.entry_windows = path
         else opts.entry_linux = path
@@ -117,7 +118,7 @@ class SqgiPkgRecipes extends Base.SqgiPkgScripts {
     }
 
     function recipe_cross_file(opts, cmake) {
-        if (this.starts_with(opts.target, "win-")) {
+        if (opts.target.starts_with("win-")) {
             if (this.host_windows()) return ""
             return cmake ? this.windows_cmake_toolchain_path(opts) : this.windows_meson_cross_file_path(opts)
         }
@@ -142,7 +143,7 @@ class SqgiPkgRecipes extends Base.SqgiPkgScripts {
             local source_changed = false
             local home = "CMAKE_HOME_DIRECTORY:INTERNAL="
             foreach (line in this.split_lines(this.read_file(cmake_cache)))
-                if (this.starts_with(line, home))
+                if (line.starts_with(home))
                     source_changed = GLib.canonicalize_filename(line.slice(home.len()), null) !=
                         GLib.canonicalize_filename(source, null)
             // A recipe keeps its build directory when its source checkout moves.
@@ -197,16 +198,17 @@ class SqgiPkgRecipes extends Base.SqgiPkgScripts {
         // Explicit outputs remain available. Otherwise collect the native build
         // products, including projects whose Meson targets use install:false.
         if (project.libraries.len() == 0) {
+            local versioned_so = regexp("\\.so\\.[0-9]+(\\.[0-9]+)*$")
             foreach (path in this.find_files(dir)) {
                 local name = this.basename(path).tolower()
-                if (this.starts_with(opts.target, "win-") ? this.ends_with(name, ".dll") :
-                        (this.ends_with(name, ".so") || name.find(".so.") != null)) project.libraries.push(path)
+                if (opts.target.starts_with("win-") ? name.ends_with(".dll") :
+                        (name.ends_with(".so") || versioned_so.match(name))) project.libraries.push(path)
             }
         }
         if (this.recipe_uses_host_gi(opts, project)) this.build_host_gi(opts, project)
         else if (project.typelibs.len() == 0) project.typelibs = this.find_files(dir, "*.typelib")
         this.export_native_development(opts, project)
-        local entry = this.starts_with(opts.target, "win-") ? opts.entry_windows : opts.entry_linux
+        local entry = opts.target.starts_with("win-") ? opts.entry_windows : opts.entry_linux
         local builds_entry = opts.entry_type == "native" && entry != "" &&
             this.path_is_within_dir(entry, dir) && this.path_exists(entry)
         if (project.stage && !builds_entry && project.libraries.len() == 0 && project.files.len() == 0)
@@ -215,7 +217,7 @@ class SqgiPkgRecipes extends Base.SqgiPkgScripts {
 
     function recipe_uses_host_gi(opts, project) {
         if (this.table_get(project, "gi", null) == null) return false
-        local cross = this.starts_with(opts.target, "win-") ? !this.host_windows() : this.linux_current_is_cross(opts)
+        local cross = opts.target.starts_with("win-") ? !this.host_windows() : this.linux_current_is_cross(opts)
         if (cross && this.table_get(project.gi, "strategy", "auto") == "target")
             this.fail("gi.strategy target requires a target execution adapter; desktop cross recipes currently support host or auto")
         return cross
@@ -228,17 +230,17 @@ class SqgiPkgRecipes extends Base.SqgiPkgScripts {
             local name = strip(library), stem = name
             local so = stem.find(".so")
             if (so != null) stem = stem.slice(0, so)
-            else if (this.ends_with(stem, ".dylib")) stem = stem.slice(0, -6)
+            else if (stem.ends_with(".dylib")) stem = stem.slice(0, -6)
             local windows_name = stem + ".dll"
-            if (so != null && this.starts_with(name.slice(so), ".so."))
+            if (so != null && name.slice(so).starts_with(".so."))
                 windows_name = stem + "-" + name.slice(so + 4) + ".dll"
             local matches = []
             foreach (path in available) {
                 local target = this.basename(path)
-                local versioned_dll = this.starts_with(target, stem + "-") &&
+                local versioned_dll = target.starts_with(stem + "-") &&
                     dll_version.match(target.slice(stem.len() + 1))
                 if (target == name || target == stem + ".dll" || versioned_dll ||
-                    target == stem + ".so" || this.starts_with(target, stem + ".so."))
+                    target == stem + ".so" || target.starts_with(stem + ".so."))
                     if (matches.find(target) == null) matches.push(target)
             }
             if (matches.len() == 0) this.fail("GI target library not found for host declaration: " + name)
@@ -248,7 +250,7 @@ class SqgiPkgRecipes extends Base.SqgiPkgScripts {
                 (matches.find(windows_name) != null ? windows_name : matches[0])
             result.push(chosen)
         }
-        return this.join_strings(result, ",")
+        return result.join(",")
     }
 
     function build_host_gi(opts, project) {
@@ -292,7 +294,7 @@ class SqgiPkgRecipes extends Base.SqgiPkgScripts {
         local options = { SQ_ENABLE_JIT = opts.runtime_jit ? "ON" : "OFF",
             SQGI_ENABLE_KERNELS = "ON", SQGI_BYTECODE_JIT_BACKEND = "LLVM",
             SQGI_KERNEL_BACKEND = "LLVM" }
-        if (this.starts_with(opts.target, "win-")) {
+        if (opts.target.starts_with("win-")) {
             options.SQGI_WINDOWS_GUI <- this.windows_gui_cmake_value(opts)
             if (opts.windows.package_source == "ooblerg") {
                 local prefix = this.windows_sysroot_prefix_dir(opts)
@@ -313,22 +315,26 @@ class SqgiPkgRecipes extends Base.SqgiPkgScripts {
 
     function build_runtime_recipe(opts) {
         if (!opts.runtime_recipe || opts.entry_type != "sqgi") return
-        if (this.starts_with(opts.target, "win-") && opts.windows.runtime == "package") return
+        if (opts.target.starts_with("win-") && opts.windows.runtime == "package") return
+        if (!opts.target.starts_with("win-") && opts.linux.runtime == "package") return
         local source = this.ensure_sqgi_source(opts)
         local project = this.runtime_project(opts)
         foreach (argv in this.recipe_commands(opts, project, source))
             this.run_process(argv, "SQGI runtime " + argv[0], null, this.recipe_environment(opts))
         local dir = this.recipe_build_dir(opts, project)
-        if (this.starts_with(opts.target, "win-")) opts.windows.build_dir = dir
+        local cross = this.recipe_cross_file(opts, true)
+        if (cross != "") this.write_file(GLib.build_filenamev([dir, ".sqgipkg-machine-file"]), this.read_file(cross))
+        if ("native_sdk" in opts) this.write_file(GLib.build_filenamev([dir, ".sqgipkg-native-sdk"]), opts.native_sdk)
+        if (opts.target.starts_with("win-")) opts.windows.build_dir = dir
         else opts.build_dir = dir
     }
 
     function resolved_plan(opts) {
         this.scan_project_imports(opts)
-        local windows = this.starts_with(opts.target, "win-")
+        local windows = opts.target.starts_with("win-")
         if (windows) this.apply_windows_package_defaults(opts)
         else { this.apply_linux_ooblerg_defaults(opts); this.apply_linux_package_defaults(opts) }
-        local package_runtime = windows && opts.windows.runtime == "package"
+        local package_runtime = windows ? opts.windows.runtime == "package" : opts.linux.runtime == "package"
         local runtime = { recipe = opts.runtime_recipe && !package_runtime, package = package_runtime ? "sqgi" : null, revision = opts.sqgi_source.ref,
             build_dir = windows ? opts.windows.build_dir : opts.build_dir, commands = [],
             requested = opts.runtime_recipe && !package_runtime ? { jit = opts.runtime_jit, kernels = true, backend = "LLVM" } : null,
@@ -371,7 +377,7 @@ class SqgiPkgRecipes extends Base.SqgiPkgScripts {
             print("  native: " + project.name + " (" + (project.build_system == "" ? "custom" : project.build_system) + ")\n")
             foreach (command in project.commands) print("    " + sqgi.json.stringify(command) + "\n")
         }
-        if (!this.starts_with(plan.target, "win-")) print("  Linux package suite: " + plan.linux_suite + "\n")
+        if (!plan.target.starts_with("win-")) print("  Linux package suite: " + plan.linux_suite + "\n")
         print("  runtime packages: " + sqgi.json.stringify(plan.packages) + "\n")
     }
 

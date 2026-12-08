@@ -175,9 +175,29 @@
               "type": "string"
             },
             {
+              "type": "object",
+              "properties": {
+                "path": { "type": "string" },
+                "dest": { "type": "string" }
+              },
+              "required": ["path"],
+              "additionalProperties": false
+            },
+            {
               "type": "array",
               "items": {
-                "type": "string"
+                "anyOf": [
+                  { "type": "string" },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "path": { "type": "string" },
+                      "dest": { "type": "string" }
+                    },
+                    "required": ["path"],
+                    "additionalProperties": false
+                  }
+                ]
               }
             }
           ]
@@ -271,9 +291,29 @@
               "type": "string"
             },
             {
+              "type": "object",
+              "properties": {
+                "path": { "type": "string" },
+                "dest": { "type": "string" }
+              },
+              "required": ["path"],
+              "additionalProperties": false
+            },
+            {
               "type": "array",
               "items": {
-                "type": "string"
+                "anyOf": [
+                  { "type": "string" },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "path": { "type": "string" },
+                      "dest": { "type": "string" }
+                    },
+                    "required": ["path"],
+                    "additionalProperties": false
+                  }
+                ]
               }
             }
           ]
@@ -429,7 +469,7 @@
           "$ref": "#/$defs/deb"
         },
         "deb_download": {
-          "type": "string"
+          "type": "boolean"
         },
         "deb_package_cache": {
           "type": "string"
@@ -448,7 +488,7 @@
           ]
         },
         "deb_refresh": {
-          "type": "string"
+          "type": "boolean"
         },
         "deb_suite": {
           "type": "string"
@@ -512,6 +552,14 @@
           "type": "string",
           "minLength": 1,
           "description": "Ooblerg repository origin; the target triplet and /v1 are appended."
+        },
+        "runtime": {
+          "type": "string",
+          "enum": [
+            "inherit",
+            "package"
+          ],
+          "description": "Use the existing/source runtime, or the prebuilt SQGI package from Ooblerg (Ubuntu 24.04)."
         }
       },
       "additionalProperties": false
@@ -1293,7 +1341,7 @@
           "$ref": "#/$defs/deb"
         },
         "deb_download": {
-          "type": "string"
+          "type": "boolean"
         },
         "deb_package_cache": {
           "type": "string"
@@ -1312,7 +1360,7 @@
           ]
         },
         "deb_refresh": {
-          "type": "string"
+          "type": "boolean"
         },
         "deb_suite": {
           "type": "string"
@@ -1600,9 +1648,29 @@
               "type": "string"
             },
             {
+              "type": "object",
+              "properties": {
+                "path": { "type": "string" },
+                "dest": { "type": "string" }
+              },
+              "required": ["path"],
+              "additionalProperties": false
+            },
+            {
               "type": "array",
               "items": {
-                "type": "string"
+                "anyOf": [
+                  { "type": "string" },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "path": { "type": "string" },
+                      "dest": { "type": "string" }
+                    },
+                    "required": ["path"],
+                    "additionalProperties": false
+                  }
+                ]
               }
             }
           ]
@@ -1754,6 +1822,14 @@
         "enabled": {
           "type": "boolean",
           "description": "Include this platform in target all. Defaults to true. Explicit platform targets still work."
+        },
+        "runtime": {
+          "type": "string",
+          "enum": [
+            "inherit",
+            "package"
+          ],
+          "description": "Use the existing/source runtime, or the prebuilt SQGI package from Ooblerg (Ubuntu 24.04)."
         }
       },
       "additionalProperties": false
@@ -1812,7 +1888,7 @@
         "module_set": {
           "type": "string",
           "pattern": "^[a-z0-9][a-z0-9.+-]*$",
-          "default": "applications-r1"
+          "default": ""
         },
         "architectures": {
           "type": "array",

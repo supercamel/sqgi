@@ -3,39 +3,8 @@ local Gio = import("Gio")
 local Base = import("../appimage.nut")
 
 class SqgiPkgWindowsEnv extends Base.SqgiPkgAppImage {
-    function replace_char(value, needle, replacement) {
-        local out = ""
-        for (local i = 0; i < value.len(); i++) {
-            local ch = value.slice(i, i + 1)
-            out += (ch == needle) ? replacement : ch
-        }
-        return out
-    }
-
     function windows_path(value) {
-        return this.replace_char(value, "/", "\\")
-    }
-
-    function list_command_output(command, description) {
-        local tmp = GLib.build_filenamev([GLib.get_tmp_dir(), "sqgipkg-list-" + GLib.get_monotonic_time()])
-        this.run_shell(command + " > " + this.shell_quote(tmp), description)
-        local lines = this.path_exists(tmp) ? this.split_lines(this.read_file(tmp)) : []
-        if (this.path_exists(tmp)) remove(tmp)
-        return lines
-    }
-
-    function optional_command_output(command) {
-        local tmp = GLib.build_filenamev([GLib.get_tmp_dir(), "sqgipkg-output-" + GLib.get_monotonic_time()])
-        local status = this.run_shell_status(command + " > " + this.shell_quote(tmp) + " 2>/dev/null")
-        local lines = (status == 0 && this.path_exists(tmp)) ? this.split_lines(this.read_file(tmp)) : []
-        if (this.path_exists(tmp)) remove(tmp)
-        return lines
-    }
-
-    function command_output_text(command) {
-        local lines = this.optional_command_output(command)
-        if (lines.len() == 0) return ""
-        return lines[0]
+        return value.replace("/", "\\")
     }
 
     function first_ldd_library(binary, library_name) {
@@ -105,7 +74,7 @@ class SqgiPkgWindowsEnv extends Base.SqgiPkgAppImage {
             local command = "find " + this.shell_quote(share_dir) +
                 " -maxdepth 2 -type d -name vapi | sort"
             foreach (dir in this.optional_command_output(command)) {
-                if (!this.array_contains(out, dir)) out.push(dir)
+                if (!out.contains(dir)) out.push(dir)
             }
         }
 
@@ -234,7 +203,7 @@ class SqgiPkgWindowsEnv extends Base.SqgiPkgAppImage {
             "else\n" +
             "  export WINEPATH=\"${WINEPATH_PREFIX}\"\n" +
             "fi\n" +
-            "export PATH=" + this.shell_quote(prefix_bin) + ":${PATH:-}\n" +
+            "export PATH=" + this.shell_quote(prefix_bin) + ":\"${PATH:-}\"\n" +
             "exec " + this.shell_quote(wine) + " \"$@\"\n")
         this.chmod_exec(path)
         return path
@@ -255,7 +224,7 @@ class SqgiPkgWindowsEnv extends Base.SqgiPkgAppImage {
             "fi\n" +
             "prefix_dir=" + this.shell_quote(prefix_dir) + "\n" +
             "binary_dir=$(dirname \"$binary\")\n" +
-            this.shell_quote(objdump) + " -p \"$binary\" 2>/dev/null | sed -n 's/^[[:space:]]*DLL Name: //p' | while IFS= read -r dll; do\n" +
+            "LC_ALL=C " + this.shell_quote(objdump) + " -p \"$binary\" 2>/dev/null | sed -n 's/^[[:space:]]*DLL Name: //p' | while IFS= read -r dll; do\n" +
             "  resolved=\"\"\n" +
             "  for dir in \"$binary_dir\" \"$PWD\" \"$PWD/.libs\" \"$PWD/..\" \"$prefix_dir/bin\" \"$prefix_dir/lib\"; do\n" +
             "    if [ -f \"$dir/$dll\" ]; then\n" +
@@ -317,13 +286,18 @@ class SqgiPkgWindowsEnv extends Base.SqgiPkgAppImage {
             binary_overrides += "g-ir-compiler = '" + gir_compiler + "'\n"
         if (exe_wrapper != null)
             binary_overrides += "exe_wrapper = '" + exe_wrapper + "'\n"
+        foreach (host_tool in ["glib-compile-resources", "glib-compile-schemas", "glib-mkenums", "glib-genmarshal", "gdbus-codegen"]) {
+            local found = GLib.find_program_in_path(host_tool)
+            if (found != null && found != "")
+                binary_overrides += host_tool + " = '" + found + "'\n"
+        }
         // Native Meson recipes run directly, without the legacy shell build
         // environment. Record target bindings in the machine file so cached
         // recipes are also reconfigured when these search paths change.
         local vala_args = ""
         foreach (dir in this.windows_vala_vapi_dirs(opts)) {
             if (vala_args != "") vala_args += ", "
-            vala_args += "'--vapidir=" + this.replace_char(this.replace_char(dir, "\\", "\\\\"), "'", "\\'") + "'"
+            vala_args += "'--vapidir=" + dir.replace("\\", "\\\\").replace("'", "\\'") + "'"
         }
         this.mkdir_p(this.dirname(path))
         this.write_file(path,
@@ -379,7 +353,7 @@ class SqgiPkgWindowsEnv extends Base.SqgiPkgAppImage {
     }
 
     function prepare_windows_cross_environment(opts) {
-        if (!this.starts_with(opts.target, "win-")) return
+        if (!opts.target.starts_with("win-")) return
         if (this.host_windows()) { this.prepare_windows_native_environment(opts); return }
 
         local sysroot = this.windows_sysroot_root(opts)
@@ -464,7 +438,7 @@ class SqgiPkgWindowsEnv extends Base.SqgiPkgAppImage {
         foreach (tool in missing)
             message += "  - " + tool + "\n"
         message += "\nOn Ubuntu, install the missing host build tools with:\n"
-        message += "  sudo apt install " + this.join_strings(this.windows_cross_tool_package_names(opts), " ") + "\n"
+        message += "  sudo apt install " + this.windows_cross_tool_package_names(opts).join(" ") + "\n"
         message += "The Windows target remains x64; these tools are required on both x86_64 and arm64 Linux hosts.\n"
 
         this.fail(message)
@@ -550,7 +524,7 @@ class SqgiPkgWindowsEnv extends Base.SqgiPkgAppImage {
     function windows_build_dir(opts) {
         if (opts.windows.build_dir != "") return opts.windows.build_dir
         if (opts.target == "all") return this.default_windows_build_dir(opts)
-        if (this.starts_with(opts.target, "win-") && !opts.build_dir_forced)
+        if (opts.target.starts_with("win-") && !opts.build_dir_forced)
             return this.default_windows_build_dir(opts)
         return opts.build_dir
     }

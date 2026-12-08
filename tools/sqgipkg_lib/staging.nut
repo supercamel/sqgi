@@ -4,8 +4,8 @@ local Base = import("recipes.nut")
 
 class SqgiPkgStaging extends Base.SqgiPkgRecipes {
     function cnut_dest_for_script_dest(dest_rel) {
-        if (this.ends_with(dest_rel, ".cnut")) return dest_rel
-        return this.ends_with(dest_rel, ".nut")
+        if (dest_rel.ends_with(".cnut")) return dest_rel
+        return dest_rel.ends_with(".nut")
             ? this.replace_suffix(dest_rel, ".nut", ".cnut")
             : (dest_rel + ".cnut")
     }
@@ -22,7 +22,7 @@ class SqgiPkgStaging extends Base.SqgiPkgRecipes {
 
         local link_abs = GLib.build_filenamev([appdir, script_dest_rel])
         local target_rel = this.basename(cnut_dest_rel)
-        if (this.starts_with(opts.target, "win-") || this.starts_with(opts.target, "android-")) {
+        if (opts.target.starts_with("win-") || opts.target.starts_with("android-")) {
             local cnut_abs = GLib.build_filenamev([appdir, cnut_dest_rel])
             this.copy_path(cnut_abs, link_abs)
             this.report_inc(opts, "script_links")
@@ -111,7 +111,7 @@ class SqgiPkgStaging extends Base.SqgiPkgRecipes {
         // Compile in place so their authored paths and imports remain valid.
         foreach (path in this.find_files(directory)) {
             local name = path.tolower()
-            if (!this.ends_with(name, ".nut") && !this.ends_with(name, ".cnut")) continue
+            if (!name.ends_with(".nut") && !name.ends_with(".cnut")) continue
             if (this.script_is_bytecode(path)) {
                 if (loadfile(path, true) == null) this.fail("invalid packaged bytecode: " + path)
                 continue
@@ -135,12 +135,12 @@ class SqgiPkgStaging extends Base.SqgiPkgRecipes {
         local src = parts[0]
         local dest = parts[1]
         if (dest == null) {
-            dest = this.starts_with(opts.target, "win-")
+            dest = opts.target.starts_with("win-")
                 ? GLib.build_filenamev(["share", "sqgi", "resources", this.basename(src)])
                 : GLib.build_filenamev(["usr", "share", "sqgi", "resources", this.basename(src)])
         }
 
-        if (this.ends_with(src, ".nut") || this.ends_with(dest, ".nut") || this.ends_with(dest, ".cnut")) {
+        if (src.ends_with(".nut") || dest.ends_with(".nut") || dest.ends_with(".cnut")) {
             this.stage_script_file(opts, appdir, src, dest, "include script", staged)
             return
         }
@@ -150,7 +150,7 @@ class SqgiPkgStaging extends Base.SqgiPkgRecipes {
     }
 
     function app_script_root_rel(opts) {
-        return this.starts_with(opts.target, "win-")
+        return opts.target.starts_with("win-")
             ? GLib.build_filenamev(["share", "sqgi", "app"])
             : GLib.build_filenamev(["usr", "share", "sqgi", "app"])
     }
@@ -392,7 +392,7 @@ class SqgiPkgStaging extends Base.SqgiPkgRecipes {
         local dest = parts[1]
         if (dest == null) this.fail("--file requires PATH=DEST")
         local name = src.tolower()
-        if (!this.is_directory(src) && (this.ends_with(name, ".nut") || this.ends_with(name, ".cnut"))) {
+        if (!this.is_directory(src) && (name.ends_with(".nut") || name.ends_with(".cnut"))) {
             this.require_compiled_scripts(opts)
             local destination = GLib.build_filenamev([appdir, this.relative_dest(dest)])
             this.mkdir_p(this.dirname(destination))
@@ -531,7 +531,7 @@ class SqgiPkgStaging extends Base.SqgiPkgRecipes {
             this.run_native_recipe(opts, project)
             local needs_source = this.command_list_contains(project.build, "SQGI_SOURCE_DIR") ||
                 this.command_list_contains(project.install, "SQGI_SOURCE_DIR")
-            local env = this.starts_with(opts.target, "win-") ? "" :
+            local env = opts.target.starts_with("win-") ? "" :
                 this.linux_build_env_prefix(opts, needs_source)
             foreach (command in project.build) {
                 this.info("native build: " + command)
@@ -654,7 +654,7 @@ class SqgiPkgStaging extends Base.SqgiPkgRecipes {
         if (lines.len() == 0) return null
 
         local branch = lines[0]
-        if (this.starts_with(branch, "origin/"))
+        if (branch.starts_with("origin/"))
             branch = branch.slice("origin/".len())
         return branch
     }
@@ -673,7 +673,7 @@ class SqgiPkgStaging extends Base.SqgiPkgRecipes {
         foreach (line in this.split_lines(output)) {
             local prefix = "ref: refs/heads/"
             local suffix = "\tHEAD"
-            if (this.starts_with(line, prefix) && this.ends_with(line, suffix))
+            if (line.starts_with(prefix) && line.ends_with(suffix))
                 return line.slice(prefix.len(), line.len() - suffix.len())
         }
         return null
@@ -729,16 +729,6 @@ class SqgiPkgStaging extends Base.SqgiPkgRecipes {
             this.run_windows_native_project_commands(opts, project, "Windows native project " + project.name)
             this.stage_windows_native_project_outputs(opts, project, windir, "Windows native project " + project.name)
         }
-    }
-
-    function copy_include_spec(spec, appdir) {
-        local parts = this.split_once(spec, "=")
-        local src = parts[0]
-        local dest = parts[1]
-        if (dest == null) {
-            dest = GLib.build_filenamev(["usr", "share", "sqgi", "resources", this.basename(src)])
-        }
-        this.copy_into_appdir(src, appdir, dest, "include")
     }
 
     function stage_extra_files(opts, appdir, staged_scripts) {

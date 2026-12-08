@@ -17,7 +17,15 @@ android {
         targetSdk 35
         versionCode projectConfig.version_code
         versionName projectConfig.version_name
-        resValue 'string', 'sqgi_app_label', '"' + projectConfig.name.replace('\\', '\\\\').replace('"', '\\"') + '"'
+        def escapedLabel = projectConfig.name
+            .replace('&', '&amp;')
+            .replace('<', '&lt;')
+            .replace('>', '&gt;')
+            .replace('\\', '\\\\')
+            .replace('"', '\\"')
+            .replace("'", "\\'")
+        if (escapedLabel.startsWith('@') || escapedLabel.startsWith('?')) escapedLabel = '\\' + escapedLabel
+        resValue 'string', 'sqgi_app_label', '"' + escapedLabel + '"'
         ndk { abiFilters.addAll(runtimeAbis) }
     }
     signingConfigs {

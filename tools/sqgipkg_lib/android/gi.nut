@@ -42,14 +42,14 @@ class Context {
     }
     function include_directory(value) {
         // Target .pc data variables are /usr paths, unlike sysrooted Cflags.
-        if (C.starts(value, "/usr/")) value = sdk + value
+        if (value.starts_with("/usr/")) value = sdk + value
         return allowed(value)
     }
     function target_arguments(args, option) {
         local result = [], directories = [gir]
         for (local i = 0; i < args.len(); i++) {
             local arg = args[i]
-            if (arg == option || C.starts(arg, option + "=")) {
+            if (arg == option || arg.starts_with(option + "=")) {
                 if (arg == option && i + 1 == args.len()) throw "Missing Android GI option value: " + option
                 local path = include_directory(arg == option ? args[++i] : arg.slice(option.len() + 1))
                 result.push(option + "=" + path); directories.push(path)
@@ -61,7 +61,7 @@ class Context {
         local pending = [], paths = [], seen = {}, seen_paths = {}
         for (local i = 0; i < args.len(); i++) foreach (option in ["--include", "--include-uninstalled"]) {
             local arg = args[i]
-            if (arg == option || C.starts(arg, option + "=")) {
+            if (arg == option || arg.starts_with(option + "=")) {
                 if (arg == option && i + 1 == args.len()) throw "Missing Android GI option value: " + option
                 local value = arg == option ? args[++i] : arg.slice(option.len() + 1)
                 if (option == "--include") pending.push(value)
@@ -100,7 +100,7 @@ class Context {
         local call = function(args, capture = true) { local command = clone adb; command.extend(args); return C.process(command, null, capture) }
         local shell = function(args, capture = true) {
             local quoted = []; foreach (arg in args) quoted.push(GLib.shell_quote(arg.tostring()))
-            return call(["shell", C.concat(quoted, " ")], capture)
+            return call(["shell", quoted.join(" ")], capture)
         }
         local abis = split(strip(shell(["getprop", "ro.product.cpu.abilist"])), ",")
         if (!abis.len() || abi != abis[0]) throw "ADB GI probes require the device native ABI; APK native translation is not a shell runner. Use qemu for " + abi
@@ -115,7 +115,7 @@ class Context {
                     elf(item.path); call(["push", C.realpath(item.path), remote + "/lib/" + item.name]); staged[item.name] <- true
                 }
             }
-            foreach (item in C.children(sdk + "/usr/lib/girepository-1.0")) if (!item.directory && C.ends(item.name, ".typelib"))
+            foreach (item in C.children(sdk + "/usr/lib/girepository-1.0")) if (!item.directory && item.name.ends_with(".typelib"))
                 call(["push", item.path, remote + "/typelib/" + item.name])
             local translated = [], output = null, directories = [gir]
             for (local i = 0; i < arguments.len(); i++) {
@@ -124,20 +124,20 @@ class Context {
                     if (i + 1 == arguments.len()) throw "Missing Android GI option value: " + arg
                     arg = (arg == "-o" ? "--output" : arg) + "=" + arguments[++i]
                 }
-                if (C.starts(arg, "--includedir=")) {
+                if (arg.starts_with("--includedir=")) {
                     directories.push(include_directory(arg.slice(13))); translated.push("--includedir=" + remote + "/gir")
-                } else if (C.starts(arg, "--introspect-dump=")) {
+                } else if (arg.starts_with("--introspect-dump=")) {
                     local pair = split(arg.slice(18), ",")
                     if (pair.len() != 2) throw "Invalid Android GI introspection dump arguments"
                     output = allowed(pair[1]); call(["push", allowed(pair[0]), remote + "/input"])
                     translated.push("--introspect-dump=" + remote + "/input," + remote + "/output")
-                } else if (C.starts(arg, "--output=")) { output = allowed(arg.slice(9)); translated.push("--output=" + remote + "/output") }
-                else if (C.ends(arg, ".gir") && C.is_file(arg)) {
+                } else if (arg.starts_with("--output=")) { output = allowed(arg.slice(9)); translated.push("--output=" + remote + "/output") }
+                else if (arg.ends_with(".gir") && C.is_file(arg)) {
                     local path = allowed(arg), basename = GLib.path_get_basename(path)
                     call(["push", path, remote + "/gir/" + basename]); translated.push(remote + "/gir/" + basename)
                 } else translated.push(arg)
             }
-            for (local i = directories.len() - 1; i >= 0; i--) foreach (item in C.children(directories[i])) if (!item.directory && C.ends(item.name, ".gir"))
+            for (local i = directories.len() - 1; i >= 0; i--) foreach (item in C.children(directories[i])) if (!item.directory && item.name.ends_with(".gir"))
                 call(["push", allowed(item.path), remote + "/gir/" + item.name])
             local command = ["env", "LD_LIBRARY_PATH=" + remote + "/lib", "GI_TYPELIB_PATH=" + remote + "/typelib", remote + "/program"]
             command.extend(translated); shell(command, false)
@@ -154,7 +154,7 @@ class Context {
             command.extend(target.args); C.process(command, { LD_LIBRARY_PATH = null }, false)
         } else if (action == "compile") {
             local target = target_arguments(args, "--includedir")
-            foreach (arg in target.args) if (C.ends(arg, ".gir") && C.is_file(arg)) validate_gir_includes(["--include-uninstalled=" + arg], target.directories)
+            foreach (arg in target.args) if (arg.ends_with(".gir") && C.is_file(arg)) validate_gir_includes(["--include-uninstalled=" + arg], target.directories)
             local command = ["--includedir=" + gir]; command.extend(target.args)
             execute(sdk + "/usr/bin/g-ir-compiler", command)
         } else if (action == "exec") {

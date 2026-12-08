@@ -7,7 +7,7 @@ M.read <- function(path) {
     local element = function(name) { return "*[local-name()='" + name + "' and namespace-uri()='" + M.CORE + "']" }
     local root = "/" + element("repository"), namespace = root + "/" + element("namespace"), includes = root + "/" + element("include")
     local query = function(expression) { return C.process([program, "--nonet", "--xpath", expression, C.absolute(path)]) }
-    local line = function(parts) { return "concat(" + C.concat(parts, ", '\n', ") + ", '\n')" }
+    local line = function(parts) { return "concat(" + parts.join(", '\n', ") + ", '\n')" }
     local values = split(strip(query(line(["count(" + namespace + ")", namespace + "/@name", namespace + "/@version",
         "count(" + includes + ")"]))), "\n")
     if (values.len() != 4 || values[0] != "1") throw "Android GIR must contain exactly one namespace: " + path
@@ -29,7 +29,7 @@ M.read <- function(path) {
 M.catalog <- function(prefix, trusted = null) {
     local result = {}
     foreach (item in C.children(prefix + "/lib/girepository-1.0")) {
-        if (item.directory || !C.ends(item.name, ".typelib")) continue
+        if (item.directory || !item.name.ends_with(".typelib")) continue
         local name = item.name.slice(0, item.name.len() - 8), path = prefix + "/share/gir-1.0/" + name + ".gir", checksum = C.file_hash(path)
         if (trusted != null && name in trusted && C.get(trusted[name], "gir_sha256") == checksum) result[name] <- trusted[name]
         else {
@@ -41,7 +41,7 @@ M.catalog <- function(prefix, trusted = null) {
     }
     foreach (name, record in result) {
         foreach (dependency in record.includes) if (!(dependency in result)) throw "Incomplete native GI dependencies: " + name
-        foreach (library in record.libraries) if (library.find("/") != null || !C.ends(library, ".so") || !C.is_file(prefix + "/lib/" + library))
+        foreach (library in record.libraries) if (library.find("/") != null || !library.ends_with(".so") || !C.is_file(prefix + "/lib/" + library))
             throw "Invalid/missing Android GI backing library: " + name + ": " + library
     }
     return result

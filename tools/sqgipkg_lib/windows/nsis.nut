@@ -5,25 +5,12 @@ local Base = import("staging.nut")
 class SqgiPkgWindowsNsis extends Base.SqgiPkgWindowsStaging {
     function nsis_escape(value) {
         this.nsis_validate_string(value)
-        local out = ""
-        for (local i = 0; i < value.len(); i++) {
-            local ch = value.slice(i, i + 1)
-            if (ch == "$") out += "$$"
-            else if (ch == "\"") out += "$\\\""
-            else out += ch
-        }
-        return out
+        return value.replace("$", "$$").replace("\"", "$\\\"")
     }
 
     function nsis_escape_keep_vars(value) {
         this.nsis_validate_string(value)
-        local out = ""
-        for (local i = 0; i < value.len(); i++) {
-            local ch = value.slice(i, i + 1)
-            if (ch == "\"") out += "$\\\""
-            else out += ch
-        }
-        return out
+        return value.replace("\"", "$\\\"")
     }
 
     function nsis_validate_string(value) {
@@ -269,7 +256,7 @@ class SqgiPkgWindowsNsis extends Base.SqgiPkgWindowsStaging {
             if (this.host_windows()) source = this.windows_path(source)
             text += "  SetOutPath \"$INSTDIR" + (parent == "." ? "" : "\\" + this.nsis_escape(this.windows_path(parent))) + "\"\n" +
                 "  File \"/oname=" + this.nsis_escape(GLib.path_get_basename(entry.path)) + "\" \"" +
-                this.nsis_escape_keep_vars(source) + "\"\n"
+                this.nsis_escape(source) + "\"\n"
         }
         text += "  SetOutPath \"$INSTDIR\"\n"
 

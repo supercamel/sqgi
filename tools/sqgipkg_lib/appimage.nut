@@ -8,7 +8,7 @@ class SqgiPkgAppImage extends Base.SqgiPkgLinuxOoblerg {
         if (status != 0) this.info(description + " skipped or failed")
     }
 
-    function postprocess_extra_files(appdir) {
+    function postprocess_extra_files(appdir, opts = null) {
         local mime_dir = GLib.build_filenamev([appdir, "usr", "share", "mime"])
         if (this.shell_has_matches(GLib.build_filenamev([mime_dir, "packages", "*.xml"]))) {
             if (!this.executable_available("update-mime-database"))
@@ -27,8 +27,9 @@ class SqgiPkgAppImage extends Base.SqgiPkgLinuxOoblerg {
             )
         }
 
+        local is_cross = opts != null && this.linux_current_is_cross(opts)
         local gio_dir = GLib.build_filenamev([appdir, "usr", "lib", "gio", "modules"])
-        if (this.path_exists(gio_dir) && this.executable_available("gio-querymodules")) {
+        if (!is_cross && this.path_exists(gio_dir) && this.executable_available("gio-querymodules")) {
             this.run_optional_tool(
                 "gio-querymodules " + this.shell_quote(gio_dir),
                 "GIO module cache generation"
@@ -37,11 +38,14 @@ class SqgiPkgAppImage extends Base.SqgiPkgLinuxOoblerg {
 
         local pixbuf_dir = GLib.build_filenamev([appdir, "usr", "lib", "gdk-pixbuf-2.0", "2.10.0", "loaders"])
         local pixbuf_cache = GLib.build_filenamev([appdir, "usr", "lib", "gdk-pixbuf-2.0", "2.10.0", "loaders.cache"])
-        if (this.path_exists(pixbuf_dir) &&
+        if (!is_cross && this.path_exists(pixbuf_dir) &&
             this.executable_available("gdk-pixbuf-query-loaders") &&
             this.shell_has_matches(GLib.build_filenamev([pixbuf_dir, "*.so"]))) {
+            local pixbuf_tmp = pixbuf_cache + ".tmp"
             this.run_optional_tool(
-                "gdk-pixbuf-query-loaders " + this.shell_quote(pixbuf_dir) + "/* > " + this.shell_quote(pixbuf_cache),
+                "gdk-pixbuf-query-loaders " + this.shell_quote(pixbuf_dir) + "/*.so > " + this.shell_quote(pixbuf_tmp) +
+                " && mv -f " + this.shell_quote(pixbuf_tmp) + " " + this.shell_quote(pixbuf_cache) +
+                " || { rm -f " + this.shell_quote(pixbuf_tmp) + "; exit 1; }",
                 "gdk-pixbuf loader cache generation"
             )
         }
@@ -61,7 +65,7 @@ class SqgiPkgAppImage extends Base.SqgiPkgLinuxOoblerg {
         this.finalize_report(opts)
 
         print("\nsqgipkg report\n")
-        local dir_label = this.starts_with(opts.target, "win-") ? "dist dir" : "appdir"
+        local dir_label = opts.target.starts_with("win-") ? "dist dir" : "appdir"
         print("  " + dir_label + ": " + appdir + "\n")
         if (appimage != null) {
             print("  appimage: " + appimage + "\n")
@@ -96,23 +100,6 @@ class SqgiPkgAppImage extends Base.SqgiPkgLinuxOoblerg {
         return prefix + this.shell_quote(appimage) + (args == null || args.len() == 0 ? "" : " " + args)
     }
 
-    function qemu_user_arch_name(arch) {
-        arch = this.normalize_appimage_arch(arch)
-        if (arch == "aarch64") return "aarch64"
-        if (arch == "x86_64") return "x86_64"
-        if (arch == "i386" || arch == "i686") return "i386"
-        return arch
-    }
-
-    function qemu_user_binary_name(arch) {
-        return "qemu-" + this.qemu_user_arch_name(arch)
-    }
-
-    function qemu_user_available(arch) {
-        local name = this.qemu_user_binary_name(arch)
-        return this.executable_available(name) || this.executable_available(name + "-static")
-    }
-
     function qemu_binfmt_enabled(arch) {
         local path = GLib.build_filenamev([
             "/proc", "sys", "fs", "binfmt_misc",
@@ -127,7 +114,7 @@ class SqgiPkgAppImage extends Base.SqgiPkgLinuxOoblerg {
             if (path != "" && this.path_exists(path))
                 out.push(path)
         }
-        return this.join_strings(out, ":")
+        return out.join(":")
     }
 
     function linux_sysroot_library_path(opts) {
@@ -372,7 +359,7 @@ class SqgiPkgAppImage extends Base.SqgiPkgLinuxOoblerg {
         local terminal = opts.desktop_terminal ? "true" : "false"
         local categories = opts.desktop_categories
         if (categories == "") categories = "Utility;"
-        if (!this.ends_with(categories, ";")) categories += ";"
+        if (!categories.ends_with(";")) categories += ";"
         local desktop = GLib.KeyFile.new(), group = "Desktop Entry"
         foreach (key, value in {Type="Application", Name=app_name, Exec="AppRun", Icon=app_id,
             Categories=categories, Terminal=terminal, StartupNotify="true", StartupWMClass=app_id})

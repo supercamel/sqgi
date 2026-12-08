@@ -57,7 +57,7 @@ class SqgiPkgManifest extends Base.SqgiPkgSchema {
     }
 
     function default_build_dir_for_target(opts) {
-        if (this.starts_with(opts.target, "win-")) return this.default_windows_build_dir(opts)
+        if (opts.target.starts_with("win-")) return this.default_windows_build_dir(opts)
         return this.default_linux_build_dir(opts)
     }
 
@@ -72,7 +72,7 @@ class SqgiPkgManifest extends Base.SqgiPkgSchema {
 
     function default_output_dir_for_target(opts) {
         if (opts.target == "all" || opts.target == "appimage-all" || opts.target == "clean") return "dist"
-        if (this.starts_with(opts.target, "win-")) return this.default_windows_output_dir(opts)
+        if (opts.target.starts_with("win-")) return this.default_windows_output_dir(opts)
         return this.default_linux_output_dir(opts)
     }
 
@@ -130,12 +130,19 @@ class SqgiPkgManifest extends Base.SqgiPkgSchema {
 
         if (entry != null) this.apply_entry_manifest(opts, base_dir, entry)
         if (opts.script == "" && script != null) opts.script = this.manifest_path(base_dir, script)
+        if (opts.script_source_root != "" && opts.script != "") {
+            this.current_error_path = ["entry", "source_root"]
+            local root = Gio.File.new_for_path(GLib.canonicalize_filename(opts.script_source_root, null))
+            local script_file = Gio.File.new_for_path(GLib.canonicalize_filename(opts.script, null))
+            if (!script_file.has_prefix(root)) this.fail("entry script must be inside entry.source_root")
+            this.current_error_path = []
+        }
         if (opts.name == "" && name != null) opts.name = name
         if (opts.app_id == "" && app_id != null) opts.app_id = app_id
         if (opts.desktop_icon == "" && desktop_icon != null) opts.desktop_icon = this.manifest_path(base_dir, desktop_icon)
         if (opts.desktop_icon == "" && icon != null) opts.desktop_icon = this.manifest_path(base_dir, icon)
-        if (desktop_comment != null) opts.desktop_comment = desktop_comment
-        if (desktop_categories != null) opts.desktop_categories = this.manifest_desktop_categories(desktop_categories)
+        if (desktop_comment != null && !this.cli_has(opts, "desktop-comment")) opts.desktop_comment = desktop_comment
+        if (desktop_categories != null && !this.cli_has(opts, "desktop-categories")) opts.desktop_categories = this.manifest_desktop_categories(desktop_categories)
         if (!opts.desktop_terminal_forced && desktop_terminal != null) opts.desktop_terminal = desktop_terminal
         if (opts.target == "" && target != null) opts.target = target
         if (!opts.build_dir_forced && build_dir != null) {
@@ -153,12 +160,12 @@ class SqgiPkgManifest extends Base.SqgiPkgSchema {
         if (!opts.refresh_appimagetool && refresh_appimagetool != null) opts.refresh_appimagetool = refresh_appimagetool
         if (opts.appimage_arch == "" && appimage_arch != null) opts.appimage_arch = appimage_arch
         if (!opts.keep_appdir && keep_appdir != null) opts.keep_appdir = keep_appdir
-        if (compile_scripts != null) opts.compile_scripts = compile_scripts
-        if (gtk_theme != null) opts.gtk_theme = gtk_theme
-        if (gtk_icon_theme != null) opts.gtk_icon_theme = gtk_icon_theme
-        if (gtk_font_name != null) opts.gtk_font_name = gtk_font_name
-        if (gtk_prefer_dark != null) opts.gtk_prefer_dark = gtk_prefer_dark
-        if (gdk_backend != null) opts.gdk_backend = gdk_backend
+        if (compile_scripts != null && !this.cli_has(opts, "no-compile-scripts")) opts.compile_scripts = compile_scripts
+        if (gtk_theme != null && !this.cli_has(opts, "gtk-theme")) opts.gtk_theme = gtk_theme
+        if (gtk_icon_theme != null && !this.cli_has(opts, "gtk-icon-theme")) opts.gtk_icon_theme = gtk_icon_theme
+        if (gtk_font_name != null && !this.cli_has(opts, "gtk-font")) opts.gtk_font_name = gtk_font_name
+        if (gtk_prefer_dark != null && !this.cli_has(opts, "gtk-prefer-dark")) opts.gtk_prefer_dark = gtk_prefer_dark
+        if (gdk_backend != null && !this.cli_has(opts, "gdk-backend")) opts.gdk_backend = gdk_backend
 
         this.append_values(opts.scripts, this.manifest_includes(base_dir, this.table_get(manifest, "scripts")))
         this.append_values(opts.script_dirs, this.manifest_paths(base_dir, this.table_get(manifest, "script_dirs")))
@@ -185,7 +192,8 @@ class SqgiPkgManifest extends Base.SqgiPkgSchema {
 
     function apply_sqgi_source_manifest(opts, base_dir, value) {
         if (typeof(value) == "string") {
-            opts.sqgi_source.dir = this.manifest_path(base_dir, value)
+            if (!this.cli_has(opts, "sqgi-source") && !this.cli_has(opts, "sqgi-source-dir"))
+                opts.sqgi_source.dir = this.manifest_path(base_dir, value)
             return
         }
 
@@ -208,18 +216,19 @@ class SqgiPkgManifest extends Base.SqgiPkgSchema {
         if (ref == null && tag != null) ref = tag
         if (ref == null && commit != null) ref = commit
 
-        if (dir != null) opts.sqgi_source.dir = this.manifest_path(base_dir, dir)
-        if (repo != null) opts.sqgi_source.repo = repo
-        if (branch != null) opts.sqgi_source.branch = branch
-        if (ref != null) opts.sqgi_source.ref = ref
-        if (cache != null) opts.sqgi_source.cache = this.manifest_path(base_dir, cache)
-        if (update != null) opts.sqgi_source.update = update
+        if (dir != null && !this.cli_has(opts, "sqgi-source") && !this.cli_has(opts, "sqgi-source-dir")) opts.sqgi_source.dir = this.manifest_path(base_dir, dir)
+        if (repo != null && !this.cli_has(opts, "sqgi-repo")) opts.sqgi_source.repo = repo
+        if (branch != null && !this.cli_has(opts, "sqgi-branch")) opts.sqgi_source.branch = branch
+        if (ref != null && !this.cli_has(opts, "sqgi-ref")) opts.sqgi_source.ref = ref
+        if (cache != null && !this.cli_has(opts, "sqgi-source-cache")) opts.sqgi_source.cache = this.manifest_path(base_dir, cache)
+        if (update != null && !this.cli_has(opts, "sqgi-source-update")) opts.sqgi_source.update = update
         if (shallow != null) opts.sqgi_source.shallow = shallow
         if (submodules != null) opts.sqgi_source.submodules = submodules
     }
 
     function apply_linux_manifest(opts, base_dir, linux) {
         if (typeof(linux) != "table") this.fail("manifest linux entry must be an object")
+        opts.linux.runtime = this.table_get(linux, "runtime", opts.linux.runtime)
 
         this.append_values(opts.linux.ooblerg_packages, this.manifest_string_list(this.table_get(linux, "ooblerg_packages")))
         opts.linux.ooblerg_repository = this.table_get(linux, "ooblerg_repository", opts.linux.ooblerg_repository)
@@ -266,7 +275,7 @@ class SqgiPkgManifest extends Base.SqgiPkgSchema {
             opts.linux.deb.suite = suite
         if (!opts.linux.deb.refresh && refresh_packages != null)
             opts.linux.deb.refresh = refresh_packages
-        if (copy_dependencies != null) opts.linux.copy_dependencies = copy_dependencies
+        if (copy_dependencies != null && !this.cli_has(opts, "no-linux-deps")) opts.linux.copy_dependencies = copy_dependencies
         this.append_values(opts.linux.deb.packages, this.manifest_string_list(packages))
         this.append_values(opts.linux.library_dirs, this.manifest_paths(base_dir, library_dirs))
         this.append_values(opts.linux.arches, this.manifest_linux_arches(base_dir, arches))
@@ -312,17 +321,17 @@ class SqgiPkgManifest extends Base.SqgiPkgSchema {
             opts.windows.cmake_toolchain = this.manifest_path(base_dir, cmake_toolchain)
         if (opts.windows.meson_cross_file == "" && meson_cross_file != null)
             opts.windows.meson_cross_file = this.manifest_path(base_dir, meson_cross_file)
-        if (download_packages != null) opts.windows.download_packages = download_packages
+        if (download_packages != null && !this.cli_has(opts, "no-windows-download")) opts.windows.download_packages = download_packages
         if (!opts.windows.refresh_packages && refresh_packages != null)
             opts.windows.refresh_packages = refresh_packages
-        if (auto_packages != null) opts.windows.auto_packages = auto_packages
+        if (auto_packages != null && !this.cli_has(opts, "no-windows-auto-packages")) opts.windows.auto_packages = auto_packages
         if (!opts.windows.console_forced && console != null) opts.windows.console = console
         if (opts.windows.nsis == "makensis" && nsis != null) opts.windows.nsis = nsis
-        if (gtk_theme != null) opts.windows.gtk_theme = gtk_theme
-        if (gtk_icon_theme != null) opts.windows.gtk_icon_theme = gtk_icon_theme
-        if (gtk_font_name != null) opts.windows.gtk_font_name = gtk_font_name
-        if (gtk_prefer_dark != null) opts.windows.gtk_prefer_dark = gtk_prefer_dark
-        if (gdk_backend != null) opts.windows.gdk_backend = gdk_backend
+        if (gtk_theme != null && !this.cli_has(opts, "windows-gtk-theme")) opts.windows.gtk_theme = gtk_theme
+        if (gtk_icon_theme != null && !this.cli_has(opts, "windows-gtk-icon-theme")) opts.windows.gtk_icon_theme = gtk_icon_theme
+        if (gtk_font_name != null && !this.cli_has(opts, "windows-gtk-font")) opts.windows.gtk_font_name = gtk_font_name
+        if (gtk_prefer_dark != null && !this.cli_has(opts, "windows-prefer-dark")) opts.windows.gtk_prefer_dark = gtk_prefer_dark
+        if (gdk_backend != null && !this.cli_has(opts, "windows-gdk-backend")) opts.windows.gdk_backend = gdk_backend
         if (nsis_options != null) this.apply_nsis_options_manifest(opts, base_dir, nsis_options)
 
         this.append_values(opts.windows.build_packages, build_packages)
@@ -369,7 +378,7 @@ class SqgiPkgManifest extends Base.SqgiPkgSchema {
             foreach (key in ["path", "linux", "windows", "script"]) {
                 if (key in entry) this.fail("entry.project cannot be combined with entry." + key)
             }
-            local executable = this.replace_char(entry.executable, "\\", "/")
+            local executable = entry.executable.replace("\\", "/")
             if (GLib.path_is_absolute(executable) || executable.find(":") != null ||
                     executable == "." || ("/" + executable + "/").find("/../") != null)
                 this.fail("entry.executable must be a relative file within its project build directory")
@@ -385,13 +394,6 @@ class SqgiPkgManifest extends Base.SqgiPkgSchema {
             if (path == null) path = this.table_get(entry, "script")
             if (opts.script == "" && path != null)
                 opts.script = this.manifest_path(base_dir, path)
-            if (opts.script_source_root != "") {
-                this.current_error_path = ["entry", "source_root"]
-                local root = Gio.File.new_for_path(GLib.canonicalize_filename(opts.script_source_root, null))
-                local script = Gio.File.new_for_path(GLib.canonicalize_filename(opts.script, null))
-                if (opts.script == "" || !script.has_prefix(root)) this.fail("entry script must be inside entry.source_root")
-                this.current_error_path = []
-            }
             return
         }
 
@@ -425,20 +427,20 @@ class SqgiPkgManifest extends Base.SqgiPkgSchema {
         local autostart = this.table_get(nsis_options, "autostart")
         local uninstall_registry = this.table_get(nsis_options, "uninstall_registry")
 
-        if (installer_name != null) opts.windows.nsis_installer_name = installer_name
-        if (install_dir != null) opts.windows.nsis_install_dir = install_dir
-        if (side_by_side != null) opts.windows.nsis_side_by_side = side_by_side
-        if (version != null) opts.windows.nsis_version = version
-        if (request_execution_level != null) opts.windows.nsis_request_execution_level = request_execution_level
-        if (license != null) opts.windows.nsis_license = this.manifest_path(base_dir, license)
-        if (icon != null) opts.windows.nsis_icon = this.manifest_path(base_dir, icon)
-        if (header_image != null) opts.windows.nsis_header_image = this.manifest_path(base_dir, header_image)
-        if (welcome_image != null) opts.windows.nsis_welcome_image = this.manifest_path(base_dir, welcome_image)
-        if (desktop_shortcut != null) opts.windows.nsis_desktop_shortcut = desktop_shortcut
-        if (start_menu_shortcut != null) opts.windows.nsis_start_menu_shortcut = start_menu_shortcut
-        if (start_menu_folder != null) opts.windows.nsis_start_menu_folder = start_menu_folder
-        if (autostart != null) opts.windows.nsis_autostart = autostart
-        if (uninstall_registry != null) opts.windows.nsis_uninstall_registry = uninstall_registry
+        if (installer_name != null && !this.cli_has(opts, "nsis-installer-name")) opts.windows.nsis_installer_name = installer_name
+        if (install_dir != null && !this.cli_has(opts, "nsis-install-dir")) opts.windows.nsis_install_dir = install_dir
+        if (side_by_side != null && !this.cli_has(opts, "nsis-side-by-side")) opts.windows.nsis_side_by_side = side_by_side
+        if (version != null && !this.cli_has(opts, "nsis-version")) opts.windows.nsis_version = version
+        if (request_execution_level != null && !this.cli_has(opts, "nsis-execution-level")) opts.windows.nsis_request_execution_level = request_execution_level
+        if (license != null && !this.cli_has(opts, "nsis-license")) opts.windows.nsis_license = this.manifest_path(base_dir, license)
+        if (icon != null && !this.cli_has(opts, "nsis-icon")) opts.windows.nsis_icon = this.manifest_path(base_dir, icon)
+        if (header_image != null && !this.cli_has(opts, "nsis-header-image")) opts.windows.nsis_header_image = this.manifest_path(base_dir, header_image)
+        if (welcome_image != null && !this.cli_has(opts, "nsis-welcome-image")) opts.windows.nsis_welcome_image = this.manifest_path(base_dir, welcome_image)
+        if (desktop_shortcut != null && !this.cli_has(opts, "nsis-no-desktop-shortcut")) opts.windows.nsis_desktop_shortcut = desktop_shortcut
+        if (start_menu_shortcut != null && !this.cli_has(opts, "nsis-no-start-menu-shortcut")) opts.windows.nsis_start_menu_shortcut = start_menu_shortcut
+        if (start_menu_folder != null && !this.cli_has(opts, "nsis-start-menu-folder")) opts.windows.nsis_start_menu_folder = start_menu_folder
+        if (autostart != null && !this.cli_has(opts, "nsis-autostart")) opts.windows.nsis_autostart = autostart
+        if (uninstall_registry != null && !this.cli_has(opts, "nsis-uninstall-registry")) opts.windows.nsis_uninstall_registry = uninstall_registry
     }
 
     function manifest_path(base_dir, path) {
@@ -505,7 +507,7 @@ class SqgiPkgManifest extends Base.SqgiPkgSchema {
         }
 
         if (categories == "") return "Utility;"
-        if (!this.ends_with(categories, ";")) categories += ";"
+        if (!categories.ends_with(";")) categories += ";"
         return categories
     }
 
@@ -671,14 +673,14 @@ class SqgiPkgManifest extends Base.SqgiPkgSchema {
         if (repo == null || repo == "") return "native-dependency"
 
         local value = repo
-        if (this.ends_with(value, "/")) value = value.slice(0, value.len() - 1)
+        if (value.ends_with("/")) value = value.slice(0, value.len() - 1)
         local slash = null
         for (local i = value.len() - 1; i >= 0; i--) {
             local ch = value.slice(i, i + 1)
             if (ch == "/" || ch == ":") { slash = i; break }
         }
         if (slash != null) value = value.slice(slash + 1)
-        if (this.ends_with(value, ".git")) value = value.slice(0, value.len() - 4)
+        if (value.ends_with(".git")) value = value.slice(0, value.len() - 4)
         return value.len() == 0 ? "native-dependency" : value
     }
 
@@ -839,9 +841,9 @@ class SqgiPkgManifest extends Base.SqgiPkgSchema {
     }
 
     function validate_options(opts) {
-        if (!this.array_contains(["clean", "appimage", "appimage-all", "linux-sysroot", "win-dir", "win-nsis", "win-sysroot", "all"], opts.target))
+        if (!["clean", "appimage", "appimage-all", "linux-sysroot", "win-dir", "win-nsis", "win-sysroot", "all"].contains(opts.target))
             this.fail("unknown or unavailable target: " + opts.target)
-        if (this.host_windows() && !this.starts_with(opts.target, "win-") && !opts.clean)
+        if (this.host_windows() && !opts.target.starts_with("win-") && !opts.clean)
             this.fail("Linux targets require a Linux build host; Windows hosts support win-dir, win-nsis and win-sysroot")
         if (opts.clean || opts.target == "clean") return
         if (opts.target == "linux-sysroot" || opts.target == "win-sysroot") return
@@ -858,7 +860,7 @@ class SqgiPkgManifest extends Base.SqgiPkgSchema {
             }
             if ((opts.target == "appimage" || opts.target == "all" || opts.target == "appimage-all") && !has_linux_entry)
                 this.fail("native entry requires entry.linux for target " + opts.target)
-            if ((this.starts_with(opts.target, "win-") || opts.target == "all") && opts.entry_windows == "")
+            if ((opts.target.starts_with("win-") || opts.target == "all") && opts.entry_windows == "")
                 this.fail("native entry requires entry.windows for target " + opts.target)
             return
         }

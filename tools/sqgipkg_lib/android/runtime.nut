@@ -48,12 +48,12 @@ M.exports <- function(path, readelf) {
     foreach (line in split(C.process([readelf, "--dyn-syms", "--wide", path]), "\n")) {
         local fields = split(strip(line), " \t", true)
         if (fields.len() >= 8 && fields[3] == "FUNC" && fields[4] == "GLOBAL" && fields[5] == "DEFAULT" && fields[6] != "UND" &&
-            (C.starts(fields[7], "sq_") || C.starts(fields[7], "sqgi_") || C.starts(fields[7], "sqstd_"))) result[fields[7]] <- true
+            (fields[7].starts_with("sq_") || fields[7].starts_with("sqgi_") || fields[7].starts_with("sqstd_"))) result[fields[7]] <- true
     }
     return result
 }
 M.allowed <- function(path) {
-    return path == "usr/lib/libsqgi.so" || path == "usr/lib/pkgconfig/sqgi.pc" || C.starts(path, "usr/include/sqgi/")
+    return path == "usr/lib/libsqgi.so" || path == "usr/lib/pkgconfig/sqgi.pc" || path.starts_with("usr/include/sqgi/")
 }
 M.build <- function(request, sdk_base, work, tools) {
     local selection = C.get(request, "runtime_source")

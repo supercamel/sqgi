@@ -12,6 +12,7 @@ local AndroidRepository = import("android/repository.nut")
 local AndroidProject = import("android/project.nut")
 local AndroidRuntime = import("android/runtime.nut")
 local AndroidResources = import("android/resources.nut")
+local AndroidEnvironment = import("android/environment.nut")
 
 class SqgiPkgAndroid extends Base.SqgiPkgDoctor {
     function migrate_android_project(args, options) {
@@ -54,7 +55,7 @@ class SqgiPkgAndroid extends Base.SqgiPkgDoctor {
         return { protocol_version = 1, ok = true, diagnostics = [], target = target, repository = url,
             sdk = opts.android.sdk, module_set = opts.android.module_set, cached = catalog.cached, packages = packages }
     }
-    function is_android(opts) { return this.starts_with(opts.target, "android-") }
+    function is_android(opts) { return opts.target.starts_with("android-") }
     function android_abi(value) {
         if (value == "aarch64" || value == "arm64") return "arm64-v8a"
         if (value != "arm64-v8a" && value != "x86_64") this.fail("unsupported Android ABI: " + value)
@@ -71,7 +72,7 @@ class SqgiPkgAndroid extends Base.SqgiPkgDoctor {
         opts.android_overrides_applied <- false
         opts.android_source_excludes <- []
         opts.android <- { declared = false, architectures = ["arm64-v8a"], format = "apk",
-            sdk_path = "", ndk = "", sdk = "noble-android-r7", min_sdk = 31,
+            sdk_path = "", ndk = "", sdk = "noble-android-r10", min_sdk = 31,
             repository = "https://ooblerg.xyz", download = true, refresh = false,
             runner = "auto", inspection_root = "", serial = "", module_set = "", variant = "debug",
             version_code = 1, version_name = "0.1.0", namespaces = ["Gtk-4.0"], runtime = "package",
@@ -192,10 +193,10 @@ class SqgiPkgAndroid extends Base.SqgiPkgDoctor {
         if (opts.platform != "") {
             if (["linux", "windows", "android"].find(opts.platform) == null) this.fail("--platform requires linux, windows or android")
             local target = opts.platform == "android" ? "android-" + opts.android.format : opts.platform == "windows" ? "windows" : "appimage"
-            local matches = opts.platform == "android" ? this.is_android(opts) : opts.platform == "windows" ? opts.target == "windows" || this.starts_with(opts.target, "win-") : ["appimage", "appimage-all", "linux-sysroot"].find(opts.target) != null
+            local matches = opts.platform == "android" ? this.is_android(opts) : opts.platform == "windows" ? opts.target == "windows" || opts.target.starts_with("win-") : ["appimage", "appimage-all", "linux-sysroot"].find(opts.target) != null
             if (opts.target == "" || !opts.target_explicit && !matches) opts.target = target
             else if ((opts.platform == "android" && !this.is_android(opts)) ||
-                     (opts.platform == "windows" && opts.target != "windows" && !this.starts_with(opts.target, "win-")) ||
+                     (opts.platform == "windows" && opts.target != "windows" && !opts.target.starts_with("win-")) ||
                      (opts.platform == "linux" && ["appimage", "appimage-all", "linux-sysroot"].find(opts.target) == null))
                 this.fail("--platform and --target select different platforms")
         }
@@ -310,12 +311,13 @@ class SqgiPkgAndroid extends Base.SqgiPkgDoctor {
         return AndroidRuntime.configuration(opts.android.compiler, opts.android.compiler == "llvm" && opts.runtime_jit)
     }
     function validate_android(opts) {
+        AndroidEnvironment.preferences_home()
         this.android_resolve_native_overrides(opts)
         current_error_path = ["platforms", "android"]
         if (["auto", "runtime", "sdk", "tools", "complete"].find(opts.android.profile) == null) this.fail("Unsupported Android SDK profile")
         if (opts.android.sdk_path != "" && opts.android.packages.len()) this.fail("Android packages require an Ooblerg SDK; sdk_path already selects a complete local SDK")
         if (["android-apk", "android-aab"].find(opts.target) == null) this.fail("unknown Android target: " + opts.target)
-        if (this.host_windows()) this.fail("Android packaging currently requires an Ubuntu x86-64 build host")
+        if (this.host_windows()) this.fail("Android packaging currently requires a Linux build host")
         if (opts.entry_type == "native") {
             if (opts.android_entry == null) this.fail("Android native entry requires entry.android with project, library and symbol")
             AndroidEntry.validate(opts.android_entry)
@@ -357,8 +359,6 @@ class SqgiPkgAndroid extends Base.SqgiPkgDoctor {
             if (project.android_package != "" && !regexp("^[A-Za-z0-9][A-Za-z0-9+_.\\-]*$").match(project.android_package))
                 this.fail("Invalid Android native package name: " + project.android_package)
         }
-        if (opts.android.sdk_path != "" && opts.android.packages.len())
-            this.fail("Android packages require a repository SDK; use native.android_package for libraries with a local SDK")
         current_error_path = null
     }
     function validate_options(opts) {

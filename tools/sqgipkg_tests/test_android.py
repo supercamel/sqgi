@@ -12,6 +12,7 @@ import shutil
 import struct
 import sys
 import tempfile
+import time
 import tarfile
 import zipfile
 import zlib
@@ -204,11 +205,18 @@ class AndroidCLI(unittest.TestCase):
                                     '--arch', 'x86_64', '--android-sdk', str(sdk)], cwd=self.root,
                                    stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         try:
+            expected = b'[android-apk x86_64] preparing inputs'
+            output, deadline = b'', time.monotonic() + 10
             with selectors.DefaultSelector() as selector:
                 selector.register(process.stderr, selectors.EVENT_READ)
-                self.assertTrue(selector.select(10), 'no progress while SDK input is blocked')
-            line = process.stderr.readline().decode()
-            self.assertIn('[android-apk x86_64] preparing inputs', line)
+                while expected not in output:
+                    self.assertTrue(selector.select(max(0, deadline - time.monotonic())),
+                                    'no progress while SDK input is blocked')
+                    chunk = os.read(process.stderr.fileno(), 65536)
+                    if not chunk:
+                        break
+                    output += chunk
+            self.assertIn(expected, output)
             self.assertIsNone(process.poll(), 'progress was buffered until process exit')
         finally:
             process.terminate()

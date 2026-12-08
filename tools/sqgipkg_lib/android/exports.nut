@@ -30,9 +30,9 @@ M.export_files <- function(root, owner, installed) {
     root = C.realpath(root)
     local data = sqgi.json.parse(C.read(root + "/" + M.MARKER)), prepared = [], destinations = {}
     foreach (source, target in installed) {
-        if (!C.starts(target, "/")) throw "Invalid native install destination: " + target
+        if (!target.starts_with("/")) throw "Invalid native install destination: " + target
         local relative = C.relative(target.slice(1))
-        if (!C.starts(relative, "usr/")) throw "Native development exports must install below /usr: " + target
+        if (!relative.starts_with("usr/")) throw "Native development exports must install below /usr: " + target
         if (!C.is_file(source)) throw "Native install output is missing: " + source
         local destination = root + "/" + relative
         if (!C.within(C.resolve_path(GLib.path_get_dirname(destination)), root)) throw "Native export escapes SDK through a directory symlink: " + relative

@@ -200,11 +200,11 @@ sqgipkg build --platform android --arch x86_64 --write-lock
 sqgipkg build --platform android --arch x86_64 --locked --no-android-download
 ```
 
-The default SDK release is `noble-android-r7` from `https://ooblerg.xyz`.
+The default SDK release is `noble-android-r10` from `https://ooblerg.xyz`.
 Its package catalogs are available for
-[ARM64](https://ooblerg.xyz/android/noble-android-r7/aarch64-linux-android/v3/index.json)
-and [x86_64](https://ooblerg.xyz/android/noble-android-r7/x86_64-linux-android/v3/index.json),
-alongside a [corresponding-source index](https://ooblerg.xyz/android/noble-android-r7/sources/index.json).
+[ARM64](https://ooblerg.xyz/android/noble-android-r10/aarch64-linux-android/v3/index.json)
+and [x86_64](https://ooblerg.xyz/android/noble-android-r10/x86_64-linux-android/v3/index.json),
+alongside a [corresponding-source index](https://ooblerg.xyz/android/noble-android-r10/sources/index.json).
 For an application using an older SDK release, update `platforms.android.sdk`
 and rebuild with `--write-lock`. Existing locks are not silently upgraded.
 A `file://` repository origin is supported for locally supplied catalogs.
@@ -364,8 +364,27 @@ adb -s emulator-5564 install-multiple -r \
 adb -s emulator-5564 shell am start -n org.example.myapp/org.sqgi.android.GtkActivity
 ```
 
-Debug packages use the local Android debug keystore by default. The artifact
-report includes the verified public certificate digest.
+Debug packages automatically create and reuse `debug.keystore` in
+`ANDROID_USER_HOME`, or `~/.android` when no preferences override is set. The
+artifact report includes the verified public certificate digest. To keep debug
+signing state in the project, include this in the build entry point:
+
+```sh
+export ANDROID_USER_HOME="$PWD/.android"
+unset ANDROID_PREFS_ROOT ANDROID_SDK_HOME
+sqgipkg build --platform android
+```
+
+Ignore `.android/` in version control and preserve it across builds. No custom
+key-generation script or `SQGI_ANDROID_*` signing credentials are needed for
+this debug workflow. Explicit signing credentials still take precedence.
+
+`sqgipkg check` and `sqgipkg setup --platform android --check` diagnose conflicting
+preferences paths before packaging. `ANDROID_USER_HOME` names the preferences
+directory itself; deprecated `ANDROID_PREFS_ROOT` and `ANDROID_SDK_HOME` name
+its parent, so assigning all of them the same path is inconsistent. Prefer the
+single `ANDROID_USER_HOME` setting. These rules follow the
+[Android preferences directory semantics](https://developer.android.com/tools/variables/).
 
 For a release, supply all four environment variables through your shell or CI
 secret store, then select the release variant:
@@ -517,7 +536,7 @@ library families can be used together:
   "platforms": {
     "android": {
       "architectures": ["x86_64", "arm64-v8a"],
-      "sdk": "noble-android-r7",
+      "sdk": "noble-android-r10",
       "packages": ["extras-gworldscene", "media-gst-plugins-bad"]
     }
   }
@@ -546,7 +565,7 @@ package selectors. Source recipes can depend on these named recipes through
 `--locked --no-android-download` replays cached SDK and library packages offline.
 Older manifests with `module_set` and their existing catalog locks remain
 supported; new projects select packages from the combined catalog.
-To migrate an older app, remove `module_set`, select `noble-android-r7`, and
+To migrate an older app, remove `module_set`, select `noble-android-r10`, and
 rebuild with `--write-lock`.
 
 ## Native application entry
@@ -611,7 +630,7 @@ Add the GStreamer package and camera permission to the Android settings:
 {
   "platforms": {
     "android": {
-      "sdk": "noble-android-r7",
+      "sdk": "noble-android-r10",
       "packages": ["media-gst-plugins-bad"],
       "permissions": ["android.permission.CAMERA"]
     }
@@ -652,7 +671,7 @@ desktop outputs, or `"source"` to require a shared source selector. Android
 source builds disable JIT and typed kernels by default while preserving desktop defaults.
 
 To enable the experimental LLVM compiler for a source runtime, set
-`platforms.android.compiler` to `"llvm"`. The `noble-android-r7` catalog provides
+`platforms.android.compiler` to `"llvm"`. The `noble-android-r10` catalog provides
 `compiler-llvm18` for ARM64 and x86_64. SQGI builds against that
 package's Ubuntu 24.04 LLVM 18.1.3 headers and library and bundles the library in
 the APK. Typed kernels are enabled; `runtime.jit` controls the bytecode JIT and

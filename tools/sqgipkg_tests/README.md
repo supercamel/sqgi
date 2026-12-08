@@ -6,6 +6,15 @@ example demonstrates the custom-build escape hatch. The standalone C entry
 builds an executable without bundling SQGI. ImageViewer packages an existing
 runtime and demonstrates a minimal GTK manifest.
 
+Check Android preferences conflicts, default/external signing selection, and
+creation/reuse of a private debug key without downloading dependencies:
+
+```sh
+python3 tools/sqgipkg_tests/test_android_signing.py build/sqgi -v
+```
+
+The real key-creation case uses an installed JDK's `keytool` when available.
+
 From the repository root:
 
 ```sh
@@ -48,6 +57,27 @@ building AppImages:
 python3 tools/sqgipkg_tests/test_kernel_packaging.py build/sqgi -v
 # Or, after configuring CMake with kernels enabled:
 ctest --test-dir build -R '^sqgi_test_kernel_packaging$' --output-on-failure
+```
+
+Test compact dependency progress, polling guidance, retained logs, verbose mode,
+and failure reporting without downloading packages:
+
+```sh
+python3 tools/sqgipkg_tests/test_progress.py build/sqgi -v
+```
+
+Test connection reuse, bounded parallel downloads, checksum/truncation failures,
+and shared architecture-independent caches against a local HTTP server:
+
+```sh
+python3 tools/sqgipkg_tests/test_downloads.py build/sqgi -v
+```
+
+Check prebuilt Linux runtime selection, source-mode compatibility, supported
+library layouts and architecture validation without accessing the network:
+
+```sh
+python3 tools/sqgipkg_tests/test_linux_runtime.py build/sqgi -v
 ```
 
 These require a kernel-enabled runtime and execute compiled

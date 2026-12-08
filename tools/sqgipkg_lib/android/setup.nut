@@ -16,6 +16,8 @@ M.report <- function(paths, emulator, native) {
     local checks = [], add = function(id, ok, detail, remedy = "") {
         checks.push({ id = id, ok = ok, detail = detail, remedy = ok ? "" : remedy })
     }
+    try { add("android-user-home", true, E.preferences_home()) }
+    catch (error) { add("android-user-home", false, error.tostring(), "Set ANDROID_USER_HOME to the preferences directory; unset ANDROID_PREFS_ROOT and ANDROID_SDK_HOME.") }
     local platform = strip(C.process(["uname", "-sm"]))
     local arch = E.host_arch()
     add("host", ["x86_64", "aarch64"].find(arch) != null, platform, "Android packaging supports Linux x86_64 and ARM64; Ubuntu 24.04 is the tested baseline.")
@@ -60,9 +62,9 @@ M.report <- function(paths, emulator, native) {
     }
     local ok = true; foreach (item in checks) if (!item.ok) ok = false
     return { protocol_version = 1, ok = ok, platform = "android", paths = paths, checks = checks,
-        configuration = E.config_path(), sdk_release = "noble-android-r7", ndk_revision = "28.2.13676358" }
+        configuration = E.config_path(), sdk_release = "noble-android-r10", ndk_revision = "28.2.13676358" }
 }
-M.install <- function(paths, accept, emulator, offline, native = false) {
+M.install <- function(paths, accept, emulator, offline, native = false, quiet = false) {
     if (emulator && E.host_arch() != "x86_64") throw "The bundled Android emulator requires Linux x86_64; deploy to a phone from ARM64"
     local check = M.report(paths, false, native)
     foreach (item in check.checks) if (!item.ok && ["platform", "build-tools", "platform-tools", "ndk", "arm64-tools"].find(item.id) == null)
@@ -75,12 +77,12 @@ M.install <- function(paths, accept, emulator, offline, native = false) {
         if (!accept) throw "Installing Android SDK components requires --accept-licenses after reviewing https://developer.android.com/studio/terms"
         if (packages.find("ndk;28.2.13676358") != null && paths.ndk != paths.android_sdk + "/ndk/28.2.13676358")
             throw "Selected external NDK is missing or incompatible; choose the SDK's ndk/28.2.13676358 directory or a valid --android-ndk"
-        local input = P.lock().commandline_tools, manager = P.prepare(input, false) + "/" + input.probe
+        local input = P.lock().commandline_tools, manager = P.prepare(input, false, quiet) + "/" + input.probe
         C.mkdir(paths.android_sdk)
         local launcher = Gio.SubprocessLauncher.new(Gio.SubprocessFlags.stdin_pipe + Gio.SubprocessFlags.stdout_pipe + Gio.SubprocessFlags.stderr_pipe)
         launcher.setenv("JAVA_HOME", paths.java, true)
         local command = [manager, "--sdk_root=" + paths.android_sdk]; command.extend(packages)
-        print("sqgipkg: installing " + C.concat(packages, ", ") + "\n")
+        if (!quiet) print("sqgipkg: installing " + packages.join(", ") + "\n")
         local child = launcher.spawnv(command), yes = ""; for (local i = 0; i < 100; i++) yes += "y\n"
         local result = child.communicate_utf8(yes, null)
         if (!child.get_successful()) throw "Android SDK installation failed:\n" + result[0] + result[1]
@@ -91,7 +93,7 @@ M.install <- function(paths, accept, emulator, offline, native = false) {
     if (E.host_arch() == "aarch64") {
         local input = C.get(P.lock(), "arm64_tools")
         if (input == null) throw "This sqgipkg installation has no pinned ARM64 packaging tools"
-        P.prepare(input, offline)
+        P.prepare(input, offline, quiet)
     }
     if (emulator && !Emulator.ready()) {
         if (!accept) throw "Preparing Google's Android emulator requires --accept-licenses after reviewing https://developer.android.com/studio/terms"
@@ -105,7 +107,7 @@ M.run <- function(options) {
     local paths = E.paths(options), result
     if (options.check) result = M.report(paths, options.emulator, options.native)
     else {
-        result = M.install(paths, options.accept, options.emulator, options.offline, options.native)
+        result = M.install(paths, options.accept, options.emulator, options.offline, options.native, options.json)
     }
     if (options.json) print(sqgi.json.stringify(result) + "\n")
     else {

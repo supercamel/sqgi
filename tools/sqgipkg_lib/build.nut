@@ -21,14 +21,23 @@ class SqgiPkgBuild extends Base.SqgiPkgAndroid {
     function finish_build_result(status) {
         if (build_result == null) return
         build_result.status = status
+        build_result.poll_after_seconds <- status == "running" ? 120 : 0
+        build_result.action_required <- status == "failed"
         Gio.File.new_for_path(build_result_path).replace_contents(sqgi.json.stringify(build_result), null, false, Gio.FileCreateFlags.private, null)
     }
+    function report_dependency_progress(summary) {
+        if (build_result == null) return
+        if (!("progress" in build_result)) return
+        build_result.progress.work <- summary
+        this.finish_build_result("running")
+    }
     function report_build_progress(opts, phase) {
-        local architecture = this.is_android(opts) ? opts.android.abi : this.starts_with(opts.target, "win-") ? "x86_64" : opts.appimage_arch
+        local architecture = this.is_android(opts) ? opts.android.abi : opts.target.starts_with("win-") ? "x86_64" : opts.appimage_arch
         if (!machine_output) {
             error("sqgipkg: [" + opts.target + " " + architecture + "] " + phase + "\n")
             stderr.flush()
         }
+        if (phase != "complete") this.print_wait_guidance()
         if (build_result == null) return
         build_result.progress <- { target = opts.target,
             architecture = architecture,
@@ -54,14 +63,14 @@ class SqgiPkgBuild extends Base.SqgiPkgAndroid {
             this.fail("Build tool did not replace the previous output: " + file.get_path())
         if (info.get_file_type() != (directory ? Gio.FileType.directory : Gio.FileType.regular) || (!directory && info.get_size() <= 0))
             this.fail("Build did not produce the expected output: " + file.get_path())
-        build_result.artifacts.push({ target = opts.target, architecture = this.is_android(opts) ? opts.android.abi : this.starts_with(opts.target, "win-") ? "x86_64" : opts.appimage_arch,
+        build_result.artifacts.push({ target = opts.target, architecture = this.is_android(opts) ? opts.android.abi : opts.target.starts_with("win-") ? "x86_64" : opts.appimage_arch,
             kind = kind, path = file.get_path(), size = directory ? null : info.get_size() })
         this.report_build_progress(opts, "complete")
     }
 
     function selected_configurations(opts) {
         if (this.is_android(opts)) return this.android_configurations(opts)
-        if (this.starts_with(opts.target, "win-")) { this.resolve_native_recipe_entry(opts); return [opts] }
+        if (opts.target.starts_with("win-")) { this.resolve_native_recipe_entry(opts); return [opts] }
         local out = [], matrix = opts.target == "all" || opts.target == "appimage-all"
         if (opts.target != "all" || opts.platform_enabled.linux) foreach (config in this.effective_linux_arches(opts)) {
             if (matrix || config.arch == opts.appimage_arch) {
@@ -133,7 +142,7 @@ class SqgiPkgBuild extends Base.SqgiPkgAndroid {
         this.stage_linux_packages(opts, appdir)
         this.stage_linux_ooblerg(opts, appdir)
         this.copy_linux_elf_dependencies(opts, appdir)
-        this.postprocess_extra_files(appdir)
+        this.postprocess_extra_files(appdir, opts)
         this.write_linux_gtk_settings(opts, appdir)
         this.write_apprun(opts, appdir, entry_rel)
         this.write_desktop_file(appdir, app_id, opts.name, opts)
@@ -188,7 +197,7 @@ class SqgiPkgBuild extends Base.SqgiPkgAndroid {
         this.report_build_progress(opts, "packaging")
         this.begin_build_output(appimage)
         this.info("building AppImage for " + opts.appimage_arch)
-        local status = system("ARCH=" + this.shell_quote(opts.appimage_arch) + " " +
+        local status = system("APPIMAGE_EXTRACT_AND_RUN=1 ARCH=" + this.shell_quote(opts.appimage_arch) + " " +
             this.shell_quote(appimagetool) + " " + this.shell_quote(appdir) + " " + this.shell_quote(appimage))
         if (status != 0) this.fail("building AppImage failed")
         this.report_build_progress(opts, "verifying")
@@ -352,9 +361,9 @@ class SqgiPkgBuild extends Base.SqgiPkgAndroid {
     }
 
     function path_is_within_dir(path, root) {
-        path = this.strip_trailing_slashes(GLib.canonicalize_filename(this.abs_path(path), null))
-        root = this.strip_trailing_slashes(GLib.canonicalize_filename(this.abs_path(root), null))
-        return path == root || this.starts_with(path, root + "/")
+        path = this.strip_trailing_slashes(GLib.canonicalize_filename(this.abs_path(path), null).replace("\\", "/"))
+        root = this.strip_trailing_slashes(GLib.canonicalize_filename(this.abs_path(root), null).replace("\\", "/"))
+        return path == root || path.starts_with(root + "/")
     }
 
     function clean_abs_path(project_dir, path) {
@@ -387,6 +396,7 @@ class SqgiPkgBuild extends Base.SqgiPkgAndroid {
         this.add_clean_path(output_paths, "dist")
         this.add_clean_path(output_paths, "dist-linux")
         this.add_clean_path(output_paths, "dist-windows")
+        this.add_clean_path(output_paths, "dist-android")
         this.add_clean_path(output_paths, this.default_linux_output_dir(opts, host_arch))
         this.add_clean_path(output_paths, this.default_windows_output_dir(opts))
 

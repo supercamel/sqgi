@@ -12,9 +12,9 @@ M.angle_selection <- function(packages, drivers, package) {
     local found = false
     foreach (index, name in names) if (name == package) { values[index] = "angle"; found = true }
     if (!found) { names.push(package); values.push("angle") }
-    return { packages = C.concat(names, ","), drivers = C.concat(values, ",") }
+    return { packages = names.join(","), drivers = values.join(",") }
 }
-M.quote <- function(args) { local out = []; foreach (arg in args) out.push(GLib.shell_quote(arg.tostring())); return C.concat(out, " ") }
+M.quote <- function(args) { local out = []; foreach (arg in args) out.push(GLib.shell_quote(arg.tostring())); return out.join(" ") }
 M.adb <- function() {
     local path = Environment.adb()
     if (path == null || !C.is_file(path)) throw "Android deployment needs adb; run sqgipkg setup --platform android"
@@ -28,7 +28,7 @@ M.select <- function(devices, serial, abis, minimum) {
         foreach (supported in device.abis) if (abis.find(supported) != null) { abi = supported; break }
         if (device.state == "device" && device.api >= minimum && abi != null) {
             local selected = clone device; selected.abi <- abi; compatible.push(selected)
-        } else if (serial != "") throw "Selected Android device is unavailable or incompatible (state=" + device.state + ", API=" + device.api + ", ABIs=" + C.concat(device.abis) + ")"
+        } else if (serial != "") throw "Selected Android device is unavailable or incompatible (state=" + device.state + ", API=" + device.api + ", ABIs=" + device.abis.join(",") + ")"
     }
     if (compatible.len() != 1) throw compatible.len() ? "More than one compatible Android device; select --serial" : "No compatible Android device; connect an emulator/phone or select --serial"
     return compatible[0]
@@ -62,7 +62,7 @@ class Device {
         local devices = []
         foreach (line in split(C.process([adb, "devices"]), "\n")) {
             local fields = split(strip(line), "\t ")
-            if (fields.len() != 2 || fields[0] == "List" || C.starts(fields[0], "*")) continue
+            if (fields.len() != 2 || fields[0] == "List" || fields[0].starts_with("*")) continue
             if (requested != "" && fields[0] != requested) continue
             local device = { serial = fields[0], state = fields[1], api = 0, abis = [] }
             if (device.state == "device") {
@@ -82,7 +82,14 @@ class Device {
     }
     function shell(args, capture = true) { return call(["shell", M.quote(args)], capture) }
     function read(package, path) { return shell(["run-as", package, "cat", "files/" + C.relative(path)]) }
-    function pid(package) { try { return strip(shell(["pidof", package])) } catch (unused) { return "" } }
+    function pid(package) {
+        try {
+            local raw = strip(shell(["pidof", package]))
+            if (raw == "") return ""
+            foreach (part in split(raw, " \t\r\n")) if (part != "") return part
+            return ""
+        } catch (unused) { return "" }
+    }
     function launch(package, debug = true) {
         // The bundled emulator ANGLE supports GTK GLArea's offscreen contexts.
         // Scope the setting to this app; physical devices retain their driver.
@@ -139,14 +146,14 @@ class Device {
         catch (unused) { throw "Source updates require an installed debug application; deploy a debug APK first" }
     }
     function install(path, options) {
-        if (!C.ends(path, ".apk") && !C.ends(path, ".aab")) throw "Android installation requires an .apk or .aab"
-        local index = sqgi.json.parse(A.Zip(path).read((C.ends(path, ".aab") ? "base/" : "") + "assets/runtime/index.json"))
+        if (!path.ends_with(".apk") && !path.ends_with(".aab")) throw "Android installation requires an .apk or .aab"
+        local index = sqgi.json.parse(A.Zip(path).read((path.ends_with(".aab") ? "base/" : "") + "assets/runtime/index.json"))
         local abis = C.keys(index.abis)
         if (abis.find(abi) == null) throw "Android artifact lacks the selected ABI: " + abi
         local tools = T.host(), verified = P.verify_artifact(path, abis), provenance = verified.payloads[abi], split_report = null, signer = null
         if (info.api < provenance.application.project.min_sdk) throw "Artifact requires a newer Android API"
         if (provenance.application.project.application_id != options.application_id) throw "Android artifact belongs to a different application"
-        if (C.ends(path, ".apk")) {
+        if (path.ends_with(".apk")) {
             signer = Signing.verify_apk(path, tools.android_sdk, tools.java)
             call(["install", "-r", "--abi", abi, path])
         } else {
@@ -168,7 +175,7 @@ class Device {
                     args.extend(arguments); run(args)
                 })
                 run(["extract-apks", "--apks=" + apks, "--device-spec=" + spec, "--output-dir=" + selected])
-                local paths = []; foreach (file in C.walk(selected)) if (C.ends(file, ".apk")) paths.push(file)
+                local paths = []; foreach (file in C.walk(selected)) if (file.ends_with(".apk")) paths.push(file)
                 P.verify_splits(paths, self.abi)
                 local files = {}
                 foreach (file in paths) { Signing.verify_apk(file, tools.android_sdk, tools.java, signer); files[GLib.path_get_basename(file)] <- C.file_hash(file) }

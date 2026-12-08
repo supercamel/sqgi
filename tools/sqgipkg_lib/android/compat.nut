@@ -14,7 +14,7 @@ M.normalize <- function(args, options) {
             for (i++; i < args.len(); i++) positional.push(args[i])
             break
         }
-        if (!C.starts(arg, "--")) { positional.push(arg); continue }
+        if (!arg.starts_with("--")) { positional.push(arg); continue }
         local equal = arg.find("="), key = equal == null ? arg.slice(2) : arg.slice(2, equal)
         local value = equal == null ? null : arg.slice(equal + 1)
         if (key == "sqgi") throw "Use sqgipkg preview with the desired SQGI installation on PATH; the legacy --sqgi override is not supported"

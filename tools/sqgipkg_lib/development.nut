@@ -11,7 +11,8 @@ class SqgiPkgDevelopment extends Base.SqgiPkgBuild {
             local self = this
             return C.temporary(function(root) {
                 local staged = self.android_stage_application(opts, root)
-                local data = opts.manifest_dir + "/.sqgipkg/preview/" + opts.app_id, env = {}
+                local project_dir = opts.manifest_dir == "" ? this.abs_path(".") : opts.manifest_dir
+                local data = project_dir + "/.sqgipkg/preview/" + opts.app_id, env = {}
                 foreach (key, name in { XDG_DATA_HOME = "data", XDG_CONFIG_HOME = "config", XDG_CACHE_HOME = "cache" }) {
                     C.mkdir(data + "/" + name); env[key] <- data + "/" + name
                 }
@@ -38,7 +39,8 @@ class SqgiPkgDevelopment extends Base.SqgiPkgBuild {
         if (this.option_present(options, "artifact")) artifact = this.abs_path(this.option_value(options, "artifact"))
         if (!C.is_file(artifact)) this.fail("Android artifact is missing; run sqgipkg build or deploy: " + artifact)
         local result = device.install(artifact, { offline = !opts.android.download, application_id = opts.app_id })
-        C.atomic_json(opts.manifest_dir + "/.sqgipkg/android/devices/" + C.digest(device.serial) + "/install.json", result)
+        local project_dir = opts.manifest_dir == "" ? this.abs_path(".") : opts.manifest_dir
+        C.atomic_json(project_dir + "/.sqgipkg/android/devices/" + C.digest(device.serial) + "/install.json", result)
         this.info("installed " + result.artifact)
         if (action == "deploy") this.android_session(device.launch(opts.app_id, result.variant == "debug"))
         return 0

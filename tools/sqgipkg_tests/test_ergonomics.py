@@ -708,6 +708,7 @@ local Linux = import({module}), GLib = import("GLib")
 class Fixture extends Linux.SqgiPkgLinuxDeps {{
     extracted = 0
     selected = "fixture_1_amd64.deb"
+    function prefetch_linux_debs(opts, ordered) {{}}
     function linux_deb_archive_metadata(opts, name) {{ return {{ basename = selected }} }}
     function linux_deb_sysroot_seed_packages(opts) {{ return ["fixture:amd64"] }}
     function resolve_linux_deb_packages(opts, seeds) {{ return seeds }}

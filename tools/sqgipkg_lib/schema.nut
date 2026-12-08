@@ -4,7 +4,7 @@ class SqgiPkgSchema extends Base.SqgiPkgOptions {
     function schema_fields() {
         return {
             manifest = ["$schema","app_id", "appimage_arch", "appimagetool", "appimagetool_cache", "build_dir", "compile_scripts", "desktop_categories", "desktop_comment", "desktop_icon", "desktop_terminal", "entry", "files", "gdk_backend", "gdk_pixbuf_loaders", "gio_modules", "gsettings_schemas", "gstreamer_plugins", "gtk_data", "gtk_font_name", "gtk_icon_theme", "gtk_prefer_dark", "gtk_theme", "icon", "includes", "keep_appdir", "libraries", "linux", "linux_arches", "name", "native_projects", "output", "refresh_appimagetool", "resources", "script", "script_dirs", "scripts", "sqgi_source", "target", "typelibs", "windows", "schema_version", "runtime", "features", "native", "platforms"],
-            linux = ["ooblerg_packages", "ooblerg_repository", "arches", "build", "copy_dependencies", "deb", "deb_download", "deb_package_cache", "deb_packages", "deb_refresh", "deb_suite", "deb_sysroot_cache", "download_packages", "library_dirs", "package_cache", "packages", "refresh_packages", "suite", "sysroot", "sysroot_cache"],
+            linux = ["runtime", "ooblerg_packages", "ooblerg_repository", "arches", "build", "copy_dependencies", "deb", "deb_download", "deb_package_cache", "deb_packages", "deb_refresh", "deb_suite", "deb_sysroot_cache", "download_packages", "library_dirs", "package_cache", "packages", "refresh_packages", "suite", "sysroot", "sysroot_cache"],
             windows = ["package_source", "runtime", "auto_packages", "build", "build_dependencies", "build_dir", "build_packages", "cmake_toolchain", "console", "download_packages", "files", "fonts", "gdk_backend", "gtk_font_name", "gtk_icon_theme", "gtk_prefer_dark", "gtk_theme", "libraries", "meson_cross_file", "sysroot", "native_dependencies", "native_projects", "nsis", "nsis_options", "package_cache", "packages", "refresh_packages", "repo_url", "typelibs"],
             sqgi_source = ["branch", "cache", "cache_dir", "commit", "dir", "git", "path", "ref", "repo", "shallow", "submodules", "tag", "update"],
             entry = ["executable", "linux", "path", "project", "script", "source_root", "type", "windows", "android"],
@@ -18,7 +18,7 @@ class SqgiPkgSchema extends Base.SqgiPkgOptions {
             gi = ["strategy", "namespace", "version", "library"],
             runtime = ["sqgi", "source", "jit"],
             platforms = ["linux", "windows"],
-            platform_linux = ["architectures", "baseline"],
+            platform_linux = ["architectures", "baseline", "runtime"],
             platform_windows = ["architectures", "format"]
         }
     }
@@ -42,15 +42,16 @@ class SqgiPkgSchema extends Base.SqgiPkgOptions {
         local features = this.table_get(manifest, "features", [])
         if (typeof(features) != "array") this.fail("features must be an array")
         foreach (feature in features) {
-            if (!this.array_contains(["gtk4", "gstreamer", "gdk-pixbuf", "soup3"], feature)) this.fail("unknown feature: " + feature)
+            if (!["gtk4", "gstreamer", "gdk-pixbuf", "soup3"].contains(feature)) this.fail("unknown feature: " + feature)
             opts.features.push(feature)
         }
         local native = this.table_get(manifest, "native", [])
-        if (typeof(native) != "array") this.fail("native must be an array")
+        if (typeof(native) == "table") native = [native]
+        if (typeof(native) != "array") this.fail("native must be an object or array")
         if ((features.len() > 0 || runtime != null || native.len() > 0) && opts.linux.deb.download_forced == null) {
             opts.linux.deb.download = true
         }
-        if (this.array_contains(features, "gtk4") && !opts.desktop_terminal_forced) opts.desktop_terminal = false
+        if (features.contains("gtk4") && !opts.desktop_terminal_forced) opts.desktop_terminal = false
         foreach (project in native) {
             local recipe = clone project
             if (!("build_system" in recipe)) recipe.build_system <- "meson"
@@ -60,6 +61,7 @@ class SqgiPkgSchema extends Base.SqgiPkgOptions {
         local platforms = this.table_get(manifest, "platforms", {})
         if ("linux" in platforms) {
             local linux = platforms.linux
+            if ("runtime" in linux) opts.linux.runtime = linux.runtime
             if ("architectures" in linux) this.append_values(opts.linux.arches, this.manifest_linux_arches(base_dir, linux.architectures))
             if ("baseline" in linux) {
                 local suites = { "ubuntu-22.04": "jammy", "ubuntu-24.04": "noble" }
@@ -94,7 +96,7 @@ class SqgiPkgSchema extends Base.SqgiPkgOptions {
             current_error_path = field_path
             if (kind == "windows" && (key == "msys2_root" || key == "msys2_prefix"))
                 this.fail(label + " is no longer supported; use Ooblerg and an owned windows.sysroot (fixed mingw64 prefix)")
-            if (!this.array_contains(fields[kind], key)) {
+            if (!fields[kind].contains(key)) {
                 if (strict) this.fail("unknown field: " + label)
                 this.diagnostic("warning", "unknown field: " + label + " (ignored)", current_error_path, "unknown_field")
                 continue
@@ -105,8 +107,9 @@ class SqgiPkgSchema extends Base.SqgiPkgOptions {
                 this.fail(label + " must be a version string containing letters, numbers, dots, underscores, plus or minus signs")
             if (kind == "windows" && key == "package_source" && item != "ooblerg") this.fail(label + " must be ooblerg; MSYS2 support has been removed")
             if (kind == "windows" && key == "runtime" && item != "inherit" && item != "package") this.fail(label + " must be inherit or package")
+            if ((kind == "linux" || kind == "platform_linux") && key == "runtime" && item != "inherit" && item != "package") this.fail(label + " must be inherit or package")
             if ((key == "windows_package" || key == "linux_package" || key == "android_package") && (typeof(item) != "string" || item == "")) this.fail(label + " requires a nonempty Ooblerg package name")
-            if (key == "windows_package" && this.starts_with(item, "mingw-w64-") && item != "mingw-w64-runtime")
+            if (key == "windows_package" && item.starts_with("mingw-w64-") && item != "mingw-w64-runtime")
                 this.fail(label + ": MSYS2 package names are no longer supported; select an Ooblerg catalog name")
             if (kind == "linux" && key == "ooblerg_packages") {
                 if (typeof(item) != "array") this.fail(label + " must be an array")
@@ -124,9 +127,9 @@ class SqgiPkgSchema extends Base.SqgiPkgOptions {
             if (key == "options") {
                 if (typeof(item) != "table") this.fail(label + " must be an object")
                 foreach (option, setting in item)
-                    if (!this.array_contains(["string", "integer", "float", "bool"], typeof(setting))) this.fail(label + "." + option + " must be scalar")
+                    if (!["string", "integer", "float", "bool"].contains(typeof(setting))) this.fail(label + "." + option + " must be scalar")
             }
-            if (this.array_contains(["features", "architectures", "targets", "depends_on"], key)) {
+            if (["features", "architectures", "targets", "depends_on"].contains(key)) {
                 if (typeof(item) != "array") this.fail(label + " must be an array")
                 foreach (entry in item) if (typeof(entry) != "string") this.fail(label + " entries must be strings")
             }
@@ -150,9 +153,9 @@ class SqgiPkgSchema extends Base.SqgiPkgOptions {
             if (kind == "entry" && key == "android") child = "entry_android"
             if (key == "native" || key == "native_dependencies") child = "native_projects"
             if (key == "linux_arches") child = "arches"
-            local nested = (kind == "manifest" && this.array_contains(["linux", "windows", "entry", "sqgi_source", "native_projects", "native", "linux_arches", "runtime", "platforms"], key)) ||
+            local nested = (kind == "manifest" && ["linux", "windows", "entry", "sqgi_source", "native_projects", "native", "linux_arches", "runtime", "platforms"].contains(key)) ||
                 (kind == "linux" && (key == "deb" || key == "arches")) ||
-                (kind == "windows" && this.array_contains(["native_projects", "native_dependencies", "build_dependencies", "nsis_options"], key)) ||
+                (kind == "windows" && ["native_projects", "native_dependencies", "build_dependencies", "nsis_options"].contains(key)) ||
                 (kind == "arches" && (key == "deb" || key == "native_projects")) || (kind == "native_projects" && key == "gi") || kind == "platforms" || (kind == "entry" && key == "android")
             if (key == "build_dependencies") child = "native_projects"
             if (key == "files" || key == "fonts") nested = true
@@ -168,12 +171,13 @@ class SqgiPkgSchema extends Base.SqgiPkgOptions {
                 } else this.validate_manifest_schema(item, child, label, strict, field_path)
             }
             current_error_path = field_path
-            if (this.array_contains(["compile_scripts", "keep_appdir", "desktop_terminal", "download", "update",
+            if (["compile_scripts", "keep_appdir", "desktop_terminal", "download", "update",
                     "shallow", "submodules", "stage", "console", "auto_packages", "download_packages",
-                    "refresh_packages", "copy_dependencies", "inherit_native_projects", "jit"], key) && typeof(item) != "bool")
+                    "refresh_packages", "deb_download", "deb_refresh", "copy_dependencies",
+                    "inherit_native_projects", "jit"].contains(key) && typeof(item) != "bool")
                 this.fail(label + " must be a boolean")
-            if (this.array_contains(["name", "app_id", "desktop_comment", "target", "script", "build_dir", "output", "dir", "repo",
-                    "ref", "branch", "suite", "build_system", "baseline", "format"], key) && typeof(item) != "string")
+            if (["name", "app_id", "desktop_comment", "target", "script", "build_dir", "output", "dir", "repo",
+                    "ref", "branch", "suite", "build_system", "baseline", "format"].contains(key) && typeof(item) != "string")
                 this.fail(label + " must be a string")
         }
         current_error_path = null

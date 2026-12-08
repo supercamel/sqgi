@@ -96,7 +96,7 @@ M.tar_read <- function(path, callback) {
             if (!bytes.get_size()) throw "Truncated TAR archive"
             parts.push(bytes.get_data()); length += bytes.get_size()
         }
-        return C.concat(parts, "")
+        return parts.join("")
     }
     local global = {}, attributes = {}, error = null
     try {

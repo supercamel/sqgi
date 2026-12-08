@@ -58,7 +58,7 @@ class Inspection {
                 local debug = function(command, image, cwd) {
                     local result = host.process(["/usr/sbin/debugfs", "-R", command, image], cwd, null, true)
                     if (result.status) throw "Android userspace extraction failed: " + result.stderr
-                    foreach (line in split(result.stdout + result.stderr, "\n")) if (line != "" && !C.starts(line, "debugfs ") && line.find("Operation not permitted while changing ownership of ") == null)
+                    foreach (line in split(result.stdout + result.stderr, "\n")) if (line != "" && !line.starts_with("debugfs ") && line.find("Operation not permitted while changing ownership of ") == null)
                         throw "Android userspace extraction failed: " + line
                 }
                 C.mkdir(sysroot + "/system")
@@ -73,14 +73,14 @@ class Inspection {
                 Gio.File.new_for_path(sysroot + "/system/bin/linker64").make_symbolic_link("../../apex/com.android.runtime/bin/linker64", null)
                 foreach (path in C.walk(sysroot)) if (C.is_link(path)) {
                     local target = GLib.file_read_link(path)
-                    if (C.starts(target, "/")) {
+                    if (target.starts_with("/")) {
                         local relative = strip(C.process(["realpath", "-m", "-s", "--relative-to=" + GLib.path_get_dirname(path), "--", sysroot + target]))
                         C.remove(path); Gio.File.new_for_path(path).make_symbolic_link(relative, null)
                     }
                 }
                 C.mkdir(sysroot + "/linkerconfig"); C.write(sysroot + "/linkerconfig/ld.config.txt", CONFIG)
                 foreach (name in ["system/bin/linker64", "system/lib64/libandroid.so", "apex/com.android.runtime/lib64/bionic/libc.so"])
-                    if (!C.starts(C.read(sysroot + "/" + name), "\x7fELF")) throw "Android inspection userspace lacks " + name
+                    if (!C.read(sysroot + "/" + name).starts_with("\x7fELF")) throw "Android inspection userspace lacks " + name
                 C.atomic_json(temporary + "/inspection.json", { identity = self.identity, qemu_sha256 = C.file_hash(temporary + "/host/usr/bin/" + self.program), sysroot = Exports.inventory(sysroot) })
                 C.remove(work); C.move(temporary, self.directory)
             }, parent)
@@ -92,7 +92,7 @@ class Inspection {
         foreach (name in ["LD_LIBRARY_PATH", "LD_PRELOAD", "GI_TYPELIB_PATH"]) env[name] <- null
         local paths = clone libraries
         foreach (path in ["system/lib64", "apex/com.android.runtime/lib64/bionic", "apex/com.android.art/lib64", "apex/com.android.i18n/lib64"]) paths.push(root + "/" + path)
-        local command = ["timeout", "120", qemu, "-L", root, "-E", "LD_LIBRARY_PATH=" + C.concat(paths, ":"), "-E", "GI_TYPELIB_PATH=" + C.concat(typelibs, ":"), binary]
+        local command = ["timeout", "120", qemu, "-L", root, "-E", "LD_LIBRARY_PATH=" + paths.join(":"), "-E", "GI_TYPELIB_PATH=" + typelibs.join(":"), binary]
         command.extend(arguments)
         local parent = GLib.path_get_dirname(C.realpath(binary))
         if (parent.find("\n") != null || parent.find("\r") != null) throw "Android execution paths cannot contain newlines"
