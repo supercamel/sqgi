@@ -68,6 +68,24 @@ void SQString::Release()
     }
 }
 
+SQString *SQString::CreateUninterned(SQSharedState *ss, SQInteger len, SQInteger alloclen)
+{
+    if(alloclen < len) {
+        alloclen = len;
+    }
+    SQString *t = (SQString *)SQ_MALLOC(sizeof(SQString) + sq_rsl(alloclen));
+    new (t) SQString;
+    t->_sharedstate = ss;
+    t->_len = len;
+    t->_alloclen = alloclen;
+    t->_hash = 0;
+    t->_hashvalid = false;
+    t->_instringtable = false;
+    t->_next = NULL;
+    t->_val[len] = _SC('\0');
+    return t;
+}
+
 SQInteger SQString::Next(const SQObjectPtr &refpos, SQObjectPtr &outkey, SQObjectPtr &outval)
 {
     SQInteger idx = (SQInteger)TranslateIndex(refpos);

@@ -476,6 +476,10 @@ bool SQJitObjectPlan::Build(SQFunctionProto *proto,SQObjectPtr *entry,SQClosure 
     p->_bgenerator=false; p->_varparams=0; p->_name=proto->_name; p->_sourcename=proto->_sourcename;
     std::copy(impl->code.begin(),impl->code.end(),p->_instructions);
     for(size_t n=0;n<impl->literals.size();++n) p->_literals[n]=impl->literals[n];
+    impl->objects.clear(); impl->objects.shrink_to_fit();
+    impl->prepared.clear(); impl->prepared.shrink_to_fit();
+    impl->code.clear(); impl->code.shrink_to_fit();
+    impl->literals.clear(); impl->literals.shrink_to_fit();
     return true;
 }
 SQFunctionProto *SQJitObjectPlan::Lowered() const

@@ -11,4 +11,9 @@ constexpr SQOpcode SQJIT_OP_VECTOR_LEN = (SQOpcode)0x84;
 constexpr SQOpcode SQJIT_OP_INSTANCE = (SQOpcode)0x85;
 constexpr SQOpcode SQJIT_OP_CLASS_GUARD = (SQOpcode)0x86;
 constexpr SQOpcode SQJIT_OP_INPUT_LOAD = (SQOpcode)0x87;
+constexpr SQOpcode SQJIT_OP_VECTOR_SET = (SQOpcode)0x88;
+constexpr SQOpcode SQJIT_OP_VECTOR_ALLOC = (SQOpcode)0x89;
+constexpr SQOpcode SQJIT_OP_SELF_CALL = (SQOpcode)0x8A;
+constexpr SQOpcode SQJIT_OP_STR_LEN = (SQOpcode)0x8B;
+constexpr SQOpcode SQJIT_OP_STR_GET = (SQOpcode)0x8C;
 #endif

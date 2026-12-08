@@ -1503,6 +1503,132 @@ void test_cairo_metadata()
     }
 }
 
+void test_stdlib_metadata()
+{
+    std::unique_ptr<MetadataProvider> metadata = make_gi_metadata_provider();
+    Analyzer analyzer(*metadata);
+
+    const std::string valid_stdlib =
+        "local a = min(1, 2) + min(1, 2, 3) + max(1, 2, 3, 4)\n"
+        "local b = clamp(5, 0, 10) + lerp(0, 10, 0.5) + sign(-3)\n"
+        "local c = deg2rad(90) + rad2deg(PI) + wrap(-10.0, 360.0)\n"
+        "local d = abs(-3.5) + round(3.14) + round(3.14159, 2)\n"
+        "local e = TAU + HALF_PI + E + SQRT2 + LN2 + LN10 + RAND_MAX\n"
+        "local r1 = range(5)\n"
+        "local r2 = range(1, 5)\n"
+        "local r3 = range(0, 10, 2)\n"
+        "local cp = deep_copy({ x = [1, 2] })\n"
+        "local sg = strip(\" a \") + strip(\"xxa\", \"x\")\n"
+        "local sl = lstrip(\" a \") + lstrip(\"xxa\", \"x\")\n"
+        "local sr = rstrip(\" a \") + rstrip(\"axx\", \"x\")\n"
+        "local s = \"  hello world  \"\n"
+        "local t1 = s.strip().lstrip().rstrip(\"!\")\n"
+        "local t2 = t1.contains(\"hello\") && t1.starts_with(\"h\") && t1.ends_with(\"d\")\n"
+        "local t3 = t1.rfind(\"l\") != null && t1.rfind(\"l\", 4) != null\n"
+        "local t4 = t1.replace(\"o\", \"0\") + t1.replace(\"o\", \"0\", 1)\n"
+        "local t5 = t1.split(\" \").contains(\"hello\")\n"
+        "local t6 = t1.split(\" \", 1).len()\n"
+        "local t7 = \"a\\nb\".split_lines().len() + \"a\\nb\".split_lines(true).len()\n"
+        "local t8 = \"-\".repeat(4) + \"42\".pad_start(5) + \"42\".pad_start(5, \"0\")\n"
+        "local t9 = \"42\".pad_end(5) + \"42\".pad_end(5, \"0\")\n"
+        "local arr = [1, 2, 2, 3]\n"
+        "local a1 = arr.contains(2) && arr.any() && arr.any(@(x) x > 2)\n"
+        "local a2 = arr.all() && arr.all(@(x) x > 0)\n"
+        "local a3 = arr.sum() + arr.sum(10) + r3.sum()\n"
+        "local a4 = arr.unique().join() + arr.unique().join(\", \")\n"
+        "local a5 = [[1], [2, [3]]].flatten().len() + [[1], [2]].flatten(-1).len()\n"
+        "local tbl = { x = 1 }\n"
+        "local tb1 = tbl.get(\"x\")\n"
+        "local tb2 = tbl.get(\"y\", 0)\n"
+        "local tb3 = tbl.update({ y = 2 }).update({ z = 3 }, { w = 4 })\n"
+        "local tb4 = tbl.merge().merge({ a = 1 }, { b = 2 }).entries().len()\n"
+        "local shadow = { get = function(x, y, z) { return x } }\n"
+        "local sh1 = shadow.get(1, 2, 3)\n"
+        "local dyn = import(strip(\"Gio \"))\n";
+    SourceResult valid = analyzer.analyze("stdlib-valid.nut", valid_stdlib);
+    CHECK(valid.diagnostics.empty(),
+          "valid stdlib calls and chained delegate methods must pass");
+
+    for (const std::string &bad : {
+            "min(1)", "max()", "clamp(1, 2)", "clamp(1, 2, 3, 4)",
+            "lerp(1, 2)", "sign()", "deg2rad()", "rad2deg(1, 2)",
+            "wrap(1)", "round()", "round(1, 2, 3)", "abs()",
+            "range()", "range(1, 2, 3, 4)", "deep_copy()", "deep_copy(1, 2)",
+            "strip()", "strip(\"a\", \"b\", \"c\")", "lstrip()", "rstrip()",
+            "\"a\".contains()", "\"a\".starts_with()",
+            "\"a\".ends_with(\"a\", \"b\")", "\"a\".rfind()",
+            "\"a\".strip(\" \", \"x\")", "\"a\".lstrip(\" \", \"x\")",
+            "\"a\".rstrip(\" \", \"x\")", "\"a\".replace(\"a\")",
+            "\"a\".replace(\"a\", \"b\", 1, 2)", "\"a\".split()",
+            "\"a\".split_lines(true, false)", "\"a\".repeat()",
+            "\"a\".pad_start()", "\"a\".pad_end(5, \"0\", \"x\")",
+            "[1].contains()", "[1].join(\",\", \"x\")", "[1].any(1, 2)",
+            "[1].all(1, 2)", "[1].sum(0, 1)", "[1].unique(1)",
+            "[1].flatten(1, 2)", "({ a = 1 }).get()",
+            "({ a = 1 }).get(\"a\", 0, 1)", "({ a = 1 }).update()",
+            "({ a = 1 }).entries(1)"}) {
+        CHECK(has_code(analyzer.analyze("stdlib-arity.nut", bad + "\n").diagnostics,
+                       "SQGI103"),
+              "wrong stdlib arity must be diagnosed: " + bad);
+    }
+
+    SourceResult bad_string =
+        analyzer.analyze("stdlib-str.nut", "\"hello\".startsWith(\"h\")\n");
+    CHECK(has_code(bad_string.diagnostics, "SQGI101") &&
+              bad_string.diagnostics[0].message.find("string has no member 'startsWith'") !=
+                  std::string::npos &&
+              bad_string.diagnostics[0].help == "did you mean 'starts_with'?",
+          "string delegate typo produces SQGI101 with suggestion");
+
+    SourceResult bad_dyn_string =
+        analyzer.analyze("stdlib-dynstr.nut",
+                         "\"  hi  \".strip().startsWith(\"h\")\n");
+    CHECK(has_code(bad_dyn_string.diagnostics, "SQGI101"),
+          "chained dynamic string delegate typo produces SQGI101");
+
+    SourceResult bad_array =
+        analyzer.analyze("stdlib-arr.nut", "[1, 2].contians(1)\n");
+    CHECK(has_code(bad_array.diagnostics, "SQGI101") &&
+              bad_array.diagnostics[0].message.find("array has no member 'contians'") !=
+                  std::string::npos &&
+              bad_array.diagnostics[0].help == "did you mean 'contains'?",
+          "array delegate typo produces SQGI101 with suggestion");
+
+    SourceResult bad_range_arr =
+        analyzer.analyze("stdlib-range.nut", "range(3).flaten()\n");
+    CHECK(has_code(bad_range_arr.diagnostics, "SQGI101"),
+          "range() return value is tracked as array");
+
+    MemoryFiles files;
+    files.files["/stdlib/mod.nut"] = "return { alpha = 1, beta = 2 }\n";
+    files.files["/stdlib/ok.nut"] =
+        "local M = import(\"mod.nut\")\n"
+        "local v = M.get(\"alpha\", 0)\n"
+        "local e = M.entries()\n"
+        "local m = M.merge({ gamma = 3 })\n"
+        "local k = M.keys()\n"
+        "local n = M.len()\n";
+    files.files["/stdlib/bad.nut"] =
+        "local M = import(\"mod.nut\")\n"
+        "local x = M.alhpa\n"
+        "local y = M.get()\n";
+    ProjectChecker checker(*metadata, files);
+    CHECK(checker.check({"/stdlib/ok.nut"}).diagnostics.empty(),
+          "table delegate methods are allowed on sealed imported module tables");
+    CheckResult sealed_bad = checker.check({"/stdlib/bad.nut"});
+    CHECK(has_code(sealed_bad.diagnostics, "SQGI101") &&
+              has_code(sealed_bad.diagnostics, "SQGI103"),
+          "sealed imported module table still diagnoses typos and delegate arity");
+
+    Value unknown_stdlib;
+    unknown_stdlib.kind = ValueKind::Callable;
+    unknown_stdlib.namespace_name = "__stdlib";
+    unknown_stdlib.type_name = "other";
+    unknown_stdlib.member_name = "none";
+    CHECK(metadata->call_result(unknown_stdlib, {}).kind == ValueKind::Unknown,
+          "unknown stdlib callable returns Unknown");
+}
+
 void test_real_metadata()
 {
     std::unique_ptr<MetadataProvider> metadata = make_gi_metadata_provider();
@@ -1607,6 +1733,7 @@ int main()
     test_real_file_system();
     test_deterministic_metadata();
     test_real_metadata();
+    test_stdlib_metadata();
     test_cairo_metadata();
     test_generated_robustness();
 

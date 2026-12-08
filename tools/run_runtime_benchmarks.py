@@ -75,14 +75,20 @@ def main():
         binaries['sqgi_pgo'] = args.sqgi_pgo.resolve()
     if args.sqgi_baseline:
         binaries['sqgi_baseline'] = args.sqgi_baseline.resolve()
-    sq_name, port_name, expected_count, float_kernels = {
-        'kernels': ('test_jit_perf_correctness.nut', 'jit_kernels', 15, FLOAT_KERNELS),
-        'applications': ('bench_application_workloads.nut', 'application_workloads', 8, {'filter_stream'}),
-        'roots': ('bench_root_workloads.nut', 'root_workloads', 4, set()),
-    }[args.suite]
-    sq_script = root / 'test' / sq_name
-    js_script = f'node_{port_name}.js'
-    py_script = f'python_{port_name}.py'
+    if args.suite == 'kernels':
+        sq_script = root / 'benchmarks/harnesses/sqgi_runner.nut'
+        js_path = root / 'benchmarks/harnesses/js_runner.js'
+        py_path = root / 'benchmarks/harnesses/python_runner.py'
+        expected_count = 50
+        float_kernels = FLOAT_KERNELS
+    else:
+        sq_name, port_name, expected_count, float_kernels = {
+            'applications': ('bench_application_workloads.nut', 'application_workloads', 8, {'filter_stream'}),
+            'roots': ('bench_root_workloads.nut', 'root_workloads', 4, set()),
+        }[args.suite]
+        sq_script = root / 'test' / sq_name
+        js_path = root / 'demo/benchmarks' / f'node_{port_name}.js'
+        py_path = root / 'demo/benchmarks' / f'python_{port_name}.py'
     envs, commands, runtime_metadata = {}, {}, {}
     for name, binary in binaries.items():
         env = dict(os.environ, SQGI_JIT=str(args.jit),
@@ -98,9 +104,9 @@ def main():
         runtime_metadata[name] = dict(binary=str(binary), sha256=hashlib.sha256(binary.read_bytes()).hexdigest(),
                                       integer_bytes=8, float_bytes=8, build=cache_settings(binary))
         runtime_metadata[name]['profile_identity'] = profile_identity(runtime_metadata[name]['build'])
-    for name, binary, script in [('node', args.node, js_script),
-                                 ('gjs', args.gjs, js_script),
-                                 ('python', args.python, py_script)]:
+    for name, binary, script_path in [('node', args.node, js_path),
+                                      ('gjs', args.gjs, js_path),
+                                      ('python', args.python, py_path)]:
         resolved = shutil.which(binary)
         if not resolved:
             parser.error(f'{name} executable unavailable: {binary}')
@@ -109,10 +115,9 @@ def main():
         mode = ['-m'] if name == 'gjs' and args.gjs_mode == 'module' else []
         if name == 'gjs':
             runtime_metadata[name]['mode'] = args.gjs_mode
-        commands[name] = [resolved, *mode, str(root / 'demo/benchmarks' / script),
+        commands[name] = [resolved, *mode, str(script_path),
                           str(args.iterations), str(args.warmups), str(args.seed)]
-    sources = [sq_script, root / 'demo/benchmarks' / js_script,
-               root / 'demo/benchmarks' / py_script]
+    sources = [sq_script, js_path, py_path]
     if args.cpp:
         binary = args.cpp.resolve()
         details = dict(line.split('\t', 1) for line in subprocess.check_output(
@@ -126,7 +131,7 @@ def main():
             representation='typed fixed fields/arrays; unordered_map string keys; growing vector')
         envs['cpp'] = os.environ.copy()
         commands['cpp'] = [str(binary), str(args.iterations), str(args.warmups)]
-        sources.append(root / 'demo/benchmarks/cpp_jit_kernels.cpp')
+        sources.append(root / 'benchmarks/harnesses/cpp_runner.cpp')
     names = list(commands)
     prefix = ['taskset', '-c', str(args.cpu)] if args.cpu is not None else []
     metadata = dict(runtimes=runtime_metadata, platform=platform.platform(), runs=args.runs,

@@ -30,6 +30,156 @@ static SQObjectPtr named(SQVM *v,const char *name) {
 static SQInteger short_length(HSQUIRRELVM v) {sq_pushinteger(v,1);return 1;}
 static SQInteger release_hook(SQUserPointer,SQInteger) {++releases;return 0;}
 
+static void test_specialize_regressions() {
+    for(bool enabled:{false,true}) {
+        SQVM *v=sq_open(1024);
+        sq_enabledebuginfo(v,SQTrue);
+        SQJitContext &ctx=sqjit_context(v->_sharedstate);
+        ctx.enabled=enabled;ctx.threshold=2;
+        bool ok=run(v,R"SQ(
+class Box {
+    arr = null;
+    other = null;
+    constructor(a) { arr = a; other = 0; }
+    function count() { return arr.len(); }
+    function neg_set(v) { arr[-1] = v; }
+    function alias_set(v) {
+        local a = arr;
+        arr = v;
+        a[0] = v;
+    }
+    function multi_set(v, i) {
+        other = v;
+        arr[i] = v;
+    }
+    function self_idx(i) {
+        i = arr;
+        return i[i];
+    }
+}
+function fake_abs(x) {
+    x = 0;
+    return x < x ? -x : x;
+}
+function real_abs(x) {
+    return x < 0 ? -x : x;
+}
+
+box <- Box([10, 20, 30]);
+count_fn <- Box.count;
+
+// Warm up count(), real_abs(), fake_abs(), multi_set()
+for(local n = 0; n < 10; n++) {
+    if(box.count() != 3) throw "count";
+    if(real_abs(-5) != 5 || real_abs(5) != 5) throw "real_abs";
+    if(fake_abs(-5) != 0) throw "fake_abs";
+    box.multi_set(n, 0);
+    if(box.other != n || box.arr[0] != n) throw "multi_set";
+}
+
+// 1. Negative constant array index must throw and NOT overwrite box.arr
+for(local n = 0; n < 5; n++) {
+    local threw = false;
+    try { box.neg_set(999); } catch(e) { threw = true; }
+    if(!threw) throw "neg_set did not throw";
+    if(typeof box.arr != "array") throw "neg_set overwrote box.arr!";
+}
+
+// 2. Stale field alias must mutate the saved array, not re-read box.arr
+for(local n = 0; n < 5; n++) {
+    local orig = [1, 2];
+    box.arr = orig;
+    box.alias_set(77);
+    if(box.arr != 77) throw "alias_set box.arr";
+    if(orig[0] != 77) throw "alias_set orig[0]";
+}
+
+// 3. Self-indexed parameter overwrite must throw (indexing array by array), not return arr[i]
+box.arr = [10, 20, 30];
+for(local n = 0; n < 5; n++) {
+    local threw = false;
+    try { box.self_idx(1); } catch(e) { threw = true; }
+    if(!threw) throw "self_idx did not throw";
+}
+
+// 4. real_abs(INT64_MIN) wraps identically to interpreter without UB
+local imin = -9223372036854775807 - 1;
+if(real_abs(imin) != imin) throw "real_abs(INT64_MIN)";
+)SQ");
+        CHECK(ok);
+        if(ok && enabled) {
+            // 5. SQ_JIT_NATIVE_FIELD_ARRAY_LEN_ACCESSOR must respect array.len override
+            SQObjectPtr count_fn = named(v, "count_fn");
+            auto proto = _closure(count_fn)->_function;
+            if(proto->_jit && proto->_jit->_entry &&
+                proto->_jit->_entry->_native_kind == SQ_JIT_NATIVE_FIELD_ARRAY_LEN_ACCESSOR) {
+                auto entry = (SQJitNativeObjectFn)proto->_jit->_entry->_code.Entry();
+                SQObjectPtr args[] = {named(v, "box")}, out;
+                SQJitExecutionScope scope(ctx, v);
+                CHECK(entry(args, &out, _closure(count_fn)) == SQ_JIT_NATIVE_RETURNED && _integer(out) == 3);
+                SQObjectPtr original = v->_sharedstate->_array_len_closure;
+                sq_newclosure(v, short_length, 0);
+                HSQOBJECT replacement;
+                sq_getstackobj(v, -1, &replacement);
+                v->_sharedstate->_array_len_closure = replacement;
+                sq_pop(v, 1);
+                CHECK(entry(args, &out, _closure(count_fn)) == SQ_JIT_NATIVE_GUARD_FAILED);
+                v->_sharedstate->_array_len_closure = original;
+            }
+            // 6. Non-transactional multi-setter: if setter 1 fails guard, setter 0 must NOT have mutated box.other
+            SQObjectPtr multi_fn;
+            _class(named(v, "Box"))->Get(SQObjectPtr(SQString::Create(v->_sharedstate, "multi_set")), multi_fn);
+            auto mproto = _closure(multi_fn)->_function;
+            if(mproto->_jit && mproto->_jit->_entry &&
+                mproto->_jit->_entry->_native_kind == SQ_JIT_NATIVE_SETTER) {
+                auto entry = (SQJitNativeObjectFn)mproto->_jit->_entry->_code.Entry();
+                SQObjectPtr box_obj = named(v, "box");
+                SQObjectPtr before_other;
+                _instance(box_obj)->Get(SQObjectPtr(SQString::Create(v->_sharedstate, "other")), before_other);
+                SQObjectPtr args[] = {box_obj, SQObjectPtr(SQInteger(12345)), SQObjectPtr(SQInteger(99))}, out;
+                SQJitExecutionScope scope(ctx, v);
+                CHECK(entry(args, &out, _closure(multi_fn)) == SQ_JIT_NATIVE_GUARD_FAILED);
+                SQObjectPtr after_other;
+                _instance(box_obj)->Get(SQObjectPtr(SQString::Create(v->_sharedstate, "other")), after_other);
+                CHECK(_integer(after_other) == _integer(before_other));
+            }
+            // 7. Checked array float setter (_set with typeof/bounds check and tofloat)
+            CHECK(run(v, R"SQ(
+class Vec {
+    data = null;
+    constructor(a) { data = a; }
+    function _get(i) { if(typeof i != "integer") throw null; if(i < 0 || i >= data.len()) throw "idx"; return data[i]; }
+    function _set(i, v) { if(typeof i != "integer" || i < 0 || i >= data.len()) throw "idx"; data[i] = v.tofloat(); }
+}
+class Power {
+    source_cell_voltage = null;
+    nominal_cell_voltage = 3.7;
+    function sourceVoltage() { return source_cell_voltage == null ? nominal_cell_voltage : source_cell_voltage; }
+}
+function safe_div(a, b, fallback = 0.0) { return b > 0.0 ? (a / b) : fallback; }
+vec <- Vec([1.0, 2.0, 3.0]);
+pwr <- Power();
+for(local n = 0; n < 10; n++) {
+    vec[1] = n;
+    if(typeof vec[1] != "float" || vec[1] != n.tofloat()) throw "vec_set";
+    if(pwr.sourceVoltage() != 3.7) throw "pwr_null";
+    if(safe_div(10.0, 2.0) != 5.0 || safe_div(10.0, 0.0) != 0.0 || safe_div(10.0, 0.0, 9.0) != 9.0) throw "safe_div";
+}
+pwr.source_cell_voltage = 4.1;
+if(pwr.sourceVoltage() != 4.1) throw "pwr_val";
+local caught = false;
+try { vec[5] = 1.0; } catch(e) { caught = (e == "idx"); }
+if(!caught) throw "vec_oob";
+)SQ"));
+            SQObjectPtr vset = _class(named(v, "Vec"))->_metamethods[MT_SET];
+            auto vp = _closure(vset)->_function;
+            CHECK(vp->_jit && vp->_jit->_entry &&
+                vp->_jit->_entry->_native_kind == SQ_JIT_NATIVE_FIELD_ARRAY_CHECKED_FLOAT_SETTER);
+        }
+        sq_close(v);
+    }
+}
+
 int main() {
     for(bool enabled:{false,true}) {
         SQVM *v=sq_open(1024);
@@ -126,6 +276,7 @@ box.items=[11,22,33];
         }
         sq_close(v);
     }
+    test_specialize_regressions();
     if(!failures)std::puts("checked accessor JIT tests passed");
     return failures?1:0;
 }

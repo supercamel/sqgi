@@ -11,7 +11,8 @@ import subprocess
 import sys
 
 FLOAT_KERNELS = {'float_call', 'array_float', 'vector', 'matrix',
-                 'math_intrinsic', 'math_variable'}
+                 'math_intrinsic', 'math_variable', 'nbody_step', 'rk4_oscillator',
+                 'biquad_dsp', 'fft_radix2', 'ray_sphere', 'lu_solve_4x4'}
 
 
 def positive(value):
@@ -21,7 +22,7 @@ def positive(value):
     return result
 
 
-def parse(output, expected_count=15, float_kernels=FLOAT_KERNELS):
+def parse(output, expected_count=50, float_kernels=FLOAT_KERNELS):
     rows = {}
     for line in output.splitlines():
         fields = line.split('\t')
@@ -54,9 +55,9 @@ def main():
     env['LD_LIBRARY_PATH'] = str(sqgi.parent) + (':' + env['LD_LIBRARY_PATH'] if env.get('LD_LIBRARY_PATH') else '')
     prefix = ['taskset', '-c', str(args.cpu)] if args.cpu is not None else []
     commands = {
-        'sqgi': [str(sqgi), str(root / 'test/test_jit_perf_correctness.nut'), '--bench',
+        'sqgi': [str(sqgi), str(root / 'benchmarks/harnesses/sqgi_runner.nut'), '--bench',
                  f'--iterations={args.iterations}', f'--warmups={args.warmups}'],
-        'node': [args.node, str(root / 'demo/benchmarks/node_jit_kernels.js'),
+        'node': [args.node, str(root / 'benchmarks/harnesses/js_runner.js'),
                  str(args.iterations), str(args.warmups)],
     }
     widths = subprocess.check_output(

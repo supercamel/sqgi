@@ -18,7 +18,7 @@ namespace {
 bool same(const SQObject &a,const SQObject &b){return sq_type(a)==sq_type(b) && _rawval(a)==_rawval(b);}
 bool callable(const SQObject &v){return sq_type(v)==OT_CLOSURE || sq_type(v)==OT_NATIVECLOSURE;}
 bool snapshot(SQClass *c,const SQObjectPtr &key,SQJitClassBinding &b){
-    if(!c->_locked || c->_base || c->_udsize || c->_defaultvalues.size()==0 || c->_defaultvalues.size()>8)return false;
+    if(!c->_locked || c->_base || c->_udsize || c->_hook || c->_typetag || c->_defaultvalues.size()==0 || c->_defaultvalues.size()>8)return false;
     b.key=key;b.target=SQObjectPtr(c->GetWeakRef(OT_CLASS));b.constructor=c->_constructoridx;
     b.fields.resize(c->_defaultvalues.size());
     for(SQUnsignedInteger n=0;n<c->_defaultvalues.size();++n){
@@ -123,7 +123,7 @@ bool sqjit_class_bindings_match(const std::vector<SQJitClassBinding> &bindings,S
         const auto &expected=_weakref(b.target)->_obj;SQObjectPtr value;
         if(sq_type(expected)!=OT_CLASS || !_table(entry[0])->GetRaw(b.key,value) || !same(value,expected))return false;
         auto c=_class(value);
-        if(!c->_locked || c->_base || c->_udsize || c->_constructoridx!=b.constructor ||
+        if(!c->_locked || c->_base || c->_udsize || c->_hook || c->_typetag || c->_constructoridx!=b.constructor ||
            c->_defaultvalues.size()!=b.defaults.size() || c->_methods.size()!=b.methods.size())return false;
         for(size_t n=0;n<b.defaults.size();++n){
             if(!same(c->_defaultvalues[n].val,b.defaults[n]))return false;

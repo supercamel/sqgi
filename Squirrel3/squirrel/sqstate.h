@@ -98,6 +98,23 @@ public:
     SQObjectPtr _array_len_closure;
     SQObjectPtr _array_append_closure;
     SQObjectPtr _array_push_closure;
+    SQObjectPtr _empty_string;
+    SQObjectPtr _ascii_char_strings[128];
+    SQObjectPtr _small_int_strings[100];
+    const SQObjectPtr &InitEmptyString();
+    const SQObjectPtr &InitAsciiCharString(unsigned char c);
+    const SQObjectPtr &InitSmallIntString(SQInteger n);
+    inline const SQObjectPtr &GetEmptyString() {
+        return sq_type(_empty_string) == OT_STRING ? _empty_string : InitEmptyString();
+    }
+    inline const SQObjectPtr &GetAsciiCharString(unsigned char c) {
+        const SQObjectPtr &slot = _ascii_char_strings[c];
+        return sq_type(slot) == OT_STRING ? slot : InitAsciiCharString(c);
+    }
+    inline const SQObjectPtr &GetSmallIntString(SQInteger n) {
+        const SQObjectPtr &slot = _small_int_strings[n];
+        return sq_type(slot) == OT_STRING ? slot : InitSmallIntString(n);
+    }
     static const SQRegFunction _array_default_delegate_funcz[];
     SQObjectPtr _string_default_delegate;
     static const SQRegFunction _string_default_delegate_funcz[];

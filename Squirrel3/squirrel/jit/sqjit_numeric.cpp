@@ -15,7 +15,7 @@
 bool SQJitNumericPlan::Build(SQFunctionProto *p,SQObjectPtr *entry,SQClosure *closure,
     const std::vector<SQInteger> &incoming) {
     lowered.Null();bindings.clear();temporary_writes.clear();
-    if(!p || !entry || !closure || p->_bgenerator || p->_varparams || p->_noutervalues || p->_ndefaultparams ||
+    if(!p || !entry || !closure || p->_bgenerator || p->_varparams || p->_noutervalues ||
        p->_nparameters<1 || p->_nparameters>SQJitLeafPlan::MAX_PARAMETERS || p->_nparameters>p->_stacksize ||
        p->_ninstructions<=0 || p->_ninstructions>2048 ||
        p->_stacksize<=0 || p->_stacksize>=SQJitLeafPlan::MAX_SCALAR_SLOTS)return false;
@@ -38,8 +38,27 @@ bool SQJitNumericPlan::Build(SQFunctionProto *p,SQObjectPtr *entry,SQClosure *cl
         }
         if(prep<0 || preparations[prep])continue;
         const auto &prepare=p->_instructions[prep];
-        if(prepare.op!=_OP_PREPCALLK || prepare._arg3!=i._arg2 || prepare._arg0!=i._arg1 ||
-           prepare._arg0==prepare._arg3 || prepare._arg1<0 || prepare._arg1>=p->_nliterals)continue;
+        if((prepare.op!=_OP_PREPCALLK && prepare.op!=_OP_PREPCALL) || prepare._arg3!=i._arg2 || prepare._arg0!=i._arg1 ||
+           prepare._arg0==prepare._arg3)continue;
+        SQInteger key_literal=-1,key_load=-1;
+        bool key_from_dload=false;
+        if(prepare.op==_OP_PREPCALLK){
+            if(prepare._arg1<0 || prepare._arg1>=p->_nliterals)continue;
+            key_literal=prepare._arg1;
+        }else{
+            if(prep<=0 || analysis.leaders[prep] || preparations[prep-1])continue;
+            const auto &prev=p->_instructions[prep-1];
+            bool key_dead=prepare._arg1==prepare._arg0 || prepare._arg1==prepare._arg3 ||
+                (prep+1<p->_ninstructions && !analysis.live_in[prep+1].test(prepare._arg1));
+            if(!key_dead)continue;
+            if(prev.op==_OP_DLOAD && prev._arg2==prepare._arg1 && prev._arg0!=prev._arg2 &&
+               prev._arg3>=0 && prev._arg3<p->_nliterals){
+                key_literal=prev._arg3;key_load=prep-1;key_from_dload=true;
+            }else if(prev.op==_OP_LOAD && prev._arg0==prepare._arg1 &&
+                     prev._arg1>=0 && prev._arg1<p->_nliterals){
+                key_literal=prev._arg1;key_load=prep-1;
+            }else continue;
+        }
         bool safe=true;
         for(SQInteger at=prep+1;at<=ip;++at)if(analysis.leaders[at])safe=false;
         for(SQInteger at=prep+1;at<ip;++at)
@@ -47,7 +66,7 @@ bool SQJitNumericPlan::Build(SQFunctionProto *p,SQObjectPtr *entry,SQClosure *cl
         if(ip+1<p->_ninstructions)for(SQInteger r:{(SQInteger)prepare._arg0,(SQInteger)prepare._arg3})
             if(r!=i._arg0 && analysis.live_in[ip+1].test(r))safe=false;
         if(!safe)continue;
-        const auto &key=p->_literals[prepare._arg1];
+        const auto &key=p->_literals[key_literal];
         if(sq_type(key)!=OT_STRING)continue;
         SQInteger kind=-1;
         if(prepare._arg2==0 && sq_type(entry[0])==OT_TABLE && !closure->_env){
@@ -60,6 +79,11 @@ bool SQJitNumericPlan::Build(SQFunctionProto *p,SQObjectPtr *entry,SQClosure *cl
                  sqjit_number_conversion_guard(closure,&key)==SQ_JIT_NATIVE_RETURNED)kind=0;
         if(kind<0)continue;
         SQInteger dst=i._arg0==255?scratch:(SQInteger)i._arg0;
+        if(key_load>=0){
+            const auto &prev=p->_instructions[key_load];
+            code[key_load]=key_from_dload?SQInstruction(_OP_LOAD,prev._arg0,prev._arg1):SQInstruction(_OP_LINE);
+            temporary_writes.push_back(key_load);
+        }
         if(kind==0){
             code[prep]=SQInstruction(_OP_MOVE,prepare._arg3,prepare._arg2);
             code[ip]=SQInstruction(SQJIT_OP_TOFLOAT,dst,i._arg2);

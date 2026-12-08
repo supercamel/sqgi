@@ -22,7 +22,8 @@ static SQJitLeafValue literal(SQFunctionProto *p, SQInteger index)
 
 bool SQJitLeafPlan::Eligible(SQFunctionProto *p, bool scalar_loops)
 {
-    if(!p || p->_bgenerator || p->_varparams || p->_ndefaultparams || p->_noutervalues ||
+    if(!p || p->_bgenerator || p->_varparams || (!scalar_loops && p->_ndefaultparams) ||
+        (!scalar_loops && p->_noutervalues) || (scalar_loops && p->_noutervalues > 8) ||
         p->_stacksize <= 0 || p->_stacksize > (scalar_loops ? MAX_SCALAR_SLOTS : MAX_SLOTS) || p->_nparameters < 1 ||
         p->_nparameters > MAX_PARAMETERS || p->_nparameters > p->_stacksize ||
         p->_ninstructions <= 0 || p->_ninstructions > (scalar_loops ? MAX_SCALAR_INSTRUCTIONS : MAX_INSTRUCTIONS)) return false;
@@ -37,7 +38,18 @@ bool SQJitLeafPlan::Eligible(SQFunctionProto *p, bool scalar_loops)
             break;
         case SQJIT_OP_TOFLOAT: if(!scalar_loops) return false; break;
         case SQJIT_OP_VECTOR_APPEND:case SQJIT_OP_VECTOR_LEN:
+        case SQJIT_OP_VECTOR_SET:case SQJIT_OP_VECTOR_ALLOC:
             if(!scalar_loops)return false;break;
+        case SQJIT_OP_SELF_CALL:
+            if(!scalar_loops || i._arg2 != p->_nparameters || i._arg3 > 1) return false;
+            break;
+        case SQJIT_OP_STR_LEN:
+            if(!scalar_loops || i._arg1 < 1 || i._arg1 >= p->_nparameters) return false;
+            break;
+        case SQJIT_OP_STR_GET:
+            if(!scalar_loops || i._arg2 < 1 || i._arg2 >= p->_nparameters || i._arg3 > 1 ||
+               (i._arg3 && literal(p, i._arg1).kind != SQ_JIT_SLOT_INT)) return false;
+            break;
         case SQJIT_OP_VECTOR_GET:
             if(!scalar_loops || i._arg3>1 || (i._arg3 && literal(p,i._arg1).kind!=SQ_JIT_SLOT_INT))return false;
             break;
@@ -49,7 +61,12 @@ bool SQJitLeafPlan::Eligible(SQFunctionProto *p, bool scalar_loops)
         case _OP_DIV: case _OP_MOD: case _OP_NEG: case _OP_EQ: case _OP_NE:
         case _OP_CMP: case _OP_JCMP: case _OP_JZ: case _OP_JMP: case _OP_RETURN:
             break;
-        case _OP_INCL: case _OP_PINCL: if(!scalar_loops) return false; break;
+        case _OP_INCL: case _OP_PINCL: case _OP_AND: case _OP_OR:
+        case _OP_BITW: case _OP_BWNOT: case _OP_NOT:
+            if(!scalar_loops) return false; break;
+        case _OP_GETOUTER:
+            if(!scalar_loops || i._arg1 < 0 || i._arg1 >= p->_noutervalues) return false;
+            break;
         case _OP_LOADFLOAT: if(sizeof(SQFloat) != sizeof(SQInt32)) return false; break;
         case _OP_LOAD: if(!scalar(literal(p, i._arg1).kind)) return false; break;
         case _OP_DLOAD:
@@ -61,10 +78,12 @@ bool SQJitLeafPlan::Eligible(SQFunctionProto *p, bool scalar_loops)
     return true;
 }
 
-bool SQJitLeafPlan::Build(SQFunctionProto *p, const std::vector<SQJitSlotKind> &arguments, bool scalar_loops)
+bool SQJitLeafPlan::Build(SQFunctionProto *p, const std::vector<SQJitSlotKind> &arguments, bool scalar_loops,
+                          const std::vector<SQJitSlotKind> &outers)
 {
     instructions.clear(); return_kind = SQ_JIT_SLOT_UNKNOWN; mixed_returns = false;
-    if(!Eligible(p, scalar_loops) || arguments.size() != (size_t)p->_nparameters) return false;
+    if(!Eligible(p, scalar_loops) || arguments.size() != (size_t)p->_nparameters ||
+       (SQInteger)outers.size() != p->_noutervalues) return false;
     SQBytecodeAnalysis analysis;
     if(!analysis.Build(p->_instructions, p->_ninstructions, p->_stacksize)) return false;
     instructions.resize(p->_ninstructions);
@@ -93,6 +112,8 @@ bool SQJitLeafPlan::Build(SQFunctionProto *p, const std::vector<SQJitSlotKind> &
     };
     // Default leaf plans still reject backedges. LLVM scalar regions opt into
     // a bounded fixed point; constants can only lose precision at joins.
+    SQJitSlotKind vector_kinds[8];
+    for(int v = 0; v < 8; ++v) vector_kinds[v] = SQ_JIT_SLOT_UNKNOWN;
     unsigned visits = 0;
     while(!pending.empty()) {
         if(++visits > 16384) return false;
@@ -108,13 +129,49 @@ bool SQJitLeafPlan::Build(SQFunctionProto *p, const std::vector<SQJitSlotKind> &
         case SQJIT_OP_TOFLOAT:
             if(!scalar(state[i._arg1].kind))return false;
             set(i._arg0,SQJitLeafValue(SQ_JIT_SLOT_FLOAT));break;
-        case SQJIT_OP_VECTOR_APPEND:
-            if(state[i._arg1].kind!=SQ_JIT_SLOT_INT)return false;
-            set(i._arg0,SQJitLeafValue(SQ_JIT_SLOT_INT));break;
-        case SQJIT_OP_VECTOR_GET:
-            if(!i._arg3 && state[i._arg1].kind!=SQ_JIT_SLOT_INT)return false;
-            set(i._arg0,SQJitLeafValue(SQ_JIT_SLOT_INT));break;
-        case SQJIT_OP_VECTOR_LEN:set(i._arg0,SQJitLeafValue(SQ_JIT_SLOT_INT));break;
+        case SQJIT_OP_VECTOR_APPEND: {
+            SQInteger v = i._arg2;
+            if(v < 0 || v >= 8 || !numeric(state[i._arg1].kind)) return false;
+            if(vector_kinds[v] == SQ_JIT_SLOT_UNKNOWN) vector_kinds[v] = state[i._arg1].kind;
+            else if(vector_kinds[v] != state[i._arg1].kind) return false;
+            set(i._arg0, SQJitLeafValue(SQ_JIT_SLOT_INT)); break;
+        }
+        case SQJIT_OP_VECTOR_GET: {
+            SQInteger v = i._arg2;
+            if(v < 0 || v >= 8 || (!i._arg3 && state[i._arg1].kind != SQ_JIT_SLOT_INT)) return false;
+            SQJitSlotKind elem = vector_kinds[v] != SQ_JIT_SLOT_UNKNOWN ? vector_kinds[v] : SQ_JIT_SLOT_INT;
+            set(i._arg0, SQJitLeafValue(elem)); break;
+        }
+        case SQJIT_OP_VECTOR_LEN:
+            if(i._arg1 < 0 || i._arg1 >= 8) return false;
+            set(i._arg0, SQJitLeafValue(SQ_JIT_SLOT_INT)); break;
+        case SQJIT_OP_VECTOR_SET: {
+            SQInteger v = i._arg3;
+            if(v < 0 || v >= 8 || state[i._arg1].kind != SQ_JIT_SLOT_INT || !numeric(state[i._arg2].kind)) return false;
+            if(vector_kinds[v] == SQ_JIT_SLOT_UNKNOWN) vector_kinds[v] = state[i._arg2].kind;
+            else if(vector_kinds[v] != state[i._arg2].kind) return false;
+            set(i._arg0, SQJitLeafValue(state[i._arg2].kind)); break;
+        }
+        case SQJIT_OP_VECTOR_ALLOC: {
+            SQInteger v = i._arg3;
+            if(v < 0 || v >= 8 || state[i._arg1].kind != SQ_JIT_SLOT_INT || !numeric(state[i._arg2].kind)) return false;
+            if(vector_kinds[v] == SQ_JIT_SLOT_UNKNOWN) vector_kinds[v] = state[i._arg2].kind;
+            else if(vector_kinds[v] != state[i._arg2].kind) return false;
+            set(i._arg0, SQJitLeafValue(SQ_JIT_SLOT_INT)); break;
+        }
+        case SQJIT_OP_SELF_CALL:
+            for(SQInteger n = 1; n < i._arg2; ++n)
+                if(state[i._arg1 + n].kind != arguments[n]) return false;
+            if(!i._arg3) {
+                if(return_kind == SQ_JIT_SLOT_UNKNOWN || mixed_returns) return false;
+                if(i._arg0 != 0xff) set(i._arg0, SQJitLeafValue(return_kind));
+            }
+            break;
+        case SQJIT_OP_STR_LEN:
+            set(i._arg0, SQJitLeafValue(SQ_JIT_SLOT_INT)); break;
+        case SQJIT_OP_STR_GET:
+            if(!i._arg3 && state[i._arg1].kind != SQ_JIT_SLOT_INT) return false;
+            set(i._arg0, SQJitLeafValue(SQ_JIT_SLOT_INT)); break;
         case SQJIT_OP_MATH:
             if(!numeric(state[i._arg1].kind) || !numeric(state[i._arg2].kind))return false;
             set(i._arg0,SQJitLeafValue(SQ_JIT_SLOT_FLOAT));break;
@@ -146,8 +203,22 @@ bool SQJitLeafPlan::Build(SQFunctionProto *p, const std::vector<SQJitSlotKind> &
             if(i.op == _OP_PINCL) set(i._arg0, state[i._arg1]);
             set(i._arg1, SQJitLeafValue(SQ_JIT_SLOT_INT)); break;
         case _OP_NEG:
+            if(scalar_loops ? !numeric(state[i._arg1].kind) : state[i._arg1].kind != SQ_JIT_SLOT_INT) return false;
+            set(i._arg0, SQJitLeafValue(state[i._arg1].kind)); break;
+        case _OP_BITW:
+            if(state[i._arg2].kind != SQ_JIT_SLOT_INT || state[i._arg1].kind != SQ_JIT_SLOT_INT ||
+               (i._arg3 != BW_AND && i._arg3 != BW_OR && i._arg3 != BW_XOR &&
+                i._arg3 != BW_SHIFTL && i._arg3 != BW_SHIFTR && i._arg3 != BW_USHIFTR)) return false;
+            set(i._arg0, SQJitLeafValue(SQ_JIT_SLOT_INT)); break;
+        case _OP_BWNOT:
             if(state[i._arg1].kind != SQ_JIT_SLOT_INT) return false;
             set(i._arg0, SQJitLeafValue(SQ_JIT_SLOT_INT)); break;
+        case _OP_NOT:
+            if(!scalar(state[i._arg1].kind)) return false;
+            set(i._arg0, SQJitLeafValue(SQ_JIT_SLOT_BOOL)); break;
+        case _OP_GETOUTER:
+            if(i._arg1 < 0 || i._arg1 >= (SQInteger)outers.size() || !scalar(outers[i._arg1])) return false;
+            set(i._arg0, SQJitLeafValue(outers[i._arg1])); break;
         case _OP_EQ: case _OP_NE: {
             SQJitSlotKind left = state[i._arg2].kind;
             SQJitSlotKind right = i._arg3 ? literal(p, i._arg1).kind : state[i._arg1].kind;
@@ -161,6 +232,14 @@ bool SQJitLeafPlan::Build(SQFunctionProto *p, const std::vector<SQJitSlotKind> &
                 (i._arg3 != CMP_G && i._arg3 != CMP_GE && i._arg3 != CMP_L && i._arg3 != CMP_LE)) return false;
             if(i.op == _OP_CMP) set(i._arg0, SQJitLeafValue(SQ_JIT_SLOT_BOOL));
             break;
+        }
+        case _OP_AND: case _OP_OR: {
+            if(state[i._arg2].kind != SQ_JIT_SLOT_INT && state[i._arg2].kind != SQ_JIT_SLOT_BOOL) return false;
+            auto taken = state;
+            taken[i._arg0] = state[i._arg2];
+            if(!merge(ip + 1, state)) return false;
+            if(!merge(facts.target, taken)) return false;
+            continue;
         }
         case _OP_JZ:
             if(state[i._arg0].kind != SQ_JIT_SLOT_INT && state[i._arg0].kind != SQ_JIT_SLOT_BOOL) return false;
@@ -179,6 +258,10 @@ bool SQJitLeafPlan::Build(SQFunctionProto *p, const std::vector<SQJitSlotKind> &
         if(facts.target >= 0 && !merge(facts.target, state)) return false;
     }
     bool has_return = return_kind != SQ_JIT_SLOT_UNKNOWN;
-    if(mixed_returns) return_kind = SQ_JIT_SLOT_UNKNOWN;
+    if(mixed_returns) {
+        for(SQInteger ip = 0; ip < p->_ninstructions; ++ip)
+            if(instructions[ip].reachable && p->_instructions[ip].op == SQJIT_OP_SELF_CALL) return false;
+        return_kind = SQ_JIT_SLOT_UNKNOWN;
+    }
     return has_return;
 }

@@ -18,6 +18,7 @@ struct SQString : public SQRefCounted
     ~SQString(){}
 public:
     static SQString *Create(SQSharedState *ss, const SQChar *, SQInteger len = -1 );
+    static SQString *CreateUninterned(SQSharedState *ss, SQInteger len, SQInteger alloclen = -1);
     SQInteger Next(const SQObjectPtr &refpos, SQObjectPtr &outkey, SQObjectPtr &outval);
     void Release();
     SQHash Hash()

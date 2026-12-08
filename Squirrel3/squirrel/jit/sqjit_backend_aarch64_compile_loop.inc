@@ -1130,12 +1130,14 @@ static bool compile_loop_impl(SQFunctionProto *proto, SQObjectPtr *entry_stack,
         SQInteger false_patch = 0;
         SQInteger end_patch = 0;
         if(use_float) {
-            if(!ensure_float_slot(cmp_left) || !ensure_float_slot(cmp_right) ||
+            unsigned float_false_cond = 0;
+            if(!sqjit_a64_float_cmp_false_cond(op, &float_false_cond) ||
+                !ensure_float_slot(cmp_left) || !ensure_float_slot(cmp_right) ||
                 !ensure_float_slot(true_src) || !ensure_float_slot(false_src) ||
                 !sqjit_a64_emit_ldr_float(&buf, 0, 31, sqjit_a64_local_disp(cmp_left)) ||
                 !sqjit_a64_emit_ldr_float(&buf, 1, 31, sqjit_a64_local_disp(cmp_right)) ||
                 !sqjit_a64_emit_fcmp_float(&buf, 0, 1) ||
-                !sqjit_a64_emit_bcond_placeholder(&buf, false_cond, &false_patch) ||
+                !sqjit_a64_emit_bcond_placeholder(&buf, float_false_cond, &false_patch) ||
                 !sqjit_a64_emit_ldr_float(&buf, 0, 31, sqjit_a64_local_disp(true_src)) ||
                 !sqjit_a64_emit_str_float(&buf, 0, 31, sqjit_a64_local_disp(dst)) ||
                 !sqjit_a64_emit_b_placeholder(&buf, &end_patch)) {
@@ -1148,7 +1150,7 @@ static bool compile_loop_impl(SQFunctionProto *proto, SQObjectPtr *entry_stack,
             }
             SQInteger end_offset = buf.size;
             if(!sqjit_a64_patch_branch(&buf, false_patch, false_offset, true,
-                false_cond) ||
+                float_false_cond) ||
                 !sqjit_a64_patch_branch(&buf, end_patch, end_offset, false, 0) ||
                 !mark_float_slot(dst)) {
                 return false;
@@ -1219,15 +1221,24 @@ static bool compile_loop_impl(SQFunctionProto *proto, SQObjectPtr *entry_stack,
                         return false;
                     }
                     break;
-                case _OP_DIV:
+                case _OP_DIV: {
+                    SQInteger overflow_patch = 0;
                     if((!divisor_nonzero && (!sqjit_a64_emit_cmp_imm(&buf, 10, 0) ||
                         !sqjit_a64_emit_bcond_placeholder(&buf, SQ_JIT_A64_EQ, &guard_patch) ||
                         !sqjit_a64_record_reloc(guard_relocs, &nguard_relocs,
                             SQ_JIT_A64_MAX_GUARD_RELOCS, guard_patch, -1, true, SQ_JIT_A64_EQ))) ||
+                        !sqjit_a64_emit_u32(&buf, 0xb100055fu) || // cmn x10, #1
+                        !sqjit_a64_emit_u32(&buf, 0x54000081u) || // b.ne +16
+                        !sqjit_a64_emit_u32(&buf, 0xd2f0000bu) || // movz x11, #0x8000, lsl #48 (INT64_MIN)
+                        !sqjit_a64_emit_cmp_reg(&buf, 9, 11) ||
+                        !sqjit_a64_emit_bcond_placeholder(&buf, SQ_JIT_A64_EQ, &overflow_patch) ||
+                        !sqjit_a64_record_reloc(guard_relocs, &nguard_relocs,
+                            SQ_JIT_A64_MAX_GUARD_RELOCS, overflow_patch, -1, true, SQ_JIT_A64_EQ) ||
                         !sqjit_a64_emit_sdiv_reg(&buf, 9, 9, 10)) {
                         return false;
                     }
                     break;
+                }
                 case _OP_MOD:
                     if((!divisor_nonzero && (!sqjit_a64_emit_cmp_imm(&buf, 10, 0) ||
                         !sqjit_a64_emit_bcond_placeholder(&buf, SQ_JIT_A64_EQ, &guard_patch) ||
@@ -5034,12 +5045,14 @@ static bool compile_loop_impl(SQFunctionProto *proto, SQObjectPtr *entry_stack,
                 if(!hoist_supplies_slot(inst._arg0) &&
                     !hoist_supplies_slot(inst._arg2) &&
                     (slot_is_float(inst._arg0) || slot_is_float(inst._arg2))) {
-                    if(!ensure_float_slot(inst._arg0) || !ensure_float_slot(inst._arg2) ||
+                    unsigned float_false_cond = 0;
+                    if(!sqjit_a64_float_cmp_false_cond((CmpOP)inst._arg3, &float_false_cond) ||
+                        !ensure_float_slot(inst._arg0) || !ensure_float_slot(inst._arg2) ||
                         !sqjit_a64_emit_ldr_float(&buf, 0, 31, sqjit_a64_local_disp(inst._arg2)) ||
                         !sqjit_a64_emit_ldr_float(&buf, 1, 31, sqjit_a64_local_disp(inst._arg0)) ||
                         !sqjit_a64_emit_fcmp_float(&buf, 0, 1) ||
-                        !sqjit_a64_emit_bcond_placeholder(&buf, false_cond, &patch_offset) ||
-                        !record_branch(patch_offset, target_ip, true, false_cond)) {
+                        !sqjit_a64_emit_bcond_placeholder(&buf, float_false_cond, &patch_offset) ||
+                        !record_branch(patch_offset, target_ip, true, float_false_cond)) {
                         return attempt.Reject(ip, SQ_JIT_REJECT_LOOP, "unsupported loop float JCMP");
                     }
                 }

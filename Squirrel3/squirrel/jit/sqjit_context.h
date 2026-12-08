@@ -27,6 +27,9 @@ struct SQJitContext {
     SQVM *active_vm;
     // Active journals borrow this chain; pins are not program ownership.
     SQJitWriteLog *active_logs;
+    // Optional per-VM shared LLVM LLJIT handle (owned via type-erased release).
+    void *llvm_jit_owner;
+    void (*llvm_jit_release)(void *);
 private:
     SQJitContext(const SQJitContext &) = delete;
     SQJitContext &operator=(const SQJitContext &) = delete;

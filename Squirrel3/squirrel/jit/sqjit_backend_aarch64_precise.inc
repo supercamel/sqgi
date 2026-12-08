@@ -284,6 +284,7 @@ static SQInteger sqjit_a64_precise_step(SQJitContext *context, SQObjectPtr *stac
     }
     case _OP_JZ: return vm->IsFalse(stack[i._arg0]) ? 1 : 2;
     case _OP_RETURN:
+        if(!sqjit_a64_precise_can_release(context, stack[0])) return 0;
         if(i._arg0 == SQ_JIT_A64_NO_RESULT_SLOT) out->Null();
         else *out = stack[i._arg1];
         return 1;
@@ -425,9 +426,9 @@ static bool sqjit_a64_precise_address(SQJitA64Buffer *buf, SQFunctionProto *prot
             sqjit_a64_record_reloc(guards,&nguards,12,patch,-1,true,cond);
     };
     if(array) {
-    if(!sqjit_a64_emit_type_guard(buf,base,OT_ARRAY,guards,&nguards)) return false;
+    if(!sqjit_a64_emit_type_guard(buf,base,OT_ARRAY,guards,&nguards,12)) return false;
     if(i.op != _OP_GETK) {
-        if(!sqjit_a64_emit_type_guard(buf,i._arg2,OT_INTEGER,guards,&nguards) ||
+        if(!sqjit_a64_emit_type_guard(buf,i._arg2,OT_INTEGER,guards,&nguards,12) ||
             !sqjit_a64_emit_ldr_x(buf,10,19,sqjit_a64_stack_value_disp(i._arg2))) return false;
     }
     else if(!sqjit_a64_emit_mov_imm_x(buf,10,_integer(proto->_literals[i._arg1]))) return false;
@@ -683,8 +684,8 @@ static bool sqjit_a64_precise_compare(SQJitA64Buffer *buf,
     }
     SQJitA64Reloc guards[2];SQInteger nguards=0;
     const SQInteger temp=(SQInteger)(size_t)&(((SQVM *)0)->temp_reg);
-    if(!sqjit_a64_emit_type_guard(buf,i._arg2,OT_INTEGER,guards,&nguards) ||
-        !sqjit_a64_emit_type_guard(buf,i._arg0,OT_INTEGER,guards,&nguards) ||
+    if(!sqjit_a64_emit_type_guard(buf,i._arg2,OT_INTEGER,guards,&nguards,2) ||
+        !sqjit_a64_emit_type_guard(buf,i._arg0,OT_INTEGER,guards,&nguards,2) ||
         !sqjit_a64_emit_ldr_x(buf,9,19,sqjit_a64_stack_value_disp(i._arg2)) ||
         !sqjit_a64_emit_ldr_x(buf,10,19,sqjit_a64_stack_value_disp(i._arg0)) ||
         !sqjit_a64_emit_cmp_reg(buf,9,10) || !sqjit_a64_emit_cset(buf,12,cond) ||
@@ -713,7 +714,7 @@ static bool sqjit_a64_precise_postincrement(SQJitA64Buffer *buf,
     };
     const SQInteger refs=(SQInteger)(size_t)&(((SQRefCounted *)0)->_uiRef);
     const SQInteger logs=(SQInteger)(size_t)&(((SQJitContext *)0)->active_logs);
-    if(!sqjit_a64_emit_type_guard(buf,i._arg1,OT_INTEGER,guards,&nguards) ||
+    if(!sqjit_a64_emit_type_guard(buf,i._arg1,OT_INTEGER,guards,&nguards,4) ||
         !sqjit_a64_emit_ldr_x(buf,12,19,sqjit_a64_stack_value_disp(i._arg1)) ||
         !sqjit_a64_emit_mov_imm_x(buf,10,(SQInteger)(signed char)i._arg3) ||
         !sqjit_a64_emit_add_reg(buf,11,12,10) ||
@@ -805,7 +806,7 @@ static bool sqjit_a64_precise_fast(SQJitA64Buffer *buf, SQFunctionProto *proto,
             !sqjit_a64_emit_ldr_x(buf,9,19,sqjit_a64_stack_value_disp(i._arg1))) return false;
         break;
     case _OP_INCL: case _OP_PINCL:
-        if(!sqjit_a64_emit_type_guard(buf,i._arg1,OT_INTEGER,guards,&nguards) ||
+        if(!sqjit_a64_emit_type_guard(buf,i._arg1,OT_INTEGER,guards,&nguards,sizeof(guards)/sizeof(guards[0])) ||
             !sqjit_a64_emit_ldr_x(buf,9,19,sqjit_a64_stack_value_disp(i._arg1)) ||
             !sqjit_a64_emit_mov_imm_x(buf,10,(SQInteger)(signed char)i._arg3) ||
             !sqjit_a64_emit_add_reg(buf,11,9,10)) return false;
@@ -818,8 +819,8 @@ static bool sqjit_a64_precise_fast(SQJitA64Buffer *buf, SQFunctionProto *proto,
             !sqjit_a64_emit_mov_imm_w(buf,10,(uint32_t)OT_INTEGER)) return false;
         break;
     default:
-        if(!sqjit_a64_emit_type_guard(buf,i._arg2,OT_INTEGER,guards,&nguards) ||
-            !sqjit_a64_emit_type_guard(buf,i._arg1,OT_INTEGER,guards,&nguards) ||
+        if(!sqjit_a64_emit_type_guard(buf,i._arg2,OT_INTEGER,guards,&nguards,sizeof(guards)/sizeof(guards[0])) ||
+            !sqjit_a64_emit_type_guard(buf,i._arg1,OT_INTEGER,guards,&nguards,sizeof(guards)/sizeof(guards[0])) ||
             !sqjit_a64_emit_ldr_x(buf,9,19,sqjit_a64_stack_value_disp(i._arg2)) ||
             (!positive_divisor && !sqjit_a64_emit_ldr_x(buf,10,19,sqjit_a64_stack_value_disp(i._arg1)))) return false;
         switch(i.op) {
@@ -857,7 +858,7 @@ static bool sqjit_a64_precise_fast(SQJitA64Buffer *buf, SQFunctionProto *proto,
                 !sqjit_a64_emit_mov_imm_w(buf,10,(uint32_t)OT_FLOAT) ||
                 !sqjit_a64_emit_cmp_reg(buf,9,10) ||
                 !sqjit_a64_emit_bcond_placeholder(buf,SQ_JIT_A64_EQ,&is_float) ||
-                !sqjit_a64_emit_type_guard(buf,slot,OT_INTEGER,float_guards,&nfloat_guards) ||
+                !sqjit_a64_emit_type_guard(buf,slot,OT_INTEGER,float_guards,&nfloat_guards,sizeof(float_guards)/sizeof(float_guards[0])) ||
                 !sqjit_a64_emit_ldr_x(buf,9,19,sqjit_a64_stack_value_disp(slot)) ||
                 !sqjit_a64_emit_scvtf_float_x(buf,fp,9) ||
                 !sqjit_a64_emit_b_placeholder(buf,&loaded) ||
@@ -1126,14 +1127,14 @@ static bool sqjit_a64_compile_precise(SQFunctionProto *proto, SQObjectPtr *entry
             !sqjit_a64_emit_mov_reg(&buf, 5, 22) ||
             !sqjit_a64_emit_mov_imm_x(&buf, 16, (SQInteger)(intptr_t)step) ||
             !sqjit_a64_emit_blr_x16(&buf)) return false;
-        if(i.op == _OP_RETURN) {
-            if(!sqjit_a64_emit_epilogue(&buf, frame_size, SQ_JIT_NATIVE_RETURNED)) return false;
-            continue;
-        }
         if(!sqjit_a64_emit_cmp_imm(&buf, 0, 0) ||
             !sqjit_a64_emit_bcond_placeholder(&buf, SQ_JIT_A64_EQ, &patch) ||
             !sqjit_a64_record_reloc(guards, &nguards, SQ_JIT_A64_MAX_GUARD_RELOCS,
                 patch, ip, true, SQ_JIT_A64_EQ)) return false;
+        if(i.op == _OP_RETURN) {
+            if(!sqjit_a64_emit_epilogue(&buf, frame_size, SQ_JIT_NATIVE_RETURNED)) return false;
+            continue;
+        }
         if(fast_done >= 0 && !sqjit_a64_patch_branch(&buf,fast_done,buf.size,false,0)) return false;
         if(i.op == _OP_JZ || i.op == _OP_JCMP) {
             if(!sqjit_a64_emit_cmp_imm(&buf, 0, 1) ||

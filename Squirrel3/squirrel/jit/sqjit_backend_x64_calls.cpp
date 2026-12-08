@@ -180,7 +180,8 @@ void SQJitX64Calls::Begin(const SQInstruction &inst)
     if(inst.op == _OP_CALL || inst.op == _OP_TAILCALL) return;
     SQBytecodeFacts facts = sq_bytecode_facts(inst, 0, _proto->_stacksize);
     for(SQInteger n = 0; n < _proto->_stacksize; ++n)
-        if(facts.writes.test(n) || facts.target >= 0 || !facts.fallthrough) _prepared[n] = Prepared();
+        if(facts.writes.test(n) || (_prepared[n].receiver >= 0 && facts.writes.test(_prepared[n].receiver)) ||
+            facts.target >= 0 || !facts.fallthrough) _prepared[n] = Prepared();
 }
 
 bool SQJitX64Calls::GuardResult()

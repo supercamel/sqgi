@@ -36,7 +36,7 @@ foreach (a in vargv) {
 }
 
 local user_cmd = (cmd_parts.len() > 0)
-    ? " ".join(cmd_parts)
+    ? cmd_parts.join(" ")
     : "echo hello from child; echo something wrong >&2; exit 3"
 
 function read_file(p) {

@@ -90,6 +90,49 @@ int main()
             check(write(record,"count",9)==9 && record.count==9 && record.writes==0,
                 "existing instance fields bypass _set");
             write(record,"missing",3); check(record.writes==3, "missing instance fields use _set");
+
+            // Integer boundary, bitwise, logical, and IEEE 754 float edge cases
+            local imin=-9223372036854775807-1, imax=9223372036854775807;
+            check(imin < imax && imin <= imin && imax > imin && imax >= imax, "int64 min/max compare");
+            check((imin <=> imax) == -1 && (imax <=> imin) == 1 && (imin <=> imin) == 0, "int64 3way compare");
+            check((imin & 1) == 0 && (imax & 1) == 1 && (0xF0 | 0x0F) == 0xFF && (0xFF ^ 0x0F) == 0xF0, "bitwise ops");
+            check((1 << 3) == 8 && (-8 >> 1) == -4 && (-1 >>> 60) == 15 && (~0) == -1, "shift and bnot");
+            check(!0 && !false && !null && !0.0 && !(-0.0) && !(!1) && !(!true) && !(!"a"), "logical not");
+            local nan = 0.0 / 0.0, inf = 1.0 / 0.0, ninf = -1.0 / 0.0;
+            check(nan != nan && !(nan == nan), "NaN equality");
+            // Squirrel ObjCmp orders NaN > non-NaN (res = (a < b) ? -1 : 1)
+            check(!(nan < 0.0) && (nan > 0.0) && !(nan <= 0.0) && (nan >= 0.0), "NaN Squirrel ObjCmp relational");
+            check(-0.0 == 0.0 && !(-0.0 != 0.0) && !(-0.0 < 0.0), "signed zero");
+            check(ninf < 0.0 && 0.0 < inf && ninf < inf, "infinity ordering");
+
+            // Compound arithmetic on locals and fields
+            local ca = 10; ca += 5; ca -= 3; ca *= 4; ca /= 6; ca %= 5;
+            check(ca == 3, "compound arithmetic");
+
+            // Uninterned strings (from slice/tolower/toupper/join/split) as keys, in ==, and in switch
+            local u_slice = "xxhelloyy".slice(2, 7);
+            local u_lower = "HELLO".tolower();
+            local u_upper = "hello".toupper();
+            check(u_slice == "hello" && u_lower == "hello" && u_slice == u_lower, "uninterned equality");
+            check(u_upper == "HELLO" && u_slice != u_upper, "uninterned inequality");
+            local stbl = {};
+            stbl[u_slice] <- 111;
+            check(stbl["hello"] == 111 && stbl[u_lower] == 111, "uninterned string table key lookup");
+            stbl["world"] <- 222;
+            local u_world = "WORLD".tolower();
+            check(stbl[u_world] == 222, "literal key lookup via uninterned string");
+            local sw_hit = 0;
+            switch(u_lower) {
+                case "nope": sw_hit = 1; break;
+                case "hello": sw_hit = 2; break;
+                default: sw_hit = 3; break;
+            }
+            check(sw_hit == 2, "switch on uninterned string");
+            check("abcdef".slice(-3) == "def" && "abcdef".slice(1, -1) == "bcde", "negative slice");
+            check("ababa".find("ba") == 1 && "ababa".find("ba", 2) == 3 && "ababa".find("zz") == null, "string find");
+            check("abc"[0] == 'a' && "abc"[2] == 'c', "string byte indexing");
+            local scaught = false; try { "abc".slice(3, 1) } catch(e) { scaught = true }
+            check(scaught, "inverted slice throws");
         )SQ");
         bool ok = SQ_SUCCEEDED(sq_compilebuffer(v, source, scstrlen(source), _SC("vm-hotpaths"), SQTrue));
         if(ok) { sq_pushroottable(v); ok = SQ_SUCCEEDED(sq_call(v, 1, SQFalse, SQTrue)); }

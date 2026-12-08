@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(sqgi VERSION 0.2.3 LANGUAGES C CXX)
+project(sqgi VERSION 0.2.4 LANGUAGES C CXX)
 set(SQGI_VERSION "${PROJECT_VERSION}")
 
 # Single-configuration generators otherwise silently build without optimisation.
@@ -838,6 +838,7 @@ set_tests_properties(sqgi_test_cairo sqgi_test_cairo_runtime sqgi_test_cairo_pix
     TIMEOUT 30 FAIL_REGULAR_EXPRESSION "AN ERROR HAS OCCURRED")
 add_sqgi_nut_test(sqgi_test_boxed_record_constructor    test_boxed_record_constructor.nut)
 add_sqgi_nut_test(sqgi_test_math_extended               test_math_extended.nut)
+add_sqgi_nut_test(sqgi_test_stdlib_helpers              test_stdlib_helpers.nut)
 add_sqgi_nut_test(sqgi_test_system_module               test_system_module.nut)
 add_sqgi_nut_test(sqgi_test_jit_math                    test_jit_math.nut)
 add_sqgi_nut_test(sqgi_test_jit_loop_regressions        test_jit_loop_regressions.nut)

@@ -3,9 +3,11 @@
  */
 #include "sqpcheader.h"
 #include "sqvm.h"
+#include "sqbytecode.h"
 #include "sqfuncproto.h"
 #include "sqclosure.h"
 #include "sqtable.h"
+#include "sqarray.h"
 #include "sqjit_scalar_inline.h"
 #include "sqjit_local_array.h"
 #include "sqjit_local_graph.h"
@@ -35,21 +37,50 @@
 #include <cstring>
 #include <algorithm>
 #include <cstdlib>
+#include <set>
 #if defined(__x86_64__) || defined(_M_X64)
 #include <xmmintrin.h>
 #endif
 extern bool sq_nativeclosure_is_default_len(SQNativeClosure *);
 extern bool sq_nativeclosure_is_array_append(SQNativeClosure *);
+extern bool sq_nativeclosure_is_base_array(SQNativeClosure *);
+extern bool sq_nativeclosure_is_default_tostring(SQNativeClosure *);
+extern bool sq_nativeclosure_is_string_slice(SQNativeClosure *);
+extern bool sq_nativeclosure_is_string_find(SQNativeClosure *);
+extern bool sq_nativeclosure_is_string_tolower(SQNativeClosure *);
+extern bool sq_nativeclosure_is_string_toupper(SQNativeClosure *);
+extern bool sq_nativeclosure_is_array_join(SQNativeClosure *);
+extern SQFUNCTION sq_std_string_split_fn();
 
 namespace {
-struct NumericVector { SQInteger *data; SQUnsignedInteger size,capacity; };
-void vector_init(NumericVector *v){v->data=nullptr;v->size=v->capacity=0;}
-void vector_destroy(NumericVector *v){std::free(v->data);}
+struct NumericVector { SQInteger *data; SQUnsignedInteger size,capacity; SQInteger inline_buf[64]; };
+void vector_init(NumericVector *v){v->data=v->inline_buf;v->size=0;v->capacity=64;}
+void vector_destroy(NumericVector *v){if(v->data && v->data!=v->inline_buf)std::free(v->data);}
 SQInteger vector_grow_append(NumericVector *v,SQInteger value){
     if(v->capacity>SIZE_MAX/(2*sizeof(SQInteger)))return 0;
     SQUnsignedInteger capacity=v->capacity?v->capacity*2:8;
-    void *data=std::realloc(v->data,capacity*sizeof(SQInteger));if(!data)return 0;
-    v->data=(SQInteger *)data;v->capacity=capacity;v->data[v->size++]=value;return 1;
+    SQInteger *data=nullptr;
+    if(v->data==v->inline_buf){
+        data=(SQInteger *)std::malloc(capacity*sizeof(SQInteger));
+        if(!data)return 0;
+        if(v->size)std::memcpy(data,v->inline_buf,v->size*sizeof(SQInteger));
+    }else{
+        data=(SQInteger *)std::realloc(v->data,capacity*sizeof(SQInteger));
+        if(!data)return 0;
+    }
+    v->data=data;v->capacity=capacity;v->data[v->size++]=value;return 1;
+}
+SQInteger vector_init_fill(NumericVector *v,SQInteger count,SQInteger fill){
+    if(count<0 || (SQUnsignedInteger)count>SIZE_MAX/sizeof(SQInteger))return 0;
+    SQUnsignedInteger n=(SQUnsignedInteger)count;
+    if(n>v->capacity){
+        SQInteger *data=(SQInteger *)std::malloc(n*sizeof(SQInteger));
+        if(!data)return 0;
+        if(v->data && v->data!=v->inline_buf)std::free(v->data);
+        v->data=data;v->capacity=n;
+    }
+    for(SQUnsignedInteger i=0;i<n;++i)v->data[i]=fill;
+    v->size=n;return 1;
 }
 SQInteger vector_bindings_match(SQSharedState *ss){
     return sq_type(ss->_array_append_closure)==OT_NATIVECLOSURE && sq_nativeclosure_is_array_append(_nativeclosure(ss->_array_append_closure)) &&
@@ -62,14 +93,119 @@ void checked(LLVMErrorRef error) {
     throw std::runtime_error("LLVM compilation failed");
 }
 struct Artifact {
-    LLVMOrcLLJITRef jit = nullptr;
+    std::shared_ptr<sqgi_llvm::SharedJit> shared_jit;
+    LLVMOrcResourceTrackerRef rt = nullptr;
     std::vector<SQJitScalarBinding> bindings;
     std::vector<SQJitNumericBinding> numeric_bindings;
     std::vector<SQJitClassBinding> class_bindings;
     SQJitInputBindings input_bindings;
-    ~Artifact() { if(jit) if(auto e = LLVMOrcDisposeLLJIT(jit)) LLVMConsumeError(e); }
+    SQObjectPtr array_ctor_key;
+    std::vector<SQInteger> outer_types;
+    SQInteger param_closure_param = -1;
+    SQObjectPtr param_closure_proto;
+    ~Artifact() { if(shared_jit && rt) shared_jit->remove_rt(rt); }
     static void release(void *p) { delete static_cast<Artifact *>(p); }
 };
+SQInteger array_ctor_match(Artifact *artifact,SQObjectPtr *stack,SQClosure *closure){
+    if(!closure || closure->_env || sq_type(stack[0])!=OT_TABLE)return 0;
+    SQObjectPtr val;
+    return _table(stack[0])->GetRaw(artifact->array_ctor_key,val) && sq_type(val)==OT_NATIVECLOSURE &&
+        !_nativeclosure(val)->_env && sq_nativeclosure_is_base_array(_nativeclosure(val));
+}
+SQInteger read_scalar_outers(SQClosure *closure, SQInteger count, const SQInteger *expected_types, SQInteger *out_values) {
+    if(!closure || !closure->_function || closure->_function->_noutervalues != count) return 0;
+    for(SQInteger i = 0; i < count; ++i) {
+        const SQObjectPtr &ov = closure->_outervalues[i];
+        if(sq_type(ov) != OT_OUTER) return 0;
+        const SQObjectPtr *vp = _outer(ov)->_valptr;
+        if(!vp || (SQInteger)sq_type(*vp) != expected_types[i]) return 0;
+        std::memcpy(&out_values[i], &vp->_unVal, sizeof(SQInteger));
+    }
+    return 1;
+}
+SQInteger read_param_closure_outers(SQObjectPtr *stack, SQInteger param, SQFunctionProto *expected_proto,
+                                    SQInteger count, const SQInteger *expected_types, SQInteger *out_values) {
+    if(!stack || !expected_proto || sq_type(stack[param]) != OT_CLOSURE) return 0;
+    SQClosure *c = _closure(stack[param]);
+    if(c->_env || c->_function != expected_proto) return 0;
+    return count > 0 ? read_scalar_outers(c, count, expected_types, out_values) : 1;
+}
+SQInteger read_string_param(SQObjectPtr *stack, SQInteger param, const SQChar **out_data, SQInteger *out_len) {
+    if(!stack || sq_type(stack[param]) != OT_STRING) return 0;
+    SQString *s = _string(stack[param]);
+    *out_data = s->_val;
+    *out_len = s->_len;
+    return 1;
+}
+bool lower_string_params(SQFunctionProto *p, SQObjectPtr *stack, std::vector<SQInteger> &temporary_writes,
+                         SQObjectPtr &lowered_out, std::vector<SQInteger> &string_params_out, bool &uses_len_out) {
+    lowered_out.Null(); string_params_out.clear(); uses_len_out = false;
+    if(!p || !stack || p->_bgenerator || p->_varparams || p->_noutervalues || p->_ndefaultparams ||
+       p->_ninstructions <= 0 || p->_ninstructions > 512 || p->_stacksize <= 0 ||
+       p->_stacksize >= SQJitLeafPlan::MAX_SCALAR_SLOTS || p->_nparameters < 2 ||
+       p->_nparameters > SQJitLeafPlan::MAX_PARAMETERS || p->_nparameters > p->_stacksize) return false;
+    std::vector<bool> is_str(p->_stacksize, false);
+    for(SQInteger k = 1; k < p->_nparameters; ++k) {
+        if(sq_type(stack[k]) == OT_STRING) { is_str[k] = true; string_params_out.push_back(k); }
+    }
+    if(string_params_out.empty()) return false;
+    SQBytecodeAnalysis analysis;
+    if(!analysis.Build(p->_instructions, p->_ninstructions, p->_stacksize)) return false;
+    std::vector<SQInstruction> code(p->_instructions, p->_instructions + p->_ninstructions);
+    std::vector<bool> consumed(p->_ninstructions, false);
+    SQInteger scratch = p->_stacksize;
+    bool changed = false;
+    for(SQInteger ip = 0; ip < p->_ninstructions; ++ip) {
+        if(consumed[ip]) continue;
+        const auto &i = p->_instructions[ip];
+        const auto &f = analysis.facts[ip];
+        if(f.target >= p->_ninstructions) return false;
+        for(SQInteger r : string_params_out) if(f.writes.test(r)) return false;
+        SQInteger str_reg = -1;
+        for(SQInteger r : string_params_out) if(f.reads.test(r)) {
+            if(str_reg >= 0) return false; // cannot read two string params in one op
+            str_reg = r;
+        }
+        if(str_reg < 0) continue;
+        if(i.op == _OP_GET && i._arg1 == str_reg && !is_str[i._arg2]) {
+            code[ip] = SQInstruction(SQJIT_OP_STR_GET, i._arg0, i._arg2, str_reg, 0);
+            temporary_writes.push_back(ip); changed = true;
+        } else if(i.op == _OP_GETK && i._arg2 == str_reg && i._arg1 >= 0 && i._arg1 < p->_nliterals &&
+                  sq_type(p->_literals[i._arg1]) == OT_INTEGER) {
+            code[ip] = SQInstruction(SQJIT_OP_STR_GET, i._arg0, i._arg1, str_reg, 1);
+            temporary_writes.push_back(ip); changed = true;
+        } else if(i.op == _OP_PREPCALLK && i._arg2 == str_reg && i._arg1 >= 0 && i._arg1 < p->_nliterals &&
+                  sq_type(p->_literals[i._arg1]) == OT_STRING && _string(p->_literals[i._arg1])->_len == 3 &&
+                  !memcmp(_stringval(p->_literals[i._arg1]), _SC("len"), 3 * sizeof(SQChar)) &&
+                  ip + 1 < p->_ninstructions && !analysis.leaders[ip + 1]) {
+            const auto &next = p->_instructions[ip + 1];
+            if(next.op != _OP_CALL || next._arg1 != i._arg0 || next._arg2 != i._arg3 || next._arg3 != 1 ||
+               i._arg0 == i._arg3) return false;
+            if(ip + 2 < p->_ninstructions) {
+                for(SQInteger r : {(SQInteger)i._arg0, (SQInteger)i._arg3})
+                    if(r != next._arg0 && analysis.live_in[ip + 2].test(r)) return false;
+            }
+            code[ip] = SQInstruction(_OP_LINE);
+            code[ip + 1] = SQInstruction(SQJIT_OP_STR_LEN, next._arg0 == 255 ? scratch : (SQInteger)next._arg0, str_reg);
+            consumed[ip + 1] = true;
+            temporary_writes.push_back(ip);
+            uses_len_out = true; changed = true;
+        } else {
+            return false;
+        }
+    }
+    if(!changed) return false;
+    std::sort(temporary_writes.begin(), temporary_writes.end());
+    temporary_writes.erase(std::unique(temporary_writes.begin(), temporary_writes.end()), temporary_writes.end());
+    auto result = SQFunctionProto::Create(p->_sharedstate, code.size(), p->_nliterals, p->_nparameters, 0, 0, 0, 0, 0);
+    if(!result) return false;
+    lowered_out = SQObjectPtr(result);
+    result->_stacksize = scratch + 1; result->_bgenerator = false; result->_varparams = 0;
+    result->_name = p->_name; result->_sourcename = p->_sourcename;
+    std::copy(code.begin(), code.end(), result->_instructions);
+    std::copy(p->_literals, p->_literals + p->_nliterals, result->_literals);
+    return true;
+}
 SQInteger temporary_safe(SQJitContext *context) {
     return !context->active_vm || SQJitWriteLog::CanReleaseInContext(*context, context->active_vm->temp_reg);
 }
@@ -156,6 +292,7 @@ SQInteger run_floating(SQJitNativeObjectFn body, SQObjectPtr *stack, SQObjectPtr
     if(!floating_environment_safe()) return SQ_JIT_NATIVE_GUARD_FAILED;
     return body(stack, out, closure);
 }
+#include "sqjit_llvm_strings.inc"
 bool lower(SQFunctionProto *p, SQObjectPtr *stack, SQClosure *closure, SQJitNative *native,
            SQJitCompileAttempt &attempt) {
     static_assert(sizeof(SQFloat) == 8, "LLVM scalar backend requires double precision");
@@ -169,6 +306,7 @@ bool lower(SQFunctionProto *p, SQObjectPtr *stack, SQClosure *closure, SQJitNati
     if(inputs.Build(p,stack,closure))p=inputs.Lowered();
     SQJitScalarInlinePlan inlining;
     if(stack && !SQJitLeafPlan::Eligible(p, true) && inlining.Build(p, stack, closure)) p = inlining.Lowered();
+    SQFunctionProto *post_inline_proto = p;
     std::vector<SQInteger> temporary_writes;
     if(inputs.Lowered())temporary_writes=inputs.temporary_writes;
     if(inlining.Lowered()) temporary_writes = inlining.temporary_writes;
@@ -184,17 +322,34 @@ bool lower(SQFunctionProto *p, SQObjectPtr *stack, SQClosure *closure, SQJitNati
         p = arrays.Lowered(); temporary_writes = arrays.temporary_writes;
     }
     SQJitLocalGraphPlan graph;
-    if(!SQJitLeafPlan::Eligible(p,true) && graph.Build(p,temporary_writes)) {
+    if(!SQJitLeafPlan::Eligible(p,true) && graph.Build(p,temporary_writes,stack)) {
         p=graph.Lowered();temporary_writes=graph.temporary_writes;
     }
     SQJitDynamicArrayPlan dynamic;
-    if(!SQJitLeafPlan::Eligible(p,true) && dynamic.Build(p,temporary_writes)){
+    if(!SQJitLeafPlan::Eligible(p,true) && dynamic.Build(p,temporary_writes,stack,closure)){
         p=dynamic.Lowered();temporary_writes=dynamic.temporary_writes;
     }
-    if(!stack || !native || !SQJitLeafPlan::Eligible(p, true))
+    SQObjectPtr string_lowered;
+    std::vector<SQInteger> string_params;
+    bool string_param_uses_len = false;
+    if(stack && !SQJitLeafPlan::Eligible(p, true) &&
+       lower_string_params(p, stack, temporary_writes, string_lowered, string_params, string_param_uses_len)) {
+        p = _funcproto(string_lowered);
+    }
+    if(!stack || !native || !SQJitLeafPlan::Eligible(p, true)) {
+        if(stack && native && !inputs.Lowered() && inlining.param_closure.param < 0 &&
+           compile_local_strings(post_inline_proto, stack, closure, inlining.bindings, native, attempt)) {
+            return true;
+        }
         return attempt.Reject(-1, SQ_JIT_REJECT_OPCODE, "LLVM requires a scalar function");
+    }
+    SQInteger closure_param = inlining.param_closure.param;
+    auto is_string_param = [&](SQInteger idx) {
+        return std::find(string_params.begin(), string_params.end(), idx) != string_params.end();
+    };
     std::vector<SQJitSlotKind> arguments(p->_nparameters, SQ_JIT_SLOT_UNKNOWN);
     for(SQInteger i = 1; i < p->_nparameters; ++i) {
+        if(i == closure_param || is_string_param(i)) { arguments[i] = SQ_JIT_SLOT_INT; continue; }
         auto type = sq_type(stack[i]);
         if(type != OT_INTEGER && type != OT_BOOL && type != OT_FLOAT) {
             attempt.MarkTransient();
@@ -202,8 +357,33 @@ bool lower(SQFunctionProto *p, SQObjectPtr *stack, SQClosure *closure, SQJitNati
         }
         arguments[i] = type == OT_INTEGER ? SQ_JIT_SLOT_INT : type == OT_FLOAT ? SQ_JIT_SLOT_FLOAT : SQ_JIT_SLOT_BOOL;
     }
+    std::vector<SQJitSlotKind> outers;
+    std::vector<SQInteger> outer_types;
+    if(closure_param >= 0) {
+        outers = inlining.param_closure.outer_kinds;
+        outer_types = inlining.param_closure.outer_types;
+    } else if(p->_noutervalues > 0) {
+        if(!closure || !closure->_function || closure->_function->_noutervalues != p->_noutervalues)
+            return attempt.Reject(-1, SQ_JIT_REJECT_GUARD, "missing closure outers");
+        outers.resize(p->_noutervalues);
+        outer_types.resize(p->_noutervalues);
+        for(SQInteger i = 0; i < p->_noutervalues; ++i) {
+            const SQObjectPtr &ov = closure->_outervalues[i];
+            if(sq_type(ov) != OT_OUTER || !_outer(ov)->_valptr) {
+                attempt.MarkTransient();
+                return attempt.Reject(-1, SQ_JIT_REJECT_GUARD, "LLVM requires scalar outers");
+            }
+            auto type = sq_type(*_outer(ov)->_valptr);
+            if(type != OT_INTEGER && type != OT_BOOL && type != OT_FLOAT) {
+                attempt.MarkTransient();
+                return attempt.Reject(-1, SQ_JIT_REJECT_GUARD, "LLVM requires scalar outers");
+            }
+            outers[i] = type == OT_INTEGER ? SQ_JIT_SLOT_INT : type == OT_FLOAT ? SQ_JIT_SLOT_FLOAT : SQ_JIT_SLOT_BOOL;
+            outer_types[i] = (SQInteger)type;
+        }
+    }
     SQJitLeafPlan plan;
-    if(!plan.Build(p, arguments, true))
+    if(!plan.Build(p, arguments, true, outers))
         return attempt.Reject(-1, SQ_JIT_REJECT_OPCODE, "LLVM scalar type flow rejected");
     bool floating = plan.return_kind == SQ_JIT_SLOT_FLOAT;
     for(const auto &node : plan.instructions) {
@@ -220,66 +400,117 @@ bool lower(SQFunctionProto *p, SQObjectPtr *stack, SQClosure *closure, SQJitNati
     std::unique_ptr<Artifact> artifact(new Artifact);
     artifact->bindings = std::move(inlining.bindings);
     artifact->numeric_bindings=std::move(numeric.bindings);
+    for(const auto &nb : inlining.numeric_bindings) {
+        bool dup = false;
+        for(const auto &ex : artifact->numeric_bindings)
+            if(ex.kind == nb.kind && sq_type(ex.key) == sq_type(nb.key) && _rawval(ex.key) == _rawval(nb.key)) { dup = true; break; }
+        if(!dup) artifact->numeric_bindings.push_back(nb);
+    }
     artifact->class_bindings=std::move(objects.bindings);
     artifact->input_bindings=std::move(inputs.bindings);
-    checked(sqgi_llvm::create_jit(&artifact->jit));
-    // Bind only audited math entries that LLVM intrinsics may call. Do not
-    // expose arbitrary process symbols to ordinary Squirrel source.
-    const char *math_names[]={nullptr,"sqrt","sin","cos","asin","acos","log","log10","tan","atan","floor","ceil","exp","fabs","atan2","pow"};
-    std::vector<LLVMOrcCSymbolMapPair> math_symbols;
-    for(unsigned n=1;n<=SQ_NATIVE_MATH_POW;++n){
-        const auto *spec=sq_native_math_spec((SQNativeMathKind)n);LLVMOrcCSymbolMapPair symbol{};
-        symbol.Name=LLVMOrcLLJITMangleAndIntern(artifact->jit,math_names[n]);
-        symbol.Sym.Address=spec->unary?(uintptr_t)spec->unary:(uintptr_t)spec->binary;
-        symbol.Sym.Flags.GenericFlags=LLVMJITSymbolGenericFlagsExported|LLVMJITSymbolGenericFlagsCallable;
-        math_symbols.push_back(symbol);
+    artifact->array_ctor_key=dynamic.array_ctor_key;
+    artifact->outer_types=std::move(outer_types);
+    artifact->param_closure_param=closure_param;
+    artifact->param_closure_proto=inlining.param_closure.proto;
+    LLVMErrorRef jit_err = LLVMErrorSuccess;
+    artifact->shared_jit = sqgi_llvm::get_or_create_shared_jit(sqjit_context(p->_sharedstate), &jit_err);
+    checked(jit_err);
+    LLVMOrcLLJITRef jit = artifact->shared_jit->jit;
+    {
+        std::lock_guard<std::mutex> lock(artifact->shared_jit->mutex);
+        if(!artifact->shared_jit->math_bound) {
+            // Bind only audited math entries that LLVM intrinsics may call. Do not
+            // expose arbitrary process symbols to ordinary Squirrel source.
+            const char *math_names[]={nullptr,"sqrt","sin","cos","asin","acos","log","log10","tan","atan","floor","ceil","exp","fabs","atan2","pow"};
+            std::vector<LLVMOrcCSymbolMapPair> math_symbols;
+            for(unsigned n=1;n<=SQ_NATIVE_MATH_POW;++n){
+                const auto *spec=sq_native_math_spec((SQNativeMathKind)n);LLVMOrcCSymbolMapPair symbol{};
+                symbol.Name=LLVMOrcLLJITMangleAndIntern(jit,math_names[n]);
+                symbol.Sym.Address=spec->unary?(uintptr_t)spec->unary:(uintptr_t)spec->binary;
+                symbol.Sym.Flags.GenericFlags=LLVMJITSymbolGenericFlagsExported|LLVMJITSymbolGenericFlagsCallable;
+                math_symbols.push_back(symbol);
+            }
+            auto mu = LLVMOrcAbsoluteSymbols(math_symbols.data(), math_symbols.size());
+            auto def_err = LLVMOrcJITDylibDefine(LLVMOrcLLJITGetMainJITDylib(jit), mu);
+            if(def_err) { LLVMOrcDisposeMaterializationUnit(mu); checked(def_err); }
+            artifact->shared_jit->math_bound = true;
+        }
     }
-    checked(LLVMOrcJITDylibDefine(LLVMOrcLLJITGetMainJITDylib(artifact->jit),LLVMOrcAbsoluteSymbols(math_symbols.data(),math_symbols.size())));
+    std::string entry_name = artifact->shared_jit->unique_symbol("squirrel_entry");
     IR ir;
-    LLVMSetTarget(ir.module, LLVMOrcLLJITGetTripleString(artifact->jit));
-    LLVMSetDataLayout(ir.module, LLVMOrcLLJITGetDataLayoutStr(artifact->jit));
+    LLVMSetTarget(ir.module, LLVMOrcLLJITGetTripleString(jit));
+    LLVMSetDataLayout(ir.module, LLVMOrcLLJITGetDataLayoutStr(jit));
     auto c = ir.context; auto b = ir.b;
     auto word = LLVMInt64TypeInContext(c), byte = LLVMInt8TypeInContext(c);
     auto real = LLVMDoubleTypeInContext(c);
     auto pointer = LLVMPointerTypeInContext(c, 0);
     LLVMTypeRef params[] = {pointer, pointer, pointer};
-    auto fn = LLVMAddFunction(ir.module, floating ? "squirrel_body" : "squirrel_entry", LLVMFunctionType(word, params, 3, false));
+    auto fn = LLVMAddFunction(ir.module, floating ? "squirrel_body" : entry_name.c_str(), LLVMFunctionType(word, params, 3, false));
     if(floating) LLVMSetLinkage(fn, LLVMInternalLinkage);
+    bool self_recursive = inlining.has_self_calls;
+    if(self_recursive && (dynamic.Lowered() || !artifact->input_bindings.nodes.empty() || plan.return_kind == SQ_JIT_SLOT_UNKNOWN))
+        return attempt.Reject(-1, SQ_JIT_REJECT_OPCODE, "unsupported self-recursive plan");
+    LLVMValueRef self_fn = nullptr;
+    LLVMTypeRef self_type = nullptr;
+    LLVMBasicBlockRef self_entry = nullptr, self_fail = nullptr;
+    if(self_recursive) {
+        std::vector<LLVMTypeRef> sp = {word, pointer, pointer};
+        for(SQInteger i = 1; i < p->_nparameters; ++i) sp.push_back(word);
+        self_type = LLVMFunctionType(word, sp.data(), sp.size(), false);
+        self_fn = LLVMAddFunction(ir.module, "squirrel_self", self_type);
+        LLVMSetLinkage(self_fn, LLVMInternalLinkage);
+        self_entry = LLVMAppendBasicBlockInContext(c, self_fn, "self_entry");
+        self_fail = LLVMAppendBasicBlockInContext(c, self_fn, "self_fail");
+    }
+    LLVMValueRef body_fn = self_recursive ? self_fn : fn;
     auto entry = LLVMAppendBasicBlockInContext(c, fn, "entry");
     auto fail = LLVMAppendBasicBlockInContext(c, fn, "guard_failed");
     std::vector<LLVMBasicBlockRef> blocks(p->_ninstructions);
     for(SQInteger i = 0; i < p->_ninstructions; ++i)
-        if(plan.instructions[i].reachable) blocks[i] = LLVMAppendBasicBlockInContext(c, fn, "bytecode");
+        if(plan.instructions[i].reachable) blocks[i] = LLVMAppendBasicBlockInContext(c, body_fn, "bytecode");
     auto integer = [&](SQInteger v) { return LLVMConstInt(word, (uint64_t)v, true); };
     auto helper_call=[&](uintptr_t address,LLVMTypeRef result,std::vector<LLVMValueRef> args){
         std::vector<LLVMTypeRef> types;for(auto a:args)types.push_back(LLVMTypeOf(a));
         auto type=LLVMFunctionType(result,types.data(),types.size(),false);
         return LLVMBuildCall2(b,type,LLVMConstIntToPtr(integer(address),pointer),args.data(),args.size(),result==LLVMVoidTypeInContext(c)?"":"helper");
     };
-    LLVMValueRef vector=nullptr;
-    if(dynamic.Lowered()){
-        LLVMPositionBuilderAtEnd(b,entry);vector=LLVMBuildAlloca(b,LLVMArrayType(byte,sizeof(NumericVector)),"numeric_vector");LLVMSetAlignment(vector,alignof(NumericVector));
-        helper_call((uintptr_t)&vector_init,LLVMVoidTypeInContext(c),{vector});
+    std::vector<LLVMValueRef> vectors;
+    if(dynamic.Lowered() && dynamic.vector_count > 0){
+        LLVMPositionBuilderAtEnd(b,entry);
+        vectors.resize(dynamic.vector_count);
+        for(SQInteger v=0;v<dynamic.vector_count;++v){
+            vectors[v]=LLVMBuildAlloca(b,LLVMArrayType(byte,sizeof(NumericVector)),"numeric_vector");
+            LLVMSetAlignment(vectors[v],alignof(NumericVector));
+            helper_call((uintptr_t)&vector_init,LLVMVoidTypeInContext(c),{vectors[v]});
+        }
     }
     LLVMPositionBuilderAtEnd(b, fail);
-    if(vector)helper_call((uintptr_t)&vector_destroy,LLVMVoidTypeInContext(c),{vector});
+    for(auto v : vectors) helper_call((uintptr_t)&vector_destroy,LLVMVoidTypeInContext(c),{v});
     LLVMBuildRet(b, integer(SQ_JIT_NATIVE_GUARD_FAILED));
     LLVMPositionBuilderAtEnd(b, entry);
     std::vector<LLVMValueRef> locals(p->_stacksize);
-    for(auto &local : locals) local = LLVMBuildAlloca(b, word, "local");
+    if(!self_recursive) {
+        for(auto &local : locals) local = LLVMBuildAlloca(b, word, "local");
+    }
     auto touched = LLVMBuildAlloca(b, word, "temporary_touched");
     LLVMBuildStore(b, integer(0), touched);
+    LLVMValueRef active_fn = fn;
+    LLVMBasicBlockRef active_fail = fail;
     auto guard = [&](LLVMValueRef ok) {
-        auto next = LLVMAppendBasicBlockInContext(c, fn, "guard_ok");
-        LLVMBuildCondBr(b, ok, next, fail); LLVMPositionBuilderAtEnd(b, next);
+        auto next = LLVMAppendBasicBlockInContext(c, active_fn, "guard_ok");
+        LLVMBuildCondBr(b, ok, next, active_fail); LLVMPositionBuilderAtEnd(b, next);
     };
     auto address = [&](SQInteger slot, size_t field) {
         auto offset = integer(slot * sizeof(SQObjectPtr) + field);
         return LLVMBuildGEP2(b, byte, LLVMGetParam(fn, 0), &offset, 1, "slot");
     };
-    if(vector){
+    if(!vectors.empty()){
         auto result=helper_call((uintptr_t)&vector_bindings_match,word,{LLVMConstIntToPtr(integer((uintptr_t)p->_sharedstate),pointer)});
         guard(LLVMBuildICmp(b,LLVMIntNE,result,integer(0),"array_bindings_valid"));
+        if(sq_type(artifact->array_ctor_key)==OT_STRING){
+            auto ctor_ok=helper_call((uintptr_t)&array_ctor_match,word,{LLVMConstIntToPtr(integer((uintptr_t)artifact.get()),pointer),LLVMGetParam(fn,0),LLVMGetParam(fn,2)});
+            guard(LLVMBuildICmp(b,LLVMIntNE,ctor_ok,integer(0),"array_ctor_valid"));
+        }
     }
     if(!temporary_writes.empty()) {
         // GET/PREPCALL normally overwrite the VM's temporary. A potentially final, observable
@@ -298,10 +529,10 @@ bool lower(SQFunctionProto *p, SQObjectPtr *stack, SQClosure *closure, SQJitNati
         LLVMValueRef args[] = {LLVMConstIntToPtr(integer((uintptr_t)artifact.get()), pointer), LLVMGetParam(fn, 0), LLVMGetParam(fn, 2)};
         guard(LLVMBuildICmp(b, LLVMIntNE, LLVMBuildCall2(b, type, target, args, 3, "bindings"), integer(0), "bindings_valid"));
     }
-    if(graph.string_length || graph.array_length){
+    if(graph.string_length || graph.array_length || string_param_uses_len){
         LLVMTypeRef types[]={pointer,word};auto type=LLVMFunctionType(word,types,2,false);
         auto target=LLVMConstIntToPtr(integer((uintptr_t)&graph_lengths_match),pointer);
-        LLVMValueRef args[]={LLVMConstIntToPtr(integer((uintptr_t)p->_sharedstate),pointer),integer((graph.string_length?1:0)|(graph.array_length?2:0))};
+        LLVMValueRef args[]={LLVMConstIntToPtr(integer((uintptr_t)p->_sharedstate),pointer),integer(((graph.string_length||string_param_uses_len)?1:0)|(graph.array_length?2:0))};
         guard(LLVMBuildICmp(b,LLVMIntNE,LLVMBuildCall2(b,type,target,args,2,"length_bindings"),integer(0),"length_bindings_valid"));
     }
     if(!artifact->numeric_bindings.empty()){
@@ -314,6 +545,32 @@ bool lower(SQFunctionProto *p, SQObjectPtr *stack, SQClosure *closure, SQJitNati
         auto result=helper_call((uintptr_t)&class_bindings_match,word,{LLVMConstIntToPtr(integer((uintptr_t)artifact.get()),pointer),LLVMGetParam(fn,0),LLVMGetParam(fn,2)});
         guard(LLVMBuildICmp(b,LLVMIntNE,result,integer(0),"class_bindings_valid"));
     }
+    LLVMValueRef outer_values = nullptr;
+    if(closure_param >= 0) {
+        if(!artifact->outer_types.empty()) {
+            outer_values = LLVMBuildAlloca(b, LLVMArrayType(word, artifact->outer_types.size()), "scalar_outers");
+            LLVMSetAlignment(outer_values, alignof(SQInteger));
+        }
+        auto ok = helper_call((uintptr_t)&read_param_closure_outers, word, {
+            LLVMGetParam(fn, 0),
+            integer(closure_param),
+            LLVMConstIntToPtr(integer((uintptr_t)_funcproto(artifact->param_closure_proto)), pointer),
+            integer((SQInteger)artifact->outer_types.size()),
+            LLVMConstIntToPtr(integer((uintptr_t)(artifact->outer_types.empty() ? nullptr : artifact->outer_types.data())), pointer),
+            outer_values ? outer_values : LLVMConstNull(pointer)
+        });
+        guard(LLVMBuildICmp(b, LLVMIntNE, ok, integer(0), "param_closure_valid"));
+    } else if(!artifact->outer_types.empty()) {
+        outer_values = LLVMBuildAlloca(b, LLVMArrayType(word, artifact->outer_types.size()), "scalar_outers");
+        LLVMSetAlignment(outer_values, alignof(SQInteger));
+        auto ok = helper_call((uintptr_t)&read_scalar_outers, word, {
+            LLVMGetParam(fn, 2),
+            integer((SQInteger)artifact->outer_types.size()),
+            LLVMConstIntToPtr(integer((uintptr_t)artifact->outer_types.data()), pointer),
+            outer_values
+        });
+        guard(LLVMBuildICmp(b, LLVMIntNE, ok, integer(0), "outers_valid"));
+    }
     LLVMValueRef input_values=nullptr;
     if(!artifact->input_bindings.nodes.empty()) {
         input_values=LLVMBuildAlloca(b,LLVMArrayType(word,artifact->input_bindings.nodes.size()),"object_inputs");
@@ -322,11 +579,58 @@ bool lower(SQFunctionProto *p, SQObjectPtr *stack, SQClosure *closure, SQJitNati
             LLVMConstIntToPtr(integer((uintptr_t)artifact.get()),pointer),LLVMGetParam(fn,0),LLVMGetParam(fn,2),input_values});
         guard(LLVMBuildICmp(b,LLVMIntNE,result,integer(0),"object_inputs_valid"));
     }
+    std::vector<LLVMValueRef> str_ptrs(p->_nparameters, nullptr), str_lens(p->_nparameters, nullptr);
+    std::vector<LLVMValueRef> entry_args;
     for(SQInteger i = 1; i < p->_nparameters; ++i) {
+        if(i == closure_param) {
+            if(self_recursive) entry_args.push_back(integer(0));
+            else LLVMBuildStore(b, integer(0), locals[i]);
+            continue;
+        }
+        if(is_string_param(i)) {
+            auto dp = LLVMBuildAlloca(b, pointer, "str_data");
+            auto lp = LLVMBuildAlloca(b, word, "str_len");
+            auto ok = helper_call((uintptr_t)&read_string_param, word, {LLVMGetParam(fn, 0), integer(i), dp, lp});
+            guard(LLVMBuildICmp(b, LLVMIntNE, ok, integer(0), "str_param_valid"));
+            str_ptrs[i] = LLVMBuildLoad2(b, pointer, dp, "sdata");
+            str_lens[i] = LLVMBuildLoad2(b, word, lp, "slen");
+            if(self_recursive) entry_args.push_back(integer(0));
+            else LLVMBuildStore(b, integer(0), locals[i]);
+            continue;
+        }
         auto tagType = LLVMIntTypeInContext(c, sizeof(SQObjectType) * 8);
         auto tag = LLVMBuildLoad2(b, tagType, address(i, offsetof(SQObject, _type)), "tag");
         guard(LLVMBuildICmp(b, LLVMIntEQ, tag, LLVMConstInt(tagType, sqjit_scalar_type(arguments[i]), false), "type_guard"));
-        LLVMBuildStore(b, LLVMBuildLoad2(b, word, address(i, offsetof(SQObject, _unVal)), "argument"), locals[i]);
+        auto val = LLVMBuildLoad2(b, word, address(i, offsetof(SQObject, _unVal)), "argument");
+        if(self_recursive) entry_args.push_back(val);
+        else LLVMBuildStore(b, val, locals[i]);
+    }
+    if(self_recursive) {
+        auto ok_out = LLVMBuildAlloca(b, byte, "self_ok");
+        LLVMBuildStore(b, LLVMConstInt(byte, 1, false), ok_out);
+        std::vector<LLVMValueRef> call_args = {integer(0), ok_out, touched};
+        for(auto a : entry_args) call_args.push_back(a);
+        auto res = LLVMBuildCall2(b, self_type, self_fn, call_args.data(), call_args.size(), "self_result");
+        guard(LLVMBuildICmp(b, LLVMIntNE, LLVMBuildLoad2(b, byte, ok_out, "ok"), LLVMConstInt(byte, 0, false), "self_ok_check"));
+        LLVMTypeRef ptypes[] = {pointer, word, word, pointer, word};
+        auto ptype = LLVMFunctionType(word, ptypes, 5, false);
+        auto ptarget = LLVMConstIntToPtr(integer((uintptr_t)&publish), pointer);
+        LLVMValueRef pargs[] = {LLVMGetParam(fn, 1), res, integer(plan.return_kind),
+            LLVMConstIntToPtr(integer((uintptr_t)&sqjit_context(p->_sharedstate)), pointer),
+            LLVMBuildLoad2(b, word, touched, "temporary_was_touched")};
+        LLVMBuildRet(b, LLVMBuildCall2(b, ptype, ptarget, pargs, 5, "publish"));
+
+        LLVMPositionBuilderAtEnd(b, self_fail);
+        LLVMBuildStore(b, LLVMConstInt(byte, 0, false), LLVMGetParam(self_fn, 1));
+        LLVMBuildRet(b, integer(0));
+
+        LLVMPositionBuilderAtEnd(b, self_entry);
+        active_fn = self_fn; active_fail = self_fail;
+        touched = LLVMGetParam(self_fn, 2);
+        for(auto &local : locals) local = LLVMBuildAlloca(b, word, "local");
+        guard(LLVMBuildICmp(b, LLVMIntSLT, LLVMGetParam(self_fn, 0), integer(512), "depth_ok"));
+        for(SQInteger i = 1; i < p->_nparameters; ++i)
+            LLVMBuildStore(b, LLVMGetParam(self_fn, 2 + i), locals[i]);
     }
     LLVMBuildBr(b, blocks[0]);
     auto load = [&](SQInteger slot) { return LLVMBuildLoad2(b, word, locals[slot], "value"); };
@@ -367,9 +671,13 @@ bool lower(SQFunctionProto *p, SQObjectPtr *stack, SQClosure *closure, SQJitNati
         const auto &i = p->_instructions[ip];
         bool terminal = false;
         switch(i.op) {
-        case SQJIT_OP_VECTOR_APPEND:case SQJIT_OP_VECTOR_GET:case SQJIT_OP_VECTOR_LEN:{
-            if(!vector)return attempt.Reject(ip,SQ_JIT_REJECT_OPCODE,"missing private vector");
-            auto field=[&](size_t offset){auto n=integer(offset);return LLVMBuildGEP2(b,byte,vector,&n,1,"vector_field");};
+        case SQJIT_OP_VECTOR_APPEND:case SQJIT_OP_VECTOR_GET:case SQJIT_OP_VECTOR_LEN:
+        case SQJIT_OP_VECTOR_SET:case SQJIT_OP_VECTOR_ALLOC:{
+            SQInteger vidx = i.op == SQJIT_OP_VECTOR_LEN ? i._arg1 :
+                (i.op == SQJIT_OP_VECTOR_SET || i.op == SQJIT_OP_VECTOR_ALLOC) ? i._arg3 : i._arg2;
+            if(vidx < 0 || vidx >= (SQInteger)vectors.size()) return attempt.Reject(ip,SQ_JIT_REJECT_OPCODE,"missing private vector");
+            LLVMValueRef vec = vectors[vidx];
+            auto field=[&](size_t offset){auto n=integer(offset);return LLVMBuildGEP2(b,byte,vec,&n,1,"vector_field");};
             auto sizep=field(offsetof(NumericVector,size)),datap=field(offsetof(NumericVector,data));
             auto size=LLVMBuildLoad2(b,word,sizep,"size");
             if(i.op==SQJIT_OP_VECTOR_LEN){store(i._arg0,size);break;}
@@ -379,14 +687,42 @@ bool lower(SQFunctionProto *p, SQObjectPtr *stack, SQClosure *closure, SQJitNati
                 auto data=LLVMBuildLoad2(b,pointer,datap,"elements"),cell=LLVMBuildGEP2(b,word,data,&index,1,"element");
                 store(i._arg0,LLVMBuildLoad2(b,word,cell,"value"));break;
             }
+            if(i.op==SQJIT_OP_VECTOR_SET){
+                auto index=load(i._arg1),value=load(i._arg2);
+                guard(LLVMBuildICmp(b,LLVMIntULT,index,size,"index_valid"));
+                auto data=LLVMBuildLoad2(b,pointer,datap,"elements"),cell=LLVMBuildGEP2(b,word,data,&index,1,"element");
+                LLVMBuildStore(b,value,cell);store(i._arg0,value);break;
+            }
+            if(i.op==SQJIT_OP_VECTOR_ALLOC){
+                auto count=load(i._arg1),fill=load(i._arg2);
+                auto ok=helper_call((uintptr_t)&vector_init_fill,word,{vec,count,fill});
+                guard(LLVMBuildICmp(b,LLVMIntNE,ok,integer(0),"vector_allocated"));
+                store(i._arg0,integer(0));break;
+            }
             auto value=load(i._arg1),capacity=LLVMBuildLoad2(b,word,field(offsetof(NumericVector,capacity)),"capacity");
-            auto fast=LLVMAppendBasicBlockInContext(c,fn,"append"),grow=LLVMAppendBasicBlockInContext(c,fn,"grow"),done=LLVMAppendBasicBlockInContext(c,fn,"appended");
+            auto fast=LLVMAppendBasicBlockInContext(c,active_fn,"append"),grow=LLVMAppendBasicBlockInContext(c,active_fn,"grow"),done=LLVMAppendBasicBlockInContext(c,active_fn,"appended");
             LLVMBuildCondBr(b,LLVMBuildICmp(b,LLVMIntULT,size,capacity,"room"),fast,grow);
-            LLVMPositionBuilderAtEnd(b,grow);auto ok=helper_call((uintptr_t)&vector_grow_append,word,{vector,value});
+            LLVMPositionBuilderAtEnd(b,grow);auto ok=helper_call((uintptr_t)&vector_grow_append,word,{vec,value});
             guard(LLVMBuildICmp(b,LLVMIntNE,ok,integer(0),"grown"));LLVMBuildBr(b,done);
             LLVMPositionBuilderAtEnd(b,fast);auto data=LLVMBuildLoad2(b,pointer,datap,"elements"),cell=LLVMBuildGEP2(b,word,data,&size,1,"element");
             LLVMBuildStore(b,value,cell);LLVMBuildStore(b,LLVMBuildAdd(b,size,integer(1),"next_size"),sizep);LLVMBuildBr(b,done);
             LLVMPositionBuilderAtEnd(b,done);store(i._arg0,integer(0));break;
+        }
+        case SQJIT_OP_STR_LEN: {
+            if(i._arg1 < 1 || i._arg1 >= (SQInteger)str_lens.size() || !str_lens[i._arg1])
+                return attempt.Reject(ip, SQ_JIT_REJECT_OPCODE, "missing string param");
+            store(i._arg0, str_lens[i._arg1]);
+            break;
+        }
+        case SQJIT_OP_STR_GET: {
+            if(i._arg2 < 1 || i._arg2 >= (SQInteger)str_ptrs.size() || !str_ptrs[i._arg2])
+                return attempt.Reject(ip, SQ_JIT_REJECT_OPCODE, "missing string param");
+            auto idx = i._arg3 ? literal(i._arg1) : load(i._arg1);
+            guard(LLVMBuildICmp(b, LLVMIntULT, idx, str_lens[i._arg2], "str_idx_valid"));
+            auto cell = LLVMBuildGEP2(b, byte, str_ptrs[i._arg2], &idx, 1, "str_ch_ptr");
+            auto ch = LLVMBuildZExt(b, LLVMBuildLoad2(b, byte, cell, "str_ch"), word, "str_ch64");
+            store(i._arg0, ch);
+            break;
         }
         case SQJIT_OP_TOFLOAT:{
             auto value=load(i._arg1);
@@ -430,7 +766,15 @@ bool lower(SQFunctionProto *p, SQObjectPtr *stack, SQClosure *closure, SQJitNati
             store(i._arg1, LLVMBuildAdd(b, old, integer((signed char)i._arg3), "increment"));
             break;
         }
-        case _OP_NEG: store(i._arg0, LLVMBuildNeg(b, load(i._arg1), "negate")); break;
+        case _OP_NEG: {
+            if(plan.instructions[ip].result == SQ_JIT_SLOT_FLOAT) {
+                auto v = LLVMBuildFNeg(b, LLVMBuildBitCast(b, load(i._arg1), real, "fneg_in"), "fneg");
+                store(i._arg0, LLVMBuildBitCast(b, v, word, "fneg_bits"));
+            } else {
+                store(i._arg0, LLVMBuildNeg(b, load(i._arg1), "negate"));
+            }
+            break;
+        }
         case _OP_ADD: case _OP_SUB: case _OP_MUL: case _OP_DIV: case _OP_MOD: {
             auto left = load(i._arg2), right = load(i._arg1);
             LLVMValueRef value;
@@ -455,6 +799,39 @@ bool lower(SQFunctionProto *p, SQObjectPtr *stack, SQClosure *closure, SQJitNati
             else value = LLVMBuildMul(b, left, right, "multiply");
             store(i._arg0, value); break;
         }
+        case _OP_BITW: {
+            auto left = load(i._arg2), right = load(i._arg1);
+            LLVMValueRef value;
+            if(i._arg3 == BW_AND) value = LLVMBuildAnd(b, left, right, "band");
+            else if(i._arg3 == BW_OR) value = LLVMBuildOr(b, left, right, "bor");
+            else if(i._arg3 == BW_XOR) value = LLVMBuildXor(b, left, right, "bxor");
+            else {
+                guard(LLVMBuildICmp(b, LLVMIntULT, right, integer(64), "shift_range"));
+                if(i._arg3 == BW_SHIFTL) value = LLVMBuildShl(b, left, right, "shl");
+                else if(i._arg3 == BW_SHIFTR) value = LLVMBuildAShr(b, left, right, "ashr");
+                else value = LLVMBuildLShr(b, left, right, "lshr");
+            }
+            store(i._arg0, value); break;
+        }
+        case _OP_BWNOT:
+            store(i._arg0, LLVMBuildNot(b, load(i._arg1), "bwnot")); break;
+        case _OP_NOT: {
+            LLVMValueRef falsy;
+            if(plan.instructions[ip].incoming[i._arg1].kind == SQ_JIT_SLOT_FLOAT) {
+                auto fv = LLVMBuildBitCast(b, load(i._arg1), real, "float_val");
+                falsy = LLVMBuildFCmp(b, LLVMRealOEQ, fv, LLVMConstReal(real, 0.0), "fzero");
+            } else {
+                falsy = LLVMBuildICmp(b, LLVMIntEQ, load(i._arg1), integer(0), "izero");
+            }
+            store(i._arg0, LLVMBuildZExt(b, falsy, word, "lnot")); break;
+        }
+        case _OP_GETOUTER: {
+            if(!outer_values) return attempt.Reject(ip, SQ_JIT_REJECT_OPCODE, "missing outer values");
+            auto idx = integer(i._arg1);
+            auto cell = LLVMBuildGEP2(b, word, outer_values, &idx, 1, "outer_cell");
+            store(i._arg0, LLVMBuildLoad2(b, word, cell, "outer_val"));
+            break;
+        }
         case _OP_EQ: case _OP_NE: {
             auto value = LLVMBuildICmp(b, i.op == _OP_EQ ? LLVMIntEQ : LLVMIntNE,
                 load(i._arg2), i._arg3 ? literal(i._arg1) : load(i._arg1), "equal");
@@ -462,6 +839,29 @@ bool lower(SQFunctionProto *p, SQObjectPtr *stack, SQClosure *closure, SQJitNati
         }
         case _OP_CMP:
             store(i._arg0, LLVMBuildZExt(b, cmp(i._arg3, i._arg2, i._arg1, ip), word, "boolean")); break;
+        case _OP_AND: case _OP_OR: {
+            auto cond = LLVMBuildICmp(b, i.op == _OP_AND ? LLVMIntEQ : LLVMIntNE, load(i._arg2), integer(0), "short");
+            auto taken = LLVMAppendBasicBlockInContext(c, active_fn, "short_taken");
+            LLVMBuildCondBr(b, cond, taken, blocks[ip + 1]);
+            LLVMPositionBuilderAtEnd(b, taken);
+            store(i._arg0, load(i._arg2));
+            LLVMBuildBr(b, blocks[ip + 1 + i._arg1]);
+            terminal = true; break;
+        }
+        case SQJIT_OP_SELF_CALL: {
+            if(!self_recursive) return attempt.Reject(ip, SQ_JIT_REJECT_OPCODE, "unexpected self call");
+            std::vector<LLVMValueRef> args = {
+                LLVMBuildAdd(b, LLVMGetParam(self_fn, 0), integer(1), "next_depth"),
+                LLVMGetParam(self_fn, 1),
+                LLVMGetParam(self_fn, 2)
+            };
+            for(SQInteger n = 1; n < i._arg2; ++n) args.push_back(load(i._arg1 + n));
+            auto res = LLVMBuildCall2(b, self_type, self_fn, args.data(), args.size(), "self_call");
+            guard(LLVMBuildICmp(b, LLVMIntNE, LLVMBuildLoad2(b, byte, LLVMGetParam(self_fn, 1), "ok"), LLVMConstInt(byte, 0, false), "self_call_ok"));
+            if(i._arg3) { LLVMBuildRet(b, res); terminal = true; }
+            else if(i._arg0 != 255) store(i._arg0, res);
+            break;
+        }
         case _OP_JCMP: case _OP_JZ: {
             auto condition = i.op == _OP_JCMP ? cmp(i._arg3, i._arg2, i._arg0, ip) :
                 LLVMBuildICmp(b, LLVMIntNE, load(i._arg0), integer(0), "truth");
@@ -470,7 +870,11 @@ bool lower(SQFunctionProto *p, SQObjectPtr *stack, SQClosure *closure, SQJitNati
         }
         case _OP_JMP: LLVMBuildBr(b, blocks[ip + 1 + i._arg1]); terminal = true; break;
         case _OP_RETURN: {
-            if(vector)helper_call((uintptr_t)&vector_destroy,LLVMVoidTypeInContext(c),{vector});
+            if(self_recursive) {
+                LLVMBuildRet(b, load(i._arg1));
+                terminal = true; break;
+            }
+            for(auto v : vectors) helper_call((uintptr_t)&vector_destroy,LLVMVoidTypeInContext(c),{v});
             LLVMTypeRef types[] = {pointer, word, word, pointer, word};
             auto type = LLVMFunctionType(word, types, 5, false);
             auto target = LLVMConstIntToPtr(integer((uintptr_t)&publish), pointer);
@@ -489,7 +893,7 @@ bool lower(SQFunctionProto *p, SQObjectPtr *stack, SQClosure *closure, SQJitNati
         // LLVM FP operations are speculatable, so an IR branch alone cannot
         // prevent arithmetic moving ahead of the guard and trapping under a
         // host's unmasked exceptions. The opaque C++ call is the boundary.
-        auto wrapper = LLVMAddFunction(ir.module, "squirrel_entry", LLVMFunctionType(word, params, 3, false));
+        auto wrapper = LLVMAddFunction(ir.module, entry_name.c_str(), LLVMFunctionType(word, params, 3, false));
         auto block = LLVMAppendBasicBlockInContext(c, wrapper, "floating_entry");
         LLVMPositionBuilderAtEnd(b, block);
         LLVMTypeRef types[] = {pointer, pointer, pointer, pointer};
@@ -504,13 +908,15 @@ bool lower(SQFunctionProto *p, SQObjectPtr *stack, SQClosure *closure, SQJitNati
         return attempt.Reject(-1, SQ_JIT_REJECT_RESOURCE, "LLVM IR verification failed");
     }
     LLVMDisposeMessage(error);
-    auto options = LLVMCreatePassBuilderOptions();
-    auto passError = LLVMRunPasses(ir.module, "default<O2>", nullptr, options);
-    LLVMDisposePassBuilderOptions(options); checked(passError);
+    checked(artifact->shared_jit->run_o2_passes(ir.module));
     auto module = LLVMOrcCreateNewThreadSafeModule(ir.module, ir.thread); ir.module = nullptr;
-    checked(sqgi_llvm::add_module(artifact->jit, module));
     LLVMOrcExecutorAddress code = 0;
-    checked(LLVMOrcLLJITLookup(artifact->jit, &code, "squirrel_entry"));
+    {
+        std::lock_guard<std::mutex> lock(artifact->shared_jit->mutex);
+        artifact->rt = LLVMOrcJITDylibCreateResourceTracker(LLVMOrcLLJITGetMainJITDylib(jit));
+        checked(sqgi_llvm::add_module_with_rt(jit, artifact->rt, module, artifact->shared_jit->get_target_machine_locked()));
+        checked(LLVMOrcLLJITLookup(jit, &code, entry_name.c_str()));
+    }
     native->_code.SetExternal((void *)(uintptr_t)code, artifact.release(), Artifact::release);
     native->_stack_live_slots = inputs.Lowered()?original_parameters:p->_nparameters;
     native->_stack_storage_slots = native->_stack_live_slots;

@@ -147,9 +147,33 @@ public:
         return true;
     }
     void Remove(const SQObjectPtr &key);
+    inline SQInteger Capacity() const { return _numofnodes; }
+    inline bool RawSlotAt(SQInteger idx, const SQObjectPtr **out_key, const SQObjectPtr **out_val) const {
+        if((SQUnsignedInteger)idx >= (SQUnsignedInteger)_numofnodes) return false;
+        const _HashNode *n = &_nodes[idx];
+        if(sq_type(n->key) == OT_NULL) return false;
+        *out_key = &n->key;
+        *out_val = &n->val;
+        return true;
+    }
     bool Set(const SQObjectPtr &key, const SQObjectPtr &val);
     //returns true if a new slot has been created false if it was already present
     bool NewSlot(const SQObjectPtr &key,const SQObjectPtr &val);
+    // Fast path for fresh string-keyed insertion (moves val on empty main bucket).
+    inline bool NewSlotStrMove(const SQObjectPtr &key, SQObjectPtr &val)
+    {
+        SQHash h = _string(key)->Hash() & (_numofnodes - 1);
+        _HashNode *mp = &_nodes[h];
+        if (sq_type(mp->key) == OT_NULL && mp->next == NULL && mp != _firstfree) {
+            mp->key = key;
+            _Swap(mp->val, val);
+            _usednodes++;
+            return true;
+        }
+        bool created = NewSlot(key, val);
+        val.Null();
+        return created;
+    }
     SQInteger Next(bool getweakrefs,const SQObjectPtr &refpos, SQObjectPtr &outkey, SQObjectPtr &outval);
 
     SQInteger CountUsed(){ return _usednodes;}

@@ -43,6 +43,21 @@ static SQJitObservation observation(SQVM *v, const SQChar *name) {
     }
     sq_pop(v, 1); return result;
 }
+static SQJitObservation observe_method(SQVM *v, const SQChar *cls_name, const SQChar *method_name) {
+    SQJitObservation result = {};
+    SQInteger top = sq_gettop(v);
+    sq_pushroottable(v);
+    sq_pushstring(v, cls_name, -1);
+    if(SQ_SUCCEEDED(sq_get(v, -2))) {
+        sq_pushstring(v, method_name, -1);
+        if(SQ_SUCCEEDED(sq_rawget(v, -2))) {
+            HSQOBJECT object; sq_getstackobj(v, -1, &object);
+            if(sq_type(object) == OT_CLOSURE) sqjit_observe_proto(_closure(object)->_function, result);
+        }
+    }
+    sq_settop(v, top);
+    return result;
+}
 static SQInteger release_count(SQUserPointer pointer, SQInteger) { ++**static_cast<int **>(pointer); return 0; }
 static void hook(HSQUIRRELVM, SQInteger, const SQChar *, SQInteger, const SQChar *) {}
 static SQInteger invalid_loop_exit(SQObjectPtr *stack,SQInteger *next,SQClosure *) {
@@ -874,6 +889,557 @@ class_weak<-RootValue.weakref();RootValue=null;
                 jit->_loop_code.SetStub((void*)&invalid_loop_exit);
                 CHECK(run(v,_SC("local caught=false;try{invalid_loop(invalid_state,3);}catch(e){caught=true;}if(!caught || invalid_state.count!=100)throw \"invalid continuation replayed effects\";")));
             }
+        }
+        CHECK(run(v,_SC(R"optkernels(
+function short_circuit_neg_float(n) {
+    local count = 0;
+    for(local i = 0; i < n; i++) {
+        local x = -((i % 7).tofloat() * 0.25);
+        local y = -(x * 2.0);
+        local iter = 0;
+        while(iter < 10 && x * x + y * y <= 4.0) {
+            x = x * 0.5 + 0.1;
+            iter++;
+        }
+        if(iter == 10 || y > 2.0) count += iter;
+    }
+    return count;
+}
+function math_dload_helper(x, t) { return -2.0 * x + 0.5 * sin(1.5 * t); }
+function math_inline_caller(n) {
+    local s = 0.0;
+    for(local i = 0; i < n; i++) s += math_dload_helper(i * 0.1, i * 0.2);
+    return s;
+}
+function local_array_comparith(n) {
+    local a = [10.0, 20.0, 30.0, 40.0];
+    local b = [1.0, 2.0, 3.0, 4.0];
+    for(local i = 0; i < n; i++) {
+        local k = i % 4;
+        a[k] += b[k];
+        a[k] -= 0.5;
+        b[k] *= 1.25;
+        b[k] /= 1.25;
+    }
+    return a[0] + a[1] + a[2] + a[3];
+}
+function fixed_array_sieve(n) {
+    local flags = array(32, 0);
+    local total = 0;
+    for(local r = 0; r < n; r++) {
+        for(local k = 0; k < 32; k++) flags[k] = 1;
+        flags[0] = 0; flags[1] = 0;
+        for(local p = 2; p * p < 32; p++) {
+            if(flags[p]) for(local m = p * p; m < 32; m += p) flags[m] = 0;
+        }
+        for(local k = 2; k < 32; k++) if(flags[k]) total += k;
+    }
+    return total;
+}
+for(local j = 0; j < 20; j++) {
+    if(short_circuit_neg_float(10) != 70) throw "short_circuit_neg_float";
+    if(fabs(math_dload_helper(0.5, 0.25) - (-1.0 + 0.5 * sin(0.375))) > 1e-9) throw "math_dload_helper";
+    local mc = math_inline_caller(5);
+    if(fabs(mc - (-0.7122356621744577)) > 1e-9) throw "math_inline_caller";
+    if(fabs(local_array_comparith(8) - 116.0) > 1e-9) throw "local_array_comparith";
+    if(fixed_array_sieve(3) != 480) throw "fixed_array_sieve";
+}
+local saved_array = array;
+array = function(n, fill) { return saved_array(n, fill); };
+if(fixed_array_sieve(2) != 320) throw "fixed_array_sieve guard";
+array = saved_array;
+local saved_sin = sin;
+sin = function(x) { return 1.0; };
+if(fabs(math_inline_caller(2) - 0.8) > 1e-9) throw "math_inline_caller guard";
+sin = saved_sin;
+
+function bitwise_and_not(n) {
+    local x = 0x12345678;
+    for(local i = 0; i < n; i++) {
+        x = ((x ^ (x << 5)) ^ (x >>> 7)) & 0x7FFFFFFF;
+        if(!((x & 1) == 0)) x = (~x) & 0x7FFFFFFF;
+    }
+    return x;
+}
+function self_rec_fib(k) {
+    if(k <= 1) return k;
+    return self_rec_fib(k - 1) + self_rec_fib(k - 2);
+}
+function self_rec_tak(x, y, z) {
+    if(y >= x) return z;
+    return self_rec_tak(self_rec_tak(x - 1, y, z), self_rec_tak(y - 1, z, x), self_rec_tak(z - 1, x, y));
+}
+for(local j = 0; j < 20; j++) {
+    if(bitwise_and_not(16) != 1884966788) throw "bitwise_and_not";
+    if(self_rec_fib(10) != 55) throw "self_rec_fib";
+    if(self_rec_tak(7, 3, 0) != 1) throw "self_rec_tak";
+}
+local saved_fib = self_rec_fib;
+self_rec_fib = function(k) { return k * 10; };
+if(saved_fib(4) != 50) throw "self_rec_fib guard";
+self_rec_fib = saved_fib;
+
+function multi_float_vectors(n) {
+    local a = array(8, 0.0);
+    local b = array(8, 1.5);
+    local idx = array(8, 0);
+    local total = 0.0;
+    for(local r = 0; r < n; r++) {
+        for(local k = 0; k < 8; k++) {
+            idx[k] = (k + r) & 7;
+            a[k] = k.tofloat() * 0.5 + b[idx[k]];
+        }
+        total += a[0] + a[7];
+    }
+    return total;
+}
+function make_outer_fn(scale, bias) {
+    return function(x) { return x * scale + bias; };
+}
+function outer_closure_apply(offset, fn) {
+    local s = 0;
+    for(local k = 0; k < 8; k++) s += fn(offset + k);
+    return s;
+}
+function string_byte_hash(n) {
+    local words = ["ab12", "cd34", "ef56", "gh78"];
+    local total = 0;
+    for(local i = 0; i < n; i++) {
+        local s = words[i & 3];
+        local len = s.len();
+        for(local k = 0; k < len; k++) total += s[k];
+    }
+    return total;
+}
+local of1 = make_outer_fn(3, 7);
+local of2 = make_outer_fn(5, -2);
+local other_fn = function(x) { return x + 100; };
+for(local j = 0; j < 20; j++) {
+    if(fabs(multi_float_vectors(4) - 26.0) > 1e-9) throw "multi_float_vectors";
+    if(outer_closure_apply(2, of1) != 188) throw "outer_closure_apply 1";
+    if(outer_closure_apply(2, of2) != 204) throw "outer_closure_apply 2";
+    if(string_byte_hash(8) != 2448) throw "string_byte_hash";
+}
+if(outer_closure_apply(2, other_fn) != 844) throw "outer_closure_apply guard";
+function string_param_glob(pat, text) {
+    local plen = pat.len();
+    local tlen = text.len();
+    local pi = 0, ti = 0, star_p = -1, star_t = 0;
+    while(ti < tlen) {
+        if(pi < plen && (pat[pi] == '?' || pat[pi] == text[ti])) { pi++; ti++; }
+        else if(pi < plen && pat[pi] == '*') { star_p = pi; star_t = ti; pi++; }
+        else if(star_p != -1) { pi = star_p + 1; star_t++; ti = star_t; }
+        else return 0;
+    }
+    while(pi < plen && pat[pi] == '*') pi++;
+    return pi == plen ? 1 : 0;
+}
+function string_param_at(s, idx) {
+    return s[idx] + s.len();
+}
+for(local j = 0; j < 20; j++) {
+    if(string_param_glob("foo*bar?baz", "foo123barXbaz") != 1) throw "string_param_glob match";
+    if(string_param_glob("foo*bar?baz", "foo123barXXbaz") != 0) throw "string_param_glob mismatch";
+    if(string_param_at("abcd", 2) != ('c' + 4)) throw "string_param_at";
+}
+// Guard fallbacks: non-string parameter & negative/OOB string index
+if(string_param_at([10, 20, 30], 1) != 23) throw "string_param_at array fallback";
+if(string_param_at("abcd", -1) != ('d' + 4)) throw "string_param_at neg fallback";
+local oob_caught = false;
+try { string_param_at("abcd", 10); } catch(e) { oob_caught = true; }
+if(!oob_caught) throw "string_param_at oob fallback";
+// Fast string VM/stdlib ops & uninterned equality/table-key/delegate-mutation safety
+function string_fast_ops_check() {
+    local s = "";
+    for(local i = 0; i < 6; i++) s += (i % 2 == 0 ? "ab" : "cd");
+    if(s != "abcdabcdabcd" || s.len() != 12) throw "uninterned concat";
+    local tbl = { abcdabcdabcd = 77 };
+    if(tbl[s] != 77) throw "uninterned table key";
+    local sl = s.slice(2, 6);
+    if(sl != "cdab" || s.slice(0, 12) != s || s.slice(3, 3) != "" || s.slice(0, 1) != "a" || s.slice(-2) != "cd") throw "string slice";
+    local slice_err = false;
+    try { s.slice(5, 2); } catch(e) { slice_err = true; }
+    if(!slice_err) throw "string slice error";
+    if(s.find("c") != 2 || s.find("c", 3) != 6 || s.find("z") != null || s.find("cd", 3) != 6 || s.find("a", 99) != null) throw "string find";
+    local mc = "Hello_123_XYZ";
+    if(mc.tolower() != "hello_123_xyz" || mc.toupper() != "HELLO_123_XYZ") throw "string case";
+    if("".tolower() != "" || "".toupper() != "") throw "string case empty";
+    if((0).tostring() != "0" || (7).tostring() != "7" || (99).tostring() != "99" || (12345).tostring() != "12345" || (-42).tostring() != "-42") throw "int tostring";
+    if(("x" + 42) != "x42") throw "str plus int";
+    local joined = ["alpha", "beta", null, "gamma"].join("|");
+    if(joined != "alpha|beta||gamma") throw "array join";
+    if(["a", 1, "b"].join("-") != "a-1-b") throw "array join mixed";
+    if([].join(",") != "") throw "array join empty";
+    return 1;
+}
+for(local j = 0; j < 20; j++) {
+    if(string_fast_ops_check() != 1) throw "string_fast_ops_check";
+}
+// Verify SQ_MEMBER_CACHE_STRING_DELEGATE_SLOT respects delegate mutations
+local saved_find = string_delegate.find;
+string_delegate.find = function(sub, start = 0) { return 999; };
+if("abc".find("b") != 999) { string_delegate.find = saved_find; throw "string delegate mutation"; }
+string_delegate.find = saved_find;
+if("abc".find("b") != 1) throw "string delegate restore";
+// LLVM local string compiler pass tests (inline + heap growth, inlined helper, delegate & binding guards)
+function llvm_str_concat_heap(n) {
+    local frags = ["abcdefghij", "klmnopqrst", "0123456789", "ABCDEFGHIJ"];
+    local total = 0;
+    for(local i = 0; i < n; i++) {
+        local s = "";
+        for(local k = 0; k < 20; k++) s += frags[(i + k) & 3];
+        total += s.len() + s[0] + s[s.len() - 1];
+    }
+    return total;
+}
+function llvm_str_case_slice(n, bad_slice) {
+    local samples = ["Alpha=10;Beta=20;", "Gamma=30;Delta=40;"];
+    local total = 0;
+    for(local i = 0; i < n; i++) {
+        local rec = samples[i & 1];
+        local eq = rec.find("=", 0);
+        if(eq == null) break;
+        local semi = rec.find(";", eq + 1);
+        if(semi == null) break;
+        local k = bad_slice ? rec.slice(semi, eq) : rec.slice(0, eq);
+        local lo = k.tolower();
+        local hi = lo.toupper();
+        local v = rec.slice(eq + 1, semi);
+        total += lo[0] + hi[0] + v.len() + (lo == hi ? 1 : 0) + (i & 7).tostring().len();
+    }
+    return total;
+}
+function llvm_str_glob_caller(n) {
+    local pats = ["foo*bar", "*.nut"];
+    local texts = ["foo123bar", "test.nut"];
+    local total = 0;
+    for(local i = 0; i < n; i++) {
+        total += string_param_glob(pats[i & 1], texts[i & 1]);
+    }
+    return total;
+}
+for(local j = 0; j < 20; j++) {
+    if(llvm_str_concat_heap(4) != 1470) throw "llvm_str_concat_heap";
+    if(llvm_str_case_slice(4, 0) != 684) throw "llvm_str_case_slice";
+    if(llvm_str_glob_caller(6) != 6) throw "llvm_str_glob_caller";
+}
+// Guard fallback on bad slice inside compiled string function
+local bad_slice_caught = false;
+try { llvm_str_case_slice(1, 1); } catch(e) { bad_slice_caught = true; }
+if(!bad_slice_caught) throw "llvm_str_case_slice oob guard";
+// Guard fallback when string_delegate.tolower is mutated
+local saved_lo = string_delegate.tolower;
+string_delegate.tolower = function() { return "ZZZ"; };
+if(llvm_str_case_slice(1, 0) != ('Z' + 'Z' + 2 + 1 + 1)) { string_delegate.tolower = saved_lo; throw "llvm_str_case_slice delegate guard"; }
+string_delegate.tolower = saved_lo;
+if(llvm_str_case_slice(4, 0) != 684) throw "llvm_str_case_slice delegate restore";
+// Guard fallback when inlined string_param_glob is replaced in root table
+local saved_glob = string_param_glob;
+string_param_glob = function(a, b) { return 5; };
+if(llvm_str_glob_caller(4) != 20) { string_param_glob = saved_glob; throw "llvm_str_glob_caller binding guard"; }
+string_param_glob = saved_glob;
+if(llvm_str_glob_caller(6) != 6) throw "llvm_str_glob_caller binding restore";
+// Local integer arrays + string indexing + _OP_COMPARITH + self-recursive cursor parser tests
+function llvm_str_iarr_vm(n) {
+    local code = [1, 10, 1, 20, 2, 3];
+    local tbl = "ABCDEFGH";
+    local stk = array(8, 0);
+    local total = 0;
+    for(local i = 0; i < n; i++) {
+        local sp = 0;
+        stk[sp++] = code[1] + tbl[i & 7];
+        stk[sp++] = code[3];
+        stk[sp - 2] += stk[--sp];
+        total += stk[0];
+    }
+    return total;
+}
+function llvm_rec_cursor_parse(s, st, len) {
+    local p = st[0];
+    if(p >= len) return 0;
+    local c = s[p];
+    if(c == '(') {
+        st[0] = p + 1;
+        local inner = llvm_rec_cursor_parse(s, st, len);
+        if(st[0] < len && s[st[0]] == ')') st[0] = st[0] + 1;
+        return inner * 2 + 1;
+    }
+    st[0] = p + 1;
+    return c - '0';
+}
+local cur_st = [0];
+for(local j = 0; j < 20; j++) {
+    if(llvm_str_iarr_vm(4) != 386) throw "llvm_str_iarr_vm";
+    cur_st[0] = 0;
+    if(llvm_rec_cursor_parse("((3))", cur_st, 5) != 15 || cur_st[0] != 5) throw "llvm_rec_cursor_parse";
+}
+// Transactional rollback check: invalid cursor size falls back cleanly to interpreter
+local bad_st = [0, 99];
+if(llvm_rec_cursor_parse("(4)", bad_st, 3) != 9 || bad_st[0] != 3) throw "llvm_rec_cursor_parse fallback";
+)optkernels")));
+        if(ctx.enabled){
+            for(auto name : {_SC("short_circuit_neg_float"), _SC("math_dload_helper"), _SC("math_inline_caller"), _SC("local_array_comparith"), _SC("fixed_array_sieve"), _SC("bitwise_and_not"), _SC("self_rec_fib"), _SC("self_rec_tak"), _SC("multi_float_vectors"), _SC("outer_closure_apply"), _SC("string_byte_hash"), _SC("string_param_glob"), _SC("string_param_at"), _SC("llvm_str_concat_heap"), _SC("llvm_str_case_slice"), _SC("llvm_str_glob_caller"), _SC("llvm_str_iarr_vm"), _SC("llvm_rec_cursor_parse")}) {
+                auto o = observation(v, name);
+                CHECK(o.compilation.compiled && o.direct.successes + o.frame.successes > 0);
+            }
+        }
+        // Class method compilation, inheritance, polymorphism, and guard/rollback proof
+        CHECK(run(v, _SC(R"clsmeth(
+class JitCounter {
+    count = 0;
+    step = 1;
+    constructor(start, step) {
+        this.count = start;
+        this.step = step;
+    }
+    function advance(n) {
+        local total = 0;
+        for(local i = 0; i < n; i++) {
+            this.count = this.count + this.step;
+            total += this.count;
+        }
+        return total;
+    }
+    function read() {
+        return this.count;
+    }
+}
+class JitVec3 {
+    x = 0.0;
+    y = 0.0;
+    z = 0.0;
+    constructor(x, y, z) {
+        this.x = x; this.y = y; this.z = z;
+    }
+    function dot(other) {
+        return this.x * other.x + this.y * other.y + this.z * other.z;
+    }
+    function add_scaled(other, s) {
+        this.x = this.x + other.x * s;
+        this.y = this.y + other.y * s;
+        this.z = this.z + other.z * s;
+        return this.x + this.y + this.z;
+    }
+    function norm_sq() {
+        return this.x * this.x + this.y * this.y + this.z * this.z;
+    }
+}
+class JitArrayRow {
+    values = null;
+    constructor(a, b, c) {
+        this.values = [a, b, c];
+    }
+    function weighted_sum(w, reps) {
+        local s = 0.0;
+        for(local i = 0; i < reps; i++) s += this.values[i % 3] * w;
+        return s;
+    }
+    function bump(delta) {
+        this.values[0] = this.values[0] + delta;
+        this.values[1] = this.values[1] + delta;
+        this.values[2] = this.values[2] + delta;
+        return this.values[0] + this.values[1] + this.values[2];
+    }
+}
+class JitBase {
+    base_val = 10;
+    constructor(v) { this.base_val = v; }
+    function compute(n) {
+        local s = 0;
+        for(local i = 0; i < n; i++) s += this.base_val + i;
+        return s;
+    }
+    function inherited_read() {
+        return this.base_val * 2;
+    }
+}
+class JitDerived extends JitBase {
+    extra = 5;
+    constructor(v, e) {
+        base.constructor(v);
+        this.extra = e;
+    }
+    function compute(n) {
+        local s = 0;
+        for(local i = 0; i < n; i++) s += this.base_val + this.extra + i;
+        return s;
+    }
+}
+class JitStaticBox {
+    static FACTOR = 7;
+    v = 0;
+    constructor(v) { this.v = v; }
+    function scaled_sum(n) {
+        local s = 0;
+        for(local i = 0; i < n; i++) s += this.v * JitStaticBox.FACTOR + i;
+        return s;
+    }
+}
+class JitMetaBox {
+    x = 1;
+    gets = 0;
+    sets = 0;
+    function _get(k) { this.gets++; return 99; }
+    function _set(k, v) { this.sets++; return v; }
+    function read_missing() { return this.missing + this.x; }
+}
+
+for(local iter = 0; iter < 20; iter++) {
+    local c = JitCounter(10, 3);
+    if(c.advance(5) != 95 || c.read() != 25) throw "JitCounter";
+    local a = JitVec3(1.5, 2.0, 3.5), b = JitVec3(2.0, -1.0, 4.0);
+    if(a.dot(b) != 15.0) throw "JitVec3.dot";
+    if(a.add_scaled(b, 0.5) != 9.5 || a.x != 2.5 || a.y != 1.5 || a.z != 5.5) throw "JitVec3.add_scaled";
+    if(b.norm_sq() != 21.0) throw "JitVec3.norm_sq";
+    local r = JitArrayRow(1.0, 2.0, 3.0);
+    if(r.weighted_sum(2.5, 6) != 30.0) throw "JitArrayRow.weighted_sum";
+    if(r.bump(1.5) != 10.5 || r.values[2] != 4.5) throw "JitArrayRow.bump";
+    local jb = JitBase(10), jd = JitDerived(10, 5);
+    if(jb.compute(4) != 46 || jd.compute(4) != 66) throw "JitBase/JitDerived.compute";
+    if(jb.inherited_read() != 20 || jd.inherited_read() != 20) throw "JitBase.inherited_read";
+    local sb = JitStaticBox(3);
+    if(sb.scaled_sum(4) != 90) throw "JitStaticBox.scaled_sum";
+}
+// Polymorphic receiver & guard fallback checks on compiled methods
+local tbl_counter = { count = 100, step = 5 };
+if(JitCounter.advance.call(tbl_counter, 3) != 330 || tbl_counter.count != 115) throw "JitCounter.call(table)";
+local bad_vec = JitVec3(1.0, 2.0, 3.0);
+local bad_other = JitVec3(1.0, "nan", 3.0);
+local vec_caught = false;
+try { bad_vec.add_scaled(bad_other, 2.0); } catch(e) { vec_caught = true; }
+// First field mutation before failure must remain visible (exact Squirrel semantics)
+if(!vec_caught || bad_vec.x != 3.0 || bad_vec.y != 2.0 || bad_vec.z != 3.0) throw "JitVec3 rollback";
+local mb = JitMetaBox();
+for(local iter = 0; iter < 10; iter++) {
+    if(mb.read_missing() != 100) throw "JitMetaBox._get";
+}
+if(mb.gets != 10) throw "JitMetaBox.gets count";
+)clsmeth")));
+        if(ctx.enabled) {
+            struct MethodSpec { const SQChar *cls; const SQChar *method; bool expect_loop; };
+            const MethodSpec methods[] = {
+                {_SC("JitCounter"), _SC("read"), false},
+                {_SC("JitVec3"), _SC("dot"), false},
+                {_SC("JitVec3"), _SC("norm_sq"), false},
+                {_SC("JitBase"), _SC("inherited_read"), false},
+                {_SC("JitCounter"), _SC("advance"), true},
+                {_SC("JitArrayRow"), _SC("weighted_sum"), true},
+                {_SC("JitBase"), _SC("compute"), true},
+                {_SC("JitDerived"), _SC("compute"), true},
+                {_SC("JitStaticBox"), _SC("scaled_sum"), true},
+            };
+            for(const auto &m : methods) {
+                auto o = observe_method(v, m.cls, m.method);
+                bool ok = m.expect_loop
+                    ? (o.loop.successes > 0)
+                    : (o.compilation.compiled && (o.direct.successes + o.frame.successes > 0));
+                if(!ok) {
+                    scprintf(_SC("class method coverage: %s.%s compiled=%d backend=%d direct=%d frame=%d loop=%d reason=%s\n"),
+                        m.cls, m.method, (int)o.compilation.compiled, (int)o.compilation.backend,
+                        (int)o.direct.successes, (int)o.frame.successes, (int)o.loop.successes,
+                        o.compilation.reason ? o.compilation.reason : "none");
+                }
+                CHECK(ok);
+            }
+            // Mutating whole-function methods compile natively under precise_exits too.
+            ctx.precise_exits = true;
+            CHECK(run(v, _SC(R"clsprecise(
+class JitMutVec3 {
+    x = 0.0; y = 0.0; z = 0.0;
+    constructor(x, y, z) { this.x = x; this.y = y; this.z = z; }
+    function add_scaled(other, s) {
+        this.x = this.x + other.x * s;
+        this.y = this.y + other.y * s;
+        this.z = this.z + other.z * s;
+        return this.x + this.y + this.z;
+    }
+    function clamp(lo, hi) {
+        if(this.x < lo) this.x = lo; else if(this.x > hi) this.x = hi;
+        if(this.y < lo) this.y = lo; else if(this.y > hi) this.y = hi;
+        if(this.z < lo) this.z = lo; else if(this.z > hi) this.z = hi;
+        return this.x + this.y + this.z;
+    }
+}
+class JitMutArrayRow {
+    values = null;
+    constructor(a, b, c) { this.values = [a, b, c]; }
+    function bump(delta) {
+        this.values[0] = this.values[0] + delta;
+        this.values[1] = this.values[1] + delta;
+        this.values[2] = this.values[2] + delta;
+        return this.values[0] + this.values[1] + this.values[2];
+    }
+}
+class JitChainA {
+    a = 1;
+    constructor(a) { this.a = a; }
+    function sum() { return this.a; }
+    function inc_a(d) { this.a = this.a + d; return this.a; }
+}
+class JitChainB extends JitChainA {
+    b = 2;
+    constructor(a, b) { base.constructor(a); this.b = b; }
+    function sum() { return base.sum() + this.b; }
+}
+class JitChainC extends JitChainB {
+    c = 3;
+    constructor(a, b, c) { base.constructor(a, b); this.c = c; }
+    function sum() { return base.sum() + this.c; }
+}
+class JitWeakFieldBox {
+    ref_field = null;
+    function read_ref() { return this.ref_field; }
+}
+for(local i = 0; i < 10; i++) {
+    local a = JitMutVec3(1.5, 2.0, 3.5), b = JitMutVec3(2.0, -1.0, 4.0);
+    if(a.add_scaled(b, 0.5) != 9.5 || a.x != 2.5 || a.y != 1.5 || a.z != 5.5) throw "JitMutVec3";
+    local c = JitMutVec3(-5.0, 2.5, 9.0);
+    if(c.clamp(0.0, 4.0) != 6.5 || c.x != 0.0 || c.y != 2.5 || c.z != 4.0) throw "JitMutVec3.clamp";
+    local r = JitMutArrayRow(1.0, 2.0, 3.0);
+    if(r.bump(1.5) != 10.5 || r.values[2] != 4.5) throw "JitMutArrayRow";
+    // 3-level inheritance + polymorphic inherited method calls
+    local ca = JitChainA(1), cb = JitChainB(1, 2), cc = JitChainC(1, 2, 3);
+    if(ca.sum() != 1 || cb.sum() != 3 || cc.sum() != 6) throw "JitChain.sum";
+    if(ca.inc_a(10) != 11 || cb.inc_a(10) != 11 || cc.inc_a(10) != 11) throw "JitChain.inc_a";
+    // Bound method via bindenv
+    local bound = JitMutVec3.clamp.bindenv(c);
+    if(bound(1.0, 3.0) != 6.5 || c.x != 1.0 || c.z != 3.0) throw "JitMutVec3.bindenv";
+}
+// Ephemeral receiver (_uiRef == 1 at _OP_RETURN) must side-exit safely without premature release
+if(JitMutVec3(1.5, 2.0, 3.5).add_scaled(JitMutVec3(2.0, -1.0, 4.0), 0.5) != 9.5) throw "ephemeral receiver";
+// Weakref field dereference inside compiled class method
+local wf = JitWeakFieldBox();
+local target = [42];
+wf.ref_field = target.weakref();
+for(local i = 0; i < 6; i++) {
+    if(wf.read_ref() != target) throw "JitWeakFieldBox live";
+}
+target = null;
+if(wf.read_ref() != null) throw "JitWeakFieldBox dead";
+local bad_a = JitMutVec3(1.0, 2.0, 3.0), bad_b = JitMutVec3(1.0, "oops", 3.0);
+local mut_caught = false;
+try { bad_a.add_scaled(bad_b, 2.0); } catch(e) { mut_caught = true; }
+if(!mut_caught || bad_a.x != 3.0 || bad_a.y != 2.0 || bad_a.z != 3.0) throw "JitMutVec3 rollback";
+)clsprecise")));
+            for(const auto &m : {MethodSpec{_SC("JitMutVec3"), _SC("add_scaled"), false},
+                                 MethodSpec{_SC("JitMutVec3"), _SC("clamp"), false},
+                                 MethodSpec{_SC("JitMutArrayRow"), _SC("bump"), false},
+                                 MethodSpec{_SC("JitChainA"), _SC("inc_a"), false}}) {
+                auto o = observe_method(v, m.cls, m.method);
+                if(!o.compilation.compiled || o.compilation.backend != SQ_JIT_BACKEND_LLVM ||
+                   o.direct.successes + o.frame.successes == 0) {
+                    scprintf(_SC("precise class method coverage: %s.%s compiled=%d backend=%d direct=%d/%d frame=%d/%d side=%d guard=%d loop=%d reason=%s\n"),
+                        m.cls, m.method, (int)o.compilation.compiled, (int)o.compilation.backend,
+                        (int)o.direct.successes, (int)o.direct.attempts,
+                        (int)o.frame.successes, (int)o.frame.attempts,
+                        (int)o.frame.side_exits, (int)o.frame.guard_failures,
+                        (int)o.loop.successes,
+                        o.compilation.reason ? o.compilation.reason : "none");
+                }
+                CHECK(o.compilation.compiled && o.compilation.backend == SQ_JIT_BACKEND_LLVM &&
+                      (o.direct.successes + o.frame.successes > 0));
+            }
+            ctx.precise_exits = false;
         }
         sq_close(v);
     }

@@ -318,7 +318,7 @@ static SQInteger boxed_step(SQJitContext *context, SQObjectPtr *stack,
         // Avoid moving observable receiver destruction ahead of frame cleanup.
         if(!(sq_type(stack[0])==OT_TABLE && sq_type(vm->_roottable)==OT_TABLE &&
              _table(stack[0])==_table(vm->_roottable)) &&
-           !SQJitWriteLog::CanDeferRelease(stack[0]))return 0;
+           !boxed_can_release(context, stack[0]))return 0;
         if(i._arg0 == 255) out->Null();
         else *out = stack[i._arg1];
         return 1;
@@ -373,8 +373,9 @@ void checked(LLVMErrorRef e) {
     if(e){char *message=LLVMGetErrorMessage(e);LLVMDisposeErrorMessage(message);throw std::runtime_error("LLVM object compilation failed");}
 }
 struct Artifact {
-    LLVMOrcLLJITRef jit=nullptr;
-    ~Artifact(){if(jit)if(auto e=LLVMOrcDisposeLLJIT(jit))LLVMConsumeError(e);}
+    std::shared_ptr<sqgi_llvm::SharedJit> shared_jit;
+    LLVMOrcResourceTrackerRef rt=nullptr;
+    ~Artifact(){if(shared_jit && rt)shared_jit->remove_rt(rt);}
     static void release(void *p){delete static_cast<Artifact*>(p);}
 };
 struct IR {
@@ -422,12 +423,17 @@ bool compile(SQFunctionProto *p,SQInteger first,SQInteger last,SQInteger entry_i
     if(!output || !eligible(p,first,last,loop,analysis) || entry_ip<first || entry_ip>last)return false;
     static std::once_flag initialized;
     std::call_once(initialized,[]{if(LLVMInitializeNativeTarget() || LLVMInitializeNativeAsmPrinter())throw std::runtime_error("LLVM unavailable");});
-    std::unique_ptr<Artifact> artifact(new Artifact);checked(sqgi_llvm::create_jit(&artifact->jit));
+    std::unique_ptr<Artifact> artifact(new Artifact);
+    LLVMErrorRef jit_err=LLVMErrorSuccess;
+    artifact->shared_jit=sqgi_llvm::get_or_create_shared_jit(sqjit_context(p->_sharedstate),&jit_err);
+    checked(jit_err);
+    LLVMOrcLLJITRef jit=artifact->shared_jit->jit;
+    std::string entry_name=artifact->shared_jit->unique_symbol("object_entry");
     IR ir;auto c=ir.c;auto b=ir.b;auto word=LLVMInt64TypeInContext(c);auto byte=LLVMInt8TypeInContext(c);auto ptr=LLVMPointerTypeInContext(c,0);
     auto tagtype=LLVMIntTypeInContext(c,sizeof(SQObjectType)*8);
-    LLVMSetTarget(ir.module,LLVMOrcLLJITGetTripleString(artifact->jit));
-    LLVMSetDataLayout(ir.module,LLVMOrcLLJITGetDataLayoutStr(artifact->jit));
-    LLVMTypeRef params[]={ptr,ptr,ptr};auto fn=LLVMAddFunction(ir.module,"object_entry",LLVMFunctionType(word,params,3,false));
+    LLVMSetTarget(ir.module,LLVMOrcLLJITGetTripleString(jit));
+    LLVMSetDataLayout(ir.module,LLVMOrcLLJITGetDataLayoutStr(jit));
+    LLVMTypeRef params[]={ptr,ptr,ptr};auto fn=LLVMAddFunction(ir.module,entry_name.c_str(),LLVMFunctionType(word,params,3,false));
     auto entry=LLVMAppendBasicBlockInContext(c,fn,"entry");
     std::vector<LLVMBasicBlockRef> blocks(p->_ninstructions);
     for(SQInteger ip=first;ip<=last;++ip)blocks[ip]=LLVMAppendBasicBlockInContext(c,fn,"instruction");
@@ -580,20 +586,53 @@ bool compile(SQFunctionProto *p,SQInteger first,SQInteger last,SQInteger entry_i
             scalar_store(slot(i._arg1),LLVMBuildAdd(b,old,number((signed char)i._arg3),"post_increment"),OT_INTEGER);break;
         }
         case _OP_ADD:case _OP_SUB:case _OP_MUL:case _OP_DIV:case _OP_MOD:{
-            auto x=intvalue(i._arg2),y=intvalue(i._arg1);LLVMValueRef value;
+            auto left=slot(i._arg2),right=slot(i._arg1);
+            auto integers=LLVMBuildAnd(b,
+                LLVMBuildICmp(b,LLVMIntEQ,tag(left),LLVMConstInt(tagtype,OT_INTEGER,false),"integer_left"),
+                LLVMBuildICmp(b,LLVMIntEQ,tag(right),LLVMConstInt(tagtype,OT_INTEGER,false),"integer_right"),"integers");
+            auto fast=LLVMAppendBasicBlockInContext(c,fn,"integer_arith"),slow=LLVMAppendBasicBlockInContext(c,fn,"numeric_arith"),done=LLVMAppendBasicBlockInContext(c,fn,"arith_done");
+            LLVMBuildCondBr(b,integers,fast,slow);LLVMPositionBuilderAtEnd(b,slow);
+            auto result=call((uintptr_t)boxed_step_for(i.op,false),word,{ctx,LLVMGetParam(fn,0),LLVMGetParam(fn,2),number(ip),LLVMGetParam(fn,1),vm,gep(caches,(ip-first)*sizeof(MemberCache))});
+            guard(LLVMBuildICmp(b,LLVMIntNE,result,number(0),"completed"));LLVMBuildBr(b,done);
+            LLVMPositionBuilderAtEnd(b,fast);
+            auto x=bits(left),y=bits(right);LLVMValueRef value;
             if(i.op==_OP_ADD)value=LLVMBuildAdd(b,x,y,"add");
             else if(i.op==_OP_SUB)value=LLVMBuildSub(b,x,y,"subtract");
             else if(i.op==_OP_MUL)value=LLVMBuildMul(b,x,y,"multiply");
             else {guard(LLVMBuildICmp(b,LLVMIntNE,y,number(0),"nonzero"));
                 guard(LLVMBuildNot(b,LLVMBuildAnd(b,LLVMBuildICmp(b,LLVMIntEQ,x,number(INT64_MIN),"min"),LLVMBuildICmp(b,LLVMIntEQ,y,number(-1),"minus_one"),"overflow"),"safe"));
                 value=i.op==_OP_DIV?LLVMBuildSDiv(b,x,y,"divide"):LLVMBuildSRem(b,x,y,"remainder");}
-            scalar_store(slot(i._arg0),value,OT_INTEGER);break;}
+            scalar_store(slot(i._arg0),value,OT_INTEGER);LLVMBuildBr(b,done);
+            LLVMPositionBuilderAtEnd(b,done);break;}
         case _OP_INCL:{auto x=intvalue(i._arg1);scalar_store(slot(i._arg1),LLVMBuildAdd(b,x,number((signed char)i._arg3),"increment"),OT_INTEGER);break;}
         case _OP_JCMP:case _OP_CMP:{
             if(i._arg3!=CMP_G && i._arg3!=CMP_GE && i._arg3!=CMP_L && i._arg3!=CMP_LE)return false;
-            auto x=intvalue(i._arg2),y=intvalue(i.op==_OP_JCMP?i._arg0:i._arg1),test=comparison(x,y,i._arg3);
-            scalar_store(i.op==_OP_JCMP?temp:slot(i._arg0),LLVMBuildZExt(b,test,word,"bool"),OT_BOOL);
-            if(i.op==_OP_JCMP){LLVMBuildCondBr(b,test,destination(ip+1),destination(analysis.facts[ip].target));terminal=true;}break;}
+            auto left=slot(i._arg2),right=slot(i.op==_OP_JCMP?i._arg0:i._arg1);
+            auto integers=LLVMBuildAnd(b,
+                LLVMBuildICmp(b,LLVMIntEQ,tag(left),LLVMConstInt(tagtype,OT_INTEGER,false),"integer_left"),
+                LLVMBuildICmp(b,LLVMIntEQ,tag(right),LLVMConstInt(tagtype,OT_INTEGER,false),"integer_right"),"integers");
+            auto fast=LLVMAppendBasicBlockInContext(c,fn,"integer_cmp"),slow=LLVMAppendBasicBlockInContext(c,fn,"numeric_cmp");
+            if(i.op==_OP_JCMP){
+                LLVMBuildCondBr(b,integers,fast,slow);LLVMPositionBuilderAtEnd(b,slow);
+                auto result=call((uintptr_t)boxed_step_for(i.op,false),word,{ctx,LLVMGetParam(fn,0),LLVMGetParam(fn,2),number(ip),LLVMGetParam(fn,1),vm,gep(caches,(ip-first)*sizeof(MemberCache))});
+                guard(LLVMBuildICmp(b,LLVMIntNE,result,number(0),"completed"));
+                LLVMBuildCondBr(b,LLVMBuildICmp(b,LLVMIntEQ,result,number(2),"jcmp_true"),destination(ip+1),destination(analysis.facts[ip].target));
+                LLVMPositionBuilderAtEnd(b,fast);
+                auto test=comparison(bits(left),bits(right),i._arg3);
+                scalar_store(temp,LLVMBuildZExt(b,test,word,"bool"),OT_BOOL);
+                LLVMBuildCondBr(b,test,destination(ip+1),destination(analysis.facts[ip].target));
+                terminal=true;
+            } else {
+                auto done=LLVMAppendBasicBlockInContext(c,fn,"cmp_done");
+                LLVMBuildCondBr(b,integers,fast,slow);LLVMPositionBuilderAtEnd(b,slow);
+                auto result=call((uintptr_t)boxed_step_for(i.op,false),word,{ctx,LLVMGetParam(fn,0),LLVMGetParam(fn,2),number(ip),LLVMGetParam(fn,1),vm,gep(caches,(ip-first)*sizeof(MemberCache))});
+                guard(LLVMBuildICmp(b,LLVMIntNE,result,number(0),"completed"));LLVMBuildBr(b,done);
+                LLVMPositionBuilderAtEnd(b,fast);
+                auto test=comparison(bits(left),bits(right),i._arg3);
+                scalar_store(slot(i._arg0),LLVMBuildZExt(b,test,word,"bool"),OT_BOOL);LLVMBuildBr(b,done);
+                LLVMPositionBuilderAtEnd(b,done);
+            }
+            break;}
         default:{
             if(i.op==_OP_SET && i._arg0==255){
                 auto raw=lookup(slot(i._arg1),slot(i._arg2));copy_object(raw,slot(i._arg3));break;
@@ -601,17 +640,21 @@ bool compile(SQFunctionProto *p,SQInteger first,SQInteger last,SQInteger entry_i
             auto helper=boxed_step_for(i.op,false);if(!helper)return false;
             auto result=call((uintptr_t)helper,word,{ctx,LLVMGetParam(fn,0),LLVMGetParam(fn,2),number(ip),LLVMGetParam(fn,1),vm,gep(caches,(ip-first)*sizeof(MemberCache))});
             guard(LLVMBuildICmp(b,LLVMIntNE,result,number(0),"completed"));
-            if(i.op==_OP_JZ){LLVMBuildCondBr(b,LLVMBuildICmp(b,LLVMIntEQ,result,number(2),"truth"),destination(ip+1),destination(analysis.facts[ip].target));terminal=true;}
             if(i.op==_OP_RETURN){LLVMBuildRet(b,number(SQ_JIT_NATIVE_RETURNED));terminal=true;}
             break;}
         }
         if(!terminal)LLVMBuildBr(b,destination(ip+1));
     }
     char *error=nullptr;bool invalid=LLVMVerifyModule(ir.module,LLVMReturnStatusAction,&error);LLVMDisposeMessage(error);if(invalid)return false;
-    auto options=LLVMCreatePassBuilderOptions();auto e=LLVMRunPasses(ir.module,"default<O2>",nullptr,options);LLVMDisposePassBuilderOptions(options);checked(e);
+    checked(artifact->shared_jit->run_o2_passes(ir.module));
     auto module=LLVMOrcCreateNewThreadSafeModule(ir.module,ir.thread);ir.module=nullptr;
-    checked(sqgi_llvm::add_module(artifact->jit, module));
-    LLVMOrcExecutorAddress address;checked(LLVMOrcLLJITLookup(artifact->jit,&address,"object_entry"));
+    LLVMOrcExecutorAddress address=0;
+    {
+        std::lock_guard<std::mutex> lock(artifact->shared_jit->mutex);
+        artifact->rt=LLVMOrcJITDylibCreateResourceTracker(LLVMOrcLLJITGetMainJITDylib(jit));
+        checked(sqgi_llvm::add_module_with_rt(jit,artifact->rt,module,artifact->shared_jit->get_target_machine_locked()));
+        checked(LLVMOrcLLJITLookup(jit,&address,entry_name.c_str()));
+    }
     output->SetExternal((void*)(uintptr_t)address,artifact.release(),Artifact::release);return true;
 }
 } // namespace

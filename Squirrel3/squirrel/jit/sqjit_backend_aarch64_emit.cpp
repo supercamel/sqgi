@@ -59,6 +59,10 @@ static bool sqjit_a64_emit_movk_w(SQJitA64Buffer *buf, unsigned rd, uint16_t imm
 bool sqjit_a64_emit_mov_imm_x(SQJitA64Buffer *buf, unsigned rd, SQInteger value)
 {
     uint64_t v = (uint64_t)value;
+    uint64_t inv = ~v;
+    if((inv & ~UINT64_C(0xFFFF)) == 0) {
+        return sqjit_a64_emit_u32(buf, 0x92800000u | ((uint32_t)(inv & 0xFFFFu) << 5) | rd);
+    }
     if(!sqjit_a64_emit_movz_x(buf, rd, (uint16_t)(v & 0xFFFFu), 0)) {
         return false;
     }
@@ -423,14 +427,14 @@ bool sqjit_a64_emit_epilogue(SQJitA64Buffer *buf, SQInteger frame_size, SQIntege
 }
 
 bool sqjit_a64_emit_type_guard(SQJitA64Buffer *buf, SQInteger stack_slot, SQObjectType type,
-    SQJitA64Reloc *guard_relocs, SQInteger *nguard_relocs)
+    SQJitA64Reloc *guard_relocs, SQInteger *nguard_relocs, SQInteger maxrelocs)
 {
     SQInteger patch_offset = 0;
     return sqjit_a64_emit_ldr_w(buf, 9, 19, sqjit_a64_stack_type_disp(stack_slot)) &&
         sqjit_a64_emit_mov_imm_w(buf, 10, (uint32_t)type) &&
         sqjit_a64_emit_cmp_reg(buf, 9, 10) &&
         sqjit_a64_emit_bcond_placeholder(buf, SQ_JIT_A64_NE, &patch_offset) &&
-        sqjit_a64_record_reloc(guard_relocs, nguard_relocs, MAX_FUNC_STACKSIZE + 512,
+        sqjit_a64_record_reloc(guard_relocs, nguard_relocs, maxrelocs,
             patch_offset, -1, true, SQ_JIT_A64_NE);
 }
 

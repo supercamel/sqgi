@@ -6,7 +6,7 @@
 struct SQFunctionProto;
 class SQJitLocalGraphPlan {
 public:
-    bool Build(SQFunctionProto *, const std::vector<SQInteger> &incoming = {});
+    bool Build(SQFunctionProto *, const std::vector<SQInteger> &incoming = {}, SQObjectPtr *entry = nullptr);
     SQFunctionProto *Lowered() const;
     std::vector<SQInteger> temporary_writes;
     bool string_length = false;

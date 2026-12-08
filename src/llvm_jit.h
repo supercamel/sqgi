@@ -1,9 +1,15 @@
 #ifndef SQGI_LLVM_JIT_H
 #define SQGI_LLVM_JIT_H
 
+#include <llvm-c/Core.h>
 #include <llvm-c/LLJIT.h>
+#include <llvm-c/TargetMachine.h>
+#include <llvm-c/Transforms/PassBuilder.h>
 #include <cmath>
 #include <cstdint>
+#include <memory>
+#include <mutex>
+#include <string>
 
 namespace sqgi_llvm {
 namespace detail {
@@ -179,28 +185,38 @@ inline LLVMErrorRef create_jit(LLVMOrcLLJITRef *jit) {
 // AddLLVMIRModule. On Windows, submit a complete object so ORC's responsibility
 // set includes codegen-created COFF symbols (notably MSVC __real@ constants).
 // LLVM 18's C API cannot set the custom layer's AutoClaimObjectSymbols flag.
-inline LLVMErrorRef add_module(LLVMOrcLLJITRef jit, LLVMOrcThreadSafeModuleRef module) {
+inline LLVMErrorRef add_module_with_rt(LLVMOrcLLJITRef jit, LLVMOrcResourceTrackerRef rt,
+    LLVMOrcThreadSafeModuleRef module, LLVMTargetMachineRef cached_machine = nullptr) {
 #if defined(_WIN32) && (defined(__x86_64__) || defined(_M_X64))
-    struct Emission { LLVMOrcLLJITRef jit; LLVMMemoryBufferRef object; } emission{jit, nullptr};
+    struct Emission {
+        LLVMOrcLLJITRef jit;
+        LLVMTargetMachineRef cached_machine;
+        LLVMMemoryBufferRef object;
+    } emission{jit, cached_machine, nullptr};
     auto error = LLVMOrcThreadSafeModuleWithModuleDo(module,
         [](void *context, LLVMModuleRef ir) -> LLVMErrorRef {
             auto &out = *static_cast<Emission *>(context);
-            const char *triple = LLVMOrcLLJITGetTripleString(out.jit);
-            LLVMTargetRef target;
+            LLVMTargetMachineRef machine = out.cached_machine;
+            bool owned = false;
             char *message = nullptr;
-            if(LLVMGetTargetFromTriple(triple, &target, &message)) {
-                auto error = LLVMCreateStringError(message);
-                LLVMDisposeMessage(message);
-                return error;
+            if(!machine) {
+                const char *triple = LLVMOrcLLJITGetTripleString(out.jit);
+                LLVMTargetRef target;
+                if(LLVMGetTargetFromTriple(triple, &target, &message)) {
+                    auto error = LLVMCreateStringError(message);
+                    LLVMDisposeMessage(message);
+                    return error;
+                }
+                char *cpu = LLVMGetHostCPUName(), *features = LLVMGetHostCPUFeatures();
+                machine = LLVMCreateTargetMachine(target, triple, cpu, features,
+                    LLVMCodeGenLevelDefault, LLVMRelocDefault, LLVMCodeModelJITDefault);
+                LLVMDisposeMessage(cpu);
+                LLVMDisposeMessage(features);
+                if(!machine) return LLVMCreateStringError("Unable to create Windows LLVM target machine");
+                owned = true;
             }
-            char *cpu = LLVMGetHostCPUName(), *features = LLVMGetHostCPUFeatures();
-            auto machine = LLVMCreateTargetMachine(target, triple, cpu, features,
-                LLVMCodeGenLevelDefault, LLVMRelocDefault, LLVMCodeModelJITDefault);
-            LLVMDisposeMessage(cpu);
-            LLVMDisposeMessage(features);
-            if(!machine) return LLVMCreateStringError("Unable to create Windows LLVM target machine");
             auto failed = LLVMTargetMachineEmitToMemoryBuffer(machine, ir, LLVMObjectFile, &message, &out.object);
-            LLVMDisposeTargetMachine(machine);
+            if(owned) LLVMDisposeTargetMachine(machine);
             if(!failed) return LLVMErrorSuccess;
             auto error = LLVMCreateStringError(message);
             LLVMDisposeMessage(message);
@@ -208,10 +224,97 @@ inline LLVMErrorRef add_module(LLVMOrcLLJITRef jit, LLVMOrcThreadSafeModuleRef m
         }, &emission);
     LLVMOrcDisposeThreadSafeModule(module);
     if(error) return error;
-    return LLVMOrcLLJITAddObjectFile(jit, LLVMOrcLLJITGetMainJITDylib(jit), emission.object);
+    return rt ? LLVMOrcLLJITAddObjectFileWithRT(jit, rt, emission.object)
+              : LLVMOrcLLJITAddObjectFile(jit, LLVMOrcLLJITGetMainJITDylib(jit), emission.object);
 #else
-    return LLVMOrcLLJITAddLLVMIRModule(jit, LLVMOrcLLJITGetMainJITDylib(jit), module);
+    (void)cached_machine;
+    return rt ? LLVMOrcLLJITAddLLVMIRModuleWithRT(jit, rt, module)
+              : LLVMOrcLLJITAddLLVMIRModule(jit, LLVMOrcLLJITGetMainJITDylib(jit), module);
 #endif
+}
+
+inline LLVMErrorRef add_module(LLVMOrcLLJITRef jit, LLVMOrcThreadSafeModuleRef module) {
+    return add_module_with_rt(jit, nullptr, module, nullptr);
+}
+
+inline LLVMErrorRef run_o2_passes(LLVMModuleRef module, LLVMTargetMachineRef machine = nullptr) {
+    auto options = LLVMCreatePassBuilderOptions();
+    auto err = LLVMRunPasses(module, "default<O2>", machine, options);
+    LLVMDisposePassBuilderOptions(options);
+    return err;
+}
+
+struct SharedJit {
+    LLVMOrcLLJITRef jit = nullptr;
+    LLVMTargetMachineRef target_machine = nullptr;
+    std::mutex mutex;
+    uint64_t next_id = 0;
+    bool math_bound = false;
+
+    ~SharedJit() {
+        if(target_machine) {
+            LLVMDisposeTargetMachine(target_machine);
+            target_machine = nullptr;
+        }
+        if(jit) {
+            if(auto e = LLVMOrcDisposeLLJIT(jit)) LLVMConsumeError(e);
+        }
+    }
+
+    // Must be called while holding mutex, or before sharing. Owned by SharedJit
+    // and disposed deterministically during VM teardown (never in a TLS dtor,
+    // which can run after LLVM-C.dll detaches on Windows).
+    LLVMTargetMachineRef get_target_machine_locked() {
+        if(target_machine || !jit) return target_machine;
+        const char *triple = LLVMOrcLLJITGetTripleString(jit);
+        LLVMTargetRef target = nullptr;
+        char *message = nullptr;
+        if(triple && !LLVMGetTargetFromTriple(triple, &target, &message)) {
+            char *cpu = LLVMGetHostCPUName();
+            char *features = LLVMGetHostCPUFeatures();
+            target_machine = LLVMCreateTargetMachine(target, triple, cpu, features,
+                LLVMCodeGenLevelDefault, LLVMRelocDefault, LLVMCodeModelJITDefault);
+            LLVMDisposeMessage(cpu);
+            LLVMDisposeMessage(features);
+        } else if(message) {
+            LLVMDisposeMessage(message);
+        }
+        return target_machine;
+    }
+
+    LLVMErrorRef run_o2_passes(LLVMModuleRef module) {
+        std::lock_guard<std::mutex> lock(mutex);
+        return sqgi_llvm::run_o2_passes(module, get_target_machine_locked());
+    }
+
+    std::string unique_symbol(const char *prefix) {
+        std::lock_guard<std::mutex> lock(mutex);
+        return std::string(prefix) + "_" + std::to_string(++next_id);
+    }
+
+    void remove_rt(LLVMOrcResourceTrackerRef rt) {
+        if(!rt) return;
+        std::lock_guard<std::mutex> lock(mutex);
+        if(auto e = LLVMOrcResourceTrackerRemove(rt)) LLVMConsumeError(e);
+        LLVMOrcReleaseResourceTracker(rt);
+    }
+};
+
+template <typename Context>
+inline std::shared_ptr<SharedJit> get_or_create_shared_jit(Context &ctx, LLVMErrorRef *out_err) {
+    if(out_err) *out_err = LLVMErrorSuccess;
+    if(ctx.llvm_jit_owner) return *static_cast<std::shared_ptr<SharedJit> *>(ctx.llvm_jit_owner);
+    auto shared = std::make_shared<SharedJit>();
+    auto err = create_jit(&shared->jit);
+    if(err) {
+        if(out_err) *out_err = err;
+        else LLVMConsumeError(err);
+        return nullptr;
+    }
+    auto *holder = new std::shared_ptr<SharedJit>(shared);
+    ctx.llvm_jit_owner = holder;
+    ctx.llvm_jit_release = [](void *p) { delete static_cast<std::shared_ptr<SharedJit> *>(p); };
+    return shared;
 }
 } // namespace sqgi_llvm
 

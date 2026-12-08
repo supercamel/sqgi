@@ -20,6 +20,7 @@
 #include "sqbytecode.h"
 #include "sqjit_context.h"
 #include "sqjit_write_log.h"
+#include "sqjit_intrinsics.h"
 
 extern bool sq_nativeclosure_is_default_len(SQNativeClosure *);
 
@@ -34,6 +35,22 @@ static bool sqjit_member_get_value(const SQObjectPtr &target, const SQObjectPtr 
     }
     if(sq_type(target) == OT_INSTANCE) {
         return _instance(target)->Get(*key, value);
+    }
+    return false;
+}
+
+static bool sqjit_member_can_set_value(const SQObjectPtr &target, const SQObjectPtr *key)
+{
+    if(!key) {
+        return false;
+    }
+    if(sq_type(target) == OT_TABLE) {
+        SQObjectPtr existing;
+        return _table(target)->Get(*key, existing);
+    }
+    if(sq_type(target) == OT_INSTANCE) {
+        SQObjectPtr member;
+        return _instance(target)->_class->_members->Get(*key, member) && _isfield(member);
     }
     return false;
 }
@@ -64,6 +81,8 @@ static SQInteger sqjit_accessor_entry(SQObjectPtr *stack, SQObjectPtr *outres,
     SQJitNative *native = closure->_function->_jit->_entry;
     SQFunctionProto *proto = closure->_function;
     const bool checked_scratch = native->_native_kind == SQ_JIT_NATIVE_FIELD_ARRAY_CHECKED_ACCESSOR ||
+        native->_native_kind == SQ_JIT_NATIVE_FIELD_ARRAY_CHECKED_SETTER ||
+        native->_native_kind == SQ_JIT_NATIVE_FIELD_ARRAY_CHECKED_FLOAT_SETTER ||
         native->_native_kind == SQ_JIT_NATIVE_FIELD_ARRAY_CONST_ACCESSOR;
     if(checked_scratch) {
         SQJitContext &ctx = sqjit_context(proto->_sharedstate);
@@ -72,9 +91,13 @@ static SQInteger sqjit_accessor_entry(SQObjectPtr *stack, SQObjectPtr *outres,
     }
     if((SQJitNativeKind)native->_native_kind == SQ_JIT_NATIVE_SETTER) {
         if(native->_setter_count <= 0 ||
-            native->_setter_count > SQ_JIT_NATIVE_MAX_SETTERS) {
+            native->_setter_count > SQ_JIT_NATIVE_MAX_SETTERS ||
+            native->_return_slot >= MAX_FUNC_STACKSIZE) {
             return SQ_JIT_NATIVE_GUARD_FAILED;
         }
+        SQObjectPtr resolved_arrays[SQ_JIT_NATIVE_MAX_SETTERS];
+        SQInteger resolved_indices[SQ_JIT_NATIVE_MAX_SETTERS];
+        bool is_array_set[SQ_JIT_NATIVE_MAX_SETTERS];
         for(SQInteger n = 0; n < native->_setter_count; n++) {
             SQInteger base_slot = native->_setter_base_slots[n];
             SQInteger field_literal_index = native->_setter_field_literal_indices[n];
@@ -85,7 +108,8 @@ static SQInteger sqjit_accessor_entry(SQObjectPtr *stack, SQObjectPtr *outres,
                 return SQ_JIT_NATIVE_GUARD_FAILED;
             }
             const SQObjectPtr *field_key = &proto->_literals[field_literal_index];
-            if(native->_setter_array_indices[n] >= 0 || native->_setter_index_slots[n] >= 0) {
+            is_array_set[n] = native->_setter_array_indices[n] >= 0 || native->_setter_index_slots[n] >= 0;
+            if(is_array_set[n]) {
                 SQObjectPtr array_value;
                 if(!sqjit_member_get_value(stack[base_slot], field_key, array_value) ||
                     sq_type(array_value) != OT_ARRAY) {
@@ -100,18 +124,27 @@ static SQInteger sqjit_accessor_entry(SQObjectPtr *stack, SQObjectPtr *outres,
                     }
                     index = _integer(stack[index_slot]);
                 }
-                if(index < 0 || !_array(array_value)->Set(index, stack[value_slot])) {
+                if(index < 0 || (SQUnsignedInteger)index >= (SQUnsignedInteger)_array(array_value)->Size()) {
                     return SQ_JIT_NATIVE_GUARD_FAILED;
                 }
+                resolved_arrays[n] = array_value;
+                resolved_indices[n] = index;
             }
-            else if(!sqjit_member_set_value(stack[base_slot], field_key, stack[value_slot])) {
+            else if(!sqjit_member_can_set_value(stack[base_slot], field_key)) {
                 return SQ_JIT_NATIVE_GUARD_FAILED;
             }
         }
-        if(native->_return_slot >= 0) {
-            if(native->_return_slot >= MAX_FUNC_STACKSIZE) {
-                return SQ_JIT_NATIVE_GUARD_FAILED;
+        for(SQInteger n = 0; n < native->_setter_count; n++) {
+            SQInteger value_slot = native->_setter_value_slots[n];
+            if(is_array_set[n]) {
+                _array(resolved_arrays[n])->Set(resolved_indices[n], stack[value_slot]);
             }
+            else {
+                const SQObjectPtr *field_key = &proto->_literals[native->_setter_field_literal_indices[n]];
+                sqjit_member_set_value(stack[native->_setter_base_slots[n]], field_key, stack[value_slot]);
+            }
+        }
+        if(native->_return_slot >= 0) {
             *outres = stack[native->_return_slot];
         }
         else {
@@ -164,8 +197,47 @@ static SQInteger sqjit_accessor_entry(SQObjectPtr *stack, SQObjectPtr *outres,
                 if(ctx.active_vm) ctx.active_vm->temp_reg.Null();
             }
             return SQ_JIT_NATIVE_RETURNED;
+        case SQ_JIT_NATIVE_FIELD_ARRAY_CHECKED_SETTER:
+        case SQ_JIT_NATIVE_FIELD_ARRAY_CHECKED_FLOAT_SETTER: {
+            if(sq_type(proto->_sharedstate->_array_len_closure) != OT_NATIVECLOSURE ||
+                !sq_nativeclosure_is_default_len(_nativeclosure(proto->_sharedstate->_array_len_closure)) ||
+                sq_type(value) != OT_ARRAY || native->_index_slot < 0 ||
+                native->_index_slot >= MAX_FUNC_STACKSIZE ||
+                sq_type(stack[native->_index_slot]) != OT_INTEGER) {
+                return SQ_JIT_NATIVE_GUARD_FAILED;
+            }
+            SQInteger idx = _integer(stack[native->_index_slot]);
+            SQArray *arr = _array(value);
+            if(idx < 0 || (SQUnsignedInteger)idx >= (SQUnsignedInteger)arr->Size()) {
+                return SQ_JIT_NATIVE_GUARD_FAILED;
+            }
+            SQObjectPtr assigned;
+            if(native->_native_kind == SQ_JIT_NATIVE_FIELD_ARRAY_CHECKED_FLOAT_SETTER) {
+                if(native->_array_index < 0 || native->_array_index >= proto->_nliterals ||
+                    sqjit_number_conversion_guard(closure, &proto->_literals[native->_array_index]) != SQ_JIT_NATIVE_RETURNED) {
+                    return SQ_JIT_NATIVE_GUARD_FAILED;
+                }
+                if(sq_type(stack[2]) == OT_FLOAT) assigned = stack[2];
+                else if(sq_type(stack[2]) == OT_INTEGER) assigned = (SQFloat)_integer(stack[2]);
+                else return SQ_JIT_NATIVE_GUARD_FAILED;
+            }
+            else {
+                assigned = stack[2];
+            }
+            SQJitContext &ctx = sqjit_context(proto->_sharedstate);
+            if(!SQJitWriteLog::CanReleaseInContext(ctx, arr->_values[idx])) {
+                return SQ_JIT_NATIVE_GUARD_FAILED;
+            }
+            arr->Set(idx, assigned);
+            if(ctx.active_vm) ctx.active_vm->temp_reg.Null();
+            if(native->_return_slot >= 0) *outres = assigned;
+            else outres->Null();
+            return SQ_JIT_NATIVE_RETURNED;
+        }
         case SQ_JIT_NATIVE_FIELD_ARRAY_LEN_ACCESSOR:
-            if(sq_type(value) != OT_ARRAY) {
+            if(sq_type(proto->_sharedstate->_array_len_closure) != OT_NATIVECLOSURE ||
+                !sq_nativeclosure_is_default_len(_nativeclosure(proto->_sharedstate->_array_len_closure)) ||
+                sq_type(value) != OT_ARRAY) {
                 return SQ_JIT_NATIVE_GUARD_FAILED;
             }
             *outres = _array(value)->Size();
@@ -280,7 +352,7 @@ static SQInteger sqjit_numeric_entry(SQObjectPtr *stack, SQObjectPtr *outres,
                 return SQ_JIT_NATIVE_RETURNED;
             }
             if(sq_type(stack[1]) == OT_INTEGER) {
-                *outres = -_integer(stack[1]);
+                *outres = (SQInteger)(0 - (SQUnsignedInteger)_integer(stack[1]));
                 return SQ_JIT_NATIVE_RETURNED;
             }
             if(sq_type(stack[1]) == OT_FLOAT) {
@@ -462,6 +534,7 @@ static bool sqjit_compile_numeric_select_proto(SQFunctionProto *proto,
         SQInteger ip4 = sqjit_next_effective_ip(proto, ip3 + 1);
         SQInteger ip5 = sqjit_next_effective_ip(proto, ip4 + 1);
         if(ip5 < proto->_ninstructions &&
+            proto->_instructions[ip0]._arg0 != 1 &&
             sqjit_native_is_loadint_value(proto->_instructions[ip0],
                 proto->_instructions[ip0]._arg0, 0) &&
             proto->_instructions[ip1].op == _OP_JCMP &&
@@ -661,6 +734,7 @@ static bool sqjit_compile_accessor_proto(SQFunctionProto *proto, SQJitNative *na
         kind = SQ_JIT_NATIVE_FIELD_ARRAY_CONST_ACCESSOR;
     }
     else if(second.op == _OP_GET && second._arg1 == field_get._arg0 &&
+        second._arg2 != field_get._arg0 &&
         second._arg2 >= 0 && second._arg2 < proto->_nparameters) {
         value_slot = second._arg0;
         index_slot = second._arg2;
@@ -702,7 +776,7 @@ static bool sqjit_compile_guarded_accessor_proto(SQFunctionProto *proto, SQJitNa
     }
 
     const SQInstruction &field_get = proto->_instructions[body_ip];
-    if(field_get.op != _OP_GETK || field_get._arg1 < 0 ||
+    if(field_get.op != _OP_GETK || field_get._arg0 == index_slot || field_get._arg1 < 0 ||
         field_get._arg1 >= proto->_nliterals || field_get._arg2 < 0 ||
         field_get._arg2 >= proto->_nparameters ||
         sq_type(proto->_literals[field_get._arg1]) != OT_STRING) {
@@ -842,6 +916,139 @@ static bool sqjit_compile_checked_accessor_proto(SQFunctionProto *proto, SQJitNa
         }
         if(next<=ip || next>=proto->_ninstructions) return false;
         ip=next;
+    }
+    return false;
+}
+
+static bool sqjit_compile_checked_setter_proto(SQFunctionProto *proto, SQJitNative *native)
+{
+    if(!proto || !native || proto->_nparameters != 3 || proto->_varparams ||
+        proto->_ndefaultparams || proto->_noutervalues || proto->_bgenerator ||
+        proto->_stacksize < 3 || proto->_stacksize > MAX_FUNC_STACKSIZE ||
+        proto->_ninstructions <= 0 || proto->_ninstructions > 96) return false;
+    SQBytecodeAnalysis analysis;
+    if(!analysis.Build(proto->_instructions, proto->_ninstructions, proto->_stacksize)) return false;
+    enum Kind { Unknown, Receiver, Index, Assigned, FloatAssigned, IntegerType, Zero, Boolean, Array, Length, LenCall, ToFloatCall };
+    struct Value {
+        Kind kind; bool flag;
+        Value(Kind k = Unknown, bool b = false) : kind(k), flag(b) {}
+    };
+    std::vector<Value> slots(proto->_stacksize);
+    slots[0] = Value(Receiver); slots[1] = Value(Index); slots[2] = Value(Assigned);
+    SQInteger field = -1, tofloat_lit = -1;
+    bool did_set = false, stored_float = false;
+    auto literal = [&](SQInteger n) -> Value {
+        if(n < 0 || n >= proto->_nliterals) return Value();
+        const SQObjectPtr &v = proto->_literals[n];
+        if(sq_type(v) == OT_INTEGER && _integer(v) == 0) return Value(Zero);
+        if(sq_type(v) == OT_BOOL) return Value(Boolean, _integer(v) != 0);
+        if(sqjit_literal_is_string(proto, n, _SC("integer"))) return Value(IntegerType);
+        return Value();
+    };
+    auto comparison = [&](Value left, Value right, CmpOP op, bool &result) -> bool {
+        if((left.kind == Index && right.kind == Zero) || (left.kind == Length && right.kind == Index)) {
+            if(left.kind == Index && op == CMP_GE) { result = true; return true; }
+            if(left.kind == Index && op == CMP_L) { result = false; return true; }
+            if(left.kind == Length && op == CMP_G) { result = true; return true; }
+            if(left.kind == Length && op == CMP_LE) { result = false; return true; }
+        }
+        if((left.kind == Index && right.kind == Length) || (left.kind == Zero && right.kind == Index)) {
+            if(left.kind == Index && op == CMP_L) { result = true; return true; }
+            if(left.kind == Index && op == CMP_GE) { result = false; return true; }
+            if(left.kind == Zero && op == CMP_LE) { result = true; return true; }
+            if(left.kind == Zero && op == CMP_G) { result = false; return true; }
+        }
+        return false;
+    };
+    for(SQInteger ip = 0; ip < proto->_ninstructions;) {
+        const SQInstruction &i = proto->_instructions[ip];
+        const SQBytecodeFacts &facts = analysis.facts[ip];
+        if(!facts.valid || facts.writes.test(0) || facts.writes.test(1) || facts.writes.test(2)) return false;
+        SQInteger next = ip + 1;
+        switch(i.op) {
+        case _OP_LINE: break;
+        case _OP_LOAD: slots[i._arg0] = literal(i._arg1); break;
+        case _OP_LOADINT: slots[i._arg0] = Value((SQInt32)i._arg1 == 0 ? Zero : Unknown); break;
+        case _OP_LOADBOOL: slots[i._arg0] = Value(Boolean, i._arg1 != 0); break;
+        case _OP_MOVE: slots[i._arg0] = slots[i._arg1]; break;
+        case _OP_TYPEOF:
+            if(slots[i._arg1].kind != Index) return false;
+            slots[i._arg0] = Value(IntegerType); break;
+        case _OP_EQ: case _OP_NE: {
+            Value left = slots[i._arg2], right = i._arg3 ? literal(i._arg1) : slots[i._arg1];
+            bool equal;
+            if(left.kind == IntegerType && right.kind == IntegerType) equal = true;
+            else if(left.kind == Boolean && right.kind == Boolean) equal = left.flag == right.flag;
+            else return false;
+            slots[i._arg0] = Value(Boolean, i.op == _OP_EQ ? equal : !equal); break;
+        }
+        case _OP_CMP: case _OP_JCMP: {
+            bool result;
+            if(!comparison(slots[i._arg2], slots[i.op == _OP_CMP ? i._arg1 : i._arg0], (CmpOP)i._arg3, result)) return false;
+            if(i.op == _OP_CMP) slots[i._arg0] = Value(Boolean, result);
+            else if(!result) next = facts.target;
+            break;
+        }
+        case _OP_JZ:
+            if(slots[i._arg0].kind != Boolean) return false;
+            if(!slots[i._arg0].flag) next = facts.target;
+            break;
+        case _OP_AND: case _OP_OR:
+            if(slots[i._arg2].kind != Boolean) return false;
+            if(slots[i._arg2].flag == (i.op == _OP_OR)) {
+                slots[i._arg0] = slots[i._arg2]; next = facts.target;
+            }
+            break;
+        case _OP_JMP: next = facts.target; break;
+        case _OP_GETK:
+            if(slots[i._arg2].kind != Receiver || i._arg1 < 0 || i._arg1 >= proto->_nliterals ||
+                sq_type(proto->_literals[i._arg1]) != OT_STRING) return false;
+            if(field >= 0 && _string(proto->_literals[field]) != _string(proto->_literals[i._arg1])) return false;
+            field = i._arg1; slots[i._arg0] = Value(Array); break;
+        case _OP_PREPCALLK:
+            if(i._arg0 == i._arg3) return false;
+            if(slots[i._arg2].kind == Array && sqjit_literal_is_string(proto, i._arg1, _SC("len"))) {
+                slots[i._arg3] = Value(Array); slots[i._arg0] = Value(LenCall); break;
+            }
+            if(slots[i._arg2].kind == Assigned && sqjit_literal_is_string(proto, i._arg1, _SC("tofloat"))) {
+                tofloat_lit = i._arg1;
+                slots[i._arg3] = Value(Assigned); slots[i._arg0] = Value(ToFloatCall); break;
+            }
+            return false;
+        case _OP_CALL:
+            if(i._arg3 != 1 || i._arg0 == 255) return false;
+            if(slots[i._arg1].kind == LenCall && slots[i._arg2].kind == Array) {
+                slots[i._arg0] = Value(Length); break;
+            }
+            if(slots[i._arg1].kind == ToFloatCall && slots[i._arg2].kind == Assigned) {
+                slots[i._arg0] = Value(FloatAssigned); break;
+            }
+            return false;
+        case _OP_SET:
+            if(did_set || slots[i._arg1].kind != Array || slots[i._arg2].kind != Index) return false;
+            if(slots[i._arg3].kind == FloatAssigned) stored_float = true;
+            else if(slots[i._arg3].kind != Assigned) return false;
+            did_set = true;
+            if(i._arg0 != 255) slots[i._arg0] = slots[i._arg3];
+            break;
+        case _OP_RETURN:
+            if(!did_set || field < 0) return false;
+            if(i._arg0 == 255) native->_return_slot = -1;
+            else if((stored_float && slots[i._arg1].kind == FloatAssigned) ||
+                    (!stored_float && slots[i._arg1].kind == Assigned)) native->_return_slot = 2;
+            else return false;
+            native->_native_kind = stored_float ? SQ_JIT_NATIVE_FIELD_ARRAY_CHECKED_FLOAT_SETTER
+                                                : SQ_JIT_NATIVE_FIELD_ARRAY_CHECKED_SETTER;
+            native->_base_slot = 0;
+            native->_field_literal_index = field;
+            native->_array_index = stored_float ? tofloat_lit : -1;
+            native->_index_slot = 1;
+            native->_code.SetStub((void *)sqjit_accessor_entry);
+            return true;
+        default: return false;
+        }
+        if(next <= ip || next >= proto->_ninstructions) return false;
+        ip = next;
     }
     return false;
 }
@@ -995,6 +1202,9 @@ static bool sqjit_compile_setter_proto(SQFunctionProto *proto, SQJitNative *nati
                     SQInteger array_index = -1;
                     SQInteger index_slot = -1;
                     if(integer_slot_known[inst._arg2]) {
+                        if(integer_slot_value[inst._arg2] < 0) {
+                            return false;
+                        }
                         array_index = integer_slot_value[inst._arg2];
                     }
                     else if(param_alias_slot[inst._arg2] >= 0) {
@@ -1016,6 +1226,12 @@ static bool sqjit_compile_setter_proto(SQFunctionProto *proto, SQJitNative *nati
                     }
                     sqjit_native_record_setter(native, base_slot, key_literal_index,
                         -1, -1, value_slot);
+                    for(SQInteger k = 0; k < MAX_FUNC_STACKSIZE; k++) {
+                        if(field_literal_slot[k] >= 0) {
+                            field_base_slot[k] = -1;
+                            field_literal_slot[k] = -1;
+                        }
+                    }
                 }
                 if(inst._arg0 >= 0 && inst._arg0 < MAX_FUNC_STACKSIZE) {
                     clear_slot(inst._arg0);
@@ -1075,7 +1291,7 @@ static bool sqjit_compile_guarded_setter_proto(SQFunctionProto *proto, SQJitNati
     }
 
     const SQInstruction &field_get = proto->_instructions[body_ip];
-    if(field_get.op != _OP_GETK || field_get._arg1 < 0 ||
+    if(field_get.op != _OP_GETK || field_get._arg0 == index_slot || field_get._arg1 < 0 ||
         field_get._arg1 >= proto->_nliterals || field_get._arg2 < 0 ||
         field_get._arg2 >= proto->_nparameters ||
         sq_type(proto->_literals[field_get._arg1]) != OT_STRING) {
@@ -1119,6 +1335,7 @@ bool sqjit_compile_specialized_proto(SQFunctionProto *proto, SQObjectPtr *entry_
         sqjit_compile_accessor_proto(proto, native) ||
         sqjit_compile_guarded_accessor_proto(proto, native) ||
         sqjit_compile_checked_accessor_proto(proto, native) ||
+        sqjit_compile_checked_setter_proto(proto, native) ||
         sqjit_compile_setter_proto(proto, native) ||
         sqjit_compile_guarded_setter_proto(proto, native);
     if(compiled && entry_stack && native->_native_kind == SQ_JIT_NATIVE_SETTER) {
@@ -1139,6 +1356,9 @@ bool sqjit_compile_specialized_proto(SQFunctionProto *proto, SQObjectPtr *entry_
         }
     }
     // These stubs read arguments and write only the separate result or heap.
-    if(compiled) native->_stack_live_slots = 0;
+    if(compiled) {
+        native->_stack_live_slots = 0;
+        native->_stack_storage_slots = proto->_nparameters;
+    }
     return compiled;
 }

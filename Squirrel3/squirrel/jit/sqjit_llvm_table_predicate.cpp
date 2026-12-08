@@ -6,6 +6,7 @@
 #include "sqfuncproto.h"
 #include "sqclosure.h"
 #include "sqtable.h"
+#include "sqclass.h"
 #include "sqstring.h"
 #include "sqbytecode.h"
 #include "sqjit_context.h"
@@ -30,8 +31,17 @@ bool scalar(const SQObject &v) {
 // Locals are non-owning SQObject values, never fabricated SQObjectPtr objects.
 // GETK only reads immutable argument slots and only produces scalar values.
 SQInteger read_field(const SQObject *owner,const SQObjectPtr *key,SQObject *out,SQInteger *hint) {
-    if(sq_type(*owner)!=OT_TABLE)return 0;
-    auto value=_table(*owner)->GetRawSlotHint(*key,*hint);
+    const SQObjectPtr *value=nullptr;
+    if(sq_type(*owner)==OT_TABLE) {
+        value=_table(*owner)->GetRawSlotHint(*key,*hint);
+    } else if(sq_type(*owner)==OT_INSTANCE) {
+        auto object=_instance(*owner);
+        auto member=object->_class->_members->GetRawSlotHint(*key,*hint);
+        if(!member || !_isfield(*member))return 0;
+        value=&object->_values[_member_idx(*member)];
+    } else {
+        return 0;
+    }
     if(!value || !scalar(*value))return 0;
     *out=*value;
     return 1;
@@ -145,9 +155,10 @@ void checked(LLVMErrorRef e) {
     throw std::runtime_error("LLVM table predicate compilation failed");
 }
 struct Artifact {
-    LLVMOrcLLJITRef jit=nullptr;
+    std::shared_ptr<sqgi_llvm::SharedJit> shared_jit;
+    LLVMOrcResourceTrackerRef rt=nullptr;
     std::vector<SQInteger> hints;
-    ~Artifact(){if(jit)if(auto e=LLVMOrcDisposeLLJIT(jit))LLVMConsumeError(e);}
+    ~Artifact(){if(shared_jit && rt)shared_jit->remove_rt(rt);}
     static void release(void *p){delete static_cast<Artifact *>(p);}
 };
 struct IR {
@@ -165,13 +176,18 @@ bool sqjit_llvm_table_predicate_compile(SQFunctionProto *p,SQJitNative *native) 
     static_assert(sizeof(SQFloat)==8 && sizeof(SQInteger)==8,"64-bit LLVM ABI required");
     static std::once_flag initialized;
     std::call_once(initialized,[]{if(LLVMInitializeNativeTarget() || LLVMInitializeNativeAsmPrinter())throw std::runtime_error("LLVM unavailable");});
-    std::unique_ptr<Artifact> artifact(new Artifact);checked(sqgi_llvm::create_jit(&artifact->jit));
+    std::unique_ptr<Artifact> artifact(new Artifact);
+    LLVMErrorRef jit_err=LLVMErrorSuccess;
+    artifact->shared_jit=sqgi_llvm::get_or_create_shared_jit(sqjit_context(p->_sharedstate),&jit_err);
+    checked(jit_err);
+    LLVMOrcLLJITRef jit=artifact->shared_jit->jit;
+    std::string entry_name=artifact->shared_jit->unique_symbol("table_predicate");
     artifact->hints.assign(p->_ninstructions,-1);
     IR ir;auto c=ir.c;auto b=ir.b;auto word=LLVMInt64TypeInContext(c),byte=LLVMInt8TypeInContext(c);
     auto tagtype=LLVMIntTypeInContext(c,sizeof(SQObjectType)*8),ptr=LLVMPointerTypeInContext(c,0);
-    LLVMSetTarget(ir.module,LLVMOrcLLJITGetTripleString(artifact->jit));
-    LLVMSetDataLayout(ir.module,LLVMOrcLLJITGetDataLayoutStr(artifact->jit));
-    LLVMTypeRef params[]={ptr,ptr,ptr};auto fn=LLVMAddFunction(ir.module,"table_predicate",LLVMFunctionType(word,params,3,false));
+    LLVMSetTarget(ir.module,LLVMOrcLLJITGetTripleString(jit));
+    LLVMSetDataLayout(ir.module,LLVMOrcLLJITGetDataLayoutStr(jit));
+    LLVMTypeRef params[]={ptr,ptr,ptr};auto fn=LLVMAddFunction(ir.module,entry_name.c_str(),LLVMFunctionType(word,params,3,false));
     auto entry=LLVMAppendBasicBlockInContext(c,fn,"entry"),fail=LLVMAppendBasicBlockInContext(c,fn,"guard_failed");
     std::vector<LLVMBasicBlockRef> blocks(p->_ninstructions);
     for(auto &block:blocks)block=LLVMAppendBasicBlockInContext(c,fn,"bytecode");
@@ -257,10 +273,15 @@ bool sqjit_llvm_table_predicate_compile(SQFunctionProto *p,SQJitNative *native) 
     char *message=nullptr;
     if(LLVMVerifyModule(ir.module,LLVMReturnStatusAction,&message)){LLVMDisposeMessage(message);return false;}
     LLVMDisposeMessage(message);
-    auto options=LLVMCreatePassBuilderOptions();auto error=LLVMRunPasses(ir.module,"default<O2>",nullptr,options);LLVMDisposePassBuilderOptions(options);checked(error);
+    checked(artifact->shared_jit->run_o2_passes(ir.module));
     auto module=LLVMOrcCreateNewThreadSafeModule(ir.module,ir.thread);ir.module=nullptr;
-    checked(sqgi_llvm::add_module(artifact->jit, module));
-    LLVMOrcExecutorAddress code=0;checked(LLVMOrcLLJITLookup(artifact->jit,&code,"table_predicate"));
+    LLVMOrcExecutorAddress code=0;
+    {
+        std::lock_guard<std::mutex> lock(artifact->shared_jit->mutex);
+        artifact->rt=LLVMOrcJITDylibCreateResourceTracker(LLVMOrcLLJITGetMainJITDylib(jit));
+        checked(sqgi_llvm::add_module_with_rt(jit,artifact->rt,module,artifact->shared_jit->get_target_machine_locked()));
+        checked(LLVMOrcLLJITLookup(jit,&code,entry_name.c_str()));
+    }
     native->_code.SetExternal((void *)(uintptr_t)code,artifact.release(),Artifact::release);
     native->_stack_live_slots=p->_nparameters;native->_stack_storage_slots=p->_nparameters;
     return true;
