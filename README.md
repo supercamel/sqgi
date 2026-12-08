@@ -17,8 +17,8 @@ publishes GI metadata. There is no generated binding layer for every API.
 
 When ordinary scripting is not fast enough, SQGI provides an **LLVM JIT** for
 eligible Squirrel code and **typed LLVM kernels** for compute-heavy hot paths.
-When the application is ready to ship, `sqgipkg` can turn it into Linux
-AppImages, Windows installers and Android APKs/App Bundles with the runtime and native dependencies
+When the application is ready to ship, `sqgipkg3` turns it into Linux
+AppImages, Windows installers, and Android APKs/App Bundles with the runtime and native dependencies
 bundled alongside it.
 
 The idea is simple:
@@ -49,7 +49,7 @@ application in C or C++.
 - **Embeddable** — use SQGI as an interpreter or embed it into a native program.
 - **Deployment is built in** — package scripts, typelibs, native libraries,
   plugins, themes, runtime data, AppImages, Windows NSIS installers, and Android APKs/App Bundles with
-  `sqgipkg`.
+  `sqgipkg3` (and the GTK 4 `sqgipkg-gui` studio).
 
 SQGI is a good fit for desktop tools, media software, engineering applications,
 scientific utilities, hardware front ends, automation, networking tools, and
@@ -127,22 +127,28 @@ Introspection.
 
 ## Performance
 
-**Fast scripting, with hot paths that match native C++.**
+**Fast scripting, with hot paths that approach or match native C++.**
 
-In the benchmarks below, SQGI's vector kernel runs **13.4× faster than Node.js
-and matches optimized C++**. Ordinary Squirrel JIT code delivers **4.7× faster
-dynamic member operations than Node.js**.
+Across the [50-case cross-runtime benchmark suite](benchmarks/README.md)
+(ordinary Squirrel compiled by SQGI's LLVM JIT, without typed kernels), SQGI
+delivers:
+
+- **1.77× faster** than **Node.js 26.14.0** (geometric mean; faster on 43/50 cases, within 10% on 48/50)
+- **2.15× faster** than **GJS 1.80.2** (geometric mean; faster on 41/50 cases)
+- **29.3× faster** than **Python 3.12.2** (geometric mean; faster on 49/50 cases)
+- **0.83×** the speed of optimized **native C++** (geometric mean; 0.95× median; matching or beating C++ on 20/50 cases)
 
 SQGI has two complementary high-performance execution paths.
 
 ### LLVM JIT for ordinary Squirrel
 
-Eligible hot Squirrel functions and loops can be compiled through LLVM. The JIT
+Eligible hot Squirrel functions and loops are compiled through LLVM. The JIT
 retains Squirrel's dynamic behavior with guards and interpreter fallback when an
 optimization does not apply.
 
-Numeric loops and repeated object operations run as native code while the rest
-of the application keeps Squirrel’s dynamic APIs and GI integration.
+Numeric loops, string and array algorithms, and repeated object operations run
+as native code while the rest of the application keeps Squirrel’s dynamic APIs
+and GI integration.
 
 ### Typed kernels
 
@@ -160,47 +166,66 @@ SQGI also provides a small typed kernel language with:
 Kernels are called from Squirrel through `sqgi.kernel` and work independently of
 the ordinary bytecode JIT.
 
+### Benchmark summary (50 cases)
+
+Five-round medians on an Intel i7-12700 running Linux x86-64, comparing ordinary
+Squirrel (SQGI LLVM JIT) against Node.js 26.14.0, GJS 1.80.2, Python 3.12.2, and
+optimized native C++ (`g++ 13.3.0 -O3 -march=native`).
+
+| Baseline | SQGI faster (of 50) | Within 10% (of 50) | Geometric mean speedup | Median speedup |
+|---|---:|---:|---:|---:|
+| Node.js 26.14.0 | 43 | 48 | 1.77× | 1.48× |
+| GJS 1.80.2 | 41 | 44 | 2.15× | 2.03× |
+| Python 3.12.2 | 49 | 50 | 29.32× | 38.06× |
+| Native C++ (`-O3 -march=native`) | 20 | 26 | 0.83× | 0.95× |
+
 ### Selected benchmark results
 
-**Nanoseconds per loop iteration; lower is better.**
+**Nanoseconds per loop iteration; lower is better.** All SQGI rows below are
+ordinary Squirrel executed by the LLVM JIT.
 
-Five-round medians on an Intel i7-12700 running Linux x86-64, compared with
-Node.js 26.9.0 and optimized native C++.
+| Workload | SQGI | Node.js | GJS | Python | Native C++ |
+|---|---:|---:|---:|---:|---:|
+| Direct function call (`direct_call`) | 3.23 | 4.04 | 3.90 | 91.14 | 3.89 |
+| Branching function call (`branch_call`) | 2.86 | 3.17 | 2.95 | 67.27 | 2.81 |
+| Dynamic member ops (`dynamic_member`) | 6.40 | 29.20 | 22.80 | 277.92 | 32.54 |
+| Vec3 recurrence (`vector`) | 9.00 | 123.02 | 151.90 | 1,831.26 | 9.02 |
+| 3×3 matrix recurrence (`matrix`) | 5.10 | 7.49 | 15.00 | 361.95 | 5.91 |
+| Mandelbrot escape (`mandelbrot`) | 17.70 | 34.46 | 23.75 | 690.47 | 21.28 |
+| Bitwise CRC-32 (`bitwise_crc32`) | 43.30 | 192.21 | 507.70 | 5,641.23 | 35.23 |
+| Expression eval (`shunting_yard_eval`) | 62.65 | 238.60 | 335.00 | 2,981.04 | 58.91 |
+| String split & join (`string_split_join`) | 60.70 | 113.35 | 225.80 | 200.58 | 156.66 |
+| BFS grid path (`bfs_grid_path`) | 119.60 | 226.96 | 361.30 | 6,495.94 | 117.10 |
+| Regex NFA match (`regex_nfa_match`) | 313.45 | 929.36 | 1,205.05 | 14,014.83 | 272.56 |
+| Hash-table churn (`hash_table_churn`) | 638.65 | 124.29 | 257.40 | 634.53 | 156.30 |
 
-| SQGI execution | Workload | SQGI | Node.js | Native C++ |
-|---|---|---:|---:|---:|
-| Ordinary Squirrel JIT | Direct function call | 3.156 | 4.003 | 3.776 |
-| Ordinary Squirrel JIT | Branching function call | 3.223 | 3.022 | 2.703 |
-| Ordinary Squirrel JIT | Dynamic member operations | 6.025 | 28.056 | 26.930 |
-| Typed kernel | Vector recurrence | 8.425 | 112.542 | 8.485 |
-| Typed kernel | Matrix recurrence | 7.025 | 8.615 | 5.670 |
+*Where SQGI currently trails Node.js:* dynamic table-allocation and
+JSON-style parsing workloads (`hash_table_churn` and `json_mini_parse`) are the
+two cases in the 50-benchmark suite where Node.js is substantially faster.
 
 <details>
 <summary><strong>Benchmark methodology</strong></summary>
 
 These are warm microbenchmarks; application performance depends on the workload,
-data representation, and batching. Measurements were taken on 2026-09-18 with:
+data representation, and batching. Measurements were taken on 2026-12-08 with:
 
-- one pinned CPU
-- five warmups
-- JIT threshold of one
+- one pinned CPU (`--cpu 0`)
+- 5 rounds, 20,000 base iterations (scaled per case in `benchmarks/manifest.json`), 5 warmups
+- JIT threshold of 1
 - compilation excluded from timed regions
-- checksums matched across runtimes
-- no LTO or PGO
-- GCC 13.3.0 for C++
-- `-O3 -march=native -fno-fast-math -ffp-contract=off`
+- all 50 checksums matched across all 5 runtimes
+- Release build (`-O3`), no LTO or PGO
+- GCC 13.3.0 for C++ with `-O3 -fno-fast-math -ffp-contract=off -march=native`
 
-Kernel SQGI/Node timings come from dedicated comparisons with a complete loop
-inside each kernel call. The vector kernel uses fixed storage while the Node.js
-version uses objects. The native C++ comparison uses typed fields and fixed
-arrays, with `std::unordered_map` for dynamic string-key workloads.
+The native C++ baseline uses typed fixed fields and arrays, growing
+`std::vector` where appropriate, and `std::unordered_map` for dynamic
+string-key workloads.
 
 Raw data and reproduction material:
 
-- [JIT / native comparison](demo/benchmarks/results/readme-native-comparison-2026-09-18.json)
-- [Vector comparison](demo/benchmarks/results/llvm-kernel-vector-2026-09-18.json)
-- [Matrix comparison](demo/benchmarks/results/llvm-kernel-matrix-2026-09-18.json)
-- [Full kernel benchmark suite](demo/benchmarks/kernels/README.md)
+- [50-case cross-runtime benchmark suite](benchmarks/README.md)
+- [Raw 50-case results (2026-12-08)](demo/benchmarks/results/runtime-benchmarks-2026-12-08.json)
+- [Full typed kernel benchmark suite](demo/benchmarks/kernels/README.md)
 
 </details>
 
@@ -348,65 +373,64 @@ See [docs/sqgicheck.md](docs/sqgicheck.md) for the complete guide.
 
 ## Packaging: from source tree to distributable app
 
-To create or edit the manifest with guided forms, launch **SQGI Manifest Studio**:
+To create, inspect, or migrate manifests with guided forms, launch **SQGI Manifest Studio**:
 
 ```bash
 tools/sqgipkg-gui                 # source checkout; uses build/sqgi
 sqgipkg-gui path/to/sqgipkg.json   # after installation
 ```
 
-The GTK 4 editor lets you edit manifests, check settings, inspect build plans
-and build packages. See the [Manifest Studio guide](tools/sqgipkg_gui/README.md#run).
+The GTK 4 editor supports Schema v3 and legacy v2 manifests, one-click v2→v3
+migration, live validation, resolved build plan inspection, and package builds.
+See the [Manifest Studio guide](tools/sqgipkg_gui/README.md#run).
 
-From a directory containing `main.nut`:
+From a directory containing `main.nut` and a `sqgipkg.json` manifest:
 
 ```sh
-sqgipkg
+sqgipkg3
 ```
 
 On Linux the default output is an AppImage. On Windows the default is an NSIS
 installer.
 
-Start a manifest when you need more control:
+Start a Schema v3 manifest when you need to configure features, icons, native
+extensions, or multiple targets:
 
 ```sh
-sqgipkg --init gtk4
-sqgipkg --doctor
+sqgipkg3 init gtk4            # minimal, gtk4, multiplatform, or native
+sqgipkg3 check                # validate manifest and host prerequisites
+sqgipkg3 explain              # inspect resolved packages, typelibs, and targets
 ```
 
-Useful targets include:
+Build for a specific platform or architecture:
 
 ```sh
-sqgipkg --target appimage
-sqgipkg --target linux-sysroot
-sqgipkg --target win-dir
-sqgipkg --target win-nsis
-sqgipkg --target win-sysroot
-sqgipkg --target all
+sqgipkg3 build -p linux
+sqgipkg3 build -p linux -a aarch64
+sqgipkg3 build -p windows
+sqgipkg3 build -p android -a arm64-v8a
 ```
 
-A project configured for Linux `x86_64` and `aarch64` plus Windows can use:
-
-```sh
-sqgipkg --target all
-```
-
-to produce a release set along the lines of:
+A multiplatform manifest produces release artifacts along the lines of:
 
 ```text
 dist-linux-x86_64/MyApp.AppImage
 dist-linux-aarch64/MyApp.AppImage
 dist-windows-x86_64/MyApp-Setup.exe
+dist-android-arm64-v8a/MyApp-debug.apk
 ```
+
+Existing v1/v2 manifests can be upgraded losslessly with `sqgipkg3 migrate --write`
+(the legacy `sqgipkg` CLI remains installed for older v2 workflows).
 
 ### What gets bundled?
 
-Depending on the manifest, `sqgipkg` can stage and resolve:
+Depending on the manifest, `sqgipkg3` can stage and resolve:
 
 - Squirrel scripts compiled to `.cnut` bytecode
 - script import paths
 - application resources
-- native `.so` / `.dll` libraries
+- native `.so` / `.dll` libraries (including Meson/CMake native subprojects)
 - GI typelibs
 - GStreamer plugins
 - GTK themes, icons, settings, and runtime data
@@ -414,11 +438,10 @@ Depending on the manifest, `sqgipkg` can stage and resolve:
 - GIO modules
 - gdk-pixbuf loaders
 - Debian/Ubuntu packages into private Linux sysroots
-- Windows Ooblerg packages
+- Windows and Android Ooblerg packages
 - recursive Windows DLL dependency closure
 - generated Linux and Windows launchers
-- AppImages
-- NSIS installers
+- AppImages, NSIS installers, and Android APKs / App Bundles
 
 Linux dependency sysroots can be isolated from the build host, and Windows
 cross-builds can prepare an Ooblerg dependency tree and recursively gather
@@ -429,6 +452,7 @@ matching emulator and target sysroot are available.
 
 See:
 
+- [sqgipkg3 (Schema v3) guide](docs/packaging/sqgipkg3.md)
 - [Packaging tutorials](docs/packaging/)
 - [Simple manifest guide](docs/packaging/10-simple-manifests.md)
 - [Packaging reference](tools/README.md)
@@ -491,30 +515,31 @@ cmake --install build --prefix "$HOME/.local"
 export PATH="$HOME/.local/bin:$PATH"
 ```
 
-This also installs `sqgipkg`. If your terminal resolves an older installation,
-run `hash -r` and check
-`command -v sqgi sqgipkg`.
+This also installs `sqgipkg3`, `sqgipkg`, `sqgipkg-gui`, and `sqgicheck`. If
+your terminal resolves an older installation, run `hash -r` and check
+`command -v sqgi sqgipkg3 sqgipkg`.
 
 ### Android applications
 
 Android setup and packaging are included with SQGI. Linux x86_64 and ARM64 hosts
-can build APKs using Ooblerg's prebuilt libraries, without an NDK. With a full
-JDK 21 installed:
+can build APKs using Ooblerg's prebuilt libraries (`noble-android-r10`), without
+an NDK. With a full JDK 21 installed:
 
 ```sh
-sqgipkg setup --platform android --accept-licenses
+sqgipkg3 setup --accept-licenses
 mkdir MyApp
 cd MyApp
-sqgipkg init android-gtk4 --app-id org.example.myapp --name "My App"
-sqgipkg build --platform android --arch arm64-v8a
+sqgipkg3 init multiplatform
+sqgipkg3 build -p android -a arm64-v8a
 ```
 
-SQGI downloads Ubuntu 24.04-pinned Android libraries from Ooblerg. ARM64 and
-x86_64 are supported, with Android 12/API 31 as the minimum.
-Use `sqgipkg setup --platform android --check` to
-diagnose the toolchain, and `sqgipkg watch --platform android --serial DEVICE_SERIAL`
-to update app sources. See the [Android guide](docs/packaging/android.md) for
-host prerequisites, SDK licence acceptance, native modules and release signing.
+SQGI downloads Ubuntu 24.04-pinned Android libraries from Ooblerg (including GTK 4,
+libadwaita, GStreamer, librsvg, libgee, and GtkSourceView 5). ARM64 and x86_64
+are supported, with Android 12/API 31 as the minimum.
+Use `sqgipkg3 setup --check` to diagnose the toolchain, and
+`sqgipkg3 watch --serial DEVICE_SERIAL` to live-sync app sources. See the
+[Android guide](docs/packaging/android.md) for host prerequisites, SDK licence
+acceptance, native modules and release signing.
 
 Try [Alpine](demo/gworldscene-android/README.md), a GWorldScene demo with 3D
 Mont Blanc terrain, satellite imagery and touch controls.
@@ -634,7 +659,9 @@ libraries are equally valid building blocks.
 | Browse runnable examples | [demo/](demo/) |
 | Set up highlighting and formatting | [editors/README.md](editors/README.md) |
 | Learn typed kernels and LLVM support | [docs/kernels/README.md](docs/kernels/README.md) |
+| Run cross-runtime benchmarks | [benchmarks/README.md](benchmarks/README.md) |
 | Inspect kernel benchmarks | [demo/benchmarks/kernels/README.md](demo/benchmarks/kernels/README.md) |
+| Package apps with `sqgipkg3` (Schema v3) | [docs/packaging/sqgipkg3.md](docs/packaging/sqgipkg3.md) |
 | Learn packaging step by step | [docs/packaging/](docs/packaging/) |
 | Look up packaging fields and targets | [tools/README.md](tools/README.md) |
 | Learn `sqgicheck` | [docs/sqgicheck.md](docs/sqgicheck.md) |
@@ -686,9 +713,6 @@ Run CTest:
 ```sh
 ctest --test-dir build --output-on-failure
 ```
-
-For Windows LLVM execution tests from Linux, see the
-[Wine validation guide](devdocs/docs/windows-llvm-wine.md).
 
 AddressSanitizer build:
 
