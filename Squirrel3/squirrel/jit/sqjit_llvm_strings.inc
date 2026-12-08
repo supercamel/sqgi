@@ -433,7 +433,8 @@ enum StrMethodKind : uint8_t {
     SM_INT_TOSTRING,
     SM_ARR_LEN,
     SM_ARR_JOIN,
-    SM_ROOT_SPLIT
+    SM_ROOT_SPLIT,
+    SM_ROOT_ARRAY
 };
 
 enum StrGuardMask : uint32_t {
@@ -445,7 +446,8 @@ enum StrGuardMask : uint32_t {
     SG_INT_TOSTR   = 1u << 5,
     SG_ARR_LEN     = 1u << 6,
     SG_ARR_JOIN    = 1u << 7,
-    SG_ROOT_SPLIT  = 1u << 8
+    SG_ROOT_SPLIT  = 1u << 8,
+    SG_ROOT_ARRAY  = 1u << 9
 };
 
 struct StrArtifact {
@@ -455,6 +457,7 @@ struct StrArtifact {
     std::vector<SQJitScalarBinding> bindings;
     std::vector<std::vector<SQJitStrView>> lit_arrays;
     SQObjectPtr split_key;
+    SQObjectPtr array_key;
     uint32_t guard_mask = 0;
     ~StrArtifact() { if(shared_jit && rt) shared_jit->remove_rt(rt); }
     static void release(void *p) { delete static_cast<StrArtifact *>(p); }
@@ -491,7 +494,26 @@ static SQInteger str_guards_ok(StrArtifact *art, SQSharedState *ss, SQObjectPtr 
         if(!_table(stack[0])->GetRaw(art->split_key, val) || sq_type(val) != OT_NATIVECLOSURE ||
            _nativeclosure(val)->_env || _nativeclosure(val)->_function != sq_std_string_split_fn()) return 0;
     }
+    if(m & SG_ROOT_ARRAY) {
+        if(sq_type(stack[0]) != OT_TABLE) return 0;
+        SQObjectPtr val;
+        if(!_table(stack[0])->GetRaw(art->array_key, val) || sq_type(val) != OT_NATIVECLOSURE ||
+           _nativeclosure(val)->_env || !sq_nativeclosure_is_base_array(_nativeclosure(val))) return 0;
+    }
     return 1;
+}
+
+static SQInteger read_cursor_param(SQObjectPtr *stack, SQInteger param, SQInteger *out_val) {
+    if(!stack || sq_type(stack[param]) != OT_ARRAY) return 0;
+    SQArray *a = _array(stack[param]);
+    if(a->Size() != 1 || sq_type(a->_values[0]) != OT_INTEGER) return 0;
+    *out_val = _integer(a->_values[0]);
+    return 1;
+}
+
+static void write_cursor_param(SQObjectPtr *stack, SQInteger param, SQInteger val) {
+    SQArray *a = _array(stack[param]);
+    a->_values[0] = val;
 }
 
 static bool lit_eq_str(const SQObjectPtr &lit, const char *name) {
@@ -510,62 +532,88 @@ static bool compile_local_strings(SQFunctionProto *p, SQObjectPtr *stack, SQClos
        p->_nparameters > p->_stacksize) {
         return false;
     }
-    // Check arguments are int/bool/string.
-    enum ParamKind : uint8_t { PK_INT = 0, PK_BOOL = 1, PK_STR = 2 };
+    // Check arguments are int/bool/string/1-element int array cursor.
+    enum ParamKind : uint8_t { PK_INT = 0, PK_BOOL = 1, PK_STR = 2, PK_CURSOR = 3 };
     std::vector<ParamKind> param_kinds(p->_nparameters, PK_INT);
     for(SQInteger i = 1; i < p->_nparameters; ++i) {
         SQObjectType t = sq_type(stack[i]);
         if(t == OT_INTEGER) param_kinds[i] = PK_INT;
         else if(t == OT_BOOL) param_kinds[i] = PK_BOOL;
         else if(t == OT_STRING) param_kinds[i] = PK_STR;
+        else if(t == OT_ARRAY && _array(stack[i])->Size() == 1 && sq_type(_array(stack[i])->_values[0]) == OT_INTEGER)
+            param_kinds[i] = PK_CURSOR;
         else return false;
     }
 
     SQBytecodeAnalysis analysis;
     if(!analysis.Build(p->_instructions, p->_ninstructions, p->_stacksize)) return false;
 
-    // Discover constant string-literal arrays (NEWOBJ NOT_ARRAY followed by APPENDARRAY).
+    // Discover constant string-literal arrays vs local integer arrays (NEWOBJ NOT_ARRAY + APPENDARRAY).
+    // newobj_kind[ip]: 0=none, 1=lit string array (id in newobj_to_arr), 2=local int array
+    std::vector<uint8_t> newobj_kind(p->_ninstructions, 0);
     std::vector<SQInteger> newobj_to_arr(p->_ninstructions, -1);
-    std::vector<SQInteger> append_to_arr(p->_ninstructions, -1);
+    std::vector<uint8_t> append_kind(p->_ninstructions, 0); // 1=lit str arr, 2=int arr
     std::vector<std::vector<SQJitStrView>> lit_arrays;
     {
-        std::vector<SQInteger> cur_arr(p->_stacksize, -1);
+        std::vector<SQInteger> cur_arr_ip(p->_stacksize, -1);
         std::vector<SQInteger> cur_str_lit(p->_stacksize, -1);
         for(SQInteger ip = 0; ip < p->_ninstructions; ++ip) {
             if(analysis.leaders[ip]) {
-                cur_arr.assign(p->_stacksize, -1);
+                cur_arr_ip.assign(p->_stacksize, -1);
                 cur_str_lit.assign(p->_stacksize, -1);
             }
             const auto &i = p->_instructions[ip];
             if(i.op == _OP_NEWOBJ) {
                 if(i._arg3 != NOT_ARRAY) return false;
-                SQInteger id = (SQInteger)lit_arrays.size();
-                if(id >= 16) return false;
-                lit_arrays.emplace_back();
-                newobj_to_arr[ip] = id;
-                cur_arr[i._arg0] = id;
+                cur_arr_ip[i._arg0] = ip;
                 cur_str_lit[i._arg0] = -1;
             } else if(i.op == _OP_APPENDARRAY) {
-                SQInteger id = cur_arr[i._arg0];
-                SQInteger lit_idx = -1;
-                if(i._arg2 == AAT_LITERAL) lit_idx = i._arg1;
-                else if(i._arg2 == AAT_STACK && i._arg1 >= 0 && i._arg1 < p->_stacksize) lit_idx = cur_str_lit[i._arg1];
-                if(id < 0 || lit_idx < 0 || lit_idx >= p->_nliterals ||
-                   sq_type(p->_literals[lit_idx]) != OT_STRING) return false;
-                SQString *s = _string(p->_literals[lit_idx]);
-                lit_arrays[id].push_back({s->_val, s->_len});
-                append_to_arr[ip] = id;
+                SQInteger origin = cur_arr_ip[i._arg0];
+                if(origin < 0) return false;
+                bool is_str_elem = false;
+                SQInteger str_lit_idx = -1;
+                if(i._arg2 == AAT_LITERAL && i._arg1 >= 0 && i._arg1 < p->_nliterals &&
+                   sq_type(p->_literals[i._arg1]) == OT_STRING) {
+                    is_str_elem = true; str_lit_idx = i._arg1;
+                } else if(i._arg2 == AAT_STACK && i._arg1 >= 0 && i._arg1 < p->_stacksize &&
+                          cur_str_lit[i._arg1] >= 0) {
+                    is_str_elem = true; str_lit_idx = cur_str_lit[i._arg1];
+                }
+                if(is_str_elem) {
+                    if(newobj_kind[origin] == 2) return false;
+                    if(newobj_kind[origin] == 0) {
+                        SQInteger id = (SQInteger)lit_arrays.size();
+                        if(id >= 16) return false;
+                        lit_arrays.emplace_back();
+                        newobj_kind[origin] = 1;
+                        newobj_to_arr[origin] = id;
+                    }
+                    SQString *s = _string(p->_literals[str_lit_idx]);
+                    lit_arrays[newobj_to_arr[origin]].push_back({s->_val, s->_len});
+                    append_kind[ip] = 1;
+                } else {
+                    bool is_int_elem = (i._arg2 == AAT_INT || i._arg2 == AAT_BOOL || i._arg2 == AAT_STACK ||
+                        (i._arg2 == AAT_LITERAL && i._arg1 >= 0 && i._arg1 < p->_nliterals &&
+                         (sq_type(p->_literals[i._arg1]) == OT_INTEGER || sq_type(p->_literals[i._arg1]) == OT_BOOL)));
+                    if(!is_int_elem || newobj_kind[origin] == 1) return false;
+                    newobj_kind[origin] = 2;
+                    append_kind[ip] = 2;
+                }
             } else if(i.op == _OP_LOAD || i.op == _OP_DLOAD) {
-                cur_arr[i._arg0] = -1;
+                cur_arr_ip[i._arg0] = -1;
                 cur_str_lit[i._arg0] = (i._arg1 >= 0 && i._arg1 < p->_nliterals && sq_type(p->_literals[i._arg1]) == OT_STRING) ? i._arg1 : -1;
                 if(i.op == _OP_DLOAD) {
-                    cur_arr[i._arg2] = -1;
+                    cur_arr_ip[i._arg2] = -1;
                     cur_str_lit[i._arg2] = (i._arg3 >= 0 && i._arg3 < p->_nliterals && sq_type(p->_literals[i._arg3]) == OT_STRING) ? i._arg3 : -1;
                 }
             } else {
                 for(SQInteger r = 0; r < p->_stacksize; ++r)
-                    if(analysis.facts[ip].writes.test(r)) { cur_arr[r] = -1; cur_str_lit[r] = -1; }
+                    if(analysis.facts[ip].writes.test(r)) { cur_arr_ip[r] = -1; cur_str_lit[r] = -1; }
             }
+        }
+        // Empty NEWOBJ NOT_ARRAY defaults to local int array.
+        for(SQInteger ip = 0; ip < p->_ninstructions; ++ip) {
+            if(p->_instructions[ip].op == _OP_NEWOBJ && newobj_kind[ip] == 0) newobj_kind[ip] = 2;
         }
     }
 
@@ -578,6 +626,8 @@ static bool compile_local_strings(SQFunctionProto *p, SQObjectPtr *stack, SQClos
         VK_STR,
         VK_LIT_ARR,
         VK_STR_VEC,
+        VK_INT_ARR,
+        VK_CURSOR,
         VK_PREP
     };
     struct SlotInfo {
@@ -603,7 +653,8 @@ static bool compile_local_strings(SQFunctionProto *p, SQObjectPtr *stack, SQClos
     std::vector<std::vector<SlotInfo>> state(p->_ninstructions);
     state[0].assign(p->_stacksize, SlotInfo{});
     for(SQInteger i = 1; i < p->_nparameters; ++i) {
-        state[0][i] = {param_kinds[i] == PK_STR ? VK_STR : VK_INT, -1};
+        ValKind pk = param_kinds[i] == PK_STR ? VK_STR : (param_kinds[i] == PK_CURSOR ? VK_CURSOR : VK_INT);
+        state[0][i] = {pk, param_kinds[i] == PK_CURSOR ? i : -1};
     }
 
     // Track per-call-site resolved method & receiver kind.
@@ -611,7 +662,9 @@ static bool compile_local_strings(SQFunctionProto *p, SQObjectPtr *stack, SQClos
     std::vector<SQInteger> call_lit_arr_id(p->_ninstructions, -1);
     uint32_t guard_mask = 0;
     SQObjectPtr split_key;
+    SQObjectPtr array_key;
     bool has_string_feature = false;
+    bool has_self_calls = false;
 
     std::set<SQInteger> worklist{0};
     unsigned visits = 0;
@@ -661,21 +714,30 @@ static bool compile_local_strings(SQFunctionProto *p, SQObjectPtr *stack, SQClos
         }
         case _OP_MOVE:
             if(in[i._arg1].kind == VK_NONE || in[i._arg1].kind == VK_PREP) return false;
+            if(in[i._arg1].kind == VK_INT_ARR && i._arg0 != i._arg1) return false;
             out[i._arg0] = in[i._arg1];
             break;
         case _OP_DMOVE:
             if(in[i._arg1].kind == VK_NONE || in[i._arg1].kind == VK_PREP ||
                in[i._arg3].kind == VK_NONE || in[i._arg3].kind == VK_PREP) return false;
+            if((in[i._arg1].kind == VK_INT_ARR && i._arg0 != i._arg1) ||
+               (in[i._arg3].kind == VK_INT_ARR && i._arg2 != i._arg3)) return false;
             out[i._arg0] = in[i._arg1];
             out[i._arg2] = (i._arg3 == i._arg0) ? out[i._arg0] : in[i._arg3];
             break;
         case _OP_NEWOBJ:
-            if(newobj_to_arr[ip] < 0) return false;
-            out[i._arg0] = {VK_LIT_ARR, newobj_to_arr[ip]};
+            if(newobj_kind[ip] == 1) {
+                out[i._arg0] = {VK_LIT_ARR, newobj_to_arr[ip]};
+            } else if(newobj_kind[ip] == 2) {
+                out[i._arg0] = {VK_INT_ARR, -1};
+            } else {
+                return false;
+            }
             has_string_feature = true;
             break;
         case _OP_APPENDARRAY:
-            if(append_to_arr[ip] < 0) return false;
+            if(append_kind[ip] == 0) return false;
+            if(append_kind[ip] == 2 && i._arg2 == AAT_STACK && !is_int_like(in[i._arg1].kind)) return false;
             break;
         case _OP_GET: {
             auto recv = in[i._arg1];
@@ -684,7 +746,7 @@ static bool compile_local_strings(SQFunctionProto *p, SQObjectPtr *stack, SQClos
             if(recv.kind == VK_LIT_ARR || recv.kind == VK_STR_VEC) {
                 out[i._arg0] = {VK_STR, -1};
                 has_string_feature = true;
-            } else if(recv.kind == VK_STR) {
+            } else if(recv.kind == VK_STR || recv.kind == VK_INT_ARR || recv.kind == VK_CURSOR) {
                 out[i._arg0] = {VK_INT, -1};
                 has_string_feature = true;
             } else {
@@ -698,12 +760,29 @@ static bool compile_local_strings(SQFunctionProto *p, SQObjectPtr *stack, SQClos
             if(recv.kind == VK_LIT_ARR || recv.kind == VK_STR_VEC) {
                 out[i._arg0] = {VK_STR, -1};
                 has_string_feature = true;
-            } else if(recv.kind == VK_STR) {
+            } else if(recv.kind == VK_STR || recv.kind == VK_INT_ARR || recv.kind == VK_CURSOR) {
                 out[i._arg0] = {VK_INT, -1};
                 has_string_feature = true;
             } else {
                 return false;
             }
+            break;
+        }
+        case _OP_SET: {
+            if((in[i._arg1].kind != VK_INT_ARR && in[i._arg1].kind != VK_CURSOR) ||
+               !is_int_like(in[i._arg2].kind) || !is_int_like(in[i._arg3].kind)) return false;
+            if(i._arg0 != 255) out[i._arg0] = {VK_INT, -1};
+            has_string_feature = true;
+            break;
+        }
+        case _OP_COMPARITH: {
+            SQInteger selfidx = (SQInteger)(((SQUnsignedInteger)i._arg1 & 0xFFFF0000u) >> 16);
+            SQInteger validx = (SQInteger)(i._arg1 & 0x0000FFFFu);
+            if(selfidx < 0 || selfidx >= p->_stacksize || validx < 0 || validx >= p->_stacksize) return false;
+            if(in[selfidx].kind != VK_INT_ARR || !is_int_like(in[i._arg2].kind) || !is_int_like(in[validx].kind)) return false;
+            if(i._arg3 != '+' && i._arg3 != '-' && i._arg3 != '*' && i._arg3 != '/' && i._arg3 != '%') return false;
+            if(i._arg0 != 255) out[i._arg0] = {VK_INT, -1};
+            has_string_feature = true;
             break;
         }
         case _OP_ADD: {
@@ -762,10 +841,17 @@ static bool compile_local_strings(SQFunctionProto *p, SQObjectPtr *stack, SQClos
             const SQObjectPtr &key = p->_literals[i._arg1];
             StrMethodKind mk = SM_NONE;
             if(i._arg2 == 0) {
-                if(!lit_eq_str(key, "split")) return false;
-                mk = SM_ROOT_SPLIT;
-                guard_mask |= SG_ROOT_SPLIT;
-                split_key = key;
+                if(lit_eq_str(key, "split")) {
+                    mk = SM_ROOT_SPLIT;
+                    guard_mask |= SG_ROOT_SPLIT;
+                    split_key = key;
+                } else if(lit_eq_str(key, "array")) {
+                    mk = SM_ROOT_ARRAY;
+                    guard_mask |= SG_ROOT_ARRAY;
+                    array_key = key;
+                } else {
+                    return false;
+                }
             } else {
                 auto recv = in[i._arg2];
                 if(recv.kind == VK_STR) {
@@ -778,9 +864,9 @@ static bool compile_local_strings(SQFunctionProto *p, SQObjectPtr *stack, SQClos
                 } else if(recv.kind == VK_INT) {
                     if(lit_eq_str(key, "tostring")) { mk = SM_INT_TOSTRING; guard_mask |= SG_INT_TOSTR; }
                     else return false;
-                } else if(recv.kind == VK_STR_VEC || recv.kind == VK_LIT_ARR) {
+                } else if(recv.kind == VK_STR_VEC || recv.kind == VK_LIT_ARR || recv.kind == VK_INT_ARR) {
                     if(lit_eq_str(key, "len")) { mk = SM_ARR_LEN; guard_mask |= SG_ARR_LEN; }
-                    else if(lit_eq_str(key, "join")) { mk = SM_ARR_JOIN; guard_mask |= SG_ARR_JOIN; }
+                    else if(recv.kind != VK_INT_ARR && lit_eq_str(key, "join")) { mk = SM_ARR_JOIN; guard_mask |= SG_ARR_JOIN; }
                     else return false;
                 } else {
                     return false;
@@ -824,7 +910,7 @@ static bool compile_local_strings(SQFunctionProto *p, SQObjectPtr *stack, SQClos
                 res = {VK_STR, -1};
                 break;
             case SM_ARR_LEN:
-                if(nargs != 1 || (in[base].kind != VK_STR_VEC && in[base].kind != VK_LIT_ARR)) return false;
+                if(nargs != 1 || (in[base].kind != VK_STR_VEC && in[base].kind != VK_LIT_ARR && in[base].kind != VK_INT_ARR)) return false;
                 if(in[base].kind == VK_LIT_ARR) call_lit_arr_id[ip] = in[base].aux;
                 res = {VK_INT, -1};
                 break;
@@ -839,10 +925,28 @@ static bool compile_local_strings(SQFunctionProto *p, SQObjectPtr *stack, SQClos
                    (nargs == 4 && in[base + 3].kind != VK_INT)) return false;
                 res = {VK_STR_VEC, -1};
                 break;
+            case SM_ROOT_ARRAY:
+                if((nargs != 2 && nargs != 3) || !is_int_like(in[base + 1].kind) ||
+                   (nargs == 3 && !is_int_like(in[base + 2].kind))) return false;
+                res = {VK_INT_ARR, -1};
+                break;
             default:
                 return false;
             }
             if(i._arg0 != 255) out[i._arg0] = res;
+            break;
+        }
+        case SQJIT_OP_SELF_CALL: {
+            if(i._arg2 != p->_nparameters) return false;
+            for(SQInteger n = 1; n < p->_nparameters; ++n) {
+                auto ak = in[i._arg1 + n].kind;
+                if(param_kinds[n] == PK_STR) { if(ak != VK_STR) return false; }
+                else if(param_kinds[n] == PK_CURSOR) { if(ak != VK_CURSOR) return false; }
+                else { if(!is_int_like(ak)) return false; }
+            }
+            has_self_calls = true;
+            has_string_feature = true;
+            if(i._arg0 != 255) out[i._arg0] = {VK_INT, -1};
             break;
         }
         case _OP_RETURN:
@@ -891,9 +995,10 @@ static bool compile_local_strings(SQFunctionProto *p, SQObjectPtr *stack, SQClos
 
     if(!has_string_feature) return false;
 
-    // Determine which slots ever hold VK_STR or VK_STR_VEC so we allocate only needed stack buffers.
+    // Determine which slots ever hold VK_STR, VK_STR_VEC, or VK_INT_ARR so we allocate only needed stack buffers.
     std::vector<bool> slot_needs_str(p->_stacksize, false);
     std::vector<bool> slot_needs_vec(p->_stacksize, false);
+    std::vector<bool> slot_needs_iarr(p->_stacksize, false);
     std::vector<bool> slot_needs_int(p->_stacksize, true);
     std::vector<bool> slot_mutated_str(p->_stacksize, false);
     for(SQInteger ip = 0; ip < p->_ninstructions; ++ip) {
@@ -902,10 +1007,12 @@ static bool compile_local_strings(SQFunctionProto *p, SQObjectPtr *stack, SQClos
             auto k = state[ip][r].kind;
             if(k == VK_STR) slot_needs_str[r] = true;
             else if(k == VK_STR_VEC) slot_needs_vec[r] = true;
+            else if(k == VK_INT_ARR) slot_needs_iarr[r] = true;
             else if(k == VK_INT || k == VK_OPT_INT) slot_needs_int[r] = true;
         }
         // Also check written destination slot of current instruction.
         const auto &i = p->_instructions[ip];
+        if(i.op == _OP_NEWOBJ && newobj_kind[ip] == 2) slot_needs_iarr[i._arg0] = true;
         if(i.op == _OP_ADD && state[ip][i._arg2].kind == VK_STR) {
             slot_needs_str[i._arg0] = true;
             slot_mutated_str[i._arg0] = true;
@@ -917,6 +1024,7 @@ static bool compile_local_strings(SQFunctionProto *p, SQObjectPtr *stack, SQClos
                 slot_needs_str[i._arg0] = true;
                 slot_mutated_str[i._arg0] = true;
             } else if(mk == SM_ROOT_SPLIT) slot_needs_vec[i._arg0] = true;
+            else if(mk == SM_ROOT_ARRAY) slot_needs_iarr[i._arg0] = true;
             else slot_needs_int[i._arg0] = true;
         }
         if((i.op == _OP_GET || i.op == _OP_GETK) && i._arg0 != 255) {
@@ -946,6 +1054,7 @@ static bool compile_local_strings(SQFunctionProto *p, SQObjectPtr *stack, SQClos
         if(i.op == _OP_PREPCALLK && i._arg2 != 0) {
             if(state[ip][i._arg2].kind == VK_STR) slot_needs_str[i._arg3] = true;
             else if(state[ip][i._arg2].kind == VK_STR_VEC) slot_needs_vec[i._arg3] = true;
+            else if(state[ip][i._arg2].kind == VK_INT_ARR) slot_needs_iarr[i._arg3] = true;
             else if(state[ip][i._arg2].kind == VK_INT) slot_needs_int[i._arg3] = true;
         }
     }
@@ -983,6 +1092,7 @@ static bool compile_local_strings(SQFunctionProto *p, SQObjectPtr *stack, SQClos
     artifact->bindings = inlined_bindings;
     artifact->lit_arrays = std::move(lit_arrays);
     artifact->split_key = split_key;
+    artifact->array_key = array_key;
     artifact->guard_mask = guard_mask;
 
     // Verify guards hold right now before spending time compiling.
@@ -1013,6 +1123,7 @@ static bool compile_local_strings(SQFunctionProto *p, SQObjectPtr *stack, SQClos
     LLVMTypeRef void_ty = LLVMVoidTypeInContext(c);
     LLVMTypeRef strbuf_ty = LLVMArrayType(byte, sizeof(SQJitStrBuf));
     LLVMTypeRef strvec_ty = LLVMArrayType(byte, sizeof(SQJitStrVec));
+    LLVMTypeRef numvec_ty = LLVMArrayType(byte, sizeof(NumericVector));
 
     auto integer = [&](int64_t v) { return LLVMConstInt(word, (uint64_t)v, true); };
     auto ptr_const = [&](uintptr_t addr) { return LLVMConstIntToPtr(integer((int64_t)addr), pointer); };
@@ -1031,19 +1142,119 @@ static bool compile_local_strings(SQFunctionProto *p, SQObjectPtr *stack, SQClos
     std::string entry_name = artifact->shared_jit->unique_symbol("sqjit_str");
     LLVMTypeRef params[] = {pointer, pointer, pointer};
     LLVMValueRef fn = LLVMAddFunction(ir.module, entry_name.c_str(), LLVMFunctionType(word, params, 3, false));
-    LLVMBasicBlockRef entry_bb = LLVMAppendBasicBlockInContext(c, fn, "entry");
-    LLVMBasicBlockRef cleanup_fail_bb = LLVMAppendBasicBlockInContext(c, fn, "guard_fail");
-    std::vector<LLVMBasicBlockRef> blocks(p->_ninstructions);
-    for(SQInteger ip = 0; ip < p->_ninstructions; ++ip) {
-        blocks[ip] = LLVMAppendBasicBlockInContext(c, fn, ("ip_" + std::to_string(ip)).c_str());
+    LLVMBasicBlockRef outer_entry_bb = LLVMAppendBasicBlockInContext(c, fn, "entry");
+    LLVMBasicBlockRef outer_fail_bb = LLVMAppendBasicBlockInContext(c, fn, "outer_guard_fail");
+
+    // If self-recursive, compile body into internal self_fn(depth, ok_ptr, params...).
+    LLVMTypeRef self_type = nullptr;
+    LLVMValueRef self_fn = nullptr;
+    if(has_self_calls) {
+        std::vector<LLVMTypeRef> sp = {word, pointer};
+        for(SQInteger idx = 1; idx < p->_nparameters; ++idx) {
+            sp.push_back((param_kinds[idx] == PK_STR || param_kinds[idx] == PK_CURSOR) ? pointer : word);
+        }
+        self_type = LLVMFunctionType(word, sp.data(), (unsigned)sp.size(), false);
+        self_fn = LLVMAddFunction(ir.module, (entry_name + "_body").c_str(), self_type);
+        LLVMSetLinkage(self_fn, LLVMInternalLinkage);
+    }
+    LLVMValueRef active_fn = has_self_calls ? self_fn : fn;
+
+    // Outer entry: guard checks + parameter extraction.
+    LLVMPositionBuilderAtEnd(b, outer_entry_bb);
+    LLVMBasicBlockRef last_outer_bb = outer_entry_bb;
+    auto outer_guard = [&](LLVMValueRef cond) {
+        LLVMBasicBlockRef cont = LLVMAppendBasicBlockInContext(c, fn, "o_ok");
+        LLVMBuildCondBr(b, cond, cont, outer_fail_bb);
+        LLVMPositionBuilderAtEnd(b, cont);
+        last_outer_bb = cont;
+    };
+    {
+        LLVMValueRef ok = helper((uintptr_t)&str_guards_ok, word, {
+            ptr_const((uintptr_t)artifact.get()),
+            ptr_const((uintptr_t)p->_sharedstate),
+            LLVMGetParam(fn, 0),
+            LLVMGetParam(fn, 2)
+        });
+        outer_guard(LLVMBuildICmp(b, LLVMIntNE, ok, integer(0), "guards_ok"));
     }
 
-    LLVMPositionBuilderAtEnd(b, entry_bb);
+    // Extract parameters in outer fn.
+    LLVMTypeRef type_ty = LLVMIntTypeInContext(c, sizeof(SQObjectType) * 8);
+    std::vector<LLVMValueRef> outer_param_vals(p->_nparameters, nullptr);
+    std::vector<LLVMValueRef> outer_cursor_allocas(p->_nparameters, nullptr);
+    std::vector<LLVMValueRef> outer_str_allocas(p->_nparameters, nullptr);
+    for(SQInteger idx = 1; idx < p->_nparameters; ++idx) {
+        LLVMValueRef cell = gep_bytes(LLVMGetParam(fn, 0), (size_t)idx * sizeof(SQObjectPtr));
+        if(param_kinds[idx] == PK_STR) {
+            LLVMValueRef sp_ptr = LLVMBuildAlloca(b, pointer, "sp_ptr");
+            LLVMValueRef sp_len = LLVMBuildAlloca(b, word, "sp_len");
+            LLVMValueRef ok = helper((uintptr_t)&read_string_param, word, {LLVMGetParam(fn, 0), integer(idx), sp_ptr, sp_len});
+            outer_guard(LLVMBuildICmp(b, LLVMIntNE, ok, integer(0), "str_param_ok"));
+            LLVMValueRef sb = LLVMBuildAlloca(b, strbuf_ty, "p_sb");
+            helper((uintptr_t)&str_init, void_ty, {sb});
+            LLVMBuildStore(b, LLVMBuildLoad2(b, pointer, sp_ptr, "p"), gep_bytes(sb, offsetof(SQJitStrBuf, ptr)));
+            LLVMBuildStore(b, LLVMBuildLoad2(b, word, sp_len, "l"), gep_bytes(sb, offsetof(SQJitStrBuf, len)));
+            outer_str_allocas[idx] = sb;
+            outer_param_vals[idx] = sb;
+        } else if(param_kinds[idx] == PK_CURSOR) {
+            LLVMValueRef cv = LLVMBuildAlloca(b, word, "p_cur");
+            LLVMValueRef ok = helper((uintptr_t)&read_cursor_param, word, {LLVMGetParam(fn, 0), integer(idx), cv});
+            outer_guard(LLVMBuildICmp(b, LLVMIntNE, ok, integer(0), "cur_param_ok"));
+            outer_cursor_allocas[idx] = cv;
+            outer_param_vals[idx] = cv;
+        } else {
+            SQObjectType expected = param_kinds[idx] == PK_BOOL ? OT_BOOL : OT_INTEGER;
+            LLVMValueRef got_ty = LLVMBuildLoad2(b, type_ty, gep_bytes(cell, offsetof(SQObjectPtr, _type)), "arg_ty");
+            outer_guard(LLVMBuildICmp(b, LLVMIntEQ, got_ty, LLVMConstInt(type_ty, (uint64_t)expected, false), "arg_ty_ok"));
+            outer_param_vals[idx] = LLVMBuildLoad2(b, word, gep_bytes(cell, offsetof(SQObjectPtr, _unVal)), "arg_val");
+        }
+    }
 
-    // Allocate slots.
+    if(has_self_calls) {
+        LLVMValueRef ok_flag = LLVMBuildAlloca(b, byte, "self_ok");
+        LLVMBuildStore(b, LLVMConstInt(byte, 1, false), ok_flag);
+        std::vector<LLVMValueRef> call_args = {integer(0), ok_flag};
+        for(SQInteger idx = 1; idx < p->_nparameters; ++idx) call_args.push_back(outer_param_vals[idx]);
+        LLVMValueRef res = LLVMBuildCall2(b, self_type, self_fn, call_args.data(), (unsigned)call_args.size(), "self_res");
+        LLVMValueRef ok_v = LLVMBuildLoad2(b, byte, ok_flag, "ok_v");
+        outer_guard(LLVMBuildICmp(b, LLVMIntNE, ok_v, LLVMConstInt(byte, 0, false), "body_ok"));
+        for(SQInteger idx = 1; idx < p->_nparameters; ++idx) {
+            if(outer_cursor_allocas[idx]) {
+                helper((uintptr_t)&write_cursor_param, void_ty, {LLVMGetParam(fn, 0), integer(idx), LLVMBuildLoad2(b, word, outer_cursor_allocas[idx], "cv_out")});
+            }
+        }
+        LLVMTypeRef pub_types[] = {pointer, word, word, pointer, word};
+        auto pub_ty = LLVMFunctionType(word, pub_types, 5, false);
+        LLVMValueRef pub_args[] = {
+            LLVMGetParam(fn, 1), res, integer(SQ_JIT_SLOT_INT),
+            ptr_const((uintptr_t)&sqjit_context(p->_sharedstate)), integer(0)
+        };
+        LLVMBuildRet(b, LLVMBuildCall2(b, pub_ty, ptr_const((uintptr_t)&publish), pub_args, 5, "publish"));
+    }
+
+    LLVMPositionBuilderAtEnd(b, outer_fail_bb);
+    LLVMBuildRet(b, integer(SQ_JIT_NATIVE_GUARD_FAILED));
+
+    // Body entry & blocks inside active_fn.
+    LLVMBasicBlockRef body_entry_bb = has_self_calls ? LLVMAppendBasicBlockInContext(c, active_fn, "body_entry") : outer_entry_bb;
+    LLVMBasicBlockRef cleanup_fail_bb = LLVMAppendBasicBlockInContext(c, active_fn, "guard_fail");
+    std::vector<LLVMBasicBlockRef> blocks(p->_ninstructions);
+    for(SQInteger ip = 0; ip < p->_ninstructions; ++ip) {
+        blocks[ip] = LLVMAppendBasicBlockInContext(c, active_fn, ("ip_" + std::to_string(ip)).c_str());
+    }
+
+    if(has_self_calls) {
+        LLVMPositionBuilderAtEnd(b, body_entry_bb);
+    } else {
+        LLVMPositionBuilderAtEnd(b, last_outer_bb);
+    }
+
+    // Allocate slots inside active_fn.
     std::vector<LLVMValueRef> int_slots(p->_stacksize, nullptr);
     std::vector<LLVMValueRef> str_slots(p->_stacksize, nullptr);
     std::vector<LLVMValueRef> vec_slots(p->_stacksize, nullptr);
+    std::vector<LLVMValueRef> iarr_slots(p->_stacksize, nullptr);
+    std::vector<LLVMValueRef> cursor_slots(p->_stacksize, nullptr);
     for(SQInteger r = 0; r < p->_stacksize; ++r) {
         if(slot_needs_int[r]) {
             int_slots[r] = LLVMBuildAlloca(b, word, ("i" + std::to_string(r)).c_str());
@@ -1057,6 +1268,11 @@ static bool compile_local_strings(SQFunctionProto *p, SQObjectPtr *stack, SQClos
             vec_slots[r] = LLVMBuildAlloca(b, strvec_ty, ("v" + std::to_string(r)).c_str());
             helper((uintptr_t)&strvec_init, void_ty, {vec_slots[r]});
         }
+        if(slot_needs_iarr[r]) {
+            iarr_slots[r] = LLVMBuildAlloca(b, numvec_ty, ("a" + std::to_string(r)).c_str());
+            helper((uintptr_t)&vector_init, void_ty, {iarr_slots[r]});
+        }
+        cursor_slots[r] = LLVMBuildAlloca(b, pointer, ("c" + std::to_string(r)).c_str());
     }
     // Scratch SQJitStrBuf for default join separator ",".
     LLVMValueRef comma_sep_slot = LLVMBuildAlloca(b, strbuf_ty, "comma_sep");
@@ -1071,47 +1287,34 @@ static bool compile_local_strings(SQFunctionProto *p, SQObjectPtr *stack, SQClos
         for(SQInteger r = 0; r < p->_stacksize; ++r) {
             if(str_slots[r]) helper((uintptr_t)&str_destroy, void_ty, {str_slots[r]});
             if(vec_slots[r]) helper((uintptr_t)&strvec_destroy, void_ty, {vec_slots[r]});
+            if(iarr_slots[r]) helper((uintptr_t)&vector_destroy, void_ty, {iarr_slots[r]});
         }
     };
 
     auto guard = [&](LLVMValueRef cond) {
-        LLVMBasicBlockRef cont = LLVMAppendBasicBlockInContext(c, fn, "ok");
+        LLVMBasicBlockRef cont = LLVMAppendBasicBlockInContext(c, active_fn, "ok");
         LLVMBuildCondBr(b, cond, cont, cleanup_fail_bb);
         LLVMPositionBuilderAtEnd(b, cont);
     };
 
-    // Runtime entry guard check.
-    {
-        LLVMValueRef ok = helper((uintptr_t)&str_guards_ok, word, {
-            ptr_const((uintptr_t)artifact.get()),
-            ptr_const((uintptr_t)p->_sharedstate),
-            LLVMGetParam(fn, 0),
-            LLVMGetParam(fn, 2)
-        });
-        guard(LLVMBuildICmp(b, LLVMIntNE, ok, integer(0), "guards_ok"));
+    if(has_self_calls) {
+        guard(LLVMBuildICmp(b, LLVMIntSLT, LLVMGetParam(self_fn, 0), integer(512), "depth_ok"));
     }
 
-    // Load and guard parameters.
-    LLVMTypeRef type_ty = LLVMIntTypeInContext(c, sizeof(SQObjectType) * 8);
+    // Bind parameters into local slots inside active_fn.
     for(SQInteger idx = 1; idx < p->_nparameters; ++idx) {
-        LLVMValueRef cell = gep_bytes(LLVMGetParam(fn, 0), (size_t)idx * sizeof(SQObjectPtr));
+        LLVMValueRef pv = has_self_calls ? LLVMGetParam(self_fn, (unsigned)(idx + 1)) : outer_param_vals[idx];
         if(param_kinds[idx] == PK_STR) {
-            LLVMValueRef sp_ptr = LLVMBuildAlloca(b, pointer, "sp_ptr");
-            LLVMValueRef sp_len = LLVMBuildAlloca(b, word, "sp_len");
-            LLVMValueRef ok = helper((uintptr_t)&read_string_param, word, {LLVMGetParam(fn, 0), integer(idx), sp_ptr, sp_len});
-            guard(LLVMBuildICmp(b, LLVMIntNE, ok, integer(0), "str_param_ok"));
             if(str_slots[idx]) {
-                LLVMBuildStore(b, LLVMBuildLoad2(b, pointer, sp_ptr, "p"), gep_bytes(str_slots[idx], offsetof(SQJitStrBuf, ptr)));
-                LLVMBuildStore(b, LLVMBuildLoad2(b, word, sp_len, "l"), gep_bytes(str_slots[idx], offsetof(SQJitStrBuf, len)));
+                LLVMValueRef sp = LLVMBuildLoad2(b, pointer, gep_bytes(pv, offsetof(SQJitStrBuf, ptr)), "pp");
+                LLVMValueRef sl = LLVMBuildLoad2(b, word, gep_bytes(pv, offsetof(SQJitStrBuf, len)), "pl");
+                LLVMBuildStore(b, sp, gep_bytes(str_slots[idx], offsetof(SQJitStrBuf, ptr)));
+                LLVMBuildStore(b, sl, gep_bytes(str_slots[idx], offsetof(SQJitStrBuf, len)));
             }
+        } else if(param_kinds[idx] == PK_CURSOR) {
+            LLVMBuildStore(b, pv, cursor_slots[idx]);
         } else {
-            SQObjectType expected = param_kinds[idx] == PK_BOOL ? OT_BOOL : OT_INTEGER;
-            LLVMValueRef got_ty = LLVMBuildLoad2(b, type_ty, gep_bytes(cell, offsetof(SQObjectPtr, _type)), "arg_ty");
-            guard(LLVMBuildICmp(b, LLVMIntEQ, got_ty, LLVMConstInt(type_ty, (uint64_t)expected, false), "arg_ty_ok"));
-            if(int_slots[idx]) {
-                LLVMValueRef val = LLVMBuildLoad2(b, word, gep_bytes(cell, offsetof(SQObjectPtr, _unVal)), "arg_val");
-                LLVMBuildStore(b, val, int_slots[idx]);
-            }
+            if(int_slots[idx]) LLVMBuildStore(b, pv, int_slots[idx]);
         }
     }
     LLVMBuildBr(b, blocks[0]);
@@ -1119,7 +1322,12 @@ static bool compile_local_strings(SQFunctionProto *p, SQObjectPtr *stack, SQClos
     // Guard fail block.
     LLVMPositionBuilderAtEnd(b, cleanup_fail_bb);
     emit_cleanup();
-    LLVMBuildRet(b, integer(SQ_JIT_NATIVE_GUARD_FAILED));
+    if(has_self_calls) {
+        LLVMBuildStore(b, LLVMConstInt(byte, 0, false), LLVMGetParam(self_fn, 1));
+        LLVMBuildRet(b, integer(0));
+    } else {
+        LLVMBuildRet(b, integer(SQ_JIT_NATIVE_GUARD_FAILED));
+    }
 
     auto load_int = [&](SQInteger r) { return LLVMBuildLoad2(b, word, int_slots[r], "li"); };
     auto load_nonnull_int = [&](SQInteger r, ValKind k) {
@@ -1156,8 +1364,38 @@ static bool compile_local_strings(SQFunctionProto *p, SQObjectPtr *stack, SQClos
         auto is_int_like = [](ValKind k) { return k == VK_INT || k == VK_OPT_INT; };
         switch(i.op) {
         case _OP_LINE:
+            break;
         case _OP_NEWOBJ:
+            if(newobj_kind[ip] == 2) {
+                LLVMBuildStore(b, integer(0), gep_bytes(iarr_slots[i._arg0], offsetof(NumericVector, size)));
+            }
+            break;
         case _OP_APPENDARRAY:
+            if(append_kind[ip] == 2) {
+                LLVMValueRef val;
+                if(i._arg2 == AAT_INT) val = integer((SQInt32)i._arg1);
+                else if(i._arg2 == AAT_BOOL) val = integer(i._arg1 ? 1 : 0);
+                else if(i._arg2 == AAT_LITERAL) val = lit_int(i._arg1);
+                else val = load_nonnull_int(i._arg1, in[i._arg1].kind);
+                LLVMValueRef vec = iarr_slots[i._arg0];
+                LLVMValueRef sz = LLVMBuildLoad2(b, word, gep_bytes(vec, offsetof(NumericVector, size)), "asz");
+                LLVMValueRef cap = LLVMBuildLoad2(b, word, gep_bytes(vec, offsetof(NumericVector, capacity)), "acap");
+                LLVMBasicBlockRef fast_bb = LLVMAppendBasicBlockInContext(c, active_fn, "app_fast");
+                LLVMBasicBlockRef slow_bb = LLVMAppendBasicBlockInContext(c, active_fn, "app_slow");
+                LLVMBasicBlockRef done_bb = LLVMAppendBasicBlockInContext(c, active_fn, "app_done");
+                LLVMBuildCondBr(b, LLVMBuildICmp(b, LLVMIntULT, sz, cap, "has_cap"), fast_bb, slow_bb);
+                LLVMPositionBuilderAtEnd(b, fast_bb);
+                LLVMValueRef data = LLVMBuildLoad2(b, pointer, gep_bytes(vec, offsetof(NumericVector, data)), "adata");
+                LLVMValueRef cell = LLVMBuildInBoundsGEP2(b, word, data, &sz, 1, "acell");
+                LLVMBuildStore(b, val, cell);
+                LLVMBuildStore(b, LLVMBuildAdd(b, sz, integer(1), "nsz"), gep_bytes(vec, offsetof(NumericVector, size)));
+                LLVMBuildBr(b, done_bb);
+                LLVMPositionBuilderAtEnd(b, slow_bb);
+                LLVMValueRef ok = helper((uintptr_t)&vector_grow_append, word, {vec, val});
+                guard(LLVMBuildICmp(b, LLVMIntNE, ok, integer(0), "grow_ok"));
+                LLVMBuildBr(b, done_bb);
+                LLVMPositionBuilderAtEnd(b, done_bb);
+            }
             break;
         case _OP_LOADINT:
             store_int(i._arg0, integer((SQInt32)i._arg1));
@@ -1195,6 +1433,8 @@ static bool compile_local_strings(SQFunctionProto *p, SQObjectPtr *stack, SQClos
                     }
                 } else if(k == VK_INT || k == VK_OPT_INT) {
                     store_int(dst, load_int(src));
+                } else if(k == VK_CURSOR) {
+                    LLVMBuildStore(b, LLVMBuildLoad2(b, pointer, cursor_slots[src], "cmv"), cursor_slots[dst]);
                 }
             };
             emit_mv(i._arg0, i._arg1, in[i._arg1].kind);
@@ -1230,6 +1470,16 @@ static bool compile_local_strings(SQFunctionProto *p, SQObjectPtr *stack, SQClos
                 LLVMValueRef el = LLVMBuildLoad2(b, word, gep_bytes(elem, offsetof(SQJitStrView, len)), "el");
                 LLVMBuildStore(b, ep, gep_bytes(str_slots[i._arg0], offsetof(SQJitStrBuf, ptr)));
                 LLVMBuildStore(b, el, gep_bytes(str_slots[i._arg0], offsetof(SQJitStrBuf, len)));
+            } else if(recv.kind == VK_INT_ARR) {
+                LLVMValueRef sz = LLVMBuildLoad2(b, word, gep_bytes(iarr_slots[recv_reg], offsetof(NumericVector, size)), "isz");
+                guard(LLVMBuildICmp(b, LLVMIntULT, idx, sz, "iarr_idx_ok"));
+                LLVMValueRef data = LLVMBuildLoad2(b, pointer, gep_bytes(iarr_slots[recv_reg], offsetof(NumericVector, data)), "idata");
+                LLVMValueRef cell = LLVMBuildInBoundsGEP2(b, word, data, &idx, 1, "icell");
+                store_int(i._arg0, LLVMBuildLoad2(b, word, cell, "ival"));
+            } else if(recv.kind == VK_CURSOR) {
+                guard(LLVMBuildICmp(b, LLVMIntEQ, idx, integer(0), "cur_idx_ok"));
+                LLVMValueRef cp = LLVMBuildLoad2(b, pointer, cursor_slots[recv_reg], "cp");
+                store_int(i._arg0, LLVMBuildLoad2(b, word, cp, "cval"));
             } else { // VK_STR
                 LLVMValueRef slen = LLVMBuildLoad2(b, word, gep_bytes(str_slots[recv_reg], offsetof(SQJitStrBuf, len)), "slen");
                 LLVMValueRef is_neg = LLVMBuildICmp(b, LLVMIntSLT, idx, integer(0), "neg");
@@ -1241,6 +1491,51 @@ static bool compile_local_strings(SQFunctionProto *p, SQObjectPtr *stack, SQClos
                 LLVMValueRef ch = LLVMBuildZExt(b, LLVMBuildLoad2(b, byte, ch_ptr, "ch"), word, "ch64");
                 store_int(i._arg0, ch);
             }
+            break;
+        }
+        case _OP_SET: {
+            LLVMValueRef idx = load_nonnull_int(i._arg2, in[i._arg2].kind);
+            LLVMValueRef val = load_nonnull_int(i._arg3, in[i._arg3].kind);
+            if(in[i._arg1].kind == VK_CURSOR) {
+                guard(LLVMBuildICmp(b, LLVMIntEQ, idx, integer(0), "cur_set_ok"));
+                LLVMValueRef cp = LLVMBuildLoad2(b, pointer, cursor_slots[i._arg1], "cp");
+                LLVMBuildStore(b, val, cp);
+            } else {
+                LLVMValueRef vec = iarr_slots[i._arg1];
+                LLVMValueRef sz = LLVMBuildLoad2(b, word, gep_bytes(vec, offsetof(NumericVector, size)), "ssz");
+                guard(LLVMBuildICmp(b, LLVMIntULT, idx, sz, "set_idx_ok"));
+                LLVMValueRef data = LLVMBuildLoad2(b, pointer, gep_bytes(vec, offsetof(NumericVector, data)), "sdata");
+                LLVMValueRef cell = LLVMBuildInBoundsGEP2(b, word, data, &idx, 1, "scell");
+                LLVMBuildStore(b, val, cell);
+            }
+            if(i._arg0 != 255) store_int(i._arg0, val);
+            break;
+        }
+        case _OP_COMPARITH: {
+            SQInteger selfidx = (SQInteger)(((SQUnsignedInteger)i._arg1 & 0xFFFF0000u) >> 16);
+            SQInteger validx = (SQInteger)(i._arg1 & 0x0000FFFFu);
+            LLVMValueRef idx = load_nonnull_int(i._arg2, in[i._arg2].kind);
+            LLVMValueRef rhs = load_nonnull_int(validx, in[validx].kind);
+            LLVMValueRef vec = iarr_slots[selfidx];
+            LLVMValueRef sz = LLVMBuildLoad2(b, word, gep_bytes(vec, offsetof(NumericVector, size)), "csz");
+            guard(LLVMBuildICmp(b, LLVMIntULT, idx, sz, "comp_idx_ok"));
+            LLVMValueRef data = LLVMBuildLoad2(b, pointer, gep_bytes(vec, offsetof(NumericVector, data)), "cdata");
+            LLVMValueRef cell = LLVMBuildInBoundsGEP2(b, word, data, &idx, 1, "ccell");
+            LLVMValueRef lhs = LLVMBuildLoad2(b, word, cell, "clhs");
+            LLVMValueRef res = nullptr;
+            if(i._arg3 == '+') res = LLVMBuildAdd(b, lhs, rhs, "cadd");
+            else if(i._arg3 == '-') res = LLVMBuildSub(b, lhs, rhs, "csub");
+            else if(i._arg3 == '*') res = LLVMBuildMul(b, lhs, rhs, "cmul");
+            else {
+                guard(LLVMBuildICmp(b, LLVMIntNE, rhs, integer(0), "cnz"));
+                LLVMValueRef ov = LLVMBuildAnd(b,
+                    LLVMBuildICmp(b, LLVMIntEQ, lhs, integer(INT64_MIN), "cmin"),
+                    LLVMBuildICmp(b, LLVMIntEQ, rhs, integer(-1), "cm1"), "cov");
+                guard(LLVMBuildNot(b, ov, "csafe"));
+                res = (i._arg3 == '/') ? LLVMBuildSDiv(b, lhs, rhs, "cdiv") : LLVMBuildSRem(b, lhs, rhs, "crem");
+            }
+            LLVMBuildStore(b, res, cell);
+            if(i._arg0 != 255) store_int(i._arg0, res);
             break;
         }
         case _OP_ADD: {
@@ -1345,7 +1640,7 @@ static bool compile_local_strings(SQFunctionProto *p, SQObjectPtr *stack, SQClos
             break;
         case _OP_AND: case _OP_OR: {
             LLVMValueRef cond = LLVMBuildICmp(b, i.op == _OP_AND ? LLVMIntEQ : LLVMIntNE, load_int(i._arg2), integer(0), "short");
-            LLVMBasicBlockRef taken = LLVMAppendBasicBlockInContext(c, fn, "short_taken");
+            LLVMBasicBlockRef taken = LLVMAppendBasicBlockInContext(c, active_fn, "short_taken");
             LLVMBuildCondBr(b, cond, taken, blocks[ip + 1]);
             LLVMPositionBuilderAtEnd(b, taken);
             store_int(i._arg0, load_int(i._arg2));
@@ -1377,6 +1672,11 @@ static bool compile_local_strings(SQFunctionProto *p, SQObjectPtr *stack, SQClos
                     LLVMValueRef vlen = LLVMBuildLoad2(b, word, gep_bytes(vec_slots[i._arg2], offsetof(SQJitStrVec, len)), "vl");
                     LLVMBuildStore(b, items, gep_bytes(vec_slots[i._arg3], offsetof(SQJitStrVec, items)));
                     LLVMBuildStore(b, vlen, gep_bytes(vec_slots[i._arg3], offsetof(SQJitStrVec, len)));
+                } else if(k == VK_INT_ARR && i._arg3 != i._arg2) {
+                    LLVMValueRef data = LLVMBuildLoad2(b, pointer, gep_bytes(iarr_slots[i._arg2], offsetof(NumericVector, data)), "ad");
+                    LLVMValueRef sz = LLVMBuildLoad2(b, word, gep_bytes(iarr_slots[i._arg2], offsetof(NumericVector, size)), "as");
+                    LLVMBuildStore(b, data, gep_bytes(iarr_slots[i._arg3], offsetof(NumericVector, data)));
+                    LLVMBuildStore(b, sz, gep_bytes(iarr_slots[i._arg3], offsetof(NumericVector, size)));
                 }
             }
             break;
@@ -1426,6 +1726,9 @@ static bool compile_local_strings(SQFunctionProto *p, SQObjectPtr *stack, SQClos
                 if(i._arg0 != 255) {
                     if(call_lit_arr_id[ip] >= 0) {
                         store_int(i._arg0, integer((SQInteger)artifact->lit_arrays[call_lit_arr_id[ip]].size()));
+                    } else if(in[base].kind == VK_INT_ARR) {
+                        LLVMValueRef isz = LLVMBuildLoad2(b, word, gep_bytes(iarr_slots[base], offsetof(NumericVector, size)), "isz");
+                        store_int(i._arg0, isz);
                     } else {
                         LLVMValueRef vlen = LLVMBuildLoad2(b, word, gep_bytes(vec_slots[base], offsetof(SQJitStrVec, len)), "vlen");
                         store_int(i._arg0, vlen);
@@ -1452,8 +1755,38 @@ static bool compile_local_strings(SQFunctionProto *p, SQObjectPtr *stack, SQClos
                 guard(LLVMBuildICmp(b, LLVMIntNE, ok, integer(0), "split_ok"));
                 break;
             }
+            case SM_ROOT_ARRAY: {
+                LLVMValueRef cnt = load_nonnull_int(base + 1, in[base + 1].kind);
+                LLVMValueRef fill = (nargs == 3) ? load_nonnull_int(base + 2, in[base + 2].kind) : integer(0);
+                LLVMValueRef dst = (i._arg0 != 255) ? iarr_slots[i._arg0] : iarr_slots[base];
+                LLVMValueRef ok = helper((uintptr_t)&vector_init_fill, word, {dst, cnt, fill});
+                guard(LLVMBuildICmp(b, LLVMIntNE, ok, integer(0), "arr_ok"));
+                break;
+            }
             default:
                 return false;
+            }
+            break;
+        }
+        case SQJIT_OP_SELF_CALL: {
+            std::vector<LLVMValueRef> sargs = {
+                LLVMBuildAdd(b, LLVMGetParam(self_fn, 0), integer(1), "next_depth"),
+                LLVMGetParam(self_fn, 1)
+            };
+            for(SQInteger n = 1; n < p->_nparameters; ++n) {
+                SQInteger arg_reg = i._arg1 + n;
+                if(param_kinds[n] == PK_STR) sargs.push_back(str_slots[arg_reg]);
+                else if(param_kinds[n] == PK_CURSOR) sargs.push_back(LLVMBuildLoad2(b, pointer, cursor_slots[arg_reg], "cp_arg"));
+                else sargs.push_back(load_nonnull_int(arg_reg, in[arg_reg].kind));
+            }
+            LLVMValueRef res = LLVMBuildCall2(b, self_type, self_fn, sargs.data(), (unsigned)sargs.size(), "sc");
+            guard(LLVMBuildICmp(b, LLVMIntNE, LLVMBuildLoad2(b, byte, LLVMGetParam(self_fn, 1), "sc_ok"), LLVMConstInt(byte, 0, false), "sc_ok_b"));
+            if(i._arg3) {
+                emit_cleanup();
+                LLVMBuildRet(b, res);
+                terminal = true;
+            } else if(i._arg0 != 255) {
+                store_int(i._arg0, res);
             }
             break;
         }
@@ -1465,16 +1798,25 @@ static bool compile_local_strings(SQFunctionProto *p, SQObjectPtr *stack, SQClos
             }
             LLVMValueRef ret_val = load_int(i._arg1);
             emit_cleanup();
-            LLVMTypeRef pub_types[] = {pointer, word, word, pointer, word};
-            auto pub_ty = LLVMFunctionType(word, pub_types, 5, false);
-            LLVMValueRef pub_args[] = {
-                LLVMGetParam(fn, 1),
-                ret_val,
-                integer(SQ_JIT_SLOT_INT),
-                ptr_const((uintptr_t)&sqjit_context(p->_sharedstate)),
-                integer(0)
-            };
-            LLVMBuildRet(b, LLVMBuildCall2(b, pub_ty, ptr_const((uintptr_t)&publish), pub_args, 5, "publish"));
+            if(has_self_calls) {
+                LLVMBuildRet(b, ret_val);
+            } else {
+                for(SQInteger idx = 1; idx < p->_nparameters; ++idx) {
+                    if(outer_cursor_allocas[idx]) {
+                        helper((uintptr_t)&write_cursor_param, void_ty, {LLVMGetParam(fn, 0), integer(idx), LLVMBuildLoad2(b, word, outer_cursor_allocas[idx], "cv_out")});
+                    }
+                }
+                LLVMTypeRef pub_types[] = {pointer, word, word, pointer, word};
+                auto pub_ty = LLVMFunctionType(word, pub_types, 5, false);
+                LLVMValueRef pub_args[] = {
+                    LLVMGetParam(fn, 1),
+                    ret_val,
+                    integer(SQ_JIT_SLOT_INT),
+                    ptr_const((uintptr_t)&sqjit_context(p->_sharedstate)),
+                    integer(0)
+                };
+                LLVMBuildRet(b, LLVMBuildCall2(b, pub_ty, ptr_const((uintptr_t)&publish), pub_args, 5, "publish"));
+            }
             terminal = true;
             break;
         }

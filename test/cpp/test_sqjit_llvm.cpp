@@ -1124,9 +1124,46 @@ string_param_glob = function(a, b) { return 5; };
 if(llvm_str_glob_caller(4) != 20) { string_param_glob = saved_glob; throw "llvm_str_glob_caller binding guard"; }
 string_param_glob = saved_glob;
 if(llvm_str_glob_caller(6) != 6) throw "llvm_str_glob_caller binding restore";
+// Local integer arrays + string indexing + _OP_COMPARITH + self-recursive cursor parser tests
+function llvm_str_iarr_vm(n) {
+    local code = [1, 10, 1, 20, 2, 3];
+    local tbl = "ABCDEFGH";
+    local stk = array(8, 0);
+    local total = 0;
+    for(local i = 0; i < n; i++) {
+        local sp = 0;
+        stk[sp++] = code[1] + tbl[i & 7];
+        stk[sp++] = code[3];
+        stk[sp - 2] += stk[--sp];
+        total += stk[0];
+    }
+    return total;
+}
+function llvm_rec_cursor_parse(s, st, len) {
+    local p = st[0];
+    if(p >= len) return 0;
+    local c = s[p];
+    if(c == '(') {
+        st[0] = p + 1;
+        local inner = llvm_rec_cursor_parse(s, st, len);
+        if(st[0] < len && s[st[0]] == ')') st[0] = st[0] + 1;
+        return inner * 2 + 1;
+    }
+    st[0] = p + 1;
+    return c - '0';
+}
+local cur_st = [0];
+for(local j = 0; j < 20; j++) {
+    if(llvm_str_iarr_vm(4) != 386) throw "llvm_str_iarr_vm";
+    cur_st[0] = 0;
+    if(llvm_rec_cursor_parse("((3))", cur_st, 5) != 15 || cur_st[0] != 5) throw "llvm_rec_cursor_parse";
+}
+// Transactional rollback check: invalid cursor size falls back cleanly to interpreter
+local bad_st = [0, 99];
+if(llvm_rec_cursor_parse("(4)", bad_st, 3) != 9 || bad_st[0] != 3) throw "llvm_rec_cursor_parse fallback";
 )optkernels")));
         if(ctx.enabled){
-            for(auto name : {_SC("short_circuit_neg_float"), _SC("math_dload_helper"), _SC("math_inline_caller"), _SC("local_array_comparith"), _SC("fixed_array_sieve"), _SC("bitwise_and_not"), _SC("self_rec_fib"), _SC("self_rec_tak"), _SC("multi_float_vectors"), _SC("outer_closure_apply"), _SC("string_byte_hash"), _SC("string_param_glob"), _SC("string_param_at"), _SC("llvm_str_concat_heap"), _SC("llvm_str_case_slice"), _SC("llvm_str_glob_caller")}) {
+            for(auto name : {_SC("short_circuit_neg_float"), _SC("math_dload_helper"), _SC("math_inline_caller"), _SC("local_array_comparith"), _SC("fixed_array_sieve"), _SC("bitwise_and_not"), _SC("self_rec_fib"), _SC("self_rec_tak"), _SC("multi_float_vectors"), _SC("outer_closure_apply"), _SC("string_byte_hash"), _SC("string_param_glob"), _SC("string_param_at"), _SC("llvm_str_concat_heap"), _SC("llvm_str_case_slice"), _SC("llvm_str_glob_caller"), _SC("llvm_str_iarr_vm"), _SC("llvm_rec_cursor_parse")}) {
                 auto o = observation(v, name);
                 CHECK(o.compilation.compiled && o.direct.successes + o.frame.successes > 0);
             }

@@ -67,6 +67,16 @@ static_assert(sizeof(Int) == 8 && sizeof(double) == 8, "64-bit benchmark values 
 #include "../cases/hash_table_churn/hash_table_churn.hpp"
 #include "../cases/bfs_grid_path/bfs_grid_path.hpp"
 #include "../cases/lu_solve_4x4/lu_solve_4x4.hpp"
+#include "../cases/shunting_yard_eval/shunting_yard_eval.hpp"
+#include "../cases/json_mini_parse/json_mini_parse.hpp"
+#include "../cases/ini_config_parse/ini_config_parse.hpp"
+#include "../cases/bytecode_stack_vm/bytecode_stack_vm.hpp"
+#include "../cases/dijkstra_small/dijkstra_small.hpp"
+#include "../cases/knapsack_01_dp/knapsack_01_dp.hpp"
+#include "../cases/lz77_compress/lz77_compress.hpp"
+#include "../cases/base64_roundtrip/base64_roundtrip.hpp"
+#include "../cases/mergesort_int/mergesort_int.hpp"
+#include "../cases/regex_nfa_match/regex_nfa_match.hpp"
 
 struct BenchmarkCase {
     const char *name;
@@ -117,6 +127,16 @@ static const BenchmarkCase cases[] = {
     {"hash_table_churn", hash_table_churn, nullptr, 1, 200, 87600, 0},
     {"bfs_grid_path", bfs_grid_path, nullptr, 1, 100, 1400, 0},
     {"lu_solve_4x4", nullptr, lu_solve_4x4, 1, 200, 1111.1889396367023, 1e-9},
+    {"shunting_yard_eval", shunting_yard_eval, nullptr, 1, 200, 7350, 0},
+    {"json_mini_parse", json_mini_parse, nullptr, 1, 200, 343849330, 0},
+    {"ini_config_parse", ini_config_parse, nullptr, 1, 200, 218100, 0},
+    {"bytecode_stack_vm", bytecode_stack_vm, nullptr, 1, 200, 249200, 0},
+    {"dijkstra_small", dijkstra_small, nullptr, 1, 100, 13844, 0},
+    {"knapsack_01_dp", knapsack_01_dp, nullptr, 1, 100, 18331, 0},
+    {"lz77_compress", lz77_compress, nullptr, 1, 100, 263125, 0},
+    {"base64_roundtrip", base64_roundtrip, nullptr, 1, 200, 71516, 0},
+    {"mergesort_int", mergesort_int, nullptr, 1, 100, 2623434, 0},
+    {"regex_nfa_match", regex_nfa_match, nullptr, 1, 200, 500, 0},
 };
 
 volatile double sink = 0;

@@ -22,7 +22,7 @@ def positive(value):
     return result
 
 
-def parse(output, expected_count=40, float_kernels=FLOAT_KERNELS):
+def parse(output, expected_count=50, float_kernels=FLOAT_KERNELS):
     rows = {}
     for line in output.splitlines():
         fields = line.split('\t')

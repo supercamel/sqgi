@@ -36,7 +36,27 @@ SQInstruction remap(SQInstruction i, SQInteger base, SQInteger literals) {
     case _OP_JZ: i._arg0 += base; break;
     case _OP_JCMP: case _OP_AND: case _OP_OR: i._arg0 += base; i._arg2 += base; break;
     case _OP_GET: i._arg0 += base; i._arg1 += base; i._arg2 += base; break;
-    case _OP_PREPCALLK: i._arg0 += base; i._arg1 += literals; i._arg2 += base; i._arg3 += base; break;
+    case _OP_GETK: i._arg0 += base; i._arg1 += literals; i._arg2 += base; break;
+    case _OP_SET:
+        if(i._arg0 != 0xff) i._arg0 += base;
+        i._arg1 += base; i._arg2 += base; i._arg3 += base; break;
+    case _OP_COMPARITH: {
+        if(i._arg0 != 0xff) i._arg0 += base;
+        SQInteger s = (SQInteger)(((SQUnsignedInteger)i._arg1 & 0xFFFF0000u) >> 16) + base;
+        SQInteger v = (SQInteger)(i._arg1 & 0x0000FFFFu) + base;
+        i._arg1 = (SQInt32)((((SQUnsignedInteger)s) << 16) | ((SQUnsignedInteger)v & 0xFFFFu));
+        i._arg2 += base; break;
+    }
+    case _OP_NEWOBJ: i._arg0 += base; break;
+    case _OP_APPENDARRAY:
+        i._arg0 += base;
+        if(i._arg2 == AAT_STACK) i._arg1 += base;
+        else if(i._arg2 == AAT_LITERAL) i._arg1 += literals;
+        break;
+    case _OP_PREPCALLK:
+        i._arg0 += base; i._arg1 += literals;
+        if(i._arg2 != 0) i._arg2 += base;
+        i._arg3 += base; break;
     case _OP_CALL:
         if(i._arg0 != 0xff) i._arg0 += base;
         i._arg1 += base; i._arg2 += base; break;
@@ -59,17 +79,22 @@ bool is_string_leaf_callee(SQFunctionProto *p) {
         case _OP_EQ: case _OP_NE: case _OP_CMP: case _OP_JCMP: case _OP_JZ: case _OP_JMP:
         case _OP_RETURN: case _OP_INCL: case _OP_PINCL:
             break;
-        case _OP_GET:
+        case _OP_GET: case _OP_GETK: case _OP_SET: case _OP_COMPARITH:
+        case _OP_NEWOBJ: case _OP_APPENDARRAY:
+            if(i.op == _OP_NEWOBJ && i._arg3 != NOT_ARRAY) return false;
             has_string_op = true;
             break;
-        case _OP_PREPCALLK:
-            if(i._arg1 < 0 || i._arg1 >= p->_nliterals || sq_type(p->_literals[i._arg1]) != OT_STRING ||
-               _string(p->_literals[i._arg1])->_len != 3 ||
-               memcmp(_stringval(p->_literals[i._arg1]), _SC("len"), 3 * sizeof(SQChar))) return false;
+        case _OP_PREPCALLK: {
+            if(i._arg1 < 0 || i._arg1 >= p->_nliterals || sq_type(p->_literals[i._arg1]) != OT_STRING) return false;
+            SQString *k = _string(p->_literals[i._arg1]);
+            bool ok_len = (k->_len == 3 && memcmp(k->_val, _SC("len"), 3 * sizeof(SQChar)) == 0);
+            bool ok_arr = (i._arg2 == 0 && k->_len == 5 && memcmp(k->_val, _SC("array"), 5 * sizeof(SQChar)) == 0);
+            if(!ok_len && !ok_arr) return false;
             has_string_op = true;
             break;
+        }
         case _OP_CALL:
-            if(i._arg3 != 1) return false;
+            if(i._arg3 < 1 || i._arg3 > 3) return false;
             has_string_op = true;
             break;
         default:

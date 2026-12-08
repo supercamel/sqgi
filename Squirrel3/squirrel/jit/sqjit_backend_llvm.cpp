@@ -7,6 +7,7 @@
 #include "sqfuncproto.h"
 #include "sqclosure.h"
 #include "sqtable.h"
+#include "sqarray.h"
 #include "sqjit_scalar_inline.h"
 #include "sqjit_local_array.h"
 #include "sqjit_local_graph.h"
