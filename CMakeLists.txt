@@ -564,10 +564,23 @@ if(WIN32)
     target_link_libraries(sqgipkg-bin PRIVATE ${SQGI_DEPS})
     file(RELATIVE_PATH SQGI_TOOL_SHARE_RELATIVE "${CMAKE_INSTALL_FULL_BINDIR}" "${CMAKE_INSTALL_FULL_DATADIR}/sqgi")
     target_compile_definitions(sqgipkg-bin PRIVATE SQGI_TOOL_SHARE_RELATIVE="${SQGI_TOOL_SHARE_RELATIVE}")
+
+    add_executable(sqgipkg3-bin src/sqgipkg_main.c)
+    set_target_properties(sqgipkg3-bin PROPERTIES OUTPUT_NAME sqgipkg3)
+    target_link_libraries(sqgipkg3-bin PRIVATE ${SQGI_DEPS})
+    target_compile_definitions(sqgipkg3-bin PRIVATE
+        SQGI_TOOL_SHARE_RELATIVE="${SQGI_TOOL_SHARE_RELATIVE}"
+        SQGI_TOOL_SCRIPT_NAME="sqgipkg3.nut"
+    )
 else()
 configure_file(
     tools/sqgipkg.sh.in
     ${CMAKE_CURRENT_BINARY_DIR}/sqgipkg
+    @ONLY
+)
+configure_file(
+    tools/sqgipkg3.sh.in
+    ${CMAKE_CURRENT_BINARY_DIR}/sqgipkg3
     @ONLY
 )
 endif()
@@ -1029,6 +1042,10 @@ if(Python3_Interpreter_FOUND)
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tools/sqgipkg_tests/test_progress.py $<TARGET_FILE:sqgi-bin>)
     set_tests_properties(sqgi_test_sqgipkg_progress PROPERTIES
         LABELS "packaging" TIMEOUT 60 ENVIRONMENT "${SQGI_TEST_ENV}")
+    add_test(NAME sqgi_test_sqgipkg3
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tools/sqgipkg_tests/test_sqgipkg3.py $<TARGET_FILE:sqgi-bin>)
+    set_tests_properties(sqgi_test_sqgipkg3 PROPERTIES
+        LABELS "packaging" TIMEOUT 60 ENVIRONMENT "${SQGI_TEST_ENV}")
     # Android build/provisioning fixtures require the supported Linux host.
     # Shared manifest/GUI resolution remains in the cross-platform suites.
     if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND NOT CMAKE_CROSSCOMPILING)
@@ -1379,9 +1396,9 @@ install(TARGETS sqgicheck-bin
 )
 
 if(WIN32)
-    install(TARGETS sqgipkg-bin RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+    install(TARGETS sqgipkg-bin sqgipkg3-bin RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
 else()
-install(PROGRAMS ${CMAKE_CURRENT_BINARY_DIR}/sqgipkg
+install(PROGRAMS ${CMAKE_CURRENT_BINARY_DIR}/sqgipkg ${CMAKE_CURRENT_BINARY_DIR}/sqgipkg3
     DESTINATION ${CMAKE_INSTALL_BINDIR}
 )
 endif()
@@ -1389,6 +1406,11 @@ endif()
 install(PROGRAMS tools/sqgipkg
     DESTINATION ${CMAKE_INSTALL_DATADIR}/sqgi
     RENAME sqgipkg.nut
+)
+
+install(PROGRAMS tools/sqgipkg3
+    DESTINATION ${CMAKE_INSTALL_DATADIR}/sqgi
+    RENAME sqgipkg3.nut
 )
 
 install(DIRECTORY tools/sqgipkg_lib
@@ -1399,7 +1421,12 @@ install(DIRECTORY tools/sqgipkg_lib
     REGEX "/android/[^/]*\\.py$" EXCLUDE
 )
 
-install(FILES tools/sqgipkg.schema.json DESTINATION ${CMAKE_INSTALL_DATADIR}/sqgi)
+install(DIRECTORY tools/sqgipkg3_lib
+    DESTINATION ${CMAKE_INSTALL_DATADIR}/sqgi
+    PATTERN "__pycache__" EXCLUDE
+)
+
+install(FILES tools/sqgipkg.schema.json tools/sqgipkg3.schema.json DESTINATION ${CMAKE_INSTALL_DATADIR}/sqgi)
 
 install(DIRECTORY tools/sqgipkg_templates
     DESTINATION ${CMAKE_INSTALL_DATADIR}/sqgi

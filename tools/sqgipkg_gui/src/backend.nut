@@ -7,6 +7,7 @@ runtime = GLib.find_program_in_path(runtime == null ? "sqgi" : runtime)
 local cli = GLib.build_filenamev([root, "sqgipkg"])
 if (!Gio.File.new_for_path(cli).query_exists(null)) cli = GLib.build_filenamev([root, "sqgipkg.nut"])
 local cli3 = GLib.build_filenamev([root, "sqgipkg3"])
+if (!Gio.File.new_for_path(cli3).query_exists(null)) cli3 = GLib.build_filenamev([root, "sqgipkg3.nut"])
 local has_cli3 = Gio.File.new_for_path(cli3).query_exists(null)
 
 function is_v3_text(text) {

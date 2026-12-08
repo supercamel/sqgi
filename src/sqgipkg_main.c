@@ -7,6 +7,9 @@
 #ifndef SQGI_TOOL_SHARE_RELATIVE
 #define SQGI_TOOL_SHARE_RELATIVE "../share/sqgi"
 #endif
+#ifndef SQGI_TOOL_SCRIPT_NAME
+#define SQGI_TOOL_SCRIPT_NAME "sqgipkg.nut"
+#endif
 
 int main(int argc, char **argv)
 {
@@ -26,7 +29,7 @@ int main(int argc, char **argv)
     char *bin = g_path_get_dirname(self);
     const char *override = g_getenv("SQGI_TOOL_SHARE");
     char *share = override ? g_strdup(override) : g_build_filename(bin, SQGI_TOOL_SHARE_RELATIVE, NULL);
-    char *script = g_build_filename(share, "sqgipkg.nut", NULL);
+    char *script = g_build_filename(share, SQGI_TOOL_SCRIPT_NAME, NULL);
     char *runtime = g_build_filename(bin, "sqgi.exe", NULL);
     g_setenv("SQGI_APP_SHARE", share, TRUE);
     char **child_argv = g_new0(char *, argc + 2);
