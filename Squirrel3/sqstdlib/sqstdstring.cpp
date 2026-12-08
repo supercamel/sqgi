@@ -308,6 +308,8 @@ static SQInteger _string_split(HSQUIRRELVM v)
     return 1;
 }
 
+SQFUNCTION sq_std_string_split_fn() { return _string_split; }
+
 static SQInteger _string_escape(HSQUIRRELVM v)
 {
     const SQChar *str;

@@ -36,12 +36,20 @@
 #include <cstring>
 #include <algorithm>
 #include <cstdlib>
+#include <set>
 #if defined(__x86_64__) || defined(_M_X64)
 #include <xmmintrin.h>
 #endif
 extern bool sq_nativeclosure_is_default_len(SQNativeClosure *);
 extern bool sq_nativeclosure_is_array_append(SQNativeClosure *);
 extern bool sq_nativeclosure_is_base_array(SQNativeClosure *);
+extern bool sq_nativeclosure_is_default_tostring(SQNativeClosure *);
+extern bool sq_nativeclosure_is_string_slice(SQNativeClosure *);
+extern bool sq_nativeclosure_is_string_find(SQNativeClosure *);
+extern bool sq_nativeclosure_is_string_tolower(SQNativeClosure *);
+extern bool sq_nativeclosure_is_string_toupper(SQNativeClosure *);
+extern bool sq_nativeclosure_is_array_join(SQNativeClosure *);
+extern SQFUNCTION sq_std_string_split_fn();
 
 namespace {
 struct NumericVector { SQInteger *data; SQUnsignedInteger size,capacity; SQInteger inline_buf[64]; };
@@ -283,6 +291,7 @@ SQInteger run_floating(SQJitNativeObjectFn body, SQObjectPtr *stack, SQObjectPtr
     if(!floating_environment_safe()) return SQ_JIT_NATIVE_GUARD_FAILED;
     return body(stack, out, closure);
 }
+#include "sqjit_llvm_strings.inc"
 bool lower(SQFunctionProto *p, SQObjectPtr *stack, SQClosure *closure, SQJitNative *native,
            SQJitCompileAttempt &attempt) {
     static_assert(sizeof(SQFloat) == 8, "LLVM scalar backend requires double precision");
@@ -296,6 +305,7 @@ bool lower(SQFunctionProto *p, SQObjectPtr *stack, SQClosure *closure, SQJitNati
     if(inputs.Build(p,stack,closure))p=inputs.Lowered();
     SQJitScalarInlinePlan inlining;
     if(stack && !SQJitLeafPlan::Eligible(p, true) && inlining.Build(p, stack, closure)) p = inlining.Lowered();
+    SQFunctionProto *post_inline_proto = p;
     std::vector<SQInteger> temporary_writes;
     if(inputs.Lowered())temporary_writes=inputs.temporary_writes;
     if(inlining.Lowered()) temporary_writes = inlining.temporary_writes;
@@ -325,8 +335,13 @@ bool lower(SQFunctionProto *p, SQObjectPtr *stack, SQClosure *closure, SQJitNati
        lower_string_params(p, stack, temporary_writes, string_lowered, string_params, string_param_uses_len)) {
         p = _funcproto(string_lowered);
     }
-    if(!stack || !native || !SQJitLeafPlan::Eligible(p, true))
+    if(!stack || !native || !SQJitLeafPlan::Eligible(p, true)) {
+        if(stack && native && !inputs.Lowered() && inlining.param_closure.param < 0 &&
+           compile_local_strings(post_inline_proto, stack, closure, inlining.bindings, native, attempt)) {
+            return true;
+        }
         return attempt.Reject(-1, SQ_JIT_REJECT_OPCODE, "LLVM requires a scalar function");
+    }
     SQInteger closure_param = inlining.param_closure.param;
     auto is_string_param = [&](SQInteger idx) {
         return std::find(string_params.begin(), string_params.end(), idx) != string_params.end();

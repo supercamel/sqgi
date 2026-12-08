@@ -35,9 +35,48 @@ SQInstruction remap(SQInstruction i, SQInteger base, SQInteger literals) {
         i._arg0 += base; i._arg2 += base; i._arg1 += i._arg3 ? literals : base; break;
     case _OP_JZ: i._arg0 += base; break;
     case _OP_JCMP: case _OP_AND: case _OP_OR: i._arg0 += base; i._arg2 += base; break;
+    case _OP_GET: i._arg0 += base; i._arg1 += base; i._arg2 += base; break;
+    case _OP_PREPCALLK: i._arg0 += base; i._arg1 += literals; i._arg2 += base; i._arg3 += base; break;
+    case _OP_CALL:
+        if(i._arg0 != 0xff) i._arg0 += base;
+        i._arg1 += base; i._arg2 += base; break;
     default: assert(false); break;
     }
     return i;
+}
+bool is_string_leaf_callee(SQFunctionProto *p) {
+    if(!p || p->_bgenerator || p->_varparams || p->_ndefaultparams || p->_noutervalues ||
+       p->_ninstructions <= 0 || p->_ninstructions > 256 || p->_stacksize <= 0 ||
+       p->_stacksize > SQJitLeafPlan::MAX_SCALAR_SLOTS) return false;
+    bool has_string_op = false;
+    for(SQInteger ip = 0; ip < p->_ninstructions; ++ip) {
+        const auto &i = p->_instructions[ip];
+        switch(i.op) {
+        case _OP_LINE: case _OP_LOADINT: case _OP_LOADFLOAT: case _OP_LOADBOOL:
+        case _OP_LOAD: case _OP_DLOAD: case _OP_MOVE: case _OP_DMOVE:
+        case _OP_ADD: case _OP_SUB: case _OP_MUL: case _OP_DIV: case _OP_MOD: case _OP_NEG:
+        case _OP_BITW: case _OP_BWNOT: case _OP_NOT: case _OP_AND: case _OP_OR:
+        case _OP_EQ: case _OP_NE: case _OP_CMP: case _OP_JCMP: case _OP_JZ: case _OP_JMP:
+        case _OP_RETURN: case _OP_INCL: case _OP_PINCL:
+            break;
+        case _OP_GET:
+            has_string_op = true;
+            break;
+        case _OP_PREPCALLK:
+            if(i._arg1 < 0 || i._arg1 >= p->_nliterals || sq_type(p->_literals[i._arg1]) != OT_STRING ||
+               _string(p->_literals[i._arg1])->_len != 3 ||
+               memcmp(_stringval(p->_literals[i._arg1]), _SC("len"), 3 * sizeof(SQChar))) return false;
+            has_string_op = true;
+            break;
+        case _OP_CALL:
+            if(i._arg3 != 1) return false;
+            has_string_op = true;
+            break;
+        default:
+            return false;
+        }
+    }
+    return has_string_op;
 }
 }
 bool SQJitScalarInlinePlan::Build(SQFunctionProto *p, SQObjectPtr *entry, SQClosure *closure) {
@@ -188,15 +227,18 @@ bool SQJitScalarInlinePlan::Build(SQFunctionProto *p, SQObjectPtr *entry, SQClos
         } else {
             if(!SQJitLeafPlan::Eligible(callee_proto)) {
                 SQJitNumericPlan callee_numeric;
-                if(!callee_numeric.Build(callee_proto, entry, callee, {}) ||
-                   !SQJitLeafPlan::Eligible(callee_numeric.Lowered(), true)) return false;
-                callee_proto = callee_numeric.Lowered();
-                lowered_callees.push_back(SQObjectPtr(callee_proto));
-                for(const auto &nb : callee_numeric.bindings) {
-                    bool dup = false;
-                    for(const auto &ex : numeric_bindings)
-                        if(ex.kind == nb.kind && sq_type(ex.key) == sq_type(nb.key) && _rawval(ex.key) == _rawval(nb.key)) { dup = true; break; }
-                    if(!dup) numeric_bindings.push_back(nb);
+                if(callee_numeric.Build(callee_proto, entry, callee, {}) &&
+                   SQJitLeafPlan::Eligible(callee_numeric.Lowered(), true)) {
+                    callee_proto = callee_numeric.Lowered();
+                    lowered_callees.push_back(SQObjectPtr(callee_proto));
+                    for(const auto &nb : callee_numeric.bindings) {
+                        bool dup = false;
+                        for(const auto &ex : numeric_bindings)
+                            if(ex.kind == nb.kind && sq_type(ex.key) == sq_type(nb.key) && _rawval(ex.key) == _rawval(nb.key)) { dup = true; break; }
+                        if(!dup) numeric_bindings.push_back(nb);
+                    }
+                } else if(!is_string_leaf_callee(callee_proto)) {
+                    return false;
                 }
             }
             for(SQInteger at = 0; at < callee_proto->_ninstructions; ++at) {

@@ -1066,9 +1066,67 @@ string_delegate.find = function(sub, start = 0) { return 999; };
 if("abc".find("b") != 999) { string_delegate.find = saved_find; throw "string delegate mutation"; }
 string_delegate.find = saved_find;
 if("abc".find("b") != 1) throw "string delegate restore";
+// LLVM local string compiler pass tests (inline + heap growth, inlined helper, delegate & binding guards)
+function llvm_str_concat_heap(n) {
+    local frags = ["abcdefghij", "klmnopqrst", "0123456789", "ABCDEFGHIJ"];
+    local total = 0;
+    for(local i = 0; i < n; i++) {
+        local s = "";
+        for(local k = 0; k < 20; k++) s += frags[(i + k) & 3];
+        total += s.len() + s[0] + s[s.len() - 1];
+    }
+    return total;
+}
+function llvm_str_case_slice(n, bad_slice) {
+    local samples = ["Alpha=10;Beta=20;", "Gamma=30;Delta=40;"];
+    local total = 0;
+    for(local i = 0; i < n; i++) {
+        local rec = samples[i & 1];
+        local eq = rec.find("=", 0);
+        if(eq == null) break;
+        local semi = rec.find(";", eq + 1);
+        if(semi == null) break;
+        local k = bad_slice ? rec.slice(semi, eq) : rec.slice(0, eq);
+        local lo = k.tolower();
+        local hi = lo.toupper();
+        local v = rec.slice(eq + 1, semi);
+        total += lo[0] + hi[0] + v.len() + (lo == hi ? 1 : 0) + (i & 7).tostring().len();
+    }
+    return total;
+}
+function llvm_str_glob_caller(n) {
+    local pats = ["foo*bar", "*.nut"];
+    local texts = ["foo123bar", "test.nut"];
+    local total = 0;
+    for(local i = 0; i < n; i++) {
+        total += string_param_glob(pats[i & 1], texts[i & 1]);
+    }
+    return total;
+}
+for(local j = 0; j < 20; j++) {
+    if(llvm_str_concat_heap(4) != 1470) throw "llvm_str_concat_heap";
+    if(llvm_str_case_slice(4, 0) != 684) throw "llvm_str_case_slice";
+    if(llvm_str_glob_caller(6) != 6) throw "llvm_str_glob_caller";
+}
+// Guard fallback on bad slice inside compiled string function
+local bad_slice_caught = false;
+try { llvm_str_case_slice(1, 1); } catch(e) { bad_slice_caught = true; }
+if(!bad_slice_caught) throw "llvm_str_case_slice oob guard";
+// Guard fallback when string_delegate.tolower is mutated
+local saved_lo = string_delegate.tolower;
+string_delegate.tolower = function() { return "ZZZ"; };
+if(llvm_str_case_slice(1, 0) != ('Z' + 'Z' + 2 + 1 + 1)) { string_delegate.tolower = saved_lo; throw "llvm_str_case_slice delegate guard"; }
+string_delegate.tolower = saved_lo;
+if(llvm_str_case_slice(4, 0) != 684) throw "llvm_str_case_slice delegate restore";
+// Guard fallback when inlined string_param_glob is replaced in root table
+local saved_glob = string_param_glob;
+string_param_glob = function(a, b) { return 5; };
+if(llvm_str_glob_caller(4) != 20) { string_param_glob = saved_glob; throw "llvm_str_glob_caller binding guard"; }
+string_param_glob = saved_glob;
+if(llvm_str_glob_caller(6) != 6) throw "llvm_str_glob_caller binding restore";
 )optkernels")));
         if(ctx.enabled){
-            for(auto name : {_SC("short_circuit_neg_float"), _SC("math_dload_helper"), _SC("math_inline_caller"), _SC("local_array_comparith"), _SC("fixed_array_sieve"), _SC("bitwise_and_not"), _SC("self_rec_fib"), _SC("self_rec_tak"), _SC("multi_float_vectors"), _SC("outer_closure_apply"), _SC("string_byte_hash"), _SC("string_param_glob"), _SC("string_param_at")}) {
+            for(auto name : {_SC("short_circuit_neg_float"), _SC("math_dload_helper"), _SC("math_inline_caller"), _SC("local_array_comparith"), _SC("fixed_array_sieve"), _SC("bitwise_and_not"), _SC("self_rec_fib"), _SC("self_rec_tak"), _SC("multi_float_vectors"), _SC("outer_closure_apply"), _SC("string_byte_hash"), _SC("string_param_glob"), _SC("string_param_at"), _SC("llvm_str_concat_heap"), _SC("llvm_str_case_slice"), _SC("llvm_str_glob_caller")}) {
                 auto o = observation(v, name);
                 CHECK(o.compilation.compiled && o.direct.successes + o.frame.successes > 0);
             }

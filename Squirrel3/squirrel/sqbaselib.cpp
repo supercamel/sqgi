@@ -1232,6 +1232,8 @@ static SQInteger array_join(HSQUIRRELVM v)
     return 1;
 }
 
+bool sq_nativeclosure_is_array_join(SQNativeClosure *nclosure) { return nclosure && nclosure->_function == array_join; }
+
 SQInteger sq_internal_split_single_char(HSQUIRRELVM v, const SQChar *str, SQChar sep0, SQBool skipempty)
 {
     SQSharedState *ss = _ss(v);
