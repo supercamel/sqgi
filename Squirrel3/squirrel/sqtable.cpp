@@ -26,7 +26,8 @@ void SQTable::Remove(const SQObjectPtr &key)
         n->val.Null();
         n->key.Null();
         _usednodes--;
-        Rehash(false);
+        if (_usednodes <= _numofnodes / 8 && _numofnodes > MINPOWER2)
+            Rehash(false);
     }
 }
 
@@ -52,7 +53,7 @@ void SQTable::Rehash(bool force)
     SQInteger nelems=CountUsed();
     if (nelems >= oldsize-oldsize/4)  /* using more than 3/4? */
         AllocNodes(oldsize*2);
-    else if (nelems <= oldsize/4 &&  /* less than 1/4? */
+    else if (nelems <= oldsize/8 &&  /* less than 1/8? */
         oldsize > MINPOWER2)
         AllocNodes(oldsize/2);
     else if(force)

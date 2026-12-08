@@ -79,7 +79,7 @@ def main():
         sq_script = root / 'benchmarks/harnesses/sqgi_runner.nut'
         js_path = root / 'benchmarks/harnesses/js_runner.js'
         py_path = root / 'benchmarks/harnesses/python_runner.py'
-        expected_count = 50
+        expected_count = 76
         float_kernels = FLOAT_KERNELS
     else:
         sq_name, port_name, expected_count, float_kernels = {

@@ -77,6 +77,32 @@ static_assert(sizeof(Int) == 8 && sizeof(double) == 8, "64-bit benchmark values 
 #include "../cases/base64_roundtrip/base64_roundtrip.hpp"
 #include "../cases/mergesort_int/mergesort_int.hpp"
 #include "../cases/regex_nfa_match/regex_nfa_match.hpp"
+#include "../cases/oo_shapes_polymorphic/oo_shapes_polymorphic.hpp"
+#include "../cases/oo_entity_simulation/oo_entity_simulation.hpp"
+#include "../cases/oo_expr_ast_eval/oo_expr_ast_eval.hpp"
+#include "../cases/oo_bank_ledger/oo_bank_ledger.hpp"
+#include "../cases/oo_ring_queue/oo_ring_queue.hpp"
+#include "../cases/oo_state_machine/oo_state_machine.hpp"
+#include "../cases/oo_bst_dynamic/oo_bst_dynamic.hpp"
+#include "../cases/oo_lru_cache/oo_lru_cache.hpp"
+#include "../cases/oo_particle_pool/oo_particle_pool.hpp"
+#include "../cases/oo_dynamic_ast/oo_dynamic_ast.hpp"
+#include "../cases/oo_scene_graph/oo_scene_graph.hpp"
+#include "../cases/oo_method_loop/oo_method_loop.hpp"
+#include "../cases/foreach_array_table/foreach_array_table.hpp"
+#include "../cases/table_nested_index/table_nested_index.hpp"
+#include "../cases/template_render/template_render.hpp"
+#include "../cases/closure_stateful_prng/closure_stateful_prng.hpp"
+#include "../cases/closure_event_bus/closure_event_bus.hpp"
+#include "../cases/array_higher_order/array_higher_order.hpp"
+#include "../cases/grid_2d_life/grid_2d_life.hpp"
+#include "../cases/array_sort_objects/array_sort_objects.hpp"
+#include "../cases/recursive_descent_expr/recursive_descent_expr.hpp"
+#include "../cases/quicksort_recursive/quicksort_recursive.hpp"
+#include "../cases/default_params_varargs/default_params_varargs.hpp"
+#include "../cases/try_catch_hot_guard/try_catch_hot_guard.hpp"
+#include "../cases/generator_stream/generator_stream.hpp"
+#include "../cases/delegate_proxy_props/delegate_proxy_props.hpp"
 
 struct BenchmarkCase {
     const char *name;
@@ -137,6 +163,32 @@ static const BenchmarkCase cases[] = {
     {"base64_roundtrip", base64_roundtrip, nullptr, 1, 200, 71516, 0},
     {"mergesort_int", mergesort_int, nullptr, 1, 100, 2623434, 0},
     {"regex_nfa_match", regex_nfa_match, nullptr, 1, 200, 500, 0},
+    {"oo_shapes_polymorphic", nullptr, oo_shapes_polymorphic, 1, 200, 20.915825514569764, 1e-9},
+    {"oo_entity_simulation", nullptr, oo_entity_simulation, 1, 200, 4.927388652255775, 1e-9},
+    {"oo_expr_ast_eval", oo_expr_ast_eval, nullptr, 1, 200, 236510, 0},
+    {"oo_bank_ledger", oo_bank_ledger, nullptr, 1, 200, 87638, 0},
+    {"oo_ring_queue", oo_ring_queue, nullptr, 1, 200, 2194475, 0},
+    {"oo_state_machine", oo_state_machine, nullptr, 1, 200, 24253003, 0},
+    {"oo_bst_dynamic", oo_bst_dynamic, nullptr, 1, 200, 2056, 0},
+    {"oo_lru_cache", oo_lru_cache, nullptr, 1, 200, 157084, 0},
+    {"oo_particle_pool", nullptr, oo_particle_pool, 1, 200, 3.516373532266771, 1e-9},
+    {"oo_dynamic_ast", oo_dynamic_ast, nullptr, 1, 200, 810968, 0},
+    {"oo_scene_graph", nullptr, oo_scene_graph, 1, 200, 1.02925, 1e-9},
+    {"oo_method_loop", nullptr, oo_method_loop, 1, 200, 2.881321691527848, 1e-9},
+    {"foreach_array_table", foreach_array_table, nullptr, 1, 200, 1417973, 0},
+    {"table_nested_index", table_nested_index, nullptr, 1, 200, 94416, 0},
+    {"template_render", template_render, nullptr, 1, 200, 65582, 0},
+    {"closure_stateful_prng", closure_stateful_prng, nullptr, 1, 200, 293299, 0},
+    {"closure_event_bus", closure_event_bus, nullptr, 1, 200, 3999760, 0},
+    {"array_higher_order", array_higher_order, nullptr, 1, 200, 608744, 0},
+    {"grid_2d_life", grid_2d_life, nullptr, 1, 200, 3460, 0},
+    {"array_sort_objects", array_sort_objects, nullptr, 1, 200, 149734, 0},
+    {"recursive_descent_expr", recursive_descent_expr, nullptr, 1, 200, 15650, 0},
+    {"quicksort_recursive", quicksort_recursive, nullptr, 1, 200, 1630565, 0},
+    {"default_params_varargs", default_params_varargs, nullptr, 1, 200, 5124940, 0},
+    {"try_catch_hot_guard", try_catch_hot_guard, nullptr, 1, 200, 237811, 0},
+    {"generator_stream", generator_stream, nullptr, 1, 200, 1434320, 0},
+    {"delegate_proxy_props", delegate_proxy_props, nullptr, 1, 200, 75131, 0},
 };
 
 volatile double sink = 0;

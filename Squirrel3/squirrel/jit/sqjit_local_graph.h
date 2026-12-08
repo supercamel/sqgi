@@ -11,6 +11,7 @@ public:
     std::vector<SQInteger> temporary_writes;
     bool string_length = false;
     bool array_length = false;
+    bool table_setdelegate = false;
 private:
     SQObjectPtr lowered;
 };

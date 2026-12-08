@@ -696,8 +696,9 @@ void sqjit_release_proto(SQFunctionProto *proto)
     if(!proto) return;
     sqjit_diag_forget_proto(proto);
     if(proto->_jit) {
-        proto->_jit->~SQJitProto();
-        sq_vm_free(proto->_jit, sizeof(SQJitProto));
+        SQJitProto *jit = proto->_jit;
         proto->_jit = NULL;
+        jit->~SQJitProto();
+        sq_vm_free(jit, sizeof(SQJitProto));
     }
 }

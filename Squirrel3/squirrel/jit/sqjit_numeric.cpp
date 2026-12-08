@@ -17,7 +17,7 @@ bool SQJitNumericPlan::Build(SQFunctionProto *p,SQObjectPtr *entry,SQClosure *cl
     lowered.Null();bindings.clear();temporary_writes.clear();
     if(!p || !entry || !closure || p->_bgenerator || p->_varparams || p->_noutervalues ||
        p->_nparameters<1 || p->_nparameters>SQJitLeafPlan::MAX_PARAMETERS || p->_nparameters>p->_stacksize ||
-       p->_ninstructions<=0 || p->_ninstructions>2048 ||
+       p->_ninstructions<=0 || p->_ninstructions>4096 ||
        p->_stacksize<=0 || p->_stacksize>=SQJitLeafPlan::MAX_SCALAR_SLOTS)return false;
     SQBytecodeAnalysis analysis;
     if(!analysis.Build(p->_instructions,p->_ninstructions,p->_stacksize))return false;

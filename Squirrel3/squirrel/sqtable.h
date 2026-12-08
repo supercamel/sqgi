@@ -85,6 +85,7 @@ public:
             }
             if(sq_type(n->key) == OT_STRING && sq_type(key) == OT_STRING &&
                 _string(n->key)->_len == _string(key)->_len &&
+                _string(n->key)->Hash() == _string(key)->Hash() &&
                 !memcmp(_stringval(n->key), _stringval(key), sq_rsl(_string(key)->_len))) {
                 return n;
             }

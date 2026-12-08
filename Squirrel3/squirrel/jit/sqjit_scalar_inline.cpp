@@ -13,7 +13,11 @@ namespace {
 struct CallSite {
     SQInteger prepare = -1;
     SQFunctionProto *callee = nullptr;
+    SQClosure *callee_closure = nullptr;
     bool self_call = false;
+    bool generator_foreach = false;
+    SQInteger fe_ip = -1;
+    SQInteger fe_exit_ip = -1;
 };
 struct Fixup { SQInteger instruction, target; };
 // Leaf eligibility validates every operand before this remapping runs.
@@ -60,29 +64,55 @@ SQInstruction remap(SQInstruction i, SQInteger base, SQInteger literals) {
     case _OP_CALL:
         if(i._arg0 != 0xff) i._arg0 += base;
         i._arg1 += base; i._arg2 += base; break;
+    case _OP_THROW: i._arg0 += base; break;
     default: assert(false); break;
     }
     return i;
 }
-bool is_string_leaf_callee(SQFunctionProto *p) {
-    if(!p || p->_bgenerator || p->_varparams || p->_ndefaultparams || p->_noutervalues ||
-       p->_ninstructions <= 0 || p->_ninstructions > 256 || p->_stacksize <= 0 ||
+bool is_generator_callee_supported(SQFunctionProto *p) {
+    if(!p || !p->_bgenerator || p->_varparams || p->_ndefaultparams || p->_noutervalues ||
+       p->_ninstructions <= 0 || p->_ninstructions > 128 || p->_stacksize <= 0 ||
        p->_stacksize > SQJitLeafPlan::MAX_SCALAR_SLOTS) return false;
-    bool has_string_op = false;
+    int yields = 0;
     for(SQInteger ip = 0; ip < p->_ninstructions; ++ip) {
         const auto &i = p->_instructions[ip];
         switch(i.op) {
-        case _OP_LINE: case _OP_LOADINT: case _OP_LOADFLOAT: case _OP_LOADBOOL:
+        case _OP_LINE: case _OP_LOADINT: case _OP_LOADFLOAT: case _OP_LOADBOOL: case _OP_LOADNULLS:
         case _OP_LOAD: case _OP_DLOAD: case _OP_MOVE: case _OP_DMOVE:
         case _OP_ADD: case _OP_SUB: case _OP_MUL: case _OP_DIV: case _OP_MOD: case _OP_NEG:
         case _OP_BITW: case _OP_BWNOT: case _OP_NOT: case _OP_AND: case _OP_OR:
         case _OP_EQ: case _OP_NE: case _OP_CMP: case _OP_JCMP: case _OP_JZ: case _OP_JMP:
         case _OP_RETURN: case _OP_INCL: case _OP_PINCL:
             break;
+        case _OP_YIELD:
+            if(++yields > 4) return false;
+            if(i._arg1 == MAX_FUNC_STACKSIZE) return false;
+            break;
+        default:
+            return false;
+        }
+    }
+    return yields > 0;
+}
+bool is_inline_callee_supported(SQFunctionProto *p) {
+    if(!p || p->_bgenerator || p->_noutervalues ||
+       (p->_varparams && p->_ndefaultparams) ||
+       p->_ninstructions <= 0 || p->_ninstructions > 256 || p->_stacksize <= 0 ||
+       p->_stacksize > SQJitLeafPlan::MAX_SCALAR_SLOTS) return false;
+    for(SQInteger ip = 0; ip < p->_ninstructions; ++ip) {
+        const auto &i = p->_instructions[ip];
+        switch(i.op) {
+        case _OP_LINE: case _OP_LOADINT: case _OP_LOADFLOAT: case _OP_LOADBOOL: case _OP_LOADNULLS:
+        case _OP_LOAD: case _OP_DLOAD: case _OP_MOVE: case _OP_DMOVE:
+        case _OP_ADD: case _OP_SUB: case _OP_MUL: case _OP_DIV: case _OP_MOD: case _OP_NEG:
+        case _OP_BITW: case _OP_BWNOT: case _OP_NOT: case _OP_AND: case _OP_OR:
+        case _OP_EQ: case _OP_NE: case _OP_CMP: case _OP_JCMP: case _OP_JZ: case _OP_JMP:
+        case _OP_RETURN: case _OP_INCL: case _OP_PINCL:
+        case _OP_THROW:
+            break;
         case _OP_GET: case _OP_GETK: case _OP_SET: case _OP_COMPARITH:
         case _OP_NEWOBJ: case _OP_APPENDARRAY:
             if(i.op == _OP_NEWOBJ && i._arg3 != NOT_ARRAY) return false;
-            has_string_op = true;
             break;
         case _OP_PREPCALLK: {
             if(i._arg1 < 0 || i._arg1 >= p->_nliterals || sq_type(p->_literals[i._arg1]) != OT_STRING) return false;
@@ -90,18 +120,16 @@ bool is_string_leaf_callee(SQFunctionProto *p) {
             bool ok_len = (k->_len == 3 && memcmp(k->_val, _SC("len"), 3 * sizeof(SQChar)) == 0);
             bool ok_arr = (i._arg2 == 0 && k->_len == 5 && memcmp(k->_val, _SC("array"), 5 * sizeof(SQChar)) == 0);
             if(!ok_len && !ok_arr) return false;
-            has_string_op = true;
             break;
         }
         case _OP_CALL:
             if(i._arg3 < 1 || i._arg3 > 3) return false;
-            has_string_op = true;
             break;
         default:
             return false;
         }
     }
-    return has_string_op;
+    return true;
 }
 }
 bool SQJitScalarInlinePlan::Build(SQFunctionProto *p, SQObjectPtr *entry, SQClosure *closure) {
@@ -244,15 +272,61 @@ bool SQJitScalarInlinePlan::Build(SQFunctionProto *p, SQObjectPtr *entry, SQClos
         if(sq_type(key) != OT_STRING || !_table(entry[0])->GetRaw(key, value) || sq_type(value) != OT_CLOSURE)
             return false;
         SQClosure *callee = _closure(value);
-        if(callee->_env || callee->_function->_nparameters != i._arg3) return false;
+        if(callee->_env) return false;
         SQFunctionProto *callee_proto = callee->_function;
+        if(callee_proto->_varparams) {
+            if(callee_proto->_ndefaultparams != 0) return false;
+            SQInteger fixed = callee_proto->_nparameters - 1;
+            if(i._arg3 < fixed || i._arg3 - fixed > 32) return false;
+        } else if(callee_proto->_nparameters != i._arg3) {
+            SQInteger diff = callee_proto->_nparameters - i._arg3;
+            if(!callee_proto->_ndefaultparams || diff <= 0 || diff > callee_proto->_ndefaultparams) return false;
+            for(SQInteger dn = callee_proto->_ndefaultparams - diff; dn < callee_proto->_ndefaultparams; ++dn) {
+                auto dt = sq_type(callee->_defaultparams[dn]);
+                if(dt != OT_INTEGER && dt != OT_FLOAT && dt != OT_BOOL && dt != OT_NULL) return false;
+            }
+        }
         bool is_self = callee == closure && callee_proto == p;
+        bool is_gen_fe = false;
+        SQInteger gen_fe_ip = -1, gen_exit_ip = -1;
         if(is_self) {
+            if(callee_proto->_varparams || callee_proto->_ndefaultparams || callee_proto->_nparameters != i._arg3)
+                return false;
             has_self_calls = true;
+        } else if(callee_proto->_bgenerator) {
+            if(i.op != _OP_CALL || i._arg0 == 255 || !is_generator_callee_supported(callee_proto)) return false;
+            // Match CALL container -> LOADNULLS* -> FOREACH container -> POSTFOREACH -> body -> JMP fe_ip.
+            SQInteger container = i._arg0;
+            SQInteger fe = ip + 1;
+            while(fe < p->_ninstructions && p->_instructions[fe].op == _OP_LOADNULLS) ++fe;
+            if(fe + 2 >= p->_ninstructions || p->_instructions[fe].op != _OP_FOREACH ||
+               p->_instructions[fe]._arg0 != container || p->_instructions[fe + 1].op != _OP_POSTFOREACH)
+                return false;
+            SQInteger exit_ip = fe + 1 + p->_instructions[fe]._arg1;
+            if(exit_ip <= fe + 2 || exit_ip >= p->_ninstructions) return false;
+            SQInteger jmp_ip = exit_ip - 1;
+            if(p->_instructions[jmp_ip].op != _OP_JMP || analysis.facts[jmp_ip].target != fe) return false;
+            if(exit_ip - (fe + 2) > 64) return false;
+            if(analysis.live_in[exit_ip].test(container)) return false;
+            for(SQInteger k = fe + 2; k < jmp_ip; ++k) {
+                const auto &kf = analysis.facts[k];
+                if(kf.writes.test(container) || kf.reads.test(container)) return false;
+                if(kf.target >= 0 && kf.target != fe && kf.target != exit_ip && (kf.target < fe + 2 || kf.target >= jmp_ip))
+                    return false;
+            }
+            for(SQInteger k = 0; k < p->_ninstructions; ++k) {
+                if(k >= ip && k <= jmp_ip) continue;
+                SQInteger t = analysis.facts[k].target;
+                if(t > ip && t <= jmp_ip) return false;
+            }
+            is_gen_fe = true;
+            gen_fe_ip = fe;
+            gen_exit_ip = exit_ip;
         } else {
             if(!SQJitLeafPlan::Eligible(callee_proto)) {
                 SQJitNumericPlan callee_numeric;
-                if(callee_numeric.Build(callee_proto, entry, callee, {}) &&
+                if(!callee_proto->_varparams && !callee_proto->_ndefaultparams &&
+                   callee_numeric.Build(callee_proto, entry, callee, {}) &&
                    SQJitLeafPlan::Eligible(callee_numeric.Lowered(), true)) {
                     callee_proto = callee_numeric.Lowered();
                     lowered_callees.push_back(SQObjectPtr(callee_proto));
@@ -262,7 +336,7 @@ bool SQJitScalarInlinePlan::Build(SQFunctionProto *p, SQObjectPtr *entry, SQClos
                             if(ex.kind == nb.kind && sq_type(ex.key) == sq_type(nb.key) && _rawval(ex.key) == _rawval(nb.key)) { dup = true; break; }
                         if(!dup) numeric_bindings.push_back(nb);
                     }
-                } else if(!is_string_leaf_callee(callee_proto)) {
+                } else if(!is_inline_callee_supported(callee_proto)) {
                     return false;
                 }
             }
@@ -283,7 +357,9 @@ bool SQJitScalarInlinePlan::Build(SQFunctionProto *p, SQObjectPtr *entry, SQClos
             }
         }
         if(!duplicate) bindings.push_back(binding);
-        sites[ip].prepare = prep; sites[ip].callee = is_self ? nullptr : callee_proto; sites[ip].self_call = is_self;
+        sites[ip].prepare = prep; sites[ip].callee = is_self ? nullptr : callee_proto;
+        sites[ip].callee_closure = is_self ? nullptr : callee; sites[ip].self_call = is_self;
+        sites[ip].generator_foreach = is_gen_fe; sites[ip].fe_ip = gen_fe_ip; sites[ip].fe_exit_ip = gen_exit_ip;
         preparations[prep] = true;
     }
     if(bindings.empty() && param_closure.param < 0) return false;
@@ -308,6 +384,71 @@ bool SQJitScalarInlinePlan::Build(SQFunctionProto *p, SQObjectPtr *entry, SQClos
             if(analysis.facts[ip].target >= 0) branches.push_back({(SQInteger)code.size(), analysis.facts[ip].target});
             code.push_back(i); continue;
         }
+        if(sites[ip].generator_foreach) {
+            SQInteger fe_ip = sites[ip].fe_ip;
+            SQInteger exit_ip = sites[ip].fe_exit_ip;
+            SQInteger jmp_ip = exit_ip - 1;
+            const auto &fe = p->_instructions[fe_ip];
+            SQInteger base = slots;
+            SQInteger yidx = base + callee->_stacksize;
+            slots = yidx + 1;
+            if(slots > SQJitLeafPlan::MAX_SCALAR_SLOTS) return false;
+            SQInteger literal_base = literals.size();
+            if(literal_base + callee->_nliterals > 255) return false;
+            literals.insert(literals.end(), callee->_literals, callee->_literals + callee->_nliterals);
+            for(SQInteger n = 1; n < i._arg3; ++n)
+                code.push_back(SQInstruction(_OP_MOVE, base + n, i._arg2 + n));
+            code.push_back(SQInstruction(_OP_LOADINT, yidx, 0));
+            std::vector<SQInteger> leaf_offsets(callee->_ninstructions);
+            std::vector<Fixup> leaf_branches;
+            std::vector<SQInteger> done_jumps;
+            for(SQInteger at = 0; at < callee->_ninstructions; ++at) {
+                leaf_offsets[at] = code.size();
+                const auto &op = callee->_instructions[at];
+                if(op.op == _OP_RETURN) {
+                    done_jumps.push_back(code.size());
+                    code.push_back(SQInstruction(_OP_JMP));
+                } else if(op.op == _OP_YIELD) {
+                    if(analysis.live_in[fe_ip + 2].test(fe._arg2))
+                        code.push_back(SQInstruction(_OP_MOVE, fe._arg2, yidx));
+                    if(analysis.live_in[fe_ip + 2].test(fe._arg2 + 1))
+                        code.push_back(SQInstruction(_OP_MOVE, fe._arg2 + 1, base + op._arg1));
+                    code.push_back(SQInstruction(_OP_INCL, 255, yidx, 0, 1));
+                    SQInteger body_len = jmp_ip - (fe_ip + 2);
+                    std::vector<SQInteger> body_offsets(body_len);
+                    std::vector<Fixup> body_branches;
+                    std::vector<SQInteger> cont_jumps;
+                    for(SQInteger b = 0; b < body_len; ++b) {
+                        SQInteger src_ip = fe_ip + 2 + b;
+                        body_offsets[b] = code.size();
+                        const auto &bi = p->_instructions[src_ip];
+                        SQInteger t = analysis.facts[src_ip].target;
+                        if(t >= 0) {
+                            if(t == exit_ip) done_jumps.push_back(code.size());
+                            else if(t == fe_ip) cont_jumps.push_back(code.size());
+                            else body_branches.push_back({(SQInteger)code.size(), t - (fe_ip + 2)});
+                        }
+                        code.push_back(bi);
+                    }
+                    for(const auto &br : body_branches)
+                        code[br.instruction]._arg1 = body_offsets[br.target] - br.instruction - 1;
+                    for(SQInteger cj : cont_jumps)
+                        code[cj]._arg1 = (SQInteger)code.size() - cj - 1;
+                } else {
+                    SQInteger target;
+                    if(sq_bytecode_branch_target(op, at, target)) leaf_branches.push_back({(SQInteger)code.size(), target});
+                    code.push_back(remap(op, base, literal_base));
+                }
+            }
+            for(const auto &br : leaf_branches)
+                code[br.instruction]._arg1 = leaf_offsets[br.target] - br.instruction - 1;
+            for(SQInteger dj : done_jumps)
+                code[dj]._arg1 = (SQInteger)code.size() - dj - 1;
+            for(SQInteger skip = ip + 1; skip <= jmp_ip; ++skip) offsets[skip] = code.size();
+            ip = jmp_ip;
+            if(code.size() > 2048) return false;
+            continue;
+        }
         SQInteger base = slots;
         slots += callee->_stacksize;
         SQInteger result = (i.op == _OP_TAILCALL || i._arg0 == 255) ? slots++ : (SQInteger)i._arg0;
@@ -316,8 +457,37 @@ bool SQJitScalarInlinePlan::Build(SQFunctionProto *p, SQObjectPtr *entry, SQClos
         if(literal_base + callee->_nliterals > 255) return false; // DLOAD's second index is one byte.
         literals.insert(literals.end(), callee->_literals, callee->_literals + callee->_nliterals);
         // Isolate every parameter from the caller: helpers may overwrite them.
-        for(SQInteger n = 1; n < i._arg3; ++n)
-            code.push_back(SQInstruction(_OP_MOVE, base + n, i._arg2 + n));
+        if(callee->_varparams) {
+            SQInteger fixed = callee->_nparameters - 1;
+            SQInteger nvargs = i._arg3 - fixed;
+            for(SQInteger n = 1; n < fixed; ++n)
+                code.push_back(SQInstruction(_OP_MOVE, base + n, i._arg2 + n));
+            code.push_back(SQInstruction(_OP_NEWOBJ, base + fixed, nvargs, 0, NOT_ARRAY));
+            for(SQInteger n = 0; n < nvargs; ++n)
+                code.push_back(SQInstruction(_OP_APPENDARRAY, base + fixed, i._arg2 + fixed + n, AAT_STACK));
+        } else {
+            for(SQInteger n = 1; n < i._arg3; ++n)
+                code.push_back(SQInstruction(_OP_MOVE, base + n, i._arg2 + n));
+            SQInteger diff = callee->_nparameters - i._arg3;
+            if(diff > 0) {
+                SQInteger dstart = callee->_ndefaultparams - diff;
+                for(SQInteger k = 0; k < diff; ++k) {
+                    const SQObjectPtr &dv = sites[ip].callee_closure->_defaultparams[dstart + k];
+                    SQInteger lit_idx = -1;
+                    for(size_t li = 0; li < literals.size(); ++li) {
+                        if(sq_type(literals[li]) == sq_type(dv) && _rawval(literals[li]) == _rawval(dv)) {
+                            lit_idx = (SQInteger)li; break;
+                        }
+                    }
+                    if(lit_idx < 0) {
+                        if(literals.size() >= 255) return false;
+                        lit_idx = (SQInteger)literals.size();
+                        literals.push_back(dv);
+                    }
+                    code.push_back(SQInstruction(_OP_LOAD, base + i._arg3 + k, lit_idx));
+                }
+            }
+        }
         std::vector<SQInteger> leaf_offsets(callee->_ninstructions);
         std::vector<Fixup> leaf_branches;
         std::vector<SQInteger> returns;
@@ -350,11 +520,11 @@ bool SQJitScalarInlinePlan::Build(SQFunctionProto *p, SQObjectPtr *entry, SQClos
             code[branch.instruction]._arg1 = leaf_offsets[branch.target] - branch.instruction - 1;
         for(SQInteger at : returns) code[at]._arg1 = code.size() - at - 1;
         if(i.op == _OP_TAILCALL) code.push_back(SQInstruction(_OP_RETURN, 1, result));
-        if(code.size() > 512) return false;
+        if(code.size() > 2048) return false;
     }
     for(const auto &branch : branches)
         code[branch.instruction]._arg1 = offsets[branch.target] - branch.instruction - 1;
-    if(code.empty() || code.size() > 512) return false;
+    if(code.empty() || code.size() > 2048) return false;
     auto result = SQFunctionProto::Create(p->_sharedstate, code.size(), literals.size(), p->_nparameters,
         0, param_closure.param >= 0 ? (SQInteger)param_closure.outer_types.size() : 0, 0, 0, 0);
     if(!result) return false;

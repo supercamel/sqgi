@@ -5,7 +5,7 @@
 struct SQFunctionProto;
 struct SQClosure;
 struct SQJitClassBinding {
-    SQObjectPtr key,target;
+    SQObjectPtr key,target,base;
     std::vector<SQObjectPtr> fields,defaults,methods,metamethods,root_keys,root_methods;
     SQInteger constructor;
 };
@@ -16,6 +16,7 @@ public:
     SQFunctionProto *Lowered() const;
     bool retry=false;
     std::vector<SQJitClassBinding> bindings;
+    SQObjectPtr array_ctor_key;
     std::vector<SQInteger> temporary_writes;
 private:
     SQObjectPtr lowered;

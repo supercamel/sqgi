@@ -12,7 +12,9 @@ import sys
 
 FLOAT_KERNELS = {'float_call', 'array_float', 'vector', 'matrix',
                  'math_intrinsic', 'math_variable', 'nbody_step', 'rk4_oscillator',
-                 'biquad_dsp', 'fft_radix2', 'ray_sphere', 'lu_solve_4x4'}
+                 'biquad_dsp', 'fft_radix2', 'ray_sphere', 'lu_solve_4x4',
+                 'oo_shapes_polymorphic', 'oo_entity_simulation',
+                 'oo_particle_pool', 'oo_scene_graph', 'oo_method_loop'}
 
 
 def positive(value):
@@ -22,7 +24,7 @@ def positive(value):
     return result
 
 
-def parse(output, expected_count=50, float_kernels=FLOAT_KERNELS):
+def parse(output, expected_count=76, float_kernels=FLOAT_KERNELS):
     rows = {}
     for line in output.splitlines():
         fields = line.split('\t')

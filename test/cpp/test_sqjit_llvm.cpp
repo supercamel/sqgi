@@ -76,6 +76,54 @@ static SQInteger release_probe(SQUserPointer data,SQInteger){
 int main() {
     int failures = 0;
 #define CHECK(c) do { if(!(c)) { std::printf("FAIL line %d: %s\n", __LINE__, #c); ++failures; } } while(0)
+    // Cold-start test: compile_local_strings must initialize LLVM targets even when it is
+    // the very first LLVM compilation in the process (no prior scalar function compiled).
+    {
+        SQVM *v = sq_open(64);
+        auto &ctx = sqjit_context(v->_sharedstate);
+        ctx.enabled = true; ctx.threshold = 1;
+        ctx.trace = ctx.trace_stats = false; sqjit_observe_enable(v);
+        CHECK(run(v, _SC(R"COLD(
+function cold_skip_ws(s, p, len) {
+    while(p < len && s[p] == ' ') p++;
+    return p;
+}
+function cold_parse(s, st, len) {
+    local p = cold_skip_ws(s, st[0], len);
+    st[0] = p;
+    if(p >= len) return 0;
+    local c = s[p];
+    if(c == '(') {
+        st[0] = p + 1;
+        local inner = cold_parse(s, st, len);
+        p = cold_skip_ws(s, st[0], len);
+        if(p < len && s[p] == ')') p++;
+        st[0] = p;
+        return inner * 2 + 1;
+    }
+    st[0] = p + 1;
+    return c - '0';
+}
+function cold_driver(n) {
+    local docs = [" ( ( 3 ) ) ", " ( 4 ) "];
+    local st = [0];
+    local sum = 0;
+    for(local i = 0; i < n; i++) {
+        local d = docs[i & 1];
+        st[0] = 0;
+        sum += cold_parse(d, st, d.len());
+    }
+    return sum;
+}
+for(local i = 0; i < 6; i++) {
+    if(cold_driver(4) != 48) throw "cold_driver";
+}
+)COLD")));
+        auto o = observation(v, _SC("cold_driver"));
+        CHECK(o.compilation.compiled && o.compilation.backend == SQ_JIT_BACKEND_LLVM &&
+              (o.direct.successes + o.frame.successes > 0));
+        sq_close(v);
+    }
     // Repeat teardown to exercise ORC artifact ownership, not just execution.
     for(int pass = 0; pass < 3; ++pass) {
         SQVM *v = sq_open(64);
@@ -345,13 +393,13 @@ if(float_clamp(2,0,1)!=1 || typeof float_clamp(2,0,1)!="integer") throw "clamp f
             " if(errors!=4 || table_missing(false)!=7 || table_replay(4,false)!=45)throw \"table guard replay\";\n"
             "}\n")));
         if(ctx.enabled) {
-            for(auto name : {_SC("table_loop"),_SC("table_layouts"),_SC("table_float"),_SC("table_missing"),_SC("table_replay")}) {
+            for(auto name : {_SC("table_loop"),_SC("table_layouts"),_SC("table_float"),_SC("table_missing"),_SC("table_replay"),_SC("table_alias"),_SC("table_delete")}) {
                 auto o=observation(v,name);
                 if(!o.compilation.compiled) scprintf(_SC("not compiled: %s\n"),name);
                 CHECK(o.compilation.compiled && o.compilation.backend==SQ_JIT_BACKEND_LLVM);
                 CHECK(o.direct.successes+o.frame.successes>0);
             }
-            for(auto name : {_SC("table_mixed"),_SC("table_escape"),_SC("table_alias"),_SC("table_string"),_SC("table_string_store"),_SC("key_escape"),_SC("key_arithmetic"),_SC("key_mixed_array"),_SC("table_delete"),_SC("table_shared")}) {
+            for(auto name : {_SC("table_mixed"),_SC("table_escape"),_SC("table_string"),_SC("table_string_store"),_SC("key_escape"),_SC("key_arithmetic"),_SC("key_mixed_array"),_SC("table_shared")}) {
                 auto o=observation(v,name);
                 CHECK(o.direct.successes+o.frame.successes==0);
             }
@@ -848,6 +896,7 @@ class_weak<-RootValue.weakref();RootValue=null;
             CHECK(probe.calls==1 && probe.seen==1);
         }
         _table(v->_roottable)->NewSlot(SQObjectPtr(SQString::Create(v->_sharedstate,_SC("string_delegate"))),v->_sharedstate->_string_default_delegate);
+        _table(v->_roottable)->NewSlot(SQObjectPtr(SQString::Create(v->_sharedstate,_SC("table_delegate"))),v->_sharedstate->_table_default_delegate);
         CHECK(run(v,_SC(
             "class MissingWrite {count=0;calls=0;function _set(k,x){calls++;}}\n"
             "function meta_loop(t,n){for(local i=0;i<n;i++){t.count=t.count+1;t.missing=i;}return t.count;}\n"
@@ -1176,9 +1225,157 @@ for(local j = 0; j < 20; j++) {
 // Transactional rollback check: invalid cursor size falls back cleanly to interpreter
 local bad_st = [0, 99];
 if(llvm_rec_cursor_parse("(4)", bad_st, 3) != 9 || bad_st[0] != 3) throw "llvm_rec_cursor_parse fallback";
+// Compiled caller invoking a self-recursive cursor parser + inlined helper + local array alias
+function llvm_sub_skip_ws(s, p, len) {
+    while(p < len && s[p] == ' ') p++;
+    return p;
+}
+function llvm_sub_parse(s, st, len) {
+    local p = llvm_sub_skip_ws(s, st[0], len);
+    st[0] = p;
+    if(p >= len) return 0;
+    local c = s[p];
+    if(c == '(') {
+        st[0] = p + 1;
+        local inner = llvm_sub_parse(s, st, len);
+        p = llvm_sub_skip_ws(s, st[0], len);
+        if(p < len && s[p] == ')') p++;
+        st[0] = p;
+        return inner * 2 + 1;
+    }
+    st[0] = p + 1;
+    return c - '0';
+}
+function llvm_sub_parse_driver(n) {
+    local docs = ["((3))", " ( 4 ) "];
+    local st = [0];
+    local sum = 0;
+    for(local i = 0; i < n; i++) {
+        local d = docs[i & 1];
+        st[0] = 0;
+        sum += llvm_sub_parse(d, st, d.len()) + st[0];
+    }
+    return sum;
+}
+function llvm_sub_tak_driver(n) {
+    local total = 0;
+    for(local i = 0; i < n; i++) total += self_rec_tak(7, 3, 0);
+    return total;
+}
+function llvm_iarr_reinit_alias(n) {
+    local total = 0;
+    for(local i = 0; i < n; i++) {
+        local a = [1];
+        local b = a;
+        a = [2];
+        total += b[0] * 10 + a[0];
+    }
+    return total;
+}
+for(local j = 0; j < 10; j++) {
+    if(llvm_sub_parse_driver(4) != 70) throw "llvm_sub_parse_driver";
+    if(llvm_sub_tak_driver(4) != 4) throw "llvm_sub_tak_driver";
+    if(llvm_iarr_reinit_alias(4) != 48) throw "llvm_iarr_reinit_alias";
+}
+// Rebinding either the direct sub-callee or its inlined helper must invalidate guard & fall back cleanly
+local saved_sub_parse = llvm_sub_parse;
+llvm_sub_parse = function(s, st, len) { st[0] = 1; return 100; };
+if(llvm_sub_parse_driver(2) != 202) throw "llvm_sub_parse_driver rebind callee";
+llvm_sub_parse = saved_sub_parse;
+if(llvm_sub_parse_driver(4) != 70) throw "llvm_sub_parse_driver restore callee";
+local saved_sub_ws = llvm_sub_skip_ws;
+llvm_sub_skip_ws = function(s, p, len) { return p; };
+if(llvm_sub_parse_driver(2) != 20 + (' ' - '0') + 1) throw "llvm_sub_parse_driver rebind nested";
+llvm_sub_skip_ws = saved_sub_ws;
+if(llvm_sub_parse_driver(4) != 70) throw "llvm_sub_parse_driver restore nested";
+// Local string->int table (VK_STR_TBL): churn, mutated keys + heap growth, backward-shift delete, guards
+function llvm_str_tbl_churn(n) {
+    local keys = ["k0", "k1", "k2", "k3", "k4", "k5", "k6", "k7"];
+    local tbl = {};
+    local total = 0;
+    for(local i = 0; i < n; i++) {
+        for(local k = 0; k < 8; k++) {
+            local key = keys[(i + k) & 7];
+            tbl[key] <- (i + k * 3);
+        }
+        tbl["k0"] = tbl["k0"] + 1;
+        for(local k = 0; k < 4; k++) {
+            local key = keys[(i + k * 2) & 7];
+            if(key in tbl) {
+                total += tbl[key];
+                local dv = delete tbl[key];
+                total += dv;
+            }
+        }
+        total += tbl.len();
+    }
+    return total;
+}
+function llvm_str_tbl_mut_grow(n) {
+    local tbl = {};
+    for(local i = 0; i < n; i++) {
+        local k = "key_" + i;
+        tbl[k] <- i * 2 + 1;
+    }
+    local sum = 0;
+    for(local i = 0; i < n; i += 2) {
+        local k = "key_" + i;
+        if(k in tbl) {
+            sum += tbl[k];
+            delete tbl[k];
+        }
+    }
+    for(local i = 1; i < n; i += 2) {
+        local k = "key_" + i;
+        sum += tbl[k];
+    }
+    return sum + tbl.len();
+}
+function llvm_str_tbl_missing_get(trigger) {
+    local tbl = {};
+    tbl["a"] <- 7;
+    if(trigger) return tbl["nope"];
+    return tbl["a"];
+}
+function llvm_str_tbl_missing_del(trigger) {
+    local tbl = {};
+    tbl["a"] <- 7;
+    if(trigger) return delete tbl["nope"];
+    return delete tbl["a"];
+}
+function llvm_str_tbl_reinit_alias(n) {
+    local total = 0;
+    for(local i = 0; i < n; i++) {
+        local a = {};
+        a["x"] <- 1;
+        local b = a;
+        a = {};
+        a["x"] <- 2;
+        total += b["x"] * 10 + a["x"];
+    }
+    return total;
+}
+for(local j = 0; j < 10; j++) {
+    if(llvm_str_tbl_churn(6) != 582) throw "llvm_str_tbl_churn";
+    if(llvm_str_tbl_mut_grow(40) != 1620) throw "llvm_str_tbl_mut_grow";
+    if(llvm_str_tbl_missing_get(0) != 7) throw "llvm_str_tbl_missing_get ok";
+    if(llvm_str_tbl_missing_del(0) != 7) throw "llvm_str_tbl_missing_del ok";
+    if(llvm_str_tbl_reinit_alias(4) != 48) throw "llvm_str_tbl_reinit_alias";
+}
+local tbl_get_caught = false;
+try { llvm_str_tbl_missing_get(1); } catch(e) { tbl_get_caught = true; }
+if(!tbl_get_caught) throw "llvm_str_tbl_missing_get throw";
+local tbl_del_caught = false;
+try { llvm_str_tbl_missing_del(1); } catch(e) { tbl_del_caught = true; }
+if(!tbl_del_caught) throw "llvm_str_tbl_missing_del throw";
+local saved_tlen = table_delegate.len;
+table_delegate.len = function() { return 1000; };
+if(llvm_str_tbl_churn(1) != 1074) { table_delegate.len = saved_tlen; throw "llvm_str_tbl_churn delegate guard"; }
+table_delegate.len = saved_tlen;
+if(llvm_str_tbl_churn(6) != 582) throw "llvm_str_tbl_churn delegate restore";
 )optkernels")));
         if(ctx.enabled){
-            for(auto name : {_SC("short_circuit_neg_float"), _SC("math_dload_helper"), _SC("math_inline_caller"), _SC("local_array_comparith"), _SC("fixed_array_sieve"), _SC("bitwise_and_not"), _SC("self_rec_fib"), _SC("self_rec_tak"), _SC("multi_float_vectors"), _SC("outer_closure_apply"), _SC("string_byte_hash"), _SC("string_param_glob"), _SC("string_param_at"), _SC("llvm_str_concat_heap"), _SC("llvm_str_case_slice"), _SC("llvm_str_glob_caller"), _SC("llvm_str_iarr_vm"), _SC("llvm_rec_cursor_parse")}) {
+            for(auto name : {_SC("short_circuit_neg_float"), _SC("math_dload_helper"), _SC("math_inline_caller"), _SC("local_array_comparith"), _SC("fixed_array_sieve"), _SC("bitwise_and_not"), _SC("self_rec_fib"), _SC("self_rec_tak"), _SC("multi_float_vectors"), _SC("outer_closure_apply"), _SC("string_byte_hash"), _SC("string_param_glob"), _SC("string_param_at"), _SC("llvm_str_concat_heap"), _SC("llvm_str_case_slice"), _SC("llvm_str_glob_caller"), _SC("llvm_str_iarr_vm"), _SC("llvm_rec_cursor_parse"), _SC("llvm_sub_parse_driver"), _SC("llvm_sub_tak_driver"), _SC("llvm_str_tbl_churn"), _SC("llvm_str_tbl_mut_grow")}) {
                 auto o = observation(v, name);
                 CHECK(o.compilation.compiled && o.direct.successes + o.frame.successes > 0);
             }
