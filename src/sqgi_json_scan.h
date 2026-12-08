@@ -29,16 +29,18 @@ static inline size_t sqgi_json_plain_span(const char *s, size_t n)
 {
     size_t i = 0;
 #if defined(SQGI_JSON_SSE2)
-    const __m128i v_quote = _mm_set1_epi8('"');
-    const __m128i v_bslash = _mm_set1_epi8('\\');
-    const __m128i v_ctrl = _mm_set1_epi8(31);
-    for (; n - i >= 16; i += 16) {
-        __m128i x = _mm_loadu_si128((const __m128i *)(s + i));
-        __m128i special = _mm_or_si128(_mm_cmpeq_epi8(x, v_quote),
-                                       _mm_cmpeq_epi8(x, v_bslash));
-        special = _mm_or_si128(special, _mm_cmpeq_epi8(_mm_min_epu8(x, v_ctrl), x));
-        int mask = _mm_movemask_epi8(special);
-        if (mask) return i + (size_t)sqgi_json_ctz32((unsigned)mask);
+    if (n >= 16) {
+        const __m128i v_quote = _mm_set1_epi8('"');
+        const __m128i v_bslash = _mm_set1_epi8('\\');
+        const __m128i v_ctrl = _mm_set1_epi8(31);
+        for (; n - i >= 16; i += 16) {
+            __m128i x = _mm_loadu_si128((const __m128i *)(s + i));
+            __m128i special = _mm_or_si128(_mm_cmpeq_epi8(x, v_quote),
+                                           _mm_cmpeq_epi8(x, v_bslash));
+            special = _mm_or_si128(special, _mm_cmpeq_epi8(_mm_min_epu8(x, v_ctrl), x));
+            int mask = _mm_movemask_epi8(special);
+            if (mask) return i + (size_t)sqgi_json_ctz32((unsigned)mask);
+        }
     }
 #elif defined(SQGI_JSON_NEON)
     for (; n - i >= 16; i += 16) {

@@ -159,6 +159,21 @@ public:
     bool Set(const SQObjectPtr &key, const SQObjectPtr &val);
     //returns true if a new slot has been created false if it was already present
     bool NewSlot(const SQObjectPtr &key,const SQObjectPtr &val);
+    // Fast path for fresh string-keyed insertion (moves val on empty main bucket).
+    inline bool NewSlotStrMove(const SQObjectPtr &key, SQObjectPtr &val)
+    {
+        SQHash h = _string(key)->Hash() & (_numofnodes - 1);
+        _HashNode *mp = &_nodes[h];
+        if (sq_type(mp->key) == OT_NULL && mp->next == NULL && mp != _firstfree) {
+            mp->key = key;
+            _Swap(mp->val, val);
+            _usednodes++;
+            return true;
+        }
+        bool created = NewSlot(key, val);
+        val.Null();
+        return created;
+    }
     SQInteger Next(bool getweakrefs,const SQObjectPtr &refpos, SQObjectPtr &outkey, SQObjectPtr &outval);
 
     SQInteger CountUsed(){ return _usednodes;}

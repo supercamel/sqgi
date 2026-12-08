@@ -84,19 +84,59 @@ struct JsonBuf {
 
 #define SQGI_JSON_KEY_CACHE_SIZE 64
 
+static inline unsigned sqgi_json_ctz64(uint64_t mask)
+{
+#if defined(_MSC_VER) && defined(_M_X64)
+    unsigned long idx = 0;
+    _BitScanForward64(&idx, mask);
+    return (unsigned)idx;
+#elif defined(__GNUC__) || defined(__clang__)
+    return (unsigned)__builtin_ctzll(mask);
+#else
+    unsigned idx = 0;
+    while ((mask & 1u) == 0) { mask >>= 1; idx++; }
+    return idx;
+#endif
+}
+
+/* Exact powers of 10 in IEEE 754 binary64 (10^0 .. 10^22). */
+static const double kJsonPow10[23] = {
+    1e0,  1e1,  1e2,  1e3,  1e4,  1e5,  1e6,  1e7,
+    1e8,  1e9,  1e10, 1e11, 1e12, 1e13, 1e14, 1e15,
+    1e16, 1e17, 1e18, 1e19, 1e20, 1e21, 1e22
+};
+
 typedef struct JsonParser {
-    HSQUIRRELVM  v;
+    HSQUIRRELVM    v;
     SQSharedState *ss;
-    const char  *src;
-    gsize        len;
-    gsize        pos;
-    int          depth;
+    const char    *src;
+    gsize          len;
+    gsize          pos;
+    int            depth;
     /* Set by failure paths; sq_throwerror is called by the outer entry. */
-    char         err[256];
-    JsonBuf      scratch;
-    SQObjectPtr  key_cache[SQGI_JSON_KEY_CACHE_SIZE];
-    JsonParser() : v(NULL), ss(NULL), src(NULL), len(0), pos(0), depth(0) {
+    char           err[256];
+    JsonBuf        scratch;
+    /* Bitmask-guarded direct-mapped caches: zero-cost init & teardown.
+     * Keys stay alive in parsed SQTables until sq_fn_json_parse returns.
+     * Short string values are refcounted and only cached for larger inputs. */
+    uint64_t       key_cache_mask;
+    uint64_t       val_cache_mask;
+    SQString      *key_cache[SQGI_JSON_KEY_CACHE_SIZE];
+    SQString      *val_cache[SQGI_JSON_KEY_CACHE_SIZE];
+
+    JsonParser()
+        : v(NULL), ss(NULL), src(NULL), len(0), pos(0), depth(0),
+          key_cache_mask(0), val_cache_mask(0) {
         err[0] = '\0';
+    }
+    ~JsonParser() {
+        uint64_t m = val_cache_mask;
+        while (m) {
+            unsigned idx = sqgi_json_ctz64(m);
+            m &= m - 1;
+            SQString *s = val_cache[idx];
+            if (--s->_uiRef == 0) s->Release();
+        }
     }
 } JsonParser;
 
@@ -152,17 +192,37 @@ static inline void make_string_obj(JsonParser *p, const char *s, size_t n, bool 
     }
     if (is_key) {
         unsigned slot = key_cache_slot(s, n);
-        SQObjectPtr &cached = p->key_cache[slot];
-        if (sq_type(cached) == OT_STRING) {
-            SQString *cs = _string(cached);
+        uint64_t bit = UINT64_C(1) << slot;
+        if (p->key_cache_mask & bit) {
+            SQString *cs = p->key_cache[slot];
             if ((size_t)cs->_len == n && memcmp(cs->_val, s, n) == 0) {
-                out = cached;
+                out = cs;
                 return;
             }
         }
         SQString *interned = SQString::Create(p->ss, s, (SQInteger)n);
-        cached = interned;
-        out = cached;
+        p->key_cache[slot] = interned;
+        p->key_cache_mask |= bit;
+        out = interned;
+        return;
+    }
+    if (n <= 24 && p->len >= 512) {
+        unsigned slot = key_cache_slot(s, n);
+        uint64_t bit = UINT64_C(1) << slot;
+        if (p->val_cache_mask & bit) {
+            SQString *cs = p->val_cache[slot];
+            if ((size_t)cs->_len == n && memcmp(cs->_val, s, n) == 0) {
+                out = cs;
+                return;
+            }
+            if (--cs->_uiRef == 0) cs->Release();
+        }
+        SQString *str = SQString::CreateUninterned(p->ss, (SQInteger)n, (SQInteger)n);
+        memcpy(str->_val, s, n);
+        str->_uiRef++;
+        p->val_cache[slot] = str;
+        p->val_cache_mask |= bit;
+        out = str;
         return;
     }
     SQString *str = SQString::CreateUninterned(p->ss, (SQInteger)n, (SQInteger)n);
@@ -171,6 +231,7 @@ static inline void make_string_obj(JsonParser *p, const char *s, size_t n, bool 
 }
 
 static int parse_value_into(JsonParser *p, SQObjectPtr &out);
+static int parse_value_no_ws(JsonParser *p, SQObjectPtr &out);
 
 /* Decode a \uXXXX escape into the codepoint cp. Advances p->pos past the
  * 4 hex digits. Returns FALSE on bad input. */
@@ -309,6 +370,7 @@ static int parse_number_into(JsonParser *p, SQObjectPtr &out)
     bool is_float = false;
     bool overflow = false;
     uint64_t magnitude = 0;
+    int sig_digits = 0;
 
     if (pos < len && src[pos] == '-') { negative = true; pos++; }
     if (pos < len && src[pos] == '0') {
@@ -326,11 +388,13 @@ static int parse_number_into(JsonParser *p, SQObjectPtr &out)
             }
             pos++;
         }
+        sig_digits = (int)(pos - dstart);
     } else {
         p->pos = pos;
         set_err(p, "invalid number"); return -1;
     }
 
+    int frac_digits = 0;
     if (pos < len && src[pos] == '.') {
         is_float = true;
         pos++;
@@ -338,17 +402,36 @@ static int parse_number_into(JsonParser *p, SQObjectPtr &out)
             p->pos = pos;
             set_err(p, "digit expected after '.'"); return -1;
         }
-        while (pos < len && (unsigned)(src[pos] - '0') <= 9u) pos++;
+        while (pos < len && (unsigned)(src[pos] - '0') <= 9u) {
+            unsigned digit = (unsigned)(src[pos] - '0');
+            frac_digits++;
+            if (sig_digits > 0 || digit != 0) {
+                sig_digits++;
+                if (sig_digits <= 15) magnitude = magnitude * 10 + digit;
+            }
+            pos++;
+        }
     }
+    int exp_val = 0;
+    bool exp_overflow = false;
     if (pos < len && (src[pos] == 'e' || src[pos] == 'E')) {
         is_float = true;
         pos++;
-        if (pos < len && (src[pos] == '+' || src[pos] == '-')) pos++;
+        bool exp_neg = false;
+        if (pos < len && (src[pos] == '+' || src[pos] == '-')) {
+            exp_neg = (src[pos] == '-');
+            pos++;
+        }
         if (pos >= len || (unsigned)(src[pos] - '0') > 9u) {
             p->pos = pos;
             set_err(p, "digit expected after exponent"); return -1;
         }
-        while (pos < len && (unsigned)(src[pos] - '0') <= 9u) pos++;
+        while (pos < len && (unsigned)(src[pos] - '0') <= 9u) {
+            if (exp_val < 10000) exp_val = exp_val * 10 + (src[pos] - '0');
+            else exp_overflow = true;
+            pos++;
+        }
+        if (exp_neg) exp_val = -exp_val;
     }
     p->pos = pos;
 
@@ -358,6 +441,19 @@ static int parse_number_into(JsonParser *p, SQObjectPtr &out)
             : (int64_t)magnitude;
         out = (SQInteger)result;
         return 0;
+    }
+    /* Clinger (1990) exact IEEE 754 fast path: <= 15 significant digits and
+     * |exp| <= 22 gives a single exact multiply/divide with zero rounding error. */
+    if (!exp_overflow && sig_digits <= 15) {
+        int total_exp = exp_val - frac_digits;
+        if (total_exp >= -22 && total_exp <= 22) {
+            double d = (total_exp >= 0)
+                ? (double)magnitude * kJsonPow10[total_exp]
+                : (double)magnitude / kJsonPow10[-total_exp];
+            if (negative) d = -d;
+            out = (SQFloat)d;
+            return 0;
+        }
     }
     double fast;
     if (sqgi_json_parse_double(src + start, src + pos, &fast)) {
@@ -414,15 +510,101 @@ static int parse_array_into(JsonParser *p, SQObjectPtr &out)
         p->v->Pop();
         return 0;
     }
-    arr->Reserve(8);
+    arr->Reserve(4);
+
+    /* Fast register loop for compact numeric arrays (integers & decimals). */
+    {
+        const char *src = p->src;
+        gsize len = p->len;
+        gsize pos = p->pos;
+        while (pos < len) {
+            unsigned char ch = (unsigned char)src[pos];
+            if (ch != '-' && (unsigned)(ch - '0') > 9u) break;
+            gsize elem_start = pos;
+            bool neg = false;
+            if (ch == '-') {
+                neg = true;
+                pos++;
+                if (pos >= len) { pos = elem_start; break; }
+                ch = (unsigned char)src[pos];
+            }
+            uint64_t mag = 0;
+            int sig_digits = 0;
+            if (ch == '0') {
+                pos++;
+                if (pos < len && (unsigned)(src[pos] - '0') <= 9u) { pos = elem_start; break; }
+            } else if ((unsigned)(ch - '1') <= 8u) {
+                gsize dstart = pos;
+                do {
+                    mag = mag * 10 + (unsigned)(src[pos] - '0');
+                    pos++;
+                } while (pos < len && (unsigned)(src[pos] - '0') <= 9u && (pos - dstart) < 18);
+                if (pos < len && (unsigned)(src[pos] - '0') <= 9u) { pos = elem_start; break; }
+                sig_digits = (int)(pos - dstart);
+            } else {
+                pos = elem_start;
+                break;
+            }
+
+            if (pos < len && (src[pos] == ',' || src[pos] == ']')) {
+                SQInteger val = neg ? -(SQInteger)mag : (SQInteger)mag;
+                arr->_values.push_back(SQObjectPtr(val));
+                if (src[pos] == ',') {
+                    pos++;
+                    continue;
+                }
+                p->pos = pos + 1;
+                p->depth--;
+                out = arr;
+                p->v->Pop();
+                return 0;
+            }
+
+            if (pos < len && src[pos] == '.') {
+                pos++;
+                if (pos >= len || (unsigned)(src[pos] - '0') > 9u) { pos = elem_start; break; }
+                int frac_digits = 0;
+                while (pos < len && (unsigned)(src[pos] - '0') <= 9u) {
+                    unsigned digit = (unsigned)(src[pos] - '0');
+                    frac_digits++;
+                    if (sig_digits > 0 || digit != 0) {
+                        sig_digits++;
+                        if (sig_digits <= 15) mag = mag * 10 + digit;
+                    }
+                    pos++;
+                }
+                if (sig_digits <= 15 && frac_digits <= 22 &&
+                    pos < len && (src[pos] == ',' || src[pos] == ']'))
+                {
+                    double d = (double)mag / kJsonPow10[frac_digits];
+                    if (neg) d = -d;
+                    arr->_values.push_back(SQObjectPtr((SQFloat)d));
+                    if (src[pos] == ',') {
+                        pos++;
+                        continue;
+                    }
+                    p->pos = pos + 1;
+                    p->depth--;
+                    out = arr;
+                    p->v->Pop();
+                    return 0;
+                }
+            }
+            pos = elem_start;
+            break;
+        }
+        p->pos = pos;
+    }
+
     SQObjectPtr item;
     for (;;) {
-        if (parse_value_into(p, item) < 0) return -1;
+        skip_ws(p);
+        if (parse_value_no_ws(p, item) < 0) return -1;
         arr->_values.push_back(SQObjectPtr());
         _Swap(arr->_values.back(), item);
         skip_ws(p);
         int c = peek(p);
-        if (c == ',') { p->pos++; skip_ws(p); continue; }
+        if (c == ',') { p->pos++; continue; }
         if (c == ']') {
             p->pos++;
             p->depth--;
@@ -453,15 +635,32 @@ static int parse_object_into(JsonParser *p, SQObjectPtr &out)
     }
     SQObjectPtr key, val;
     for (;;) {
-        skip_ws(p);
-        if (SQGI_JSON_UNLIKELY(peek(p) != '"')) { set_err(p, "expected string key"); return -1; }
+        if (SQGI_JSON_UNLIKELY(p->pos >= p->len || p->src[p->pos] != '"')) {
+            skip_ws(p);
+            if (SQGI_JSON_UNLIKELY(peek(p) != '"')) { set_err(p, "expected string key"); return -1; }
+        }
         if (parse_string_into(p, true, key) < 0) return -1;
+        if (SQGI_JSON_LIKELY(p->pos < p->len && p->src[p->pos] == ':')) {
+            p->pos++;
+        } else {
+            skip_ws(p);
+            if (SQGI_JSON_UNLIKELY(peek(p) != ':')) { set_err(p, "expected ':'"); return -1; }
+            p->pos++;
+        }
         skip_ws(p);
-        if (SQGI_JSON_UNLIKELY(peek(p) != ':')) { set_err(p, "expected ':'"); return -1; }
-        p->pos++;
-        skip_ws(p);
-        if (parse_value_into(p, val) < 0) return -1;
-        tbl->NewSlot(key, val);
+        if (parse_value_no_ws(p, val) < 0) return -1;
+        tbl->NewSlotStrMove(key, val);
+        if (SQGI_JSON_LIKELY(p->pos < p->len)) {
+            char ch = p->src[p->pos];
+            if (ch == ',') { p->pos++; continue; }
+            if (ch == '}') {
+                p->pos++;
+                p->depth--;
+                out = tbl;
+                p->v->Pop();
+                return 0;
+            }
+        }
         skip_ws(p);
         int c = peek(p);
         if (c == ',') { p->pos++; continue; }
@@ -476,9 +675,8 @@ static int parse_object_into(JsonParser *p, SQObjectPtr &out)
     }
 }
 
-static int parse_value_into(JsonParser *p, SQObjectPtr &out)
+static int parse_value_no_ws(JsonParser *p, SQObjectPtr &out)
 {
-    skip_ws(p);
     int c = peek(p);
     if (SQGI_JSON_UNLIKELY(c < 0)) { set_err(p, "unexpected end of input"); return -1; }
     if (c == '"') return parse_string_into(p, false, out);
@@ -501,20 +699,26 @@ static int parse_value_into(JsonParser *p, SQObjectPtr &out)
     return -1;
 }
 
+static int parse_value_into(JsonParser *p, SQObjectPtr &out)
+{
+    skip_ws(p);
+    return parse_value_no_ws(p, out);
+}
+
 static SQInteger sq_fn_json_parse(HSQUIRRELVM v)
 {
-    const SQChar *text = NULL;
-    SQInteger len = 0;
-    if (SQ_FAILED(sq_getstringandsize(v, 2, &text, &len)) || !text)
+    SQInteger top = v->_top - v->_stackbase;
+    if (SQGI_JSON_UNLIKELY(top < 2 || sq_type(stack_get(v, 2)) != OT_STRING))
         return sq_throwerror(v, "json.parse: expected a string");
+    SQString *input = _string(stack_get(v, 2));
 
     JsonParser p;
     p.v = v;
     p.ss = _ss(v);
-    p.src = text;
-    p.len = (gsize)len;
+    p.src = input->_val;
+    p.len = (gsize)input->_len;
 
-    SQInteger before = sq_gettop(v);
+    SQInteger before = top;
     SQObjectPtr result;
     if (parse_value_into(&p, result) < 0) {
         sq_settop(v, before);
@@ -526,7 +730,7 @@ static SQInteger sq_fn_json_parse(HSQUIRRELVM v)
         return sq_throwerror(v, msg);
     }
     skip_ws(&p);
-    if (p.pos != p.len) {
+    if (SQGI_JSON_UNLIKELY(p.pos != p.len)) {
         sq_settop(v, before);
         int line, col;
         compute_line_col(p.src, p.pos, &line, &col);
@@ -549,11 +753,15 @@ struct JsonWriter {
     JsonWriter() : indent(0), depth(0) { err[0] = '\0'; }
 };
 
+template <bool Pretty>
 static int write_value(HSQUIRRELVM v, SQInteger idx, JsonWriter *w);
+template <bool Pretty>
+static int write_array(HSQUIRRELVM v, SQInteger idx, JsonWriter *w);
+template <bool Pretty>
+static int write_table(HSQUIRRELVM v, SQInteger idx, JsonWriter *w);
 
 static inline void write_newline_indent(JsonWriter *w)
 {
-    if (SQGI_JSON_LIKELY(w->indent <= 0)) return;
     size_t sp = (size_t)(w->depth * w->indent);
     w->out.reserve_more(1 + sp);
     w->out.data[w->out.len++] = '\n';
@@ -563,18 +771,13 @@ static inline void write_newline_indent(JsonWriter *w)
     }
 }
 
-static void write_escaped_string(JsonWriter *w, const char *s, gsize n)
+static void write_escaped_string_slow(JsonWriter *w, const char *s, gsize n, gsize i)
 {
-    w->out.reserve_more(n + 2);
-    w->out.data[w->out.len++] = '"';
-    gsize i = 0;
+    if (i) {
+        memcpy(w->out.data + w->out.len, s, i);
+        w->out.len += i;
+    }
     while (i < n) {
-        gsize span = sqgi_json_plain_span(s + i, n - i);
-        if (span) {
-            w->out.append(s + i, span);
-            i += span;
-            if (i == n) break;
-        }
         unsigned char c = (unsigned char)s[i++];
         switch (c) {
         case '"':  w->out.append("\\\"", 2); break;
@@ -593,11 +796,52 @@ static void write_escaped_string(JsonWriter *w, const char *s, gsize n)
                 w->out.push_c((char)c);
             }
         }
+        if (i < n) {
+            gsize span = sqgi_json_plain_span(s + i, n - i);
+            if (span) {
+                w->out.append(s + i, span);
+                i += span;
+            }
+        }
     }
     w->out.push_c('"');
 }
 
-static inline void write_int64(JsonBuf &out, SQInteger n)
+static inline void write_escaped_string(JsonWriter *w, const char *s, gsize n)
+{
+    w->out.reserve_more(n + 2);
+    gsize span = sqgi_json_plain_span(s, n);
+    if (SQGI_JSON_LIKELY(span == n)) {
+        char *dst = w->out.data + w->out.len;
+        dst[0] = '"';
+        if (n) memcpy(dst + 1, s, n);
+        dst[n + 1] = '"';
+        w->out.len += n + 2;
+        return;
+    }
+    w->out.data[w->out.len++] = '"';
+    write_escaped_string_slow(w, s, n, span);
+}
+
+static inline void write_escaped_key_compact(JsonWriter *w, const char *s, gsize n)
+{
+    w->out.reserve_more(n + 3);
+    gsize span = sqgi_json_plain_span(s, n);
+    if (SQGI_JSON_LIKELY(span == n)) {
+        char *dst = w->out.data + w->out.len;
+        dst[0] = '"';
+        if (n) memcpy(dst + 1, s, n);
+        dst[n + 1] = '"';
+        dst[n + 2] = ':';
+        w->out.len += n + 3;
+        return;
+    }
+    w->out.data[w->out.len++] = '"';
+    write_escaped_string_slow(w, s, n, span);
+    w->out.push_c(':');
+}
+
+static void write_int64_slow(JsonBuf &out, SQInteger n)
 {
     static const char digits2[201] =
         "0001020304050607080910111213141516171819"
@@ -605,7 +849,7 @@ static inline void write_int64(JsonBuf &out, SQInteger n)
         "4041424344454647484950515253545556575859"
         "6061626364656667686970717273747576777879"
         "8081828384858687888990919293949596979899";
-    char buf[32], *end = buf + sizeof(buf), *q = end;
+    char buf[24], *end = buf + sizeof(buf), *q = end;
     uint64_t mag = n < 0 ? UINT64_C(0) - (uint64_t)n : (uint64_t)n;
     while (mag >= 100) {
         unsigned r = (unsigned)(mag % 100);
@@ -622,7 +866,33 @@ static inline void write_int64(JsonBuf &out, SQInteger n)
         *--q = (char)('0' + mag);
     }
     if (n < 0) *--q = '-';
-    out.append(q, (size_t)(end - q));
+    size_t len = (size_t)(end - q);
+    memcpy(out.data + out.len, q, len);
+    out.len += len;
+}
+
+static inline void write_int64(JsonBuf &out, SQInteger n)
+{
+    static const char digits2[201] =
+        "0001020304050607080910111213141516171819"
+        "2021222324252627282930313233343536373839"
+        "4041424344454647484950515253545556575859"
+        "6061626364656667686970717273747576777879"
+        "8081828384858687888990919293949596979899";
+    out.reserve_more(24);
+    if ((uint64_t)n < 100u) {
+        char *dst = out.data + out.len;
+        if ((uint64_t)n < 10u) {
+            dst[0] = (char)('0' + n);
+            out.len += 1;
+        } else {
+            dst[0] = digits2[n * 2];
+            dst[1] = digits2[n * 2 + 1];
+            out.len += 2;
+        }
+        return;
+    }
+    write_int64_slow(out, n);
 }
 
 /* Scalars never call user code and do not need VM stack traffic. A return
@@ -641,25 +911,23 @@ static inline int write_primitive(const SQObject &value, JsonWriter *w)
         return 0;
     }
     case OT_FLOAT: {
-        SQFloat f = _float(value);
-        double d = (double)f;
-        if (SQGI_JSON_UNLIKELY(isnan(d) || isinf(d))) {
+        double d = (double)_float(value);
+        w->out.reserve_more(G_ASCII_DTOSTR_BUF_SIZE + 4);
+        char *dst = w->out.data + w->out.len;
+        size_t length = sqgi_json_format_double_json(dst, G_ASCII_DTOSTR_BUF_SIZE + 2, d);
+        if (SQGI_JSON_LIKELY(length > 0)) {
+            w->out.len += length;
+            return 0;
+        }
+        if (isnan(d) || isinf(d)) {
             g_snprintf(w->err, sizeof(w->err),
                 "json.stringify: %s is not representable in JSON",
                 isnan(d) ? "NaN" : "Infinity");
             return -1;
         }
-        w->out.reserve_more(G_ASCII_DTOSTR_BUF_SIZE + 4);
-        char *dst = w->out.data + w->out.len;
-        size_t length = sqgi_json_format_double(dst, G_ASCII_DTOSTR_BUF_SIZE - 1, d);
-        if (!length) {
-            g_ascii_dtostr(dst, G_ASCII_DTOSTR_BUF_SIZE, d);
-            length = strlen(dst);
-        }
+        g_ascii_dtostr(dst, G_ASCII_DTOSTR_BUF_SIZE, d);
+        length = strlen(dst);
         w->out.len += length;
-        /* Floats that happen to print without a '.' or exponent would
-         * round-trip as integers. Append ".0" to preserve the JSON
-         * number-is-fractional convention and the Squirrel type. */
         bool fractional = false;
         for (size_t k = 0; k < length; k++) {
             char c = dst[k];
@@ -682,57 +950,96 @@ static inline int write_primitive(const SQObject &value, JsonWriter *w)
     }
 }
 
-static int write_item(HSQUIRRELVM v, const SQObjectPtr &value, JsonWriter *w)
+template <bool Pretty>
+static int write_non_primitive(HSQUIRRELVM v, const SQObjectPtr &raw, JsonWriter *w)
 {
     if (SQGI_JSON_UNLIKELY(w->depth > SQGI_JSON_MAX_DEPTH)) {
         g_strlcpy(w->err, "json.stringify: nesting too deep (cycle?)", sizeof(w->err));
         return -1;
     }
-    int r = write_primitive(value, w);
+    SQObjectType t = sq_type(raw);
+    if (t == OT_ARRAY) {
+        v->Push(raw);
+        int r = write_array<Pretty>(v, -1, w);
+        v->Pop();
+        return r;
+    }
+    if (t == OT_TABLE) {
+        v->Push(raw);
+        int r = write_table<Pretty>(v, -1, w);
+        v->Pop();
+        return r;
+    }
+    SQObjectPtr item = _realval(raw);
+    int r = write_primitive(item, w);
     if (r != 1) return r;
-    // Root every non-scalar before recursion: _tojson may resize containers,
-    // grow the VM stack, remove this value from its parent, or collect garbage.
-    v->Push(value);
-    r = write_value(v, -1, w);
-    sq_poptop(v);
+    v->Push(item);
+    r = write_value<Pretty>(v, -1, w);
+    v->Pop();
     return r;
 }
 
+template <bool Pretty>
 static int write_array(HSQUIRRELVM v, SQInteger idx, JsonWriter *w)
 {
     SQArray *array = _array(stack_get(v, idx)); // kept alive by the VM stack
     SQInteger len = array->Size();
     if (len == 0) { w->out.append("[]", 2); return 0; }
+    if (!Pretty && len > 8) {
+        SQObjectType t0 = sq_type(array->_values[0]);
+        size_t mult = (t0 == OT_FLOAT) ? 8 : (t0 == OT_INTEGER ? 6 : 4);
+        size_t est = (size_t)(len <= 65536 ? len * mult : len * 2);
+        w->out.reserve_more(est);
+    }
     w->out.push_c('[');
     w->depth++;
-    for (SQInteger i = 0; i < len; i++) {
-        if (i > 0) w->out.push_c(',');
-        write_newline_indent(w);
-        if (SQGI_JSON_UNLIKELY(i >= array->Size())) {
-            g_snprintf(w->err, sizeof(w->err), "json.stringify: failed to read array element %d", (int)i);
-            return -1;
+    SQInteger i = 0;
+    if (!Pretty && len > 4 && sq_type(array->_values[0]) == OT_FLOAT) {
+        const SQObjectPtr *vals = &array->_values[0];
+        for (; i < len && sq_type(vals[i]) == OT_FLOAT; i++) {
+            w->out.reserve_more(32);
+            if (i > 0) w->out.data[w->out.len++] = ',';
+            double d = (double)_float(vals[i]);
+            size_t n = sqgi_json_format_double_json(w->out.data + w->out.len, 30, d);
+            if (SQGI_JSON_LIKELY(n > 0)) {
+                w->out.len += n;
+            } else {
+                if (i > 0) w->out.len--; /* undo ',' */
+                break;
+            }
         }
+    }
+    for (; i < len; i++) {
+        if (i > 0) w->out.push_c(',');
+        if (Pretty) write_newline_indent(w);
         const SQObjectPtr &raw = array->_values[i];
         int r = write_primitive(raw, w);
-        if (r == 0) continue;
+        if (SQGI_JSON_LIKELY(r == 0)) continue;
         if (r < 0) return -1;
-        SQObjectPtr item = _realval(raw);
-        if (write_item(v, item, w) < 0) return -1;
+        if (write_non_primitive<Pretty>(v, raw, w) < 0) return -1;
         array = _array(stack_get(v, idx));
+        if (SQGI_JSON_UNLIKELY(i + 1 < len && i + 1 >= array->Size())) {
+            g_snprintf(w->err, sizeof(w->err), "json.stringify: failed to read array element %d", (int)(i + 1));
+            return -1;
+        }
     }
     w->depth--;
-    write_newline_indent(w);
+    if (Pretty) write_newline_indent(w);
     w->out.push_c(']');
     return 0;
 }
 
+template <bool Pretty>
 static int write_table(HSQUIRRELVM v, SQInteger idx, JsonWriter *w)
 {
     SQTable *table = _table(stack_get(v, idx));
+    SQInteger used = table->CountUsed();
+    if (used == 0) { w->out.append("{}", 2); return 0; }
     w->out.push_c('{');
     w->depth++;
     bool first = true;
-    for (SQInteger i = 0; i < table->Capacity(); i++) {
+    SQInteger cap = table->Capacity();
+    for (SQInteger i = 0; i < cap; i++) {
         const SQObjectPtr *kptr = NULL, *vptr = NULL;
         if (!table->RawSlotAt(i, &kptr, &vptr)) continue;
         if (SQGI_JSON_UNLIKELY(sq_type(*kptr) != OT_STRING)) {
@@ -741,36 +1048,45 @@ static int write_table(HSQUIRRELVM v, SQInteger idx, JsonWriter *w)
         }
         if (!first) w->out.push_c(',');
         first = false;
-        write_newline_indent(w);
-        write_escaped_string(w, _stringval(*kptr), (gsize)_string(*kptr)->_len);
-        w->out.push_c(':');
-        if (w->indent > 0) w->out.push_c(' ');
+        if (Pretty) {
+            write_newline_indent(w);
+            write_escaped_string(w, _stringval(*kptr), (gsize)_string(*kptr)->_len);
+            w->out.append(": ", 2);
+        } else {
+            write_escaped_key_compact(w, _stringval(*kptr), (gsize)_string(*kptr)->_len);
+        }
         const SQObjectPtr &raw = *vptr;
         int r = write_primitive(raw, w);
-        if (r == 0) continue;
+        if (SQGI_JSON_LIKELY(r == 0)) {
+            if (--used == 0) break;
+            continue;
+        }
         if (r < 0) return -1;
-        SQObjectPtr val = _realval(raw);
-        if (write_item(v, val, w) < 0) return -1;
+        if (write_non_primitive<Pretty>(v, raw, w) < 0) return -1;
         table = _table(stack_get(v, idx));
+        cap = table->Capacity();
+        if (--used == 0) break;
     }
     w->depth--;
-    if (!first) write_newline_indent(w);
+    if (Pretty && !first) write_newline_indent(w);
     w->out.push_c('}');
     return 0;
 }
 
+template <bool Pretty>
 static int write_value(HSQUIRRELVM v, SQInteger idx, JsonWriter *w)
 {
     if (SQGI_JSON_UNLIKELY(w->depth > SQGI_JSON_MAX_DEPTH)) {
         g_strlcpy(w->err, "json.stringify: nesting too deep (cycle?)", sizeof(w->err));
         return -1;
     }
-    int primitive = write_primitive(stack_get(v, idx), w);
+    const SQObjectPtr &val = stack_get(v, idx);
+    int primitive = write_primitive(val, w);
     if (primitive != 1) return primitive;
-    SQObjectType t = sq_gettype(v, idx);
+    SQObjectType t = sq_type(val);
     switch(t) {
-    case OT_ARRAY:  return write_array(v, idx, w);
-    case OT_TABLE:  return write_table(v, idx, w);
+    case OT_ARRAY:  return write_array<Pretty>(v, idx, w);
+    case OT_TABLE:  return write_table<Pretty>(v, idx, w);
     case OT_INSTANCE: {
         /* Try _tojson metamethod. */
         SQInteger aidx = (idx < 0) ? sq_gettop(v) + idx + 1 : idx;
@@ -787,7 +1103,7 @@ static int write_value(HSQUIRRELVM v, SQInteger idx, JsonWriter *w)
                 return -1;
             }
             w->depth++;
-            int r = write_value(v, -1, w);
+            int r = write_value<Pretty>(v, -1, w);
             w->depth--;
             sq_pop(v, 2); /* result, closure */
             return r;
@@ -806,12 +1122,12 @@ static int write_value(HSQUIRRELVM v, SQInteger idx, JsonWriter *w)
 
 static SQInteger sq_fn_json_stringify(HSQUIRRELVM v)
 {
-    SQInteger top = sq_gettop(v);
-    if (top < 2)
+    SQInteger top = v->_top - v->_stackbase;
+    if (SQGI_JSON_UNLIKELY(top < 2))
         return sq_throwerror(v, "json.stringify: missing value");
     int indent = 0;
-    if (top >= 3 && sq_gettype(v, 3) == OT_INTEGER) {
-        SQInteger n; sq_getinteger(v, 3, &n);
+    if (SQGI_JSON_UNLIKELY(top >= 3 && sq_type(stack_get(v, 3)) == OT_INTEGER)) {
+        SQInteger n = _integer(stack_get(v, 3));
         if (n < 0) n = 0;
         if (n > 16) n = 16;
         indent = (int)n;
@@ -820,7 +1136,9 @@ static SQInteger sq_fn_json_stringify(HSQUIRRELVM v)
     JsonWriter w;
     w.indent = indent;
 
-    if (write_value(v, 2, &w) < 0) {
+    int rc = (indent > 0) ? write_value<true>(v, 2, &w)
+                          : write_value<false>(v, 2, &w);
+    if (SQGI_JSON_UNLIKELY(rc < 0)) {
         char msg[200];
         g_strlcpy(msg, w.err[0] ? w.err : "json.stringify: error",
                   sizeof(msg));
