@@ -147,6 +147,15 @@ public:
         return true;
     }
     void Remove(const SQObjectPtr &key);
+    inline SQInteger Capacity() const { return _numofnodes; }
+    inline bool RawSlotAt(SQInteger idx, const SQObjectPtr **out_key, const SQObjectPtr **out_val) const {
+        if((SQUnsignedInteger)idx >= (SQUnsignedInteger)_numofnodes) return false;
+        const _HashNode *n = &_nodes[idx];
+        if(sq_type(n->key) == OT_NULL) return false;
+        *out_key = &n->key;
+        *out_val = &n->val;
+        return true;
+    }
     bool Set(const SQObjectPtr &key, const SQObjectPtr &val);
     //returns true if a new slot has been created false if it was already present
     bool NewSlot(const SQObjectPtr &key,const SQObjectPtr &val);
