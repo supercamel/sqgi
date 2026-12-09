@@ -155,6 +155,15 @@ static SQInteger ir_table_get(SQTable *tbl, SQString *key, SQObjectPtr *out) {
     return 0;
 }
 
+static SQInteger ir_class_get(SQClass *cls, SQString *key, SQObjectPtr *out) {
+    if(!cls) { out->Null(); return 0; }
+    SQObjectPtr k(key);
+    SQObjectPtr v;
+    if(cls->Get(k, v)) { *out = v; return 1; }
+    out->Null();
+    return 0;
+}
+
 static void ir_ensure_stack(SQVM *vm, SQInteger needed) {
     if(needed > (SQInteger)vm->_stack.size()) {
         vm->_stack.resize(needed);
@@ -442,6 +451,7 @@ enum IROp : uint8_t {
     IR_NEW_TABLE,     // imm_i = capacity -> T_PTR (virtualizable!)
     IR_TABLE_SETK,    // args[0] = T_PTR (SQTable*), args[1] = val, key = SQString*
     IR_TABLE_GETK,    // args[0] = T_PTR (SQTable*), key = SQString* -> T_BOXED
+    IR_CLASS_GETK,    // args[0] = T_PTR (SQClass*), key = SQString* -> T_BOXED
     IR_INSTANCEOF,    // args[0] = lhs (T_PTR or T_BOXED), args[1] = rhs_cls (T_BOXED or T_PTR) -> T_BOOL
     IR_EQ_NULL,       // args[0] = T_BOXED, subop = is_ne -> T_BOOL
     IR_TYPEOF_IS,     // args[0] = T_BOXED, imm_i = expected SQObjectType, subop = is_ne -> T_BOOL
@@ -1553,14 +1563,24 @@ struct IRBuilder {
                         break;
                     }
                 }
-                // Delegate / roottable lookup via OT_INSTANCE (ONLY immutable class/closure constants like `Vector`/`Quaternion`!)
+                // Static class member read (e.g. `Environment.EQUATORIAL_RADIUS`, `Coordinate.EQUATORIAL_RADIUS`)
+                if(has_str_key && fb && ip < (SQInteger)fb->sites.size() && fb->sites[ip].lhs_types == SQ_FB_CLASS) {
+                    int32_t did = snapshot_deopt(cur_bb, ip);
+                    IRVal cp = ensure_ptr(cur_bb, rv, OT_CLASS, did);
+                    IRVal gv = F.emit(cur_bb, IR_CLASS_GETK, T_BOXED, {cp}, did);
+                    F.insts[gv].key = key_str;
+                    rwrite(i._arg0, gv);
+                    break;
+                }
+                // Delegate / roottable lookup via OT_INSTANCE (immutable class/closure/float constants like `Vector`/`Quaternion`/`TAU`/`PI`)
                 if(is_k && has_str_key && sample_clo && sample_clo->_root &&
                    sq_type(sample_clo->_root->_obj) == OT_TABLE && fb && ip < (SQInteger)fb->sites.size() &&
                    (fb->sites[ip].lhs_types & SQ_FB_INSTANCE) && fb->sites[ip].shape_count == 0) {
                     SQTable *rtbl = _table(sample_clo->_root->_obj);
                     SQObjectPtr rv_root;
                     if(!rtbl->_delegate && rtbl->Get(SQObjectPtr(key_str), rv_root) &&
-                       (sq_type(rv_root) == OT_CLASS || sq_type(rv_root) == OT_CLOSURE || sq_type(rv_root) == OT_NATIVECLOSURE)) {
+                       (sq_type(rv_root) == OT_CLASS || sq_type(rv_root) == OT_CLOSURE ||
+                        sq_type(rv_root) == OT_NATIVECLOSURE || sq_type(rv_root) == OT_FLOAT)) {
                         F.needs_epoch = true;
                         int32_t did = snapshot_deopt(cur_bb, ip);
                         F.emit(cur_bb, IR_GUARD_EPOCH, T_VOID, {}, did);
@@ -1798,6 +1818,46 @@ struct IRBuilder {
                     pop_frame(); return false;
                 }
                 const SQObject &to = _weakref(sf.calls[0].weak_target)->_obj;
+
+                // Builtin shortcut: assert(cond [, msg]) -> guard cond truthy, else deopt to throw!
+                if(pi.prep_ip >= 0 && (i._arg3 == 2 || i._arg3 == 3) && sq_type(to) == OT_NATIVECLOSURE &&
+                   scstrcmp(_stringval(SQObjectPtr(pi.key)), _SC("assert")) == 0 &&
+                   sample_clo && sample_clo->_root && sq_type(sample_clo->_root->_obj) == OT_TABLE) {
+                    SQNativeClosure *nc = _nativeclosure(to);
+                    SQObjectPtr aval;
+                    if(!nc->_env && _table(sample_clo->_root->_obj)->Get(SQObjectPtr(pi.key), aval) &&
+                       sq_type(aval) == OT_NATIVECLOSURE && _nativeclosure(aval) == nc) {
+                        F.needs_epoch = true;
+                        int32_t did = snapshot_deopt(cur_bb, deopt_ip);
+                        F.emit(cur_bb, IR_GUARD_EPOCH, T_VOID, {}, did);
+                        if(sq_type(sf.calls[0].weak_class) == OT_WEAKREF &&
+                           sq_type(_weakref(sf.calls[0].weak_class)->_obj) == OT_CLASS) {
+                            SQClass *mcls = _class(_weakref(sf.calls[0].weak_class)->_obj);
+                            if(!mcls->_locked) { pop_frame(); return false; }
+                            F.track_class(mcls);
+                            IRVal rp = ensure_ptr(cur_bb, pi.recv_val, OT_INSTANCE, did);
+                            IRVal gc = F.emit(cur_bb, IR_GUARD_CLASS, T_VOID, {rp}, did);
+                            F.insts[gc].cls = mcls;
+                        }
+                        IRVal cond = ensure_bool(cur_bb, rread(i._arg2 + 1));
+                        F.emit(cur_bb, IR_GUARD_TRUE, T_VOID, {cond}, did);
+                        IRVal nul = emit_k_null(cur_bb);
+                        if(is_tail) {
+                            if(stack_frames.size() == 1) {
+                                F.emit(cur_bb, IR_RET, T_VOID, {nul});
+                                F.blocks[cur_bb].terminated = true;
+                            } else {
+                                ssa.write_var(cur_af.ret_var, cur_bb, nul);
+                                F.add_edge(cur_bb, cur_af.ret_bb);
+                                IRVal jb = F.emit(cur_bb, IR_BR, T_VOID); F.insts[jb].succ0 = cur_af.ret_bb;
+                                F.blocks[cur_bb].terminated = true;
+                            }
+                        } else {
+                            rwrite(i._arg0, nul);
+                        }
+                        break;
+                    }
+                }
 
                 // Builtin shortcuts: tofloat(), tointeger(), len() (ONLY when verified against actual default-delegate native closure!)
                 if(pi.prep_ip >= 0 && i._arg3 == 1 && sq_type(to) == OT_NATIVECLOSURE) {
@@ -2513,6 +2573,7 @@ static void opt_escape_and_sroa(IRFunc &F) {
                 bool is_phi = cand_is_phi.count(al) > 0;
                 if(ins.op == IR_PHI && candidates.count(id)) {
                     escape_deps.push_back({id, al});
+                    escape_deps.push_back({al, id});
                     continue;
                 }
                 if(!is_tbl && ins.op == IR_GET_FIELD && ai == 0) {
@@ -2678,46 +2739,53 @@ static void opt_escape_and_sroa(IRFunc &F) {
             // AND snapshotting VirtualObjDeopt inline at each guard's exact program point!
             std::unordered_set<int32_t> snapshotted_deopts;
             for(IRBlockId b : rpo) {
-                for(IRVal id : F.blocks[b].insns) {
-                    IRInst &ins = F.insts[id];
-                    if(ins.dead) continue;
-                    if(ins.deopt_id >= 0 && !snapshotted_deopts.count(ins.deopt_id)) {
-                        DeoptInfo &di = F.deopts[ins.deopt_id];
-                        if(deopt_refs_alloc(di, al)) {
-                            snapshotted_deopts.insert(ins.deopt_id);
+                std::vector<IRVal> insns_copy = F.blocks[b].insns;
+                for(IRVal id : insns_copy) {
+                    if(F.insts[id].dead) continue;
+                    int32_t did = F.insts[id].deopt_id;
+                    if(did >= 0 && !snapshotted_deopts.count(did)) {
+                        if(deopt_refs_alloc(F.deopts[did], al)) {
+                            snapshotted_deopts.insert(did);
                             VirtualObjDeopt vo;
                             vo.alloc_val = al;
                             vo.is_table = false;
                             vo.cls = cls;
                             for(SQInteger f = 0; f < nf; ++f) vo.field_vals.push_back(ssa.read_var(fvars[f], b));
-                            di.virtual_objs.push_back(std::move(vo));
+                            F.deopts[did].virtual_objs.push_back(std::move(vo));
                         }
                     }
-                    if(ins.op == IR_SET_FIELD && resolve_alloc(ins.args[0]) == al) {
-                        ssa.write_var(fvars[ins.field_idx], b, ins.args[1]);
-                        ins.dead = true;
-                    } else if(ins.op == IR_GET_FIELD && resolve_alloc(ins.args[0]) == al) {
-                        IRVal fv = ssa.read_var(fvars[ins.field_idx], b);
-                        ins.dead = true;
+                    IROp op = F.insts[id].op;
+                    if(op == IR_SET_FIELD && resolve_alloc(F.insts[id].args[0]) == al) {
+                        ssa.write_var(fvars[F.insts[id].field_idx], b, F.insts[id].args[1]);
+                        F.insts[id].dead = true;
+                    } else if(op == IR_GET_FIELD && resolve_alloc(F.insts[id].args[0]) == al) {
+                        IRVal fv = ssa.read_var(fvars[F.insts[id].field_idx], b);
+                        F.insts[id].dead = true;
                         replace_all_uses(F, id, fv);
-                    } else if(ins.op == IR_GUARD_CLASS && resolve_alloc(ins.args[0]) == al) {
-                        ins.dead = true;
-                    } else if(ins.op == IR_GUARD_TAG && resolve_alloc(ins.args[0]) == al && ins.imm_i == OT_INSTANCE) {
-                        ins.dead = true;
+                    } else if(op == IR_GUARD_CLASS && resolve_alloc(F.insts[id].args[0]) == al) {
+                        F.insts[id].dead = true;
+                    } else if(op == IR_GUARD_TAG && resolve_alloc(F.insts[id].args[0]) == al && F.insts[id].imm_i == OT_INSTANCE) {
+                        F.insts[id].dead = true;
                         replace_all_uses(F, id, al);
-                    } else if(ins.op == IR_IS_TRUTHY && resolve_alloc(ins.args[0]) == al) {
+                    } else if(op == IR_IS_TRUTHY && resolve_alloc(F.insts[id].args[0]) == al) {
+                        IRInst &ins = F.insts[id];
                         ins.op = IR_K_BOOL; ins.args.clear(); ins.imm_i = 1; ins.deopt_id = -1;
-                    } else if(ins.op == IR_EQ_NULL && resolve_alloc(ins.args[0]) == al) {
+                    } else if(op == IR_EQ_NULL && resolve_alloc(F.insts[id].args[0]) == al) {
+                        IRInst &ins = F.insts[id];
                         ins.op = IR_K_BOOL; ins.args.clear(); ins.imm_i = ins.subop ? 1 : 0; ins.deopt_id = -1;
-                    } else if(ins.op == IR_TYPEOF_IS && resolve_alloc(ins.args[0]) == al) {
+                    } else if(op == IR_TYPEOF_IS && resolve_alloc(F.insts[id].args[0]) == al) {
+                        IRInst &ins = F.insts[id];
                         bool eq = (ins.imm_i == OT_INSTANCE);
                         ins.op = IR_K_BOOL; ins.args.clear(); ins.imm_i = (ins.subop ? !eq : eq) ? 1 : 0; ins.deopt_id = -1;
-                    } else if(ins.op == IR_SET_FIELD && inplace_store_of.count(al) && inplace_store_of[al] == id) {
+                    } else if(op == IR_SET_FIELD && inplace_store_of.count(al) && inplace_store_of[al] == id) {
+                        IRVal dst_p = F.insts[id].args[0];
+                        std::vector<IRVal> new_args;
+                        new_args.reserve((size_t)nf + 1);
+                        new_args.push_back(dst_p);
+                        for(SQInteger f = 0; f < nf; ++f) new_args.push_back(ssa.read_var(fvars[f], b));
+                        IRInst &ins = F.insts[id];
                         ins.op = IR_INPLACE_SET_INST;
-                        IRVal dst_p = ins.args[0];
-                        ins.args.clear();
-                        ins.args.push_back(dst_p);
-                        for(SQInteger f = 0; f < nf; ++f) ins.args.push_back(ssa.read_var(fvars[f], b));
+                        ins.args = std::move(new_args);
                         ins.cls = cls; // class of the stored VInst!
                     }
                 }
@@ -2765,14 +2833,16 @@ static void opt_escape_and_sroa(IRFunc &F) {
                 }
             } else {
                 for(IRBlockId b : rpo) {
-                    for(IRVal id : F.blocks[b].insns) {
-                        const IRInst &ins = F.insts[id];
-                        if(ins.dead) continue;
-                        if((ins.op == IR_TABLE_SETK || ins.op == IR_TABLE_GETK) && resolve_alloc(ins.args[0]) == al) {
-                            if(kvars.find(ins.key) == kvars.end()) {
+                    std::vector<IRVal> insns_copy = F.blocks[b].insns;
+                    for(IRVal id : insns_copy) {
+                        if(F.insts[id].dead) continue;
+                        IROp op = F.insts[id].op;
+                        if((op == IR_TABLE_SETK || op == IR_TABLE_GETK) && resolve_alloc(F.insts[id].args[0]) == al) {
+                            SQString *k = F.insts[id].key;
+                            if(kvars.find(k) == kvars.end()) {
                                 int32_t kv = ssa.new_var(T_BOXED);
-                                kvars[ins.key] = kv;
-                                keys.push_back(ins.key);
+                                kvars[k] = kv;
+                                keys.push_back(k);
                                 IRVal kn = F.emit(def_bb, IR_K_NULL, T_BOXED);
                                 auto &bv = F.blocks[def_bb].insns;
                                 bv.erase(std::find(bv.begin(), bv.end(), kn));
@@ -2799,35 +2869,39 @@ static void opt_escape_and_sroa(IRFunc &F) {
             };
             std::unordered_set<int32_t> snapshotted_deopts;
             for(IRBlockId b : rpo) {
-                for(IRVal id : F.blocks[b].insns) {
-                    IRInst &ins = F.insts[id];
-                    if(ins.dead) continue;
-                    if(ins.deopt_id >= 0 && !snapshotted_deopts.count(ins.deopt_id)) {
-                        DeoptInfo &di = F.deopts[ins.deopt_id];
-                        if(deopt_refs_tbl(di, al)) {
-                            snapshotted_deopts.insert(ins.deopt_id);
+                std::vector<IRVal> insns_copy = F.blocks[b].insns;
+                for(IRVal id : insns_copy) {
+                    if(F.insts[id].dead) continue;
+                    int32_t did = F.insts[id].deopt_id;
+                    if(did >= 0 && !snapshotted_deopts.count(did)) {
+                        if(deopt_refs_tbl(F.deopts[did], al)) {
+                            snapshotted_deopts.insert(did);
                             VirtualObjDeopt vo;
                             vo.alloc_val = al;
                             vo.is_table = true;
                             for(SQString *k : keys) vo.table_entries.push_back({k, ssa.read_var(kvars[k], b)});
-                            di.virtual_objs.push_back(std::move(vo));
+                            F.deopts[did].virtual_objs.push_back(std::move(vo));
                         }
                     }
-                    if(ins.op == IR_TABLE_SETK && resolve_alloc(ins.args[0]) == al) {
-                        ssa.write_var(kvars[ins.key], b, ins.args[1]);
-                        ins.dead = true;
-                    } else if(ins.op == IR_TABLE_GETK && resolve_alloc(ins.args[0]) == al) {
-                        IRVal vv = ssa.read_var(kvars[ins.key], b);
-                        ins.dead = true;
+                    IROp op = F.insts[id].op;
+                    if(op == IR_TABLE_SETK && resolve_alloc(F.insts[id].args[0]) == al) {
+                        ssa.write_var(kvars[F.insts[id].key], b, F.insts[id].args[1]);
+                        F.insts[id].dead = true;
+                    } else if(op == IR_TABLE_GETK && resolve_alloc(F.insts[id].args[0]) == al) {
+                        IRVal vv = ssa.read_var(kvars[F.insts[id].key], b);
+                        F.insts[id].dead = true;
                         replace_all_uses(F, id, vv);
-                    } else if(ins.op == IR_GUARD_TAG && resolve_alloc(ins.args[0]) == al && ins.imm_i == OT_TABLE) {
-                        ins.dead = true;
+                    } else if(op == IR_GUARD_TAG && resolve_alloc(F.insts[id].args[0]) == al && F.insts[id].imm_i == OT_TABLE) {
+                        F.insts[id].dead = true;
                         replace_all_uses(F, id, al);
-                    } else if(ins.op == IR_IS_TRUTHY && resolve_alloc(ins.args[0]) == al) {
+                    } else if(op == IR_IS_TRUTHY && resolve_alloc(F.insts[id].args[0]) == al) {
+                        IRInst &ins = F.insts[id];
                         ins.op = IR_K_BOOL; ins.args.clear(); ins.imm_i = 1; ins.deopt_id = -1;
-                    } else if(ins.op == IR_EQ_NULL && resolve_alloc(ins.args[0]) == al) {
+                    } else if(op == IR_EQ_NULL && resolve_alloc(F.insts[id].args[0]) == al) {
+                        IRInst &ins = F.insts[id];
                         ins.op = IR_K_BOOL; ins.args.clear(); ins.imm_i = ins.subop ? 1 : 0; ins.deopt_id = -1;
-                    } else if(ins.op == IR_TYPEOF_IS && resolve_alloc(ins.args[0]) == al) {
+                    } else if(op == IR_TYPEOF_IS && resolve_alloc(F.insts[id].args[0]) == al) {
+                        IRInst &ins = F.insts[id];
                         bool eq = (ins.imm_i == OT_TABLE);
                         ins.op = IR_K_BOOL; ins.args.clear(); ins.imm_i = (ins.subop ? !eq : eq) ? 1 : 0; ins.deopt_id = -1;
                     }
@@ -3103,7 +3177,7 @@ struct IRToLLVM {
                 const IRInst &ins = F.insts[id];
                 if(ins.dead) continue;
                 bool needs_own = (ins.op == IR_NEW_INST || ins.op == IR_NEW_TABLE) ||
-                    ((ins.op == IR_GET_FIELD || ins.op == IR_ARR_GET || ins.op == IR_TABLE_GETK) &&
+                    ((ins.op == IR_GET_FIELD || ins.op == IR_ARR_GET || ins.op == IR_TABLE_GETK || ins.op == IR_CLASS_GETK) &&
                      !only_scalar_use[id] && max_use_mut[id] > def_mut[id]);
                 if(needs_own) {
                     auto slot = LLVMBuildAlloca(alloca_b, LLVMArrayType2(i8, sizeof(SQObjectPtr)), "oalc");
@@ -3479,6 +3553,20 @@ struct IRToLLVM {
                     null_slot_fast(tmp_slot);
                     break;
                 }
+                case IR_CLASS_GETK: {
+                    auto found = helper_call((uintptr_t)&ir_class_get, word, {vals[ins.args[0]], ptr_const((uintptr_t)ins.key), tmp_slot});
+                    if(ins.deopt_id >= 0) {
+                        emit_guard(LLVMBuildICmp(b, LLVMIntNE, found, integer(0), "cgf"), ins.deopt_id);
+                    }
+                    vals[id] = LLVMBuildLoad2(b, tag_ty, slot_type_ptr(tmp_slot), "cgt");
+                    box_vals[id] = LLVMBuildLoad2(b, word, slot_val_ptr(tmp_slot), "cgv");
+                    auto oit = owned_alloc_slot.find(id);
+                    if(oit != owned_alloc_slot.end()) {
+                        store_boxed_to_slot(oit->second, vals[id], box_vals[id]);
+                    }
+                    null_slot_fast(tmp_slot);
+                    break;
+                }
                 case IR_INSTANCEOF: {
                     auto lbp = get_boxed_pair(ins.args[0]);
                     auto rbp = get_boxed_pair(ins.args[1]);
@@ -3744,7 +3832,14 @@ struct IRToLLVM {
             }
         }
 
-        // Emit cold deopt stubs!
+        // Emit cold deopt stubs, sharing one epilogue block to avoid O(deopts * owned_allocas) IR bloat!
+        LLVMBasicBlockRef deopt_epilogue_bb = nullptr;
+        auto get_deopt_epilogue = [&]() -> LLVMBasicBlockRef {
+            if(!deopt_epilogue_bb) {
+                deopt_epilogue_bb = LLVMAppendBasicBlockInContext(c, fn, "deopt_epilogue");
+            }
+            return deopt_epilogue_bb;
+        };
         for(size_t d = 0; d < F.deopts.size(); ++d) {
             if(!deopt_emit[d]) continue;
             LLVMPositionBuilderAtEnd(b, deopt_bbs[d]);
@@ -3795,10 +3890,8 @@ struct IRToLLVM {
                 store_boxed_to_slot_cold(tmp_slot, LLVMConstInt(tag_ty, OT_NULL, false), integer(0));
             }
             if(di.frames.size() == 1) {
-                store_boxed_to_slot_cold(call_res, LLVMConstInt(tag_ty, OT_NULL, false), integer(0));
-                for(LLVMValueRef oa : owned_allocas) store_boxed_to_slot_cold(oa, LLVMConstInt(tag_ty, OT_NULL, false), integer(0));
                 helper_call((uintptr_t)&ir_assign_scalar, void_ty, {out_p, integer(OT_INTEGER), integer(f0.ip)});
-                LLVMBuildRet(b, integer(SQ_JIT_NATIVE_SIDE_EXIT));
+                LLVMBuildBr(b, get_deopt_epilogue());
                 continue;
             }
 
@@ -3839,9 +3932,13 @@ struct IRToLLVM {
                 }
                 cur_off += fk.proto->_stacksize;
             }
+            helper_call((uintptr_t)&ir_assign_scalar, void_ty, {out_p, integer(OT_INTEGER), integer(-2)});
+            LLVMBuildBr(b, get_deopt_epilogue());
+        }
+        if(deopt_epilogue_bb) {
+            LLVMPositionBuilderAtEnd(b, deopt_epilogue_bb);
             store_boxed_to_slot_cold(call_res, LLVMConstInt(tag_ty, OT_NULL, false), integer(0));
             for(LLVMValueRef oa : owned_allocas) store_boxed_to_slot_cold(oa, LLVMConstInt(tag_ty, OT_NULL, false), integer(0));
-            helper_call((uintptr_t)&ir_assign_scalar, void_ty, {out_p, integer(OT_INTEGER), integer(-2)});
             LLVMBuildRet(b, integer(SQ_JIT_NATIVE_SIDE_EXIT));
         }
         return true;

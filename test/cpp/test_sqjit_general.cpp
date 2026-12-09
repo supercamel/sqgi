@@ -886,8 +886,48 @@ int main()
         sq_close(v);
     }
 
+    // 13. Typed SSA IR tier: OT_CLASS static member reads (IR_CLASS_GETK), root-table float constants,
+    //     and builtin assert(cond [, msg]) fast path + false deopt throwing exact error message.
+    {
+        SQVM *v = sq_open(128);
+        SQJitContext &ctx = sqjit_context(v->_sharedstate);
+        ctx.enabled = true; ctx.precise_exits = true; ctx.threshold = 4;
+        CHECK(run(v, _SC(R"SQ(
+            ROOT_TAU <- 6.283185307179586
+            class PhysConst {
+                static RADIUS = 6378137.0
+                static SCALE = 2.0
+            }
+            class GeoCalc {
+                factor = 0.5
+                function compute(x) {
+                    assert(x > 0.0, "x must be positive")
+                    assert(this.factor > 0.0)
+                    return (x * PhysConst.SCALE + ROOT_TAU) / PhysConst.RADIUS * this.factor
+                }
+            }
+            local g = GeoCalc()
+            local expected = (10.0 * 2.0 + 6.283185307179586) / 6378137.0 * 0.5
+            for (local i = 0; i < 32; i++) {
+                local r = g.compute(10.0)
+                local d = r - expected
+                if (d < 0) d = -d
+                if (d > 1e-12) throw "class/root/assert fast path mismatch: " + r
+            }
+            // Verify assert(false, msg) deopts and throws exact message:
+            local caught = null
+            try {
+                g.compute(-1.0)
+            } catch (e) {
+                caught = e
+            }
+            if (caught != "x must be positive") throw "assert false deopt mismatch: " + caught
+        )SQ")), "typed SSA IR static class read, root float constant, and assert fast path + deopt");
+        sq_close(v);
+    }
+
     if(failures == 0) {
-        fprintf(stdout, "[OK] general-purpose speculative LLVM JIT tier tests (12 groups)\n");
+        fprintf(stdout, "[OK] general-purpose speculative LLVM JIT tier tests (13 groups)\n");
     }
     return failures ? 1 : 0;
 }
