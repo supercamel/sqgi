@@ -1,10 +1,10 @@
 # Typed kernels
 
-`sqgi.kernel` compiles a small, explicitly typed C-like language into native
-code for numerical work. Use it for calculations that benefit from keeping data
-in typed arrays and running a complete loop in one call from Squirrel.
-Compilation runs inside the application and reports syntax or type errors before
-the module can be used.
+`sqgi.kernel` compiles a small, explicitly typed Squirrel-aligned language into
+native code for numerical work. Use it for calculations that benefit from
+keeping data in typed arrays and running a complete loop in one call from
+Squirrel. Compilation runs inside the application and reports syntax or type
+errors before the module can be used.
 
 ## Build and run
 
@@ -34,16 +34,27 @@ and its dependencies. End users do not need compiler tools or development header
 
 ## Example
 
-```c
+```squirrel
 // transform.sqk
-struct Point { f64 x; f64 y; };
+const MAX_POINTS = 8
 
-export void transform(in Point input[8], inout Point output[8],
-                      i64 count, f64 scale) {
-    require(count >= 0 && count <= 8);
-    for (i64 i = 0; i < count; i += 1) {
-        output[i].x = input[i].x * scale;
-        output[i].y = input[i].y * scale;
+struct Point {
+    x: f64
+    y: f64
+
+    function scale_by(factor: f64) {
+        this.x *= factor
+        this.y *= factor
+    }
+}
+
+export function transform(input: Point[MAX_POINTS], inout output: Point[MAX_POINTS],
+                          count: i64, scale: f64) {
+    require(count >= 0 && count <= MAX_POINTS)
+    for (local i = 0; i < count; i++) {
+        output[i].x = input[i].x
+        output[i].y = input[i].y
+        output[i].scale_by(scale)
     }
 }
 ```
@@ -69,28 +80,68 @@ retain the compiled module independently of the module table's lifetime.
 The [geometry example](https://github.com/supercamel/sqgi/blob/master/demo/kernels/geometry.sqk) also demonstrates
 helper functions and reduction over struct fields.
 
+## Splitting modules with `import`
+
+Kernel modules loaded from files can split shared types, constants, and helpers
+across multiple `.sqk` files with top-level `import`:
+
+```squirrel
+import "math.sqk"
+import "subsystems/motor.sqk"
+```
+
+- Paths are resolved relative to the importing `.sqk` file (with fallback to
+  `SQGI_APP_SHARE` for relative paths in packaged apps).
+- Imported files are canonicalized and included at most once (diamond imports
+  are deduplicated automatically). Circular imports are rejected at compile time.
+- Syntax and type errors report the originating `file:line`.
+- `import` requires a file loader (`sqgi.kernel.load`, or `sqgi.kernel.compile`
+  with an explicit filename).
+
 ## Language
 
-- Scalars: `i64`, `f64`, `bool`; functions may return a scalar or `void`.
-- Struct declarations with `i64`/`f64` fields, stored in typed arrays.
-  Aggregate values and whole-struct assignment are unsupported.
-- Classes with fixed `i64`/`f64`/`bool` fields, persistent reference identity and
-  typed methods. See [typed modules](typed-modules.md).
-- Parameters: scalars by value; fixed arrays `in T a[N]` / `inout T a[N]`,
-  runtime-sized arrays `in T a[]` / `inout T a[]`, and class references
-  `in ClassName c` / `inout ClassName c`. Arrays expose `a.len()`.
-- Initialized scalar locals; zero-initialized local classes and fixed-size
-  scalar/struct arrays; nested lexical blocks, assignment and `+=/-=/*=`.
-- `+`, `-`, `*`, `/`, integer `%` and `%=`, unary minus, comparisons, `!`, and short-circuit `&&/||`.
-- Braced `if/else`, `for`, `while`, `require`, and `return`.
-- Direct helper and method calls with scalars, arrays and class references,
-  including void calls and early returns. Calls retain borrow checks;
-  helpers/methods must be declared before use and recursion is rejected.
-- Line comments, block comments, decimal integer/float literals and exponents.
+Kernels support both the **Squirrel-style typed syntax** shown below and the
+legacy C-style syntax (`export f64 f(in f64 a[4], i64 n) { f64 x = 0.0; ... }`)
+for backward compatibility.
 
-All types are explicit and operands must match. Literals are not contextually typed: `1` is `i64` and
-`1.0` is `f64`. Use `i += 1`; increment operators are not implemented. For-loop
-steps must be straight-line assignments. Locals require initialization and
+- **Scalars**: `i64`, `f64`, `bool`; functions may return a scalar or `void`
+  (omitting `: Type` on `function` means `void`).
+- **Constants**: module-level and block-local `const NAME = <const-expr>` or
+  `const NAME: Type = <const-expr>` (`i64`, `f64`, `bool`). Compile-time
+  constant expressions support arithmetic, comparisons, boolean ops,
+  parentheses, and references to earlier constants. `i64` constants can also be
+  used as fixed array extents (`a: f64[N]`, `local buf: i64[N]`).
+- **Structs**: `struct Name { field: type ... }` with `i64`/`f64` fields, stored
+  in typed arrays. Structs support both mutating methods (`function step(...)`)
+  and read-only methods (`in function norm(): f64`), callable on array elements
+  (`arr[i].step(...)`) and on `StructName` / `inout StructName` helper
+  parameters. Aggregate values and whole-struct assignment are unsupported.
+- **Classes**: `class Name { field: type ... }` with fixed `i64`/`f64`/`bool`
+  fields, persistent reference identity, and typed methods (mutating or `in`).
+  See [typed modules](typed-modules.md).
+- **Parameters**: scalars by value (`dt: f64`); fixed arrays (`a: T[N]`),
+  runtime-sized arrays (`a: T[]`), struct references (`s: StructName`, in
+  helpers), and class references (`c: ClassName`). Borrowed parameters default
+  to read-only (`in`); prefix with `inout` for mutable access (explicit `in` is
+  also accepted). Arrays expose `a.len()`.
+- **Locals**: `local x = expr` (type inferred from initializer) or
+  `local x: Type = expr`; zero-initialized local classes (`local c: Counter`)
+  and fixed-size scalar/struct arrays (`local buf: f64[16]`); nested lexical
+  blocks, assignment, `+=`/`-=`/`*=`/`%=`, and `++`/`--` on `i64`.
+- **Expressions**: `+`, `-`, `*`, `/`, integer `%`, unary minus, comparisons,
+  `!`, and short-circuit `&&`/`||`.
+- **Control flow**: braced `if` / `else if` / `else`, `for`, `while`, `require`,
+  and `return`. Semicolons are optional at line endings.
+- **Calls**: direct helper and method calls with scalars, arrays, struct
+  elements, and class references, including void calls and early returns. Calls
+  retain borrow/aliasing checks; helpers and methods must be declared before use
+  and recursion is rejected.
+- **Comments and literals**: `//` line comments, `/* ... */` block comments,
+  decimal integer/float literals and exponents.
+
+All types are checked statically and operands must match. Literals are not
+contextually typed: `1` is `i64` and `1.0` is `f64`. For-loop steps must be
+straight-line assignments or `++`/`--`. Scalar locals require initialization and
 non-void functions must return on every path recognized by the checker.
 
 Integer add/subtract/multiply/negation wrap in 64 bits. Integer division truncates
@@ -99,20 +150,19 @@ toward zero and rejects division by zero and `INT64_MIN / -1`. Integer remainder
 (`-7 % 3 == -1`, `7 % -3 == 1`). Zero divisors raise an arithmetic error;
 `INT64_MIN % -1` is defined as zero. `%` has the same precedence as `*` and `/`,
 and `%=` supports scalar, array-element and field assignments. Both require
-i64 operands. Floating code uses
+`i64` operands. Floating code uses
 scalar binary64 operations without reassociation or contraction. Entry establishes
 nearest-even rounding, gradual underflow and masked hardware floating exceptions;
 exit restores the caller's floating-point settings. NaNs, infinities and signed zero are supported.
-Full-width signed values can enter through arguments; the minimum i64 decimal
+Full-width signed values can enter through arguments; the minimum `i64` decimal
 literal is not yet supported because unary minus follows positive-literal range
 checking.
 
 Not implemented: other numeric widths, casts, bitwise operators,
-constants, nested structs, struct values, runtime-sized local/multidimensional
-arrays, `break`,
-`continue`, forward calls, tables, inheritance, strings, non-math intrinsics, pointers,
-managed heap allocation inside kernels, callbacks, foreign calls, threads or GPU
-execution.
+nested structs, struct values, runtime-sized local/multidimensional
+arrays, `break`, `continue`, forward calls, tables, inheritance, strings,
+non-math intrinsics, pointers, managed heap allocation inside kernels,
+callbacks, foreign calls, threads or GPU execution.
 These produce compilation errors rather than interpreter fallback.
 
 ## Host buffers and errors
@@ -120,11 +170,11 @@ These produce compilation errors rather than interpreter fallback.
 `module.array("i64"|"f64"|struct_name, count)` creates fixed-size, zero-initialized
 storage (count may be zero). `len()` returns its runtime length. `get(index)` returns a scalar or copied field table; `set(index, value)`
 validates types and all struct fields before writing. Integer and floating host
-values are distinct: pass `2.0` to an f64 parameter. Buffers must originate from
+values are distinct: pass `2.0` to an `f64` parameter. Buffers must originate from
 the same compiled module and match the declared type. Fixed array parameters
 require an exact extent; runtime-sized parameters accept any allocated length.
 
-No implicit copies occur on a kernel call. Per-element `set/get` conversion is
+No implicit copies occur on a kernel call. Per-element `set`/`get` conversion is
 explicit and can be expensive: retain typed arrays between calls. There are no
 views, bulk transfers or foreign-buffer adapters yet.
 
@@ -139,12 +189,13 @@ through the call boundary, including the source filename/line. Writes preceding
 an execution error remain visible. There is no rollback or interpreter replay.
 A failed boundary validation performs no kernel writes.
 
-Modules allow up to 1 MiB of source, 64 functions, 32 parameters per function,
-64 fields per struct and nesting depth 64. With LLVM, call-local storage is
-limited to 64 KiB per function and 256 KiB along a call chain, with call depth
-at most 32. These are source-storage limits, not total machine-stack limits.
-The NATIVE backend has smaller storage and code-size limits. Exceeding a
-compiler limit raises a compilation error; there is no interpreter fallback.
+Modules allow up to 1 MiB of source (across all imported files), 256 functions,
+32 parameters per function, 64 fields per struct and nesting depth 64. With
+LLVM, call-local storage is limited to 64 KiB per function and 256 KiB along a
+call chain, with call depth at most 32. These are source-storage limits, not
+total machine-stack limits. The NATIVE backend has smaller storage and code-size
+limits. Exceeding a compiler limit raises a compilation error; there is no
+interpreter fallback.
 
 Host arrays contain at most 1,048,576 elements and occupy at most 64 MiB.
 
@@ -163,38 +214,52 @@ Batch work inside a kernel instead of calling it once per element from Squirrel.
 Kernel calls are synchronous. Keep interactive workloads bounded so a long
 calculation does not block the application's main loop.
 
-## Standard math functions
+## Standard math functions and constants
 
-Math calls are built into kernel expressions: no import or Squirrel callback is
-needed. All arguments must be `f64` (write `sqrt(4.0)`, not `sqrt(4)`). Predicates
-return `bool`; other functions return `f64`. Helpers declared earlier in the
-module can shadow these names. Recursive helper calls remain unsupported.
+Math functions and constants matching Squirrel's standard math library are built
+into kernel expressions: no import or Squirrel callback is needed.
+
+### Built-in math constants (`f64`)
+
+`PI`, `E`, `TAU`, `HALF_PI`, `SQRT2`, `LN2`, `LN10` (shadowable by local variables).
+
+### Built-in math functions
+
+Most functions take `f64` operands (write `sqrt(4.0)`, not `sqrt(4)`). The
+Squirrel stdlib helpers `abs`, `min`, `max`, `clamp`, `sign`, and `wrap` accept
+either `f64` or `i64` (operands must match). Predicates return `bool`. Helpers
+declared earlier in the module can shadow these names. Recursive helper calls
+remain unsupported.
 
 | Family | Functions |
 |---|---|
 | Roots and powers | `sqrt`, `cbrt`, `hypot`, `pow` |
-| Trigonometry | `sin`, `cos`, `tan`, `asin`, `acos`, `atan`, `atan2` |
+| Trigonometry and angles | `sin`, `cos`, `tan`, `asin`, `acos`, `atan`, `atan2`, `deg2rad`, `rad2deg` |
 | Hyperbolic | `sinh`, `cosh`, `tanh`, `asinh`, `acosh`, `atanh` |
 | Exponential and logarithmic | `exp`, `exp2`, `expm1`, `log`, `log2`, `log10`, `log1p` |
-| Magnitude and rounding | `fabs`, `abs` (f64 alias), `floor`, `ceil`, `trunc`, `round` |
-| Floating remainder and selection | `fmod`, `remainder`, `fmin`, `fmax`, `copysign` |
+| Magnitude, sign and rounding | `fabs`, `abs` (`f64`/`i64`), `sign` (`f64`/`i64`), `floor`, `ceil`, `trunc`, `round` |
+| Range, interpolation and selection | `min` (`f64`/`i64`), `max` (`f64`/`i64`), `clamp` (`f64`/`i64`), `lerp` (`f64`), `fmin`, `fmax`, `copysign` |
+| Remainder and wrapping | `fmod`, `remainder`, `wrap` (`f64`/`i64`, requires `period > 0`) |
 | Error and gamma | `erf`, `erfc`, `tgamma`, `lgamma` |
 | Classification (`bool` result) | `isnan`, `isinf`, `isfinite`, `signbit` |
 
-`atan2(y,x)`, `pow(x,y)`, `hypot(x,y)`, `fmod(x,y)`, `remainder(x,y)`,
-`fmin(x,y)`, `fmax(x,y)`, and `copysign(x,y)` take two arguments; the rest take one.
-`round` rounds halfway cases away from zero. `fmod` uses a quotient truncated
-toward zero; `remainder` uses the nearest integer quotient, ties to even. Integer
-`%` remains a separate i64 operation. Results follow binary64/libm behavior:
-domain errors and poles produce NaN/infinity rather than a kernel exception.
-Use `require(isfinite(value))` when invalid/nonfinite results should stop work.
+`clamp(x, lo, hi)` and `lerp(a, b, t)` take three arguments; `atan2(y, x)`,
+`pow(x, y)`, `hypot(x, y)`, `fmod(x, y)`, `remainder(x, y)`, `min(a, b)`,
+`max(a, b)`, `fmin(x, y)`, `fmax(x, y)`, `copysign(x, y)`, and `wrap(x, period)`
+take two arguments; the rest take one. `wrap(x, period)` checks `period > 0`
+with `require` semantics and wraps into `[0, period)`. `round` rounds halfway
+cases away from zero. `fmod` uses a quotient truncated toward zero; `remainder`
+uses the nearest integer quotient, ties to even. Integer `%` remains a separate
+`i64` operation. Floating results follow binary64/libm behavior: domain errors
+and poles produce NaN/infinity rather than a kernel exception. Use
+`require(isfinite(value))` when invalid/nonfinite results should stop work.
 Math accuracy follows the platform library; bitwise portability across different
 platforms is not promised. `errno` is not part of the kernel interface.
 
-```c
-export f64 wave(f64 phase, f64 amplitude) {
-    require(isfinite(phase) && isfinite(amplitude));
-    return sin(phase) * amplitude;
+```squirrel
+export function wave(phase: f64, amplitude: f64): f64 {
+    require(isfinite(phase) && isfinite(amplitude))
+    return sin(phase) * amplitude
 }
 ```
 

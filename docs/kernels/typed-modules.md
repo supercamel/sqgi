@@ -1,22 +1,28 @@
 # Typed modules
 
-The kernel compiler supports persistent typed classes, runtime-sized borrowed
-arrays, call-local objects and scratch arrays, and helper/method calls that stay
-in native code. Use these features through the [typed kernel API](README.md).
+The kernel compiler supports persistent typed classes, struct methods,
+runtime-sized borrowed arrays, call-local objects and scratch arrays, and
+helper/method calls that stay in native code. Use these features through the
+[typed kernel API](README.md).
 
-```c
+```squirrel
 class Counter {
-    i64 value;
-    void add(i64 amount) { this.value += amount; }
-    i64 consume(in i64 values[]) {
-        for (i64 i = 0; i < values.len(); i += 1) {
-            this.add(values[i]);
-        }
-        return this.value;
+    value: i64
+
+    function add(amount: i64) {
+        this.value += amount
     }
-};
-export i64 consume(inout Counter counter, in i64 values[]) {
-    return counter.consume(values);
+
+    function consume(values: i64[]): i64 {
+        for (local i = 0; i < values.len(); i++) {
+            this.add(values[i])
+        }
+        return this.value
+    }
+}
+
+export function consume(inout counter: Counter, values: i64[]): i64 {
+    return counter.consume(values)
 }
 ```
 
@@ -39,7 +45,13 @@ assert(counter.value == 28);
 
 - A class has a fixed schema of scalar `i64`, `f64` and `bool` fields. Fields must
   precede methods; member names beginning with `_`, `this` and `constructor` are
-  reserved. Methods have explicit scalar/void return types and use `this.field`.
+  reserved. Methods have explicit scalar/void return types (omitting `: Type`
+  on `function` means `void`) and use `this.field`.
+- `struct` types also support methods (`function step(...)` for mutating methods,
+  `in function norm(): f64` for read-only methods). Struct methods can be called
+  directly on array elements (`bodies[i].step(dt)`) or on `StructName` /
+  `inout StructName` helper parameters, with full bounds and root-array alias
+  checking.
 - `module.ClassName()` creates a zero-initialized instance in Squirrel-owned
   userdata. Assignment of its handle shares the instance. These are typed objects,
   not ordinary extensible Squirrel class instances: `typeof` reports `userdata`,
@@ -48,16 +60,18 @@ assert(counter.value == 28);
 - Host field writes enforce exact types before mutation; unknown fields cannot
   be added. Class constructors currently take no arguments. Set initial fields
   explicitly or call a typed initialization method.
-- Class references in compiled functions require `in` or `inout`. All methods
-  currently borrow their receiver mutably, including methods that only read.
-  Readonly functions can read fields through `in ClassName` parameters.
-- `in T values[]` and `inout T values[]` accept runtime lengths, including zero.
-  `values.len()` is an i64 value; indexing checks the actual length. This is
+- Borrowed parameters (arrays, structs, and class references) default to
+  read-only (`in`); prefix with `inout` for mutable access (explicit `in` is
+  also accepted). Methods borrow `this` mutably unless prefixed with `in`
+  (`in function read(): i64`), which allows calling them on read-only receivers.
+- `values: T[]` and `inout values: T[]` accept runtime lengths, including zero.
+  `values.len()` is an `i64` value; indexing checks the actual length. This is
   runtime-sized storage, not a resizable list. Allocation remains in Squirrel.
   Struct arrays also support runtime lengths; class-reference arrays do not yet.
-- Helpers accept borrowed arrays and instances. Fixed arrays can be passed to
-  runtime-sized helper parameters. A runtime-sized parameter cannot be passed
-  to a fixed-extent helper, even if a runtime check established the length.
+- Helpers accept borrowed arrays, struct elements, and class instances. Fixed
+  arrays can be passed to runtime-sized helper parameters. A runtime-sized
+  parameter cannot be passed to a fixed-extent helper, even if a runtime check
+  established the length.
 - Calls cannot strengthen a readonly borrow to a writable borrow. Repeated
   mutable arguments are rejected at compile time inside a module and at the host
   boundary before execution. Readonly arguments may alias.
@@ -77,23 +91,23 @@ assert(counter.value == 28);
 
 Compiled code can declare zero-initialized, call-local typed storage:
 
-```c
-Counter counter;        // Fields start at 0 / 0.0 / false.
-i64 scratch[16];         // Fixed-size native scratch array.
-f64 samples[8];
-Point points[4];         // Array of an earlier-declared struct.
+```squirrel
+local counter: Counter     // Fields start at 0 / 0.0 / false.
+local scratch: i64[16]     // Fixed-size native scratch array.
+local samples: f64[8]
+local points: Point[4]     // Array of an earlier-declared struct.
 ```
 
 Local objects have the same typed fields and method syntax as host-created
-objects. Local arrays support indexing, `.len()`, and borrowing into helpers.
-For example, a compiled function can create one object and keep its entire
-stateful time loop native:
+objects. Local arrays support indexing, `.len()`, struct element methods, and
+borrowing into helpers. For example, a compiled function can create one object
+and keep its entire stateful time loop native:
 
-```c
-export f64 simulate(i64 steps, f64 dt) {
-    Oscillator body;
-    body.position = 1.0;
-    return body.run(steps, dt);
+```squirrel
+export function simulate(steps: i64, dt: f64): f64 {
+    local body: Oscillator
+    body.position = 1.0
+    return body.run(steps, dt)
 }
 ```
 
@@ -109,13 +123,13 @@ no managed allocation or GC. Initialization occurs each time execution reaches
 the declaration, so declarations inside loops reset every iteration. Distinct
 local declarations and separate helper invocations get independent storage.
 
-Local array lengths must be positive literals. Runtime-sized local arrays,
-arrays of classes, bool arrays and scalar struct locals are not supported yet.
-LLVM permits up to 64 KiB of addressable local storage per function, separate
-from scalar temporaries, and 256 KiB along a call chain. NATIVE retains the
-384-cell expanded-frame limit, including storage and temporaries. These limits
-are enforced at compile time; they do not measure final optimized machine stack
-usage. Bounds, borrowing and execution-budget
+Local array lengths must be positive literals or `i64` `const` values.
+Runtime-sized local arrays, arrays of classes, bool arrays and scalar struct
+locals are not supported yet. LLVM permits up to 64 KiB of addressable local
+storage per function, separate from scalar temporaries, and 256 KiB along a call
+chain. NATIVE retains the 384-cell expanded-frame limit, including storage and
+temporaries. These limits are enforced at compile time; they do not measure
+final optimized machine stack usage. Bounds, borrowing and execution-budget
 checks also apply to local storage. Errors discard the call-local frame while
 preserving any writes already made to borrowed host objects or buffers.
 
