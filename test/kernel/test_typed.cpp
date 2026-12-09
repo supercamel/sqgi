@@ -206,6 +206,70 @@ int main() {
             expect_fail("import \"common.sqk\";\nexport i64 f(){return 0;}","unavailable without a file loader",nullptr);
             expect_fail("import \"bad.sqk\";\nexport i64 f(){return 0;}","bad.sqk:3:",mem_res);
             ++cases;
+
+            // Squirrel-style syntax: function, local (inferred + explicit), field: type, in function,
+            // else if, ++/--, optional semicolons, and mixed-style compatibility.
+            auto sq_mod=compile(R"(
+                struct Pt {
+                    x: i64
+                    y: i64
+
+                    in function norm2(): i64 {
+                        return this.x * this.x + this.y * this.y
+                    }
+
+                    function step(dx: i64, dy: i64) {
+                        this.x += dx
+                        this.y += dy
+                    }
+                }
+
+                class Counter {
+                    n: i64
+                    function inc() {
+                        this.n++
+                    }
+                }
+
+                function classify(v: i64): i64 {
+                    if (v < 0) {
+                        return -1
+                    } else if (v == 0) {
+                        return 0
+                    } else {
+                        return 1
+                    }
+                }
+
+                export function run_sq(inout pts: Pt[], in weights: i64[]): i64 {
+                    require(pts.len() == weights.len())
+                    local c: Counter
+                    local scratch: i64[2]
+                    local total = 0
+                    local bias: i64 = 1
+                    for (local i = 0; i < pts.len(); i++) {
+                        pts[i].step(weights[i], bias)
+                        c.inc()
+                        scratch[0] += pts[i].norm2()
+                        total += classify(weights[i])
+                    }
+                    for (local j = c.n; j > 0; j--) {
+                        scratch[1]++
+                    }
+                    return scratch[0] + scratch[1] + total
+                }
+            )","sq-style.sqk");
+            uint64_t spts[]={1,2, 3,4, (uint64_t)-1,0}, spts_ref[]={1,2, 3,4, (uint64_t)-1,0};
+            uint64_t sw[]={(uint64_t)-2, 0, 5};
+            uint64_t sqa[]={(uint64_t)(uintptr_t)spts,(uint64_t)(uintptr_t)sw,3,3};
+            uint64_t sqb[]={(uint64_t)(uintptr_t)spts_ref,(uint64_t)(uintptr_t)sw,3,3};
+            Call sqca{sqa,0,1000,0}, sqcb{sqb,0,1000,0};
+            size_t sqfn=find(*sq_mod,"run_sq");
+            check(execute(*sq_mod,sqfn,sqca)==Success && interpret(*sq_mod,sqfn,sqcb)==Success,"sq-style execution failed");
+            check(sqca.result==sqcb.result && sqca.fuel==sqcb.fuel,"sq-style native/interpreter mismatch");
+            for(size_t i=0;i<6;++i) check(spts[i]==spts_ref[i],"sq-style effects mismatch");
+            expect_fail("export function bad(x: f64) { x++ }","increment/decrement requires i64");
+            ++cases;
         }
         std::cout<<"typed modules: "<<cases<<" state/array cases and maximum hidden ABI passed\n";
         return 0;

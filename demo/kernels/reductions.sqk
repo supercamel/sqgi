@@ -1,21 +1,23 @@
 // Strict floating reductions retain source order; no fast-math reassociation.
-export f64 sum(in f64 values[1024], i64 count) {
-    require(count >= 0 && count <= 1024);
-    f64 total = 0.0;
-    for (i64 i = 0; i < count; i += 1) { total += values[i]; }
-    return total;
+export function sum(in values: f64[1024], count: i64): f64 {
+    require(count >= 0 && count <= 1024)
+    local total = 0.0
+    for (local i = 0; i < count; i++) { total += values[i] }
+    return total
 }
-export f64 dot(in f64 a[1024], in f64 b[1024], i64 count) {
-    require(count >= 0 && count <= 1024);
-    f64 total = 0.0;
-    for (i64 i = 0; i < count; i += 1) { total += a[i] * b[i]; }
-    return total;
+
+export function dot(in a: f64[1024], in b: f64[1024], count: i64): f64 {
+    require(count >= 0 && count <= 1024)
+    local total = 0.0
+    for (local i = 0; i < count; i++) { total += a[i] * b[i] }
+    return total
 }
-export void prefix(in f64 values[1024], inout f64 output[1024], i64 count) {
-    require(count >= 0 && count <= 1024);
-    f64 total = 0.0;
-    for (i64 i = 0; i < count; i += 1) {
-        total += values[i];
-        output[i] = total;
+
+export function prefix(in values: f64[1024], inout output: f64[1024], count: i64) {
+    require(count >= 0 && count <= 1024)
+    local total = 0.0
+    for (local i = 0; i < count; i++) {
+        total += values[i]
+        output[i] = total
     }
 }

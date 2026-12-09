@@ -41,6 +41,16 @@ class Parser {
     bool at(const char *s) const { return !peek().is_string && peek().text == s; }
     bool take(const char *s) { if(!at(s)) return false; ++pos; return true; }
     void need(const char *s) { if(!take(s)) fail(std::string("expected '") + s + "'"); }
+    void end_stmt() {
+        if(take(";")) return;
+        if(at("}") || at("<eof>")) return;
+        if(pos>0 && peek().line > tokens[pos-1].line) return;
+        fail("expected ';'");
+    }
+    bool is_ident_token(size_t idx) const {
+        return idx < tokens.size() && !tokens[idx].is_string && !tokens[idx].text.empty() &&
+               (isalpha((unsigned char)tokens[idx].text[0]) || tokens[idx].text[0]=='_');
+    }
     [[noreturn]] void fail(const std::string &s) const {
         const std::string &fname = peek().file < module.filenames.size() ? module.filenames[peek().file] : module.filename;
         throw std::runtime_error(fname + ":" + std::to_string(peek().line) + ": " + s);
@@ -325,6 +335,24 @@ class Parser {
         bind(p.name,{{pointer,p.type},descriptor});
     }
     void simple() {
+        if(at("local") && is_ident_token(pos+1)) {
+            ++pos;
+            std::string n=name();
+            if(take(":")) {
+                const Record *lr=record(peek().text);
+                if(lr) {
+                    Parameter p; p.name=n; p.record=lr->name; p.stride=lr->fields.size(); ++pos;
+                    local_storage(p); return;
+                }
+                Type t=type();
+                if(at("[")) { Parameter p; p.name=n; p.type=t; local_storage(p); return; }
+                need("="); Value v=expression(); same(t,v.type);
+                int s=slot(); emit(Op::Copy,t,s,v.slot); bind(n,{{s,t},-1}); return;
+            }
+            need("="); Value v=expression();
+            if(v.type==Type::Void) fail("cannot infer void local");
+            int s=slot(); emit(Op::Copy,v.type,s,v.slot); bind(n,{{s,v.type},-1}); return;
+        }
         const Record *r=record(peek().text);
         // A struct and scalar helper may have the same name in existing code.
         if(r && pos+1<tokens.size() && !tokens[pos+1].text.empty() &&
@@ -358,6 +386,17 @@ class Parser {
             t=a.type; if(!a.writable) fail("cannot write an in parameter");
         }
         std::string op=peek().text;
+        if(op=="++" || op=="--") {
+            ++pos;
+            if(t!=Type::I64) fail("increment/decrement requires i64 operand");
+            Value old={slot(),t};
+            if(memory) emit(Op::Load,t,old.slot,a.pointer,a.index); else emit(Op::Copy,t,old.slot,v.value.slot);
+            Value one=constant(Type::I64,1);
+            int s=slot(); emit(op=="++"?Op::Add:Op::Sub,t,s,old.slot,one.slot);
+            if(memory) emit(Op::Store,t,s,a.pointer,a.index);
+            else emit(Op::Copy,t,v.value.slot,s);
+            return;
+        }
         if(op!="=" && op!="+=" && op!="-=" && op!="*=" && op!="%=") fail("expected assignment");
         ++pos;
         Value old={-1,t};
@@ -377,18 +416,18 @@ class Parser {
             scopes.pop_back(); return returns;
         }
         if(take("return")) {
-            if(fn->result==Type::Void) { need(";"); emit(Op::Return); }
-            else { auto v=expression(); same(fn->result,v.type); need(";"); emit(Op::Return,v.type,-1,v.slot); }
+            if(fn->result==Type::Void) { end_stmt(); emit(Op::Return); }
+            else { auto v=expression(); same(fn->result,v.type); end_stmt(); emit(Op::Return,v.type,-1,v.slot); }
             return true;
         }
-        if(take("require")) { need("("); auto v=expression(); same(v.type,Type::Bool); need(")"); need(";"); emit(Op::Require,Type::Bool,-1,v.slot); return false; }
+        if(take("require")) { need("("); auto v=expression(); same(v.type,Type::Bool); need(")"); end_stmt(); emit(Op::Require,Type::Bool,-1,v.slot); return false; }
         if(take("if")) {
             need("("); auto v=expression(); same(v.type,Type::Bool); need(")");
             int branch=emit(Op::JumpFalse,Type::Bool,-1,v.slot);
             if(!at("{")) fail("control-flow bodies require braces");
             bool yes=statement();
             int end=emit(Op::Jump); fn->code[branch].immediate=fn->code.size(); bool no=false;
-            if(take("else")) { if(!at("{")) fail("else requires braces"); no=statement(); }
+            if(take("else")) { if(!at("{") && !at("if")) fail("else requires braces"); no=statement(); }
             fn->code[end].immediate=fn->code.size(); return yes && no;
         }
         bool isfor=take("for");
@@ -410,9 +449,9 @@ class Parser {
             emit(Op::Jump,Type::Void,-1,-1,-1,start);
             fn->code[branch].immediate=fn->code.size(); scopes.pop_back(); return false;
         }
-        simple(); need(";"); return false;
+        simple(); end_stmt(); return false;
     }
-    void function(Type result,const std::string &function_name,bool exported,const std::string &owner="",bool readonly_self=false) {
+    void function(Type result,const std::string &function_name,bool exported,const std::string &owner="",bool readonly_self=false,bool parse_return_type=false) {
         Function f; f.exported=exported; f.result=result; f.owner=owner;
         f.name=owner.empty()?function_name:owner+"."+function_name;
         for(auto &other:module.functions) if(other.name==f.name) fail("duplicate function");
@@ -426,9 +465,15 @@ class Parser {
         if(!at(")")) do {
             Parameter p; bool borrow=false;
             if(take("in")) borrow=true; else if(take("inout")) { borrow=true; p.writable=true; }
-            if(record(peek().text)) { p.record=peek().text; ++pos; p.stride=record(p.record)->fields.size(); }
-            else { p.type=type(); if(p.type==Type::Void) fail("void parameter"); }
-            p.name=name();
+            if(is_ident_token(pos) && pos+1<tokens.size() && !tokens[pos+1].is_string && tokens[pos+1].text==":") {
+                p.name=name(); need(":");
+                if(record(peek().text)) { p.record=peek().text; ++pos; p.stride=record(p.record)->fields.size(); }
+                else { p.type=type(); if(p.type==Type::Void) fail("void parameter"); }
+            } else {
+                if(record(peek().text)) { p.record=peek().text; ++pos; p.stride=record(p.record)->fields.size(); }
+                else { p.type=type(); if(p.type==Type::Void) fail("void parameter"); }
+                p.name=name();
+            }
             if(take("[")) {
                 if(take("]")) p.dynamic=true;
                 else {
@@ -454,6 +499,7 @@ class Parser {
             if(f.parameters.size()>MaxParameters) fail("parameter limit exceeded");
         } while(take(","));
         need(")");
+        if(parse_return_type) f.result = take(":") ? type() : Type::Void;
         for(auto &p:f.parameters) if(p.dynamic) p.length_slot=slot(Type::I64);
         storage=f.parameters;
         if(!at("{")) fail("expected function body"); bool returns=statement();
@@ -497,7 +543,7 @@ class Parser {
                 if(p<source.size() && (source[p]=='e' || source[p]=='E')) { ++p; if(p<source.size() && (source[p]=='+' || source[p]=='-')) ++p; while(p<source.size() && isdigit((unsigned char)source[p])) ++p; }
             } else if(p<source.size()) {
                 std::string two=source.substr(begin,2);
-                if(two=="==" || two=="!=" || two=="<=" || two==">=" || two=="+=" || two=="-=" || two=="*=" || two=="%=" || two=="&&" || two=="||") ++p;
+                if(two=="==" || two=="!=" || two=="<=" || two==">=" || two=="+=" || two=="-=" || two=="*=" || two=="%=" || two=="&&" || two=="||" || two=="++" || two=="--") ++p;
             }
             out.push_back({source.substr(begin,p-begin),line,file_id,false});
             if(++total_tokens>65536) throw std::runtime_error("kernel token limit exceeded");
@@ -518,7 +564,7 @@ public:
                 if(!peek().is_string) fail("import expects a string path literal");
                 uint32_t importer_id = peek().file;
                 std::string imp_path = peek().text;
-                ++pos; need(";");
+                ++pos; end_stmt();
                 if(!resolver) fail("import is unavailable without a file loader (use sqgi.kernel.load)");
                 std::string resolved, imp_source, imp_err;
                 if(!resolver(module.filenames[importer_id], imp_path, resolved, imp_source, imp_err)) {
@@ -554,6 +600,26 @@ public:
                 std::vector<std::string> members;
                 while(!take("}")) {
                     bool ro_method = take("in");
+                    if(take("function")) {
+                        std::string n=name();
+                        if(n=="this" || n=="constructor" || n[0]=='_') fail("reserved member name");
+                        if(std::find(members.begin(),members.end(),n)!=members.end()) fail("duplicate field or method");
+                        members.push_back(n);
+                        if(module.records[index].fields.empty()) fail("record requires fields before methods");
+                        methods=true; function(Type::Void,n,false,r.name,ro_method,true);
+                        continue;
+                    }
+                    if(!ro_method && is_ident_token(pos) && pos+1<tokens.size() && !tokens[pos+1].is_string && tokens[pos+1].text==":") {
+                        std::string n=name(); need(":"); Type t=type();
+                        if(is_class && (n=="this" || n=="constructor" || n[0]=='_')) fail("reserved member name");
+                        if(std::find(members.begin(),members.end(),n)!=members.end()) fail("duplicate field or method");
+                        members.push_back(n);
+                        if(methods) fail("fields must precede methods");
+                        if(t==Type::Void || (!is_class && t==Type::Bool)) fail("unsupported field type");
+                        end_stmt(); module.records[index].fields.push_back({n,t});
+                        if(module.records[index].fields.size()>64) fail("struct field limit exceeded");
+                        continue;
+                    }
                     Type t=type(); std::string n=name();
                     if((is_class || at("(")) && (n=="this" || n=="constructor" || n[0]=='_')) fail("reserved member name");
                     if(std::find(members.begin(),members.end(),n)!=members.end()) fail("duplicate field or method");
@@ -565,15 +631,21 @@ public:
                         if(ro_method) fail("in modifier only applies to methods");
                         if(methods) fail("fields must precede methods");
                         if(t==Type::Void || (!is_class && t==Type::Bool)) fail("unsupported field type");
-                        need(";"); module.records[index].fields.push_back({n,t});
+                        end_stmt(); module.records[index].fields.push_back({n,t});
                         if(module.records[index].fields.size()>64) fail("struct field limit exceeded");
                     }
                 }
-                need(";"); if(module.records[index].fields.empty()) fail("empty struct or class");
+                take(";"); if(module.records[index].fields.empty()) fail("empty struct or class");
                 continue;
             }
-            bool exported=take("export"); Type result=type(); std::string n=name();
-            function(result,n,exported);
+            bool exported=take("export");
+            if(take("function")) {
+                std::string n=name();
+                function(Type::Void,n,exported,"",false,true);
+            } else {
+                Type result=type(); std::string n=name();
+                function(result,n,exported);
+            }
         }
     }
 };

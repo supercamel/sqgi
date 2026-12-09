@@ -1,11 +1,16 @@
 // AoS geometry: transform a fixed-capacity batch, preserving its unused tail.
-struct Vec3 { f64 x; f64 y; f64 z; };
-export void transform(in Vec3 input[256], inout Vec3 output[256],
-                      i64 count, f64 scale, f64 dx, f64 dy, f64 dz) {
-    require(count >= 0 && count <= 256);
-    for (i64 i = 0; i < count; i += 1) {
-        output[i].x = input[i].x * scale + dx;
-        output[i].y = input[i].y * scale + dy;
-        output[i].z = input[i].z * scale + dz;
+struct Vec3 {
+    x: f64
+    y: f64
+    z: f64
+}
+
+export function transform(in input: Vec3[256], inout output: Vec3[256],
+                          count: i64, scale: f64, dx: f64, dy: f64, dz: f64) {
+    require(count >= 0 && count <= 256)
+    for (local i = 0; i < count; i++) {
+        output[i].x = input[i].x * scale + dx
+        output[i].y = input[i].y * scale + dy
+        output[i].z = input[i].z * scale + dz
     }
 }
