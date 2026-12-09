@@ -2683,32 +2683,95 @@ static void opt_escape_and_sroa(IRFunc &F) {
                 candidates.insert(id);
                 candidates_ordered.push_back(id);
                 cand_cls[id] = nullptr;
-            } else if(ins.op == IR_PHI && !ins.args.empty() && ins.phi_preds.size() == ins.args.size()) {
-                // Forward-join PHI of virtual allocations of the same class (or all tables)
-                bool ok = true;
-                bool first = true;
-                SQClass *common_cls = nullptr;
-                for(size_t k = 0; k < ins.args.size(); ++k) {
-                    IRBlockId pb = ins.phi_preds[k];
-                    if(pb < 0 || rpo_pos[pb] < 0 || rpo_pos[pb] >= rpo_pos[b]) { ok = false; break; }
-                    IRVal a = resolve_alloc(ins.args[k]);
-                    if(a < 0) { ok = false; break; }
-                    SQClass *ac = cand_cls[a];
-                    if(first) { common_cls = ac; first = false; }
-                    else if(ac != common_cls) { ok = false; break; }
-                }
-                if(ok && !first) {
-                    candidates.insert(id);
-                    candidates_ordered.push_back(id);
-                    cand_cls[id] = common_cls;
-                    cand_is_phi[id] = true;
-                }
-            } else if(ins.op == IR_BOX && candidates.count(ins.args[0])) {
-                box_to_alloc[id] = ins.args[0];
             }
         }
     }
     if(candidates.empty()) return;
+    for(IRBlockId b : rpo) {
+        for(IRVal id : F.blocks[b].insns) {
+            const IRInst &ins = F.insts[id];
+            if(ins.dead) continue;
+            if(ins.op == IR_BOX && candidates.count(ins.args[0])) {
+                box_to_alloc[id] = ins.args[0];
+            }
+        }
+    }
+
+    // Optimistic fixed-point discovery of virtual IR_PHI candidates (both forward-join AND loop-carried!).
+    std::vector<IRVal> all_phis;
+    std::unordered_set<IRVal> phi_alive;
+    std::unordered_map<IRVal, SQClass *> phi_cls_map; // valid once phi_has_cls[p] is true (nullptr => table)
+    std::unordered_set<IRVal> phi_has_cls;
+    for(IRBlockId b : rpo) {
+        for(IRVal id : F.blocks[b].insns) {
+            const IRInst &ins = F.insts[id];
+            if(!ins.dead && ins.op == IR_PHI && !ins.args.empty() && ins.phi_preds.size() == ins.args.size()) {
+                all_phis.push_back(id);
+                phi_alive.insert(id);
+            }
+        }
+    }
+    bool phi_changed = true;
+    while(phi_changed) {
+        phi_changed = false;
+        for(IRVal pid : all_phis) {
+            if(!phi_alive.count(pid)) continue;
+            const IRInst &ins = F.insts[pid];
+            IRBlockId b = ins.bb;
+            bool ok = true;
+            for(size_t k = 0; k < ins.args.size(); ++k) {
+                IRBlockId pb = ins.phi_preds[k];
+                if(pb < 0 || rpo_pos[pb] < 0) { ok = false; break; }
+                IRVal arg = ins.args[k];
+                IRVal a = resolve_alloc(arg);
+                bool has_c = false;
+                SQClass *ac = nullptr;
+                if(a >= 0) {
+                    has_c = true;
+                    ac = cand_cls[a];
+                } else if(phi_alive.count(arg)) {
+                    if(phi_has_cls.count(arg)) {
+                        has_c = true;
+                        ac = phi_cls_map[arg];
+                    }
+                } else {
+                    ok = false; break;
+                }
+                if(has_c) {
+                    // Table PHIs remain forward-join only so key discovery is well-ordered in RPO
+                    if(ac == nullptr && rpo_pos[pb] >= rpo_pos[b]) { ok = false; break; }
+                    if(!phi_has_cls.count(pid)) {
+                        phi_has_cls.insert(pid);
+                        phi_cls_map[pid] = ac;
+                        phi_changed = true;
+                    } else if(phi_cls_map[pid] != ac) {
+                        ok = false; break;
+                    }
+                }
+            }
+            if(!ok) {
+                phi_alive.erase(pid);
+                phi_has_cls.erase(pid);
+                phi_changed = true;
+            }
+        }
+    }
+    for(IRVal pid : all_phis) {
+        if(phi_alive.count(pid) && phi_has_cls.count(pid)) {
+            candidates.insert(pid);
+            candidates_ordered.push_back(pid);
+            cand_cls[pid] = phi_cls_map[pid];
+            cand_is_phi[pid] = true;
+        }
+    }
+    for(IRBlockId b : rpo) {
+        for(IRVal id : F.blocks[b].insns) {
+            const IRInst &ins = F.insts[id];
+            if(!ins.dead && ins.op == IR_BOX && candidates.count(ins.args[0])) {
+                box_to_alloc[id] = ins.args[0];
+            }
+        }
+    }
 
     // Track single SET_FIELD value-use for in-place field reuse, and virtual-table value deps!
     std::unordered_map<IRVal, std::vector<IRVal>> field_store_uses; // alloc -> list of SET_FIELD insn ids where alloc is value
@@ -2803,263 +2866,323 @@ static void opt_escape_and_sroa(IRFunc &F) {
         }
     }
 
-    // Scalar-replace every non-escaping NEW_INST, NEW_TABLE, and forward-join PHI in RPO order!
+    // Scalar-replace every non-escaping NEW_TABLE, forward-join table PHI, NEW_INST, and instance PHI (including loop-carried PHIs)!
     SSAVars ssa(F);
     for(IRBlockId b : rpo) F.blocks[b].sealed = true;
     std::unordered_map<IRVal, std::vector<int32_t>> inst_fvars;
     std::unordered_map<IRVal, std::unordered_map<SQString *, int32_t>> tbl_kvars;
     std::unordered_map<IRVal, std::vector<SQString *>> tbl_keys;
 
+    // Step 1: Short-lived SQTable SROA first (so VirtualObjDeopt table_entries are populated before instance SROA)
     for(IRVal al : candidates_ordered) {
-        if(escaped.count(al)) continue;
-        bool is_tbl = (cand_cls[al] == nullptr);
+        if(escaped.count(al) || cand_cls[al] != nullptr) continue;
         bool is_phi = cand_is_phi.count(al) > 0;
         IRBlockId def_bb = F.insts[al].bb;
-
-        if(!is_tbl) {
-            SQClass *cls = cand_cls[al];
-            SQInteger nf = (SQInteger)cls->_defaultvalues.size();
-            std::vector<int32_t> fvars(nf);
-            if(is_phi) {
-                const IRInst &pins = F.insts[al];
-                std::vector<IRVal> pargs = pins.args;
-                std::vector<IRBlockId> ppreds = pins.phi_preds;
-                for(SQInteger f = 0; f < nf; ++f) {
-                    fvars[f] = ssa.new_var(T_BOXED);
-                    IRVal fphi = F.emit_phi(def_bb, T_BOXED);
-                    F.insts[fphi].phi_preds = ppreds;
-                    for(size_t k = 0; k < pargs.size(); ++k) {
-                        IRVal src_al = resolve_alloc(pargs[k]);
-                        IRVal fv = ssa.read_var(inst_fvars[src_al][f], ppreds[k]);
-                        F.insts[fphi].args.push_back(fv);
-                    }
-                    ssa.write_var(fvars[f], def_bb, fphi);
-                }
-            } else {
-                for(SQInteger f = 0; f < nf; ++f) {
-                    fvars[f] = ssa.new_var(T_BOXED);
-                    const SQObjectPtr &dv = cls->_defaultvalues[f].val;
-                    IRVal init_v = -1;
-                    if(sq_type(dv) == OT_INTEGER) {
-                        IRVal k = F.emit(def_bb, IR_K_INT, T_INT); F.insts[k].imm_i = _integer(dv);
-                        init_v = F.emit(def_bb, IR_BOX, T_BOXED, {k}); F.insts[init_v].imm_i = OT_INTEGER;
-                    } else if(sq_type(dv) == OT_FLOAT) {
-                        F.uses_float = true;
-                        IRVal k = F.emit(def_bb, IR_K_FLOAT, T_FLOAT); F.insts[k].imm_f = _float(dv);
-                        init_v = F.emit(def_bb, IR_BOX, T_BOXED, {k}); F.insts[init_v].imm_i = OT_FLOAT;
-                    } else if(sq_type(dv) == OT_BOOL) {
-                        IRVal k = F.emit(def_bb, IR_K_BOOL, T_BOOL); F.insts[k].imm_i = _integer(dv) != 0 ? 1 : 0;
-                        init_v = F.emit(def_bb, IR_BOX, T_BOXED, {k}); F.insts[init_v].imm_i = OT_BOOL;
-                    } else {
-                        init_v = F.emit(def_bb, IR_K_NULL, T_BOXED);
-                    }
-                    // Move init_v right after `al`
-                    auto &bv = F.blocks[def_bb].insns;
-                    if(bv.size() >= 2) {
-                        auto it_al = std::find(bv.begin(), bv.end(), al);
-                        if(it_al != bv.end()) {
-                            if(F.insts[init_v].op == IR_BOX) {
-                                IRVal k_id = F.insts[init_v].args[0];
-                                bv.erase(std::find(bv.begin(), bv.end(), init_v));
-                                bv.erase(std::find(bv.begin(), bv.end(), k_id));
-                                it_al = std::find(bv.begin(), bv.end(), al);
-                                bv.insert(it_al + 1, {k_id, init_v});
-                            } else {
-                                bv.erase(std::find(bv.begin(), bv.end(), init_v));
-                                it_al = std::find(bv.begin(), bv.end(), al);
-                                bv.insert(it_al + 1, init_v);
-                            }
-                        }
-                    }
-                    ssa.write_var(fvars[f], def_bb, init_v);
+        std::vector<SQString *> keys;
+        std::unordered_map<SQString *, int32_t> kvars;
+        if(is_phi) {
+            const IRInst &pins = F.insts[al];
+            std::vector<IRVal> pargs = pins.args;
+            std::vector<IRBlockId> ppreds = pins.phi_preds;
+            std::unordered_set<SQString *> kset;
+            for(IRVal pa : pargs) {
+                IRVal src_al = resolve_alloc(pa);
+                for(SQString *k : tbl_keys[src_al]) {
+                    if(kset.insert(k).second) keys.push_back(k);
                 }
             }
-            inst_fvars[al] = fvars;
-
-            auto deopt_refs_alloc = [&](const DeoptInfo &di, IRVal target_al) -> bool {
-                for(const auto &df : di.frames) {
-                    for(const auto &rv : df.regs) if(resolve_alloc(rv.second) == target_al) return true;
-                    for(const auto &pp : df.pending_preps) if(resolve_alloc(pp.recv_val) == target_al) return true;
+            for(SQString *k : keys) {
+                int32_t kv = ssa.new_var(T_BOXED);
+                kvars[k] = kv;
+                IRVal kphi = F.emit_phi(def_bb, T_BOXED);
+                F.insts[kphi].phi_preds = ppreds;
+                for(size_t i = 0; i < pargs.size(); ++i) {
+                    IRVal src_al = resolve_alloc(pargs[i]);
+                    auto &skm = tbl_kvars[src_al];
+                    auto it = skm.find(k);
+                    IRVal vv = -1;
+                    if(it != skm.end()) {
+                        vv = ssa.read_var(it->second, ppreds[i]);
+                    } else {
+                        vv = F.emit(ppreds[i], IR_K_NULL, T_BOXED);
+                        auto &pbv = F.blocks[ppreds[i]].insns;
+                        if(pbv.size() >= 2) {
+                            pbv.pop_back();
+                            pbv.insert(pbv.end() - 1, vv);
+                        }
+                    }
+                    F.insts[kphi].args.push_back(vv);
                 }
-                for(const auto &vo : di.virtual_objs) {
-                    for(IRVal fv : vo.field_vals) if(resolve_alloc(fv) == target_al) return true;
-                    for(const auto &te : vo.table_entries) if(resolve_alloc(te.second) == target_al) return true;
-                }
-                return false;
-            };
-
-            // Walk blocks in RPO replacing GET_FIELD / SET_FIELD / INPLACE_SET_INST
-            // AND snapshotting VirtualObjDeopt inline at each guard's exact program point!
-            std::unordered_set<int32_t> snapshotted_deopts;
+                ssa.write_var(kv, def_bb, kphi);
+            }
+        } else {
             for(IRBlockId b : rpo) {
                 std::vector<IRVal> insns_copy = F.blocks[b].insns;
                 for(IRVal id : insns_copy) {
                     if(F.insts[id].dead) continue;
-                    int32_t did = F.insts[id].deopt_id;
-                    if(did >= 0 && !snapshotted_deopts.count(did)) {
-                        if(deopt_refs_alloc(F.deopts[did], al)) {
-                            snapshotted_deopts.insert(did);
-                            VirtualObjDeopt vo;
-                            vo.alloc_val = al;
-                            vo.is_table = false;
-                            vo.cls = cls;
-                            for(SQInteger f = 0; f < nf; ++f) vo.field_vals.push_back(ssa.read_var(fvars[f], b));
-                            F.deopts[did].virtual_objs.push_back(std::move(vo));
+                    IROp op = F.insts[id].op;
+                    if((op == IR_TABLE_SETK || op == IR_TABLE_GETK) && resolve_alloc(F.insts[id].args[0]) == al) {
+                        SQString *k = F.insts[id].key;
+                        if(kvars.find(k) == kvars.end()) {
+                            int32_t kv = ssa.new_var(T_BOXED);
+                            kvars[k] = kv;
+                            keys.push_back(k);
+                            IRVal kn = F.emit(def_bb, IR_K_NULL, T_BOXED);
+                            auto &bv = F.blocks[def_bb].insns;
+                            bv.erase(std::find(bv.begin(), bv.end(), kn));
+                            auto it_al = std::find(bv.begin(), bv.end(), al);
+                            if(it_al != bv.end()) bv.insert(it_al + 1, kn);
+                            ssa.write_var(kv, def_bb, kn);
                         }
                     }
-                    IROp op = F.insts[id].op;
-                    if(op == IR_SET_FIELD && resolve_alloc(F.insts[id].args[0]) == al) {
-                        ssa.write_var(fvars[F.insts[id].field_idx], b, F.insts[id].args[1]);
+                }
+            }
+        }
+        tbl_keys[al] = keys;
+        tbl_kvars[al] = kvars;
+        auto deopt_refs_tbl = [&](const DeoptInfo &di, IRVal target_al) -> bool {
+            for(const auto &df : di.frames) {
+                for(const auto &rv : df.regs) if(resolve_alloc(rv.second) == target_al) return true;
+                for(const auto &pp : df.pending_preps) if(resolve_alloc(pp.recv_val) == target_al) return true;
+            }
+            for(const auto &vo : di.virtual_objs) {
+                for(IRVal fv : vo.field_vals) if(resolve_alloc(fv) == target_al) return true;
+                for(const auto &te : vo.table_entries) if(resolve_alloc(te.second) == target_al) return true;
+            }
+            return false;
+        };
+        std::unordered_set<int32_t> snapshotted_deopts;
+        for(IRBlockId b : rpo) {
+            std::vector<IRVal> insns_copy = F.blocks[b].insns;
+            for(IRVal id : insns_copy) {
+                if(F.insts[id].dead) continue;
+                int32_t did = F.insts[id].deopt_id;
+                if(did >= 0 && !snapshotted_deopts.count(did)) {
+                    if(deopt_refs_tbl(F.deopts[did], al)) {
+                        snapshotted_deopts.insert(did);
+                        VirtualObjDeopt vo;
+                        vo.alloc_val = al;
+                        vo.is_table = true;
+                        for(SQString *k : keys) vo.table_entries.push_back({k, ssa.read_var(kvars[k], b)});
+                        F.deopts[did].virtual_objs.push_back(std::move(vo));
+                    }
+                }
+                IROp op = F.insts[id].op;
+                if(op == IR_TABLE_SETK && resolve_alloc(F.insts[id].args[0]) == al) {
+                    ssa.write_var(kvars[F.insts[id].key], b, F.insts[id].args[1]);
+                    F.insts[id].dead = true;
+                } else if(op == IR_TABLE_GETK && resolve_alloc(F.insts[id].args[0]) == al) {
+                    IRVal vv = ssa.read_var(kvars[F.insts[id].key], b);
+                    F.insts[id].dead = true;
+                    replace_all_uses(F, id, vv);
+                } else if(op == IR_GUARD_TAG && resolve_alloc(F.insts[id].args[0]) == al && F.insts[id].imm_i == OT_TABLE) {
+                    F.insts[id].dead = true;
+                    replace_all_uses(F, id, al);
+                } else if(op == IR_IS_TRUTHY && resolve_alloc(F.insts[id].args[0]) == al) {
+                    IRInst &ins = F.insts[id];
+                    ins.op = IR_K_BOOL; ins.args.clear(); ins.imm_i = 1; ins.deopt_id = -1;
+                } else if(op == IR_EQ_NULL && resolve_alloc(F.insts[id].args[0]) == al) {
+                    IRInst &ins = F.insts[id];
+                    ins.op = IR_K_BOOL; ins.args.clear(); ins.imm_i = ins.subop ? 1 : 0; ins.deopt_id = -1;
+                } else if(op == IR_TYPEOF_IS && resolve_alloc(F.insts[id].args[0]) == al) {
+                    IRInst &ins = F.insts[id];
+                    bool eq = (ins.imm_i == OT_TABLE);
+                    ins.op = IR_K_BOOL; ins.args.clear(); ins.imm_i = (ins.subop ? !eq : eq) ? 1 : 0; ins.deopt_id = -1;
+                }
+            }
+        }
+        F.insts[al].dead = true;
+        for(auto &bkv : box_to_alloc) if(bkv.second == al) F.insts[bkv.first].dead = true;
+    }
+
+    // Step 2: 3-Phase Instance SROA (supports NEW_INST, forward-join PHIs, AND loop-carried PHIs!)
+    std::unordered_set<IRVal> live_insts;
+    std::vector<IRVal> live_inst_order;
+    std::unordered_map<IRVal, std::vector<IRVal>> phi_fphis;
+    std::unordered_map<IRVal, std::vector<IRVal>> phi_orig_args;
+    std::unordered_map<IRVal, std::vector<IRBlockId>> phi_orig_preds;
+    std::unordered_map<IRVal, IRVal> inplace_by_sf; // SET_FIELD id -> alloc
+    for(auto &kv : inplace_store_of) {
+        if(!escaped.count(kv.first) && cand_cls[kv.first] != nullptr) inplace_by_sf[kv.second] = kv.first;
+    }
+
+    // Phase A: Allocate per-field SSA variables + default initializers (NEW_INST) or empty PHI shells (IR_PHI)
+    for(IRVal al : candidates_ordered) {
+        if(escaped.count(al) || cand_cls[al] == nullptr) continue;
+        live_insts.insert(al);
+        live_inst_order.push_back(al);
+        bool is_phi = cand_is_phi.count(al) > 0;
+        IRBlockId def_bb = F.insts[al].bb;
+        SQClass *cls = cand_cls[al];
+        SQInteger nf = (SQInteger)cls->_defaultvalues.size();
+        std::vector<int32_t> fvars(nf);
+        if(is_phi) {
+            phi_orig_args[al] = F.insts[al].args;
+            phi_orig_preds[al] = F.insts[al].phi_preds;
+            std::vector<IRVal> fphis(nf);
+            for(SQInteger f = 0; f < nf; ++f) {
+                fvars[f] = ssa.new_var(T_BOXED);
+                IRVal fphi = F.emit_phi(def_bb, T_BOXED);
+                F.insts[fphi].phi_preds = phi_orig_preds[al];
+                fphis[f] = fphi;
+                ssa.write_var(fvars[f], def_bb, fphi);
+            }
+            phi_fphis[al] = std::move(fphis);
+        } else {
+            for(SQInteger f = 0; f < nf; ++f) {
+                fvars[f] = ssa.new_var(T_BOXED);
+                const SQObjectPtr &dv = cls->_defaultvalues[f].val;
+                IRVal init_v = -1;
+                if(sq_type(dv) == OT_INTEGER) {
+                    IRVal k = F.emit(def_bb, IR_K_INT, T_INT); F.insts[k].imm_i = _integer(dv);
+                    init_v = F.emit(def_bb, IR_BOX, T_BOXED, {k}); F.insts[init_v].imm_i = OT_INTEGER;
+                } else if(sq_type(dv) == OT_FLOAT) {
+                    F.uses_float = true;
+                    IRVal k = F.emit(def_bb, IR_K_FLOAT, T_FLOAT); F.insts[k].imm_f = _float(dv);
+                    init_v = F.emit(def_bb, IR_BOX, T_BOXED, {k}); F.insts[init_v].imm_i = OT_FLOAT;
+                } else if(sq_type(dv) == OT_BOOL) {
+                    IRVal k = F.emit(def_bb, IR_K_BOOL, T_BOOL); F.insts[k].imm_i = _integer(dv) != 0 ? 1 : 0;
+                    init_v = F.emit(def_bb, IR_BOX, T_BOXED, {k}); F.insts[init_v].imm_i = OT_BOOL;
+                } else {
+                    init_v = F.emit(def_bb, IR_K_NULL, T_BOXED);
+                }
+                auto &bv = F.blocks[def_bb].insns;
+                if(bv.size() >= 2) {
+                    auto it_al = std::find(bv.begin(), bv.end(), al);
+                    if(it_al != bv.end()) {
+                        if(F.insts[init_v].op == IR_BOX) {
+                            IRVal k_id = F.insts[init_v].args[0];
+                            bv.erase(std::find(bv.begin(), bv.end(), init_v));
+                            bv.erase(std::find(bv.begin(), bv.end(), k_id));
+                            it_al = std::find(bv.begin(), bv.end(), al);
+                            bv.insert(it_al + 1, {k_id, init_v});
+                        } else {
+                            bv.erase(std::find(bv.begin(), bv.end(), init_v));
+                            it_al = std::find(bv.begin(), bv.end(), al);
+                            bv.insert(it_al + 1, init_v);
+                        }
+                    }
+                }
+                ssa.write_var(fvars[f], def_bb, init_v);
+            }
+        }
+        inst_fvars[al] = std::move(fvars);
+    }
+
+    // Phase B: Single RPO walk rewriting GET_FIELD / SET_FIELD / INPLACE_SET_INST and snapshotting VirtualObjDeopt!
+    if(!live_insts.empty()) {
+        std::unordered_map<int32_t, std::unordered_set<IRVal>> snapshotted_deopt_als;
+        for(IRBlockId b : rpo) {
+            std::vector<IRVal> insns_copy = F.blocks[b].insns;
+            for(IRVal id : insns_copy) {
+                if(F.insts[id].dead) continue;
+                int32_t did = F.insts[id].deopt_id;
+                if(did >= 0) {
+                    auto &snapped = snapshotted_deopt_als[did];
+                    std::vector<IRVal> to_snap;
+                    auto check_ref = [&](IRVal v) {
+                        IRVal a = resolve_alloc(v);
+                        if(a >= 0 && live_insts.count(a) && snapped.insert(a).second) to_snap.push_back(a);
+                    };
+                    const DeoptInfo &di_c = F.deopts[did];
+                    for(const auto &df : di_c.frames) {
+                        for(const auto &rv : df.regs) check_ref(rv.second);
+                        for(const auto &pp : df.pending_preps) check_ref(pp.recv_val);
+                    }
+                    for(const auto &vo : di_c.virtual_objs) {
+                        for(IRVal fv : vo.field_vals) check_ref(fv);
+                        for(const auto &te : vo.table_entries) check_ref(te.second);
+                    }
+                    for(IRVal a : to_snap) {
+                        SQClass *cls = cand_cls[a];
+                        const auto &fvars = inst_fvars[a];
+                        VirtualObjDeopt vo;
+                        vo.alloc_val = a;
+                        vo.is_table = false;
+                        vo.cls = cls;
+                        for(size_t f = 0; f < fvars.size(); ++f) vo.field_vals.push_back(ssa.read_var(fvars[f], b));
+                        F.deopts[did].virtual_objs.push_back(std::move(vo));
+                    }
+                }
+                IROp op = F.insts[id].op;
+                if(op == IR_SET_FIELD) {
+                    IRVal recv_al = resolve_alloc(F.insts[id].args[0]);
+                    if(recv_al >= 0 && live_insts.count(recv_al)) {
+                        ssa.write_var(inst_fvars[recv_al][F.insts[id].field_idx], b, F.insts[id].args[1]);
                         F.insts[id].dead = true;
-                    } else if(op == IR_GET_FIELD && resolve_alloc(F.insts[id].args[0]) == al) {
-                        IRVal fv = ssa.read_var(fvars[F.insts[id].field_idx], b);
-                        F.insts[id].dead = true;
-                        replace_all_uses(F, id, fv);
-                    } else if(op == IR_GUARD_CLASS && resolve_alloc(F.insts[id].args[0]) == al) {
-                        F.insts[id].dead = true;
-                    } else if(op == IR_GUARD_TAG && resolve_alloc(F.insts[id].args[0]) == al && F.insts[id].imm_i == OT_INSTANCE) {
-                        F.insts[id].dead = true;
-                        replace_all_uses(F, id, al);
-                    } else if(op == IR_IS_TRUTHY && resolve_alloc(F.insts[id].args[0]) == al) {
-                        IRInst &ins = F.insts[id];
-                        ins.op = IR_K_BOOL; ins.args.clear(); ins.imm_i = 1; ins.deopt_id = -1;
-                    } else if(op == IR_EQ_NULL && resolve_alloc(F.insts[id].args[0]) == al) {
-                        IRInst &ins = F.insts[id];
-                        ins.op = IR_K_BOOL; ins.args.clear(); ins.imm_i = ins.subop ? 1 : 0; ins.deopt_id = -1;
-                    } else if(op == IR_TYPEOF_IS && resolve_alloc(F.insts[id].args[0]) == al) {
-                        IRInst &ins = F.insts[id];
-                        bool eq = (ins.imm_i == OT_INSTANCE);
-                        ins.op = IR_K_BOOL; ins.args.clear(); ins.imm_i = (ins.subop ? !eq : eq) ? 1 : 0; ins.deopt_id = -1;
-                    } else if(op == IR_SET_FIELD && inplace_store_of.count(al) && inplace_store_of[al] == id) {
+                        continue;
+                    }
+                    auto ipit = inplace_by_sf.find(id);
+                    if(ipit != inplace_by_sf.end()) {
+                        IRVal val_al = ipit->second;
+                        SQClass *cls = cand_cls[val_al];
+                        const auto &fvars = inst_fvars[val_al];
                         IRVal dst_p = F.insts[id].args[0];
                         std::vector<IRVal> new_args;
-                        new_args.reserve((size_t)nf + 1);
+                        new_args.reserve(fvars.size() + 1);
                         new_args.push_back(dst_p);
-                        for(SQInteger f = 0; f < nf; ++f) new_args.push_back(ssa.read_var(fvars[f], b));
+                        for(size_t f = 0; f < fvars.size(); ++f) new_args.push_back(ssa.read_var(fvars[f], b));
                         IRInst &ins = F.insts[id];
                         ins.op = IR_INPLACE_SET_INST;
                         ins.args = std::move(new_args);
-                        ins.cls = cls; // class of the stored VInst!
+                        ins.cls = cls;
+                        continue;
                     }
-                }
-            }
-            F.insts[al].dead = true;
-            for(auto &bkv : box_to_alloc) if(bkv.second == al) F.insts[bkv.first].dead = true;
-        } else {
-            // Short-lived SQTable SROA (including forward-join PHI of virtual tables like `{ axis, angle }`)!
-            std::vector<SQString *> keys;
-            std::unordered_map<SQString *, int32_t> kvars;
-            if(is_phi) {
-                const IRInst &pins = F.insts[al];
-                std::vector<IRVal> pargs = pins.args;
-                std::vector<IRBlockId> ppreds = pins.phi_preds;
-                std::unordered_set<SQString *> kset;
-                for(IRVal pa : pargs) {
-                    IRVal src_al = resolve_alloc(pa);
-                    for(SQString *k : tbl_keys[src_al]) {
-                        if(kset.insert(k).second) keys.push_back(k);
-                    }
-                }
-                for(SQString *k : keys) {
-                    int32_t kv = ssa.new_var(T_BOXED);
-                    kvars[k] = kv;
-                    IRVal kphi = F.emit_phi(def_bb, T_BOXED);
-                    F.insts[kphi].phi_preds = ppreds;
-                    for(size_t i = 0; i < pargs.size(); ++i) {
-                        IRVal src_al = resolve_alloc(pargs[i]);
-                        auto &skm = tbl_kvars[src_al];
-                        auto it = skm.find(k);
-                        IRVal vv = -1;
-                        if(it != skm.end()) {
-                            vv = ssa.read_var(it->second, ppreds[i]);
-                        } else {
-                            vv = F.emit(ppreds[i], IR_K_NULL, T_BOXED);
-                            auto &pbv = F.blocks[ppreds[i]].insns;
-                            if(pbv.size() >= 2) {
-                                pbv.pop_back();
-                                pbv.insert(pbv.end() - 1, vv);
-                            }
-                        }
-                        F.insts[kphi].args.push_back(vv);
-                    }
-                    ssa.write_var(kv, def_bb, kphi);
-                }
-            } else {
-                for(IRBlockId b : rpo) {
-                    std::vector<IRVal> insns_copy = F.blocks[b].insns;
-                    for(IRVal id : insns_copy) {
-                        if(F.insts[id].dead) continue;
-                        IROp op = F.insts[id].op;
-                        if((op == IR_TABLE_SETK || op == IR_TABLE_GETK) && resolve_alloc(F.insts[id].args[0]) == al) {
-                            SQString *k = F.insts[id].key;
-                            if(kvars.find(k) == kvars.end()) {
-                                int32_t kv = ssa.new_var(T_BOXED);
-                                kvars[k] = kv;
-                                keys.push_back(k);
-                                IRVal kn = F.emit(def_bb, IR_K_NULL, T_BOXED);
-                                auto &bv = F.blocks[def_bb].insns;
-                                bv.erase(std::find(bv.begin(), bv.end(), kn));
-                                auto it_al = std::find(bv.begin(), bv.end(), al);
-                                if(it_al != bv.end()) bv.insert(it_al + 1, kn);
-                                ssa.write_var(kv, def_bb, kn);
-                            }
-                        }
-                    }
-                }
-            }
-            tbl_keys[al] = keys;
-            tbl_kvars[al] = kvars;
-            auto deopt_refs_tbl = [&](const DeoptInfo &di, IRVal target_al) -> bool {
-                for(const auto &df : di.frames) {
-                    for(const auto &rv : df.regs) if(resolve_alloc(rv.second) == target_al) return true;
-                    for(const auto &pp : df.pending_preps) if(resolve_alloc(pp.recv_val) == target_al) return true;
-                }
-                for(const auto &vo : di.virtual_objs) {
-                    for(IRVal fv : vo.field_vals) if(resolve_alloc(fv) == target_al) return true;
-                    for(const auto &te : vo.table_entries) if(resolve_alloc(te.second) == target_al) return true;
-                }
-                return false;
-            };
-            std::unordered_set<int32_t> snapshotted_deopts;
-            for(IRBlockId b : rpo) {
-                std::vector<IRVal> insns_copy = F.blocks[b].insns;
-                for(IRVal id : insns_copy) {
-                    if(F.insts[id].dead) continue;
-                    int32_t did = F.insts[id].deopt_id;
-                    if(did >= 0 && !snapshotted_deopts.count(did)) {
-                        if(deopt_refs_tbl(F.deopts[did], al)) {
-                            snapshotted_deopts.insert(did);
-                            VirtualObjDeopt vo;
-                            vo.alloc_val = al;
-                            vo.is_table = true;
-                            for(SQString *k : keys) vo.table_entries.push_back({k, ssa.read_var(kvars[k], b)});
-                            F.deopts[did].virtual_objs.push_back(std::move(vo));
-                        }
-                    }
-                    IROp op = F.insts[id].op;
-                    if(op == IR_TABLE_SETK && resolve_alloc(F.insts[id].args[0]) == al) {
-                        ssa.write_var(kvars[F.insts[id].key], b, F.insts[id].args[1]);
+                } else if(op == IR_GET_FIELD) {
+                    IRVal recv_al = resolve_alloc(F.insts[id].args[0]);
+                    if(recv_al >= 0 && live_insts.count(recv_al)) {
+                        IRVal fv = ssa.read_var(inst_fvars[recv_al][F.insts[id].field_idx], b);
                         F.insts[id].dead = true;
-                    } else if(op == IR_TABLE_GETK && resolve_alloc(F.insts[id].args[0]) == al) {
-                        IRVal vv = ssa.read_var(kvars[F.insts[id].key], b);
+                        replace_all_uses(F, id, fv);
+                    }
+                } else if(op == IR_GUARD_CLASS) {
+                    IRVal recv_al = resolve_alloc(F.insts[id].args[0]);
+                    if(recv_al >= 0 && live_insts.count(recv_al)) F.insts[id].dead = true;
+                } else if(op == IR_GUARD_TAG && F.insts[id].imm_i == OT_INSTANCE) {
+                    IRVal recv_al = resolve_alloc(F.insts[id].args[0]);
+                    if(recv_al >= 0 && live_insts.count(recv_al)) {
                         F.insts[id].dead = true;
-                        replace_all_uses(F, id, vv);
-                    } else if(op == IR_GUARD_TAG && resolve_alloc(F.insts[id].args[0]) == al && F.insts[id].imm_i == OT_TABLE) {
-                        F.insts[id].dead = true;
-                        replace_all_uses(F, id, al);
-                    } else if(op == IR_IS_TRUTHY && resolve_alloc(F.insts[id].args[0]) == al) {
+                        replace_all_uses(F, id, recv_al);
+                    }
+                } else if(op == IR_IS_TRUTHY) {
+                    IRVal recv_al = resolve_alloc(F.insts[id].args[0]);
+                    if(recv_al >= 0 && live_insts.count(recv_al)) {
                         IRInst &ins = F.insts[id];
                         ins.op = IR_K_BOOL; ins.args.clear(); ins.imm_i = 1; ins.deopt_id = -1;
-                    } else if(op == IR_EQ_NULL && resolve_alloc(F.insts[id].args[0]) == al) {
+                    }
+                } else if(op == IR_EQ_NULL) {
+                    IRVal recv_al = resolve_alloc(F.insts[id].args[0]);
+                    if(recv_al >= 0 && live_insts.count(recv_al)) {
                         IRInst &ins = F.insts[id];
                         ins.op = IR_K_BOOL; ins.args.clear(); ins.imm_i = ins.subop ? 1 : 0; ins.deopt_id = -1;
-                    } else if(op == IR_TYPEOF_IS && resolve_alloc(F.insts[id].args[0]) == al) {
+                    }
+                } else if(op == IR_TYPEOF_IS) {
+                    IRVal recv_al = resolve_alloc(F.insts[id].args[0]);
+                    if(recv_al >= 0 && live_insts.count(recv_al)) {
                         IRInst &ins = F.insts[id];
-                        bool eq = (ins.imm_i == OT_TABLE);
+                        bool eq = (ins.imm_i == OT_INSTANCE);
                         ins.op = IR_K_BOOL; ins.args.clear(); ins.imm_i = (ins.subop ? !eq : eq) ? 1 : 0; ins.deopt_id = -1;
                     }
                 }
             }
+        }
+
+        // Phase C: Wire up field-PHI incoming operands (now that all SET_FIELDs across loops are recorded!)
+        for(IRVal al : live_inst_order) {
+            if(!cand_is_phi.count(al)) continue;
+            const auto &pargs = phi_orig_args[al];
+            const auto &ppreds = phi_orig_preds[al];
+            const auto &fphis = phi_fphis[al];
+            for(size_t f = 0; f < fphis.size(); ++f) {
+                IRVal fphi = fphis[f];
+                for(size_t k = 0; k < pargs.size(); ++k) {
+                    IRVal src_al = resolve_alloc(pargs[k]);
+                    IRVal fv = ssa.read_var(inst_fvars[src_al][f], ppreds[k]);
+                    F.insts[fphi].args.push_back(fv);
+                }
+            }
+        }
+        for(IRVal al : live_inst_order) {
             F.insts[al].dead = true;
             for(auto &bkv : box_to_alloc) if(bkv.second == al) F.insts[bkv.first].dead = true;
         }

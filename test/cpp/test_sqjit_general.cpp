@@ -991,8 +991,46 @@ int main()
         sq_close(v);
     }
 
+    // 15. Typed SSA IR tier: loop-carried virtual instance SROA (accumulator Vec across for/foreach loop)
+    //     + cold deopt inside the loop materializing the live virtual accumulator accurately.
+    {
+        SQVM *v = sq_open(128);
+        SQJitContext &ctx = sqjit_context(v->_sharedstate);
+        ctx.enabled = true; ctx.precise_exits = true; ctx.threshold = 4;
+        CHECK(run(v, _SC(R"SQ(
+            class AccVec {
+                x = 0.0; y = 0.0; z = 0.0
+                constructor(ix = 0.0, iy = 0.0, iz = 0.0) {
+                    this.x = ix.tofloat(); this.y = iy.tofloat(); this.z = iz.tofloat()
+                }
+                function add(o) { return AccVec(this.x + o.x, this.y + o.y, this.z + o.z) }
+            }
+            function sum_vecs(arr, scale) {
+                local acc = AccVec(0.0, 0.0, 0.0)
+                foreach (v in arr) {
+                    acc = acc.add(v)
+                }
+                return (acc.x + acc.y + acc.z) * scale
+            }
+            local arr = [AccVec(1.0, 2.0, 3.0), AccVec(4.0, 5.0, 6.0), AccVec(7.0, 8.0, 9.0)]
+            for (local i = 0; i < 32; i++) {
+                local r = sum_vecs(arr, 2.0)
+                // sum = 45.0 * 2.0 = 90.0
+                if (r < 89.999999 || r > 90.000001) throw "loop sroa warm mismatch: " + r
+            }
+            // Trigger deopt after loop while `acc` is live, by passing a string scale? No, test deopt
+            // inside loop by passing an object of a different class at the end of arr!
+            class OtherVec { x = 10.0; y = 20.0; z = 30.0 }
+            local arr2 = [AccVec(1.0, 2.0, 3.0), OtherVec()]
+            local r2 = sum_vecs(arr2, 1.0)
+            // sum = (1+10)+(2+20)+(3+30) = 66.0
+            if (r2 < 65.999999 || r2 > 66.000001) throw "loop sroa deopt mismatch: " + r2
+        )SQ")), "typed SSA IR loop-carried virtual instance SROA + mid-loop deopt materialization");
+        sq_close(v);
+    }
+
     if(failures == 0) {
-        fprintf(stdout, "[OK] general-purpose speculative LLVM JIT tier tests (14 groups)\n");
+        fprintf(stdout, "[OK] general-purpose speculative LLVM JIT tier tests (15 groups)\n");
     }
     return failures ? 1 : 0;
 }
