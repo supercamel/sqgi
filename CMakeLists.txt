@@ -305,6 +305,7 @@ if(SQ_ENABLE_JIT)
         Squirrel3/squirrel/jit/sqjit_leaf.cpp
         Squirrel3/squirrel/jit/sqjit_object_plan.cpp
         Squirrel3/squirrel/jit/sqjit_specialize.cpp
+        Squirrel3/squirrel/jit/sqjit_feedback.cpp
     )
     if(SQGI_JIT_BACKEND STREQUAL "llvm")
         list(APPEND SQUIRREL3_SRC Squirrel3/squirrel/jit/sqjit_backend_llvm.cpp
@@ -316,7 +317,8 @@ if(SQ_ENABLE_JIT)
             Squirrel3/squirrel/jit/sqjit_dynamic_array.cpp
             Squirrel3/squirrel/jit/sqjit_object_inline.cpp
             Squirrel3/squirrel/jit/sqjit_llvm_objects.cpp
-            Squirrel3/squirrel/jit/sqjit_llvm_table_predicate.cpp)
+            Squirrel3/squirrel/jit/sqjit_llvm_table_predicate.cpp
+            Squirrel3/squirrel/jit/sqjit_llvm_general.cpp)
     elseif(SQGI_JIT_BACKEND STREQUAL "x64")
         list(APPEND SQUIRREL3_SRC
             Squirrel3/squirrel/jit/sqjit_backend_x64.cpp
@@ -1288,6 +1290,8 @@ if(SQ_ENABLE_JIT)
         set_tests_properties(sqgi_test_cpp_sqjit_llvm PROPERTIES LABELS "jit;llvm")
         add_sqgi_c_test(sqgi_test_cpp_sqjit_input_plan test/cpp/test_sqjit_input_plan.cpp)
         set_tests_properties(sqgi_test_cpp_sqjit_input_plan PROPERTIES LABELS "jit;llvm")
+        add_sqgi_c_test(sqgi_test_cpp_sqjit_general test/cpp/test_sqjit_general.cpp)
+        set_tests_properties(sqgi_test_cpp_sqjit_general PROPERTIES LABELS "jit;llvm")
     endif()
     add_sqgi_c_test(sqgi_test_cpp_sqjit_leaf test/cpp/test_sqjit_leaf.cpp)
     set_tests_properties(sqgi_test_cpp_sqjit_leaf PROPERTIES LABELS "jit")

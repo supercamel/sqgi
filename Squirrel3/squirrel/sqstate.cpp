@@ -93,11 +93,13 @@ SQTable *CreateDefaultDelegate(SQSharedState *ss,const SQRegFunction *funcz)
         t->NewSlot(SQString::Create(ss,funcz[i].name),nc);
         i++;
     }
+    t->_jit_epoch_guard = true;
     return t;
 }
 
 void SQSharedState::Init()
 {
+    _jit_class_epoch = 1;
     _scratchpad=NULL;
     _scratchpadsize=0;
 #ifndef NO_GARBAGE_COLLECTOR

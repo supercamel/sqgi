@@ -19,9 +19,11 @@
 #include "sqjit_object_inline.h"
 #include "sqjit_intrinsics.h"
 #include "sqjit_llvm_objects.h"
+#include "sqjit_llvm_general.h"
 #include "sqjit_backend.h"
 #include "sqjit_leaf.h"
 #include "sqjit_context.h"
+#include "sqjit_policy.h"
 #include "sqjit.h"
 #include "sqjit_write_log.h"
 #include <llvm-c/Analysis.h>
@@ -1515,6 +1517,10 @@ SQJitCompileResult sqjit_backend_compile_proto(SQFunctionProto *p, SQObjectPtr *
         if(native && !native->_scalarized && sqjit_llvm_table_predicate_compile(p,native))
             return SQJitCompileResult::Success(SQ_JIT_BACKEND_LLVM);
         if(allow_side_exits && !native->_scalarized && sqjit_context(p->_sharedstate).precise_exits) {
+            if(attempt.Finish(false).retryable && (!p->_jit || p->_jit->_fail_count < SQ_JIT_TRANSIENT_RETRY_LIMIT))
+                return attempt.Finish(false);
+            if(sqjit_llvm_general_compile(p, stack, closure, native))
+                return SQJitCompileResult::Success(SQ_JIT_BACKEND_LLVM);
             auto result=sqjit_llvm_object_compile(p,0,p->_ninstructions-1,0,&native->_code,false);
             if(result){native->_requires_vm_frame=true;native->_stack_live_slots=p->_stacksize;native->_stack_storage_slots=p->_stacksize;return result;}
         }

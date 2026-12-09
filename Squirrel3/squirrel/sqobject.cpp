@@ -534,6 +534,7 @@ SQFunctionProto::SQFunctionProto(SQSharedState *ss)
 #endif
     _stacksize=0;
     _bgenerator=false;
+    _jit_tracked=false;
 #ifdef SQ_ENABLE_JIT
     _jit = NULL;
 #endif
@@ -545,6 +546,7 @@ SQFunctionProto::~SQFunctionProto()
 #ifdef SQGI_ENABLE_LLVM_SQUIRREL
     if(_llvm_release) _llvm_release(_llvm_code);
 #endif
+    if(_jit_tracked && _sharedstate) _sharedstate->_jit_class_epoch++;
     REMOVE_FROM_CHAIN(&_ss(this)->_gc_chain,this);
 }
 

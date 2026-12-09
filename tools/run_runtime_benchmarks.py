@@ -51,7 +51,7 @@ def main():
     parser.add_argument('--sqgi', type=Path, required=True)
     parser.add_argument('--sqgi-pgo', type=Path, help='also show a separately trained SQGI build')
     parser.add_argument('--sqgi-baseline', type=Path, help='also compare an earlier build with matching options')
-    parser.add_argument('--suite', choices=['kernels', 'applications', 'roots'], default='kernels')
+    parser.add_argument('--suite', choices=['kernels', 'persistent', 'applications', 'roots'], default='kernels')
     parser.add_argument('--seed', type=positive, default=17, help='input seed for the applications suite')
     parser.add_argument('--node', default=shutil.which('node') or 'node')
     parser.add_argument('--gjs', default=shutil.which('gjs') or 'gjs')
@@ -62,7 +62,7 @@ def main():
     parser.add_argument('--runs', type=positive, default=5)
     parser.add_argument('--iterations', type=positive, default=80000)
     parser.add_argument('--warmups', type=positive, default=5)
-    parser.add_argument('--threshold', type=positive, default=1)
+    parser.add_argument('--threshold', type=positive, default=None)
     parser.add_argument('--jit', type=int, choices=[0, 1], default=1,
                         help='enable JIT or measure the interpreter in all SQGI builds')
     parser.add_argument('--cpu', type=int)
@@ -75,12 +75,20 @@ def main():
         binaries['sqgi_pgo'] = args.sqgi_pgo.resolve()
     if args.sqgi_baseline:
         binaries['sqgi_baseline'] = args.sqgi_baseline.resolve()
+    if args.threshold is None:
+        args.threshold = 1000 if args.suite == 'persistent' else 1
     if args.suite == 'kernels':
         sq_script = root / 'benchmarks/harnesses/sqgi_runner.nut'
         js_path = root / 'benchmarks/harnesses/js_runner.js'
         py_path = root / 'benchmarks/harnesses/python_runner.py'
         expected_count = 76
         float_kernels = FLOAT_KERNELS
+    elif args.suite == 'persistent':
+        sq_script = root / 'benchmarks/persistent/harnesses/sqgi_persistent_runner.nut'
+        js_path = root / 'benchmarks/persistent/harnesses/js_persistent_runner.js'
+        py_path = root / 'benchmarks/persistent/harnesses/python_persistent_runner.py'
+        expected_count = 8
+        float_kernels = {'persist_scene_graph', 'persist_ecs_particles'}
     else:
         sq_name, port_name, expected_count, float_kernels = {
             'applications': ('bench_application_workloads.nut', 'application_workloads', 8, {'filter_stream'}),

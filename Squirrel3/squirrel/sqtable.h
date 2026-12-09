@@ -37,6 +37,9 @@ private:
     _HashNode *_nodes;
     SQInteger _numofnodes;
     SQInteger _usednodes;
+public:
+    bool _jit_epoch_guard;
+private:
 
 ///////////////////////////
     void AllocNodes(SQInteger nSize);

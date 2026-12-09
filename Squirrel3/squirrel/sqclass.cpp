@@ -17,6 +17,7 @@ SQClass::SQClass(SQSharedState *ss,SQClass *base)
     _hook = NULL;
     _udsize = 0;
     _locked = false;
+    _jit_tracked = false;
     _constructoridx = -1;
     if(_base) {
         _constructoridx = _base->_constructoridx;
@@ -46,6 +47,7 @@ void SQClass::Finalize() {
 
 SQClass::~SQClass()
 {
+    if(_jit_tracked && _sharedstate) _sharedstate->_jit_class_epoch++;
     REMOVE_FROM_CHAIN(&_sharedstate->_gc_chain, this);
     Finalize();
 }
@@ -59,6 +61,7 @@ bool SQClass::NewSlot(SQSharedState *ss,const SQObjectPtr &key,const SQObjectPtr
     if(_members->Get(key,temp) && _isfield(temp)) //overrides the default value
     {
         _defaultvalues[_member_idx(temp)].val = val;
+        ss->_jit_class_epoch++;
         return true;
     }
 	if (_members->CountUsed() >= MEMBER_MAX_COUNT) {
@@ -92,12 +95,14 @@ bool SQClass::NewSlot(SQSharedState *ss,const SQObjectPtr &key,const SQObjectPtr
                 _methods[_member_idx(temp)].val = theval;
             }
         }
+        ss->_jit_class_epoch++;
         return true;
     }
     SQClassMember m;
     m.val = val;
     _members->NewSlot(key,SQObjectPtr(_make_field_idx(_defaultvalues.size())));
     _defaultvalues.push_back(m);
+    ss->_jit_class_epoch++;
     return true;
 }
 

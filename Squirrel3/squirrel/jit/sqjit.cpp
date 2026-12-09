@@ -11,6 +11,7 @@
 #include "sqjit_diagnostics.h"
 #include "sqjit_policy.h"
 #include "sqjit_object_plan.h"
+#include "sqjit_feedback.h"
 #include <new>
 
 static SQJitProto *sqjit_ensure_proto(SQFunctionProto *proto)
@@ -83,8 +84,13 @@ static bool sqjit_compile_proto(SQFunctionProto *proto, SQObjectPtr *entry_stack
             }
         }
         if(!result) {
-            result = sqjit_backend_compile_proto(proto, entry_stack, closure, native, true);
-            if(!result && plan->retryable) result.retryable = true;
+            if(plan->retryable && jit->_fail_count < SQ_JIT_TRANSIENT_RETRY_LIMIT) {
+                result = SQJitCompileResult{false, true, SQ_JIT_BACKEND_NONE,
+                    SQ_JIT_REJECT_OTHER, -1, "object plan awaits class lock"};
+            } else {
+                result = sqjit_backend_compile_proto(proto, entry_stack, closure, native, true);
+                if(!result && plan->retryable) result.retryable = true;
+            }
         }
     }
     if(ctx.collect_stats) {
@@ -119,6 +125,8 @@ static bool sqjit_compile_proto(SQFunctionProto *proto, SQObjectPtr *entry_stack
     jit->_entry = native;
     jit->_eligibility = SQ_JIT_NATIVE_CANDIDATE;
     jit->_version++;
+    jit->_side_exit_count = 0;
+    jit->_compiled_fb_version = jit->_feedback ? (SQUnsignedInteger)jit->_feedback->version : 0;
     if(ctx.collect_stats) {
         ctx.Diagnostics().total.proto_compile_successes++;
         SQJitDiagProtoStats *entry = sqjit_diag_get_proto(proto);
@@ -176,6 +184,27 @@ void sqjit_on_function_enter(SQVM *v, SQFunctionProto *proto)
     }
 
     jit->_hot_count++;
+    SQClosure *closure = (v && v->ci) ? _closure(v->ci->_closure) : NULL;
+    SQObjectPtr *entry_stack = (v && v->ci) ? &v->_stack._vals[v->_stackbase] : NULL;
+    if(!jit->_feedback && !proto->_bgenerator && jit->_hot_count >= 1) {
+        jit->_feedback = new SQJitFeedback(proto->_nparameters, proto->_ninstructions);
+    }
+    if(jit->_feedback && entry_stack && (!jit->_entry || jit->_side_exit_count > 0)) {
+        sqjit_feedback_record_entry(jit->_feedback, entry_stack, proto->_nparameters);
+    }
+    if(jit->_entry && jit->_entry->_is_general_tier &&
+       (jit->_side_exit_count >= 4 || jit->_guard_fail_count >= 4) &&
+       jit->_compile_gen < 4 && jit->_feedback &&
+       (jit->_feedback->version != jit->_compiled_fb_version || jit->_guard_fail_count >= 4)) {
+        // Feedback has widened or epoch invalidated: retire old entry safely and recompile.
+        jit->_retired_entries.push_back(jit->_entry);
+        jit->_entry = NULL;
+        jit->_side_exit_count = 0;
+        jit->_guard_fail_count = 0;
+        jit->_guard_backoff_until = 0;
+        jit->_guard_backoff_delay = 0;
+        jit->_compile_gen++;
+    }
     if(jit->_hot_count >= ctx.threshold && !jit->_entry && jit->_eligibility != SQ_JIT_NEVER) {
         if(ctx.collect_stats) {
             ctx.Diagnostics().total.proto_hot++;
@@ -188,8 +217,6 @@ void sqjit_on_function_enter(SQVM *v, SQFunctionProto *proto)
             scprintf(_SC("[sqjit] hot proto '%s' reached JIT threshold\n"),
                 sqjit_diag_proto_name(proto));
         }
-        SQClosure *closure = (v && v->ci) ? _closure(v->ci->_closure) : NULL;
-        SQObjectPtr *entry_stack = (v && v->ci) ? &v->_stack._vals[v->_stackbase] : NULL;
         sqjit_compile_proto(proto, entry_stack, closure, jit);
     }
 }
@@ -625,7 +652,28 @@ SQJitExecResult sqjit_try_execute_current(SQVM *v, SQObjectPtr &outres)
     SQInteger status;
     const SQInteger frame_depth = v->_callsstacksize, frame_base = v->_stackbase;
     { SQJitExecutionScope execution(ctx, v); status = fn(stack, &result, closure); }
+    if(status == SQ_JIT_NATIVE_ERROR) {
+        return SQ_JIT_EXEC_ERROR;
+    }
+    if(status == SQ_JIT_NATIVE_SUSPENDED) {
+        outres = result;
+        return SQ_JIT_EXEC_ROOT_RETURNED;
+    }
     if(status == SQ_JIT_NATIVE_SIDE_EXIT) {
+        // Support inlined-callee frame reconstruction (-2): callee frame(s) are already pushed on v->ci.
+        if(native->_is_general_tier && sq_type(result) == OT_INTEGER && _integer(result) == -2 &&
+           v->ci && v->_callsstacksize >= frame_depth) {
+            if(ctx.collect_stats) {
+                ctx.Diagnostics().total.proto_exec_side_exits++;
+                SQJitDiagProtoStats *entry = sqjit_diag_get_proto(proto);
+                if(entry) entry->exec_side_exits++;
+            }
+            proto->_jit->_side_exit_count++;
+            if(proto->_jit->_compile_gen >= 4) {
+                sqjit_proto_note_guard_fail(proto, proto->_jit);
+            }
+            return SQ_JIT_EXEC_RESUMED;
+        }
         // A native exit has committed effects. An invalid continuation is an
         // execution error, never an invitation to replay from the beginning.
         if(!native->_requires_vm_frame || native->_scalarized || native->_object_plan ||
@@ -642,7 +690,10 @@ SQJitExecResult sqjit_try_execute_current(SQVM *v, SQObjectPtr &outres)
             SQJitDiagProtoStats *entry = sqjit_diag_get_proto(proto);
             if(entry) entry->exec_side_exits++;
         }
-        sqjit_proto_note_guard_fail(proto, proto->_jit);
+        proto->_jit->_side_exit_count++;
+        if(!native->_is_general_tier || proto->_jit->_compile_gen >= 4) {
+            sqjit_proto_note_guard_fail(proto, proto->_jit);
+        }
         return SQ_JIT_EXEC_RESUMED;
     }
     if(status == SQ_JIT_NATIVE_GUARD_FAILED) {

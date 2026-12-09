@@ -17,11 +17,16 @@ enum SQJitNativeStatus {
     SQ_JIT_NATIVE_RETURNED = 1,
     // result is an integer bytecode IP. Completed effects and incoming state
     // for that instruction are already published; never restart this function.
-    SQ_JIT_NATIVE_SIDE_EXIT = 2
+    SQ_JIT_NATIVE_SIDE_EXIT = 2,
+    // A Squirrel exception was raised inside a native helper; unwind via SQ_THROW.
+    SQ_JIT_NATIVE_ERROR = 3,
+    // A coroutine suspended inside a native helper; return yielded value without leaving frame.
+    SQ_JIT_NATIVE_SUSPENDED = 4
 };
 
 typedef SQInteger (*SQJitNativeObjectFn)(SQObjectPtr *, SQObjectPtr *, SQClosure *);
 typedef SQInteger (*SQJitNativeLoopFn)(SQObjectPtr *, SQInteger *, SQClosure *);
+typedef SQInteger (*SQJitDirectFn)(struct SQVM *, SQClosure *, SQInteger, SQObjectPtr *);
 
 enum SQJitNativeKind {
     SQ_JIT_NATIVE_RAW_CODE = 0,
@@ -117,6 +122,8 @@ struct SQJitNative {
     // the source stacksize for backends that do not supply a bound.
     SQInteger _stack_storage_slots;
     SQJitCode _code;
+    void *_direct_entry; // Optional fast native-to-native entry (SQJitDirectFn)
+    bool _is_general_tier;
     SQInteger _native_kind;
     SQInteger _base_slot;
     SQInteger _field_literal_index;

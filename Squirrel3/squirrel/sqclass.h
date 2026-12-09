@@ -81,6 +81,7 @@ public:
     SQUserPointer _typetag;
     SQRELEASEHOOK _hook;
     bool _locked;
+    bool _jit_tracked;
     SQInteger _constructoridx;
     SQInteger _udsize;
 };

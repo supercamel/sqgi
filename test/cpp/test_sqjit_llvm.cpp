@@ -129,7 +129,7 @@ for(local i = 0; i < 6; i++) {
         SQVM *v = sq_open(64);
         sq_pushroottable(v);sqstd_register_mathlib(v);sq_pop(v,1);
         auto &ctx = sqjit_context(v->_sharedstate);
-        ctx.enabled = pass != 0; ctx.threshold = 1;
+        ctx.enabled = pass != 0; ctx.threshold = 1; ctx.precise_exits = false;
         ctx.trace = ctx.trace_stats = false; sqjit_observe_enable(v);
         CHECK(run(v, _SC(R"NUT(
 function table_alive(entity) { return entity != null && entity.alive && entity.hp > 0.0; }
@@ -589,11 +589,11 @@ local value=dynamic_build(10);graph_array_delegate.append=saved;
 if(value!=154 || calls!=0)throw "dynamic append VM shortcut";
 )dynamic")));
         if(ctx.enabled){
-            for(auto name:{_SC("dynamic_build"),_SC("dynamic_bound")}){
+            for(auto name:{_SC("dynamic_build"),_SC("dynamic_bound"),_SC("dynamic_alias")}){
                 auto o=observation(v,name);CHECK(o.compilation.compiled && o.compilation.backend==SQ_JIT_BACKEND_LLVM);
                 CHECK(o.direct.successes+o.frame.successes>0);
             }
-            for(auto name:{_SC("dynamic_escape"),_SC("dynamic_alias"),_SC("dynamic_append_result")}){
+            for(auto name:{_SC("dynamic_escape"),_SC("dynamic_append_result")}){
                 auto o=observation(v,name);CHECK(o.direct.successes+o.frame.successes==0);
             }
             auto o=observation(v,_SC("dynamic_shared"));CHECK(o.loop_compilation.compiled && o.loop.successes>0);
