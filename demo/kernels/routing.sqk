@@ -6,7 +6,7 @@ struct Box {
     top: f64
 }
 
-export function overlaps(in obstacles: Box[256], inout hits: i64[256], count: i64,
+export function overlaps(obstacles: Box[256], inout hits: i64[256], count: i64,
                          left: f64, bottom: f64, right: f64, top: f64): i64 {
     require(count >= 0 && count <= 256)
     require(left <= right && bottom <= top)

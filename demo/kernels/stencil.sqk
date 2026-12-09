@@ -1,6 +1,6 @@
 // One Jacobi diffusion step on a packed width*width grid. Edges are fixed.
 // The host swaps input/output buffers between steps; they must not alias.
-export function diffuse(in input: f64[1024], inout output: f64[1024], width: i64) {
+export function diffuse(input: f64[1024], inout output: f64[1024], width: i64) {
     require(width >= 0 && width <= 32)
     for (local i = 0; i < width * width; i++) { output[i] = input[i] }
     for (local row = 1; row < width - 1; row++) {

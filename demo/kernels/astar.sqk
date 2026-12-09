@@ -18,7 +18,7 @@ function distance(a: i64, b: i64): i64 {
     return dx + dy
 }
 
-export function search(in grid: i64[256], inout state: Search[256], inout path: i64[256],
+export function search(grid: i64[256], inout state: Search[256], inout path: i64[256],
                        start: i64, goal: i64): i64 {
     require(start >= 0 && start < 256 && goal >= 0 && goal < 256)
     for (local i = 0; i < 256; i++) {

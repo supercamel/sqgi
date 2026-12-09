@@ -1,5 +1,5 @@
 // Data-dependent indexing; bins are reset on each call, including count=0.
-export function histogram(in values: i64[1024], inout bins: i64[16], count: i64) {
+export function histogram(values: i64[1024], inout bins: i64[16], count: i64) {
     require(count >= 0 && count <= 1024)
     for (local bin = 0; bin < 16; bin++) { bins[bin] = 0 }
     for (local i = 0; i < count; i++) {

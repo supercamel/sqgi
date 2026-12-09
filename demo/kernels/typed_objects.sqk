@@ -17,7 +17,7 @@ class Controller {
         return error * this.gain + this.integral * this.integral_gain
     }
 
-    function process(in measurements: f64[], inout output: f64[], dt: f64) {
+    function process(measurements: f64[], inout output: f64[], dt: f64) {
         require(measurements.len() == output.len())
         for (local i = 0; i < measurements.len(); i++) {
             output[i] = this.advance(measurements[i], dt)
@@ -26,7 +26,7 @@ class Controller {
 }
 
 // Passing instances between typed functions preserves their identity.
-export function process(inout controller: Controller, in measurements: f64[],
+export function process(inout controller: Controller, measurements: f64[],
                         inout output: f64[], dt: f64) {
     controller.process(measurements, output, dt)
 }

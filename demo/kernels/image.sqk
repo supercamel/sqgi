@@ -5,7 +5,7 @@ function clamp_pixel(value: i64): i64 {
     return value
 }
 
-export function threshold(in pixels: i64[1024], inout output: i64[1024],
+export function threshold(pixels: i64[1024], inout output: i64[1024],
                           count: i64, bias: i64, cutoff: i64) {
     require(count >= 0 && count <= 1024)
     require(bias >= -255 && bias <= 255)

@@ -1,5 +1,5 @@
 // Flat storage with fixed row stride 16; n selects the active square.
-export function multiply(in a: f64[256], in b: f64[256], inout output: f64[256], n: i64) {
+export function multiply(a: f64[256], b: f64[256], inout output: f64[256], n: i64) {
     require(n >= 0 && n <= 16)
     for (local row = 0; row < n; row++) {
         for (local col = 0; col < n; col++) {
