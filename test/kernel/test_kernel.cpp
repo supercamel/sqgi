@@ -193,7 +193,8 @@ int main() {
         reject("export i64 f() { return missing; }","unknown variable");
         reject("export i64 f() { return f(); }","recursion");
         reject("export void f(in i64 a[4]) { a[0] = 1; }","cannot write");
-        reject("export void f(i64 a[4]) {}","require in/inout");
+        reject("export void f(i64 a[4]) { a[0] = 1; }","cannot write");
+        reject("export void f(inout i64 x) {}","by value");
         reject("export void f(in i64 a[0]) {}","array extent");
         reject("export void f(in i64 a[","missing array extent");
         reject("export void f(in i64 a[999999999999999999999]) {}","array extent");

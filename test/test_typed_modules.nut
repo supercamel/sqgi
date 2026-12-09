@@ -129,7 +129,7 @@ foreach (bad in [
     "class C { i64 x; void _get() {} };",
     "class C { i64 x; i64 x() { return 1; } };",
     "class C { i64 x; }; export void g(in C c[]) {}",
-    "class C { i64 x; }; export void g(C c) {}",
+    "class C { i64 x; }; export void g(C c) { c.x=1; }",
     "class C { i64 x; i64 f() { return this.g(); } i64 g(){return 1;} };",
     "class C { i64 x; void f() { this.f(); } };",
     "void f() {} export i64 g() { return f(); }",

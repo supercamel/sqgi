@@ -759,13 +759,12 @@ class Parser {
                 if(record(p.record)->is_class) {
                     if(p.dynamic || p.extent) fail("arrays of class references are not supported yet");
                     p.instance=true; p.extent=1;
-                } else if(!p.dynamic && p.extent==0 && borrow) {
+                } else if(!p.dynamic && p.extent==0) {
                     if(exported) fail("exported functions require array parameters for structs");
                     p.instance=true; p.extent=1;
                 }
             }
-            if(borrow != p.borrowed()) fail("array parameters require in/inout, as do struct/class references; scalar parameters are by value");
-            if(!p.record.empty() && !p.borrowed()) fail("structs require in/inout parameters");
+            if(borrow && !p.borrowed()) fail("scalar parameters are by value; in/inout only applies to arrays, structs, and classes");
             if(p.borrowed() && p.type==Type::Bool) fail("prototype bool arrays are unsupported");
             int s=slot(p.borrowed()?Type::Pointer:p.type); bind(p.name,{{s,p.type},(int)f.parameters.size()}); f.parameters.push_back(p);
             if(f.parameters.size()>MaxParameters) fail("parameter limit exceeded");
