@@ -1,5 +1,5 @@
-local D = import("demo/kernels/support.nut")
-local m = D.load("particles")
+local m = import("particles.sqk")
+local D = import("support.nut")
 
 local particles = m.array("Particle", 128)
 local reference = []

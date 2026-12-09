@@ -1,5 +1,5 @@
-local D = import("demo/kernels/support.nut")
-local m = D.load("histogram")
+local m = import("histogram.sqk")
+local D = import("support.nut")
 
 local values = m.array("i64", 1024)
 local bins = m.array("i64", 16)

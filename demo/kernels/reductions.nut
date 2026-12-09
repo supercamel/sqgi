@@ -1,5 +1,5 @@
-local D = import("demo/kernels/support.nut")
-local m = D.load("reductions")
+local m = import("reductions.sqk")
+local D = import("support.nut")
 
 local a = m.array("f64", 1024)
 local b = m.array("f64", 1024)

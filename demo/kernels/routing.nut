@@ -1,5 +1,5 @@
-local D = import("demo/kernels/support.nut")
-local m = D.load("routing")
+local m = import("routing.sqk")
+local D = import("support.nut")
 
 local boxes = m.array("Box", 256)
 local hits = m.array("i64", 256)

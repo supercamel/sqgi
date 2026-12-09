@@ -1,5 +1,5 @@
-local D = import("demo/kernels/support.nut")
-local m = D.load("stencil")
+local m = import("stencil.sqk")
+local D = import("support.nut")
 
 local input = m.array("f64", 1024)
 local output = m.array("f64", 1024)

@@ -1,5 +1,5 @@
-local D = import("demo/kernels/support.nut")
-local m = D.load("typed_objects")
+local m = import("typed_objects.sqk")
+local D = import("support.nut")
 
 local controller = m.Controller()
 controller.target = 20.0

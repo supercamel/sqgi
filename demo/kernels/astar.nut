@@ -1,5 +1,5 @@
-local D = import("demo/kernels/support.nut")
-local m = D.load("astar")
+local m = import("astar.sqk")
+local D = import("support.nut")
 
 local grid = m.array("i64", 256)
 local state = m.array("Search", 256)

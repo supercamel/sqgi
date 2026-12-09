@@ -1,5 +1,5 @@
-local D = import("demo/kernels/support.nut")
-local m = D.load("math")
+local m = import("math.sqk")
+local D = import("support.nut")
 
 D.near(m.wave(0.5, 2.0), sin(0.5) * 2.0, "wave")
 D.near(m.length(3.0, 4.0), 5.0, "hypot")

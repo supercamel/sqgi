@@ -1,5 +1,5 @@
-local D = import("demo/kernels/support.nut")
-local m = D.load("image")
+local m = import("image.sqk")
+local D = import("support.nut")
 
 local pixels = m.array("i64", 1024)
 local output = m.array("i64", 1024)

@@ -1,5 +1,5 @@
-local D = import("demo/kernels/support.nut")
-local m = D.load("compiled_workflow")
+local m = import("compiled_workflow.sqk")
+local D = import("support.nut")
 
 foreach (steps in [0, 1, 3, 4, 5, 16, 256, 4096]) {
     local x = 1.0
