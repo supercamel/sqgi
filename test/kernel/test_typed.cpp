@@ -1,4 +1,6 @@
 #include "kernel/kernel.h"
+#include <cmath>
+#include <cstring>
 #include <iostream>
 #include <map>
 #include <stdexcept>
@@ -270,6 +272,64 @@ int main() {
             for(size_t i=0;i<6;++i) check(spts[i]==spts_ref[i],"sq-style effects mismatch");
             expect_fail("export function bad(x: f64) { x++ }","increment/decrement requires i64");
             ++cases;
+
+            // Const declarations (module + local + array extents + built-in math constants)
+            // and Squirrel standard math builtins (abs/min/max/clamp/lerp/sign/deg2rad/rad2deg/wrap).
+            auto cm=compile(R"(
+                const N = 4
+                const TWO_PI: f64 = PI * 2.0
+                const NEG_BASE = -10
+
+                export function test_consts_i64(in a: i64[N]): i64 {
+                    const OFFSET = 2 + 3 * 2
+                    local buf: i64[N]
+                    local acc = 0
+                    for (local i = 0; i < N; i++) {
+                        buf[i] = clamp(a[i], NEG_BASE, OFFSET)
+                        acc += abs(buf[i]) + min(a[i], 5) + max(a[i], -5) + sign(a[i]) + wrap(a[i], 7)
+                    }
+                    return acc
+                }
+
+                export function test_math_f64(x: f64): f64 {
+                    local d = rad2deg(deg2rad(x))
+                    local c = clamp(d, -90.0, 90.0)
+                    local l = lerp(0.0, 10.0, 0.25)
+                    local s = sign(x)
+                    local w = wrap(-1.5, 4.0)
+                    local m = min(TAU, TWO_PI) + max(E, SQRT2) + HALF_PI - LN2 + LN10
+                    return c + l + s + w + m
+                }
+
+                export function bad_wrap(x: i64, p: i64): i64 {
+                    return wrap(x, p)
+                }
+            )","consts-math.sqk");
+            {
+                uint64_t arr[]={(uint64_t)-15, 0, 3, 20};
+                uint64_t a[]={(uint64_t)(uintptr_t)arr};
+                Call ca{a,0,1000,0}, cb{a,0,1000,0};
+                size_t fn=find(*cm,"test_consts_i64");
+                check(execute(*cm,fn,ca)==Success && interpret(*cm,fn,cb)==Success,"const/math i64 failed");
+                check(ca.result==cb.result,"const/math i64 native/interpreter mismatch");
+
+                double xv=-120.0; uint64_t xbits=0; memcpy(&xbits,&xv,8);
+                uint64_t fa[]={xbits};
+                Call fca{fa,0,1000,0}, fcb{fa,0,1000,0};
+                size_t ffn=find(*cm,"test_math_f64");
+                check(execute(*cm,ffn,fca)==Success && interpret(*cm,ffn,fcb)==Success,"const/math f64 failed");
+                double r1=0,r2=0; memcpy(&r1,&fca.result,8); memcpy(&r2,&fcb.result,8);
+                check(fabs(r1-r2)<1e-12,"const/math f64 native/interpreter mismatch");
+
+                uint64_t wa[]={5, 0};
+                Call wca{wa,0,100,0}, wcb{wa,0,100,0};
+                size_t wfn=find(*cm,"bad_wrap");
+                check(execute(*cm,wfn,wca)==RequirementError && interpret(*cm,wfn,wcb)==RequirementError,"wrap(x,0) require failed");
+
+                expect_fail("const X = 5\nexport function f() { X = 6 }","cannot assign to const");
+                expect_fail("const X = 1\nconst X = 2\nexport function f() {}","duplicate const");
+                ++cases;
+            }
         }
         std::cout<<"typed modules: "<<cases<<" state/array cases and maximum hidden ABI passed\n";
         return 0;

@@ -18,6 +18,7 @@ namespace {
 struct Token { std::string text; int line; uint32_t file; bool is_string; };
 struct Value { int slot; Type type; };
 struct Variable { Value value; int parameter; };
+struct ConstVal { Type type; uint64_t bits; };
 class Parser {
     std::vector<Token> tokens;
     size_t pos = 0;
@@ -29,6 +30,8 @@ class Parser {
     size_t total_tokens = 0;
     Function *fn = nullptr;
     std::vector<std::map<std::string, Variable>> scopes;
+    std::vector<std::map<std::string, ConstVal>> const_scopes;
+    std::set<std::string> module_user_consts;
     // Parameter and local storage descriptors; only actual parameters enter the ABI.
     std::vector<Parameter> storage;
     int depth = 0;
@@ -59,7 +62,7 @@ class Parser {
         if(peek().is_string) fail("expected identifier");
         const std::string s = peek().text;
         if(s.empty() || !(isalpha((unsigned char)s[0]) || s[0]=='_')) fail("expected identifier");
-        static const char *reserved[] = {"export","import","struct","class","in","inout","if","else","for","while","return","require","true","false","i64","f64","bool","void"};
+        static const char *reserved[] = {"export","import","const","struct","class","in","inout","if","else","for","while","return","require","true","false","i64","f64","bool","void"};
         for(auto r:reserved) if(s==r) fail("reserved identifier: " + s);
         ++pos; return s;
     }
@@ -84,9 +87,143 @@ class Parser {
     }
     Value constant(Type t,uint64_t bits) { int s=slot(); emit(Op::Constant,t,s,-1,-1,bits); return {s,t}; }
     void same(Type a,Type b) { if(a!=b || a==Type::Void) fail("type mismatch; no implicit conversions"); }
+    static uint64_t f64_bits(double d) { uint64_t b=0; memcpy(&b,&d,8); return b; }
+    static double bits_f64(uint64_t b) { double d=0.0; memcpy(&d,&b,8); return d; }
+    bool find_const(const std::string &n, ConstVal &out) const {
+        for(auto i=const_scopes.rbegin();i!=const_scopes.rend();++i) {
+            auto it=i->find(n);
+            if(it!=i->end()) { out=it->second; return true; }
+        }
+        return false;
+    }
+    bool find_var(const std::string &n, Variable &out) const {
+        for(auto i=scopes.rbegin();i!=scopes.rend();++i) {
+            auto v=i->find(n);
+            if(v!=i->end()) { out=v->second; return true; }
+        }
+        return false;
+    }
     Variable find(const std::string &n) {
-        for(auto i=scopes.rbegin();i!=scopes.rend();++i) { auto v=i->find(n); if(v!=i->end()) return v->second; }
+        Variable v;
+        if(find_var(n,v)) return v;
+        ConstVal cv;
+        if(find_const(n,cv)) fail("cannot assign to const: " + n);
         fail("unknown variable: " + n);
+    }
+    ConstVal const_primary() {
+        Depth guard(*this);
+        if(take("(")) { ConstVal v=const_expr(); need(")"); return v; }
+        if(take("-")) {
+            ConstVal v=const_primary();
+            if(v.type==Type::I64) return {Type::I64,(uint64_t)(-(int64_t)v.bits)};
+            if(v.type==Type::F64) return {Type::F64,f64_bits(-bits_f64(v.bits))};
+            fail("negation requires number");
+        }
+        if(take("+")) {
+            ConstVal v=const_primary();
+            if(v.type!=Type::I64 && v.type!=Type::F64) fail("unary plus requires number");
+            return v;
+        }
+        if(take("!")) {
+            ConstVal v=const_primary(); same(v.type,Type::Bool);
+            return {Type::Bool,v.bits?0u:1u};
+        }
+        if(take("true")) return {Type::Bool,1};
+        if(take("false")) return {Type::Bool,0};
+        if(!peek().is_string && !peek().text.empty() && isdigit((unsigned char)peek().text[0])) {
+            std::string s=peek().text; ++pos;
+            if(s.find_first_of(".eE")!=std::string::npos) {
+                std::istringstream stream(s); stream.imbue(std::locale::classic()); double d; stream>>d;
+                if(!stream || !stream.eof() || !std::isfinite(d)) fail("invalid f64 literal");
+                return {Type::F64,f64_bits(d)};
+            }
+            errno=0; char *end=nullptr; unsigned long long v=strtoull(s.c_str(),&end,10);
+            if(errno || *end || v>uint64_t(INT64_MAX)) fail("i64 literal out of range");
+            return {Type::I64,(uint64_t)v};
+        }
+        std::string n=name();
+        ConstVal cv;
+        if(find_const(n,cv)) return cv;
+        fail("unknown constant: " + n);
+    }
+    ConstVal const_expr(int min=1) {
+        Depth guard(*this);
+        ConstVal left=const_primary();
+        while(precedence(peek().text)>=min) {
+            std::string op=peek().text; int prec=precedence(op); ++pos;
+            ConstVal right=const_expr(prec+1);
+            same(left.type,right.type);
+            if(op=="&&" || op=="||") {
+                same(left.type,Type::Bool);
+                bool l=left.bits!=0, r=right.bits!=0;
+                left={Type::Bool,(op=="&&"?(l&&r):(l||r))?1u:0u};
+                continue;
+            }
+            if(left.type==Type::Bool) {
+                if(op=="==") left={Type::Bool,left.bits==right.bits?1u:0u};
+                else if(op=="!=") left={Type::Bool,left.bits!=right.bits?1u:0u};
+                else fail("invalid Boolean operator in const expression");
+                continue;
+            }
+            if(left.type==Type::I64) {
+                int64_t a=(int64_t)left.bits, b=(int64_t)right.bits;
+                if(op=="+") left={Type::I64,(uint64_t)((uint64_t)a+(uint64_t)b)};
+                else if(op=="-") left={Type::I64,(uint64_t)((uint64_t)a-(uint64_t)b)};
+                else if(op=="*") left={Type::I64,(uint64_t)((uint64_t)a*(uint64_t)b)};
+                else if(op=="/") { if(b==0 || (a==INT64_MIN && b==-1)) fail("invalid integer division in const"); left={Type::I64,(uint64_t)(a/b)}; }
+                else if(op=="%") { if(b==0 || (a==INT64_MIN && b==-1)) fail("invalid integer remainder in const"); left={Type::I64,(uint64_t)(a%b)}; }
+                else if(op=="==") left={Type::Bool,a==b?1u:0u};
+                else if(op=="!=") left={Type::Bool,a!=b?1u:0u};
+                else if(op=="<") left={Type::Bool,a<b?1u:0u};
+                else if(op=="<=") left={Type::Bool,a<=b?1u:0u};
+                else if(op==">") left={Type::Bool,a>b?1u:0u};
+                else if(op==">=") left={Type::Bool,a>=b?1u:0u};
+                continue;
+            }
+            double a=bits_f64(left.bits), b=bits_f64(right.bits);
+            if(op=="+" || op=="-" || op=="*" || op=="/") {
+                double r=op=="+"?a+b:op=="-"?a-b:op=="*"?a*b:a/b;
+                if(!std::isfinite(r)) fail("non-finite f64 const expression");
+                left={Type::F64,f64_bits(r)};
+            } else if(op=="%") fail("remainder requires i64 operands");
+            else if(op=="==") left={Type::Bool,a==b?1u:0u};
+            else if(op=="!=") left={Type::Bool,a!=b?1u:0u};
+            else if(op=="<") left={Type::Bool,a<b?1u:0u};
+            else if(op=="<=") left={Type::Bool,a<=b?1u:0u};
+            else if(op==">") left={Type::Bool,a>b?1u:0u};
+            else if(op==">=") left={Type::Bool,a>=b?1u:0u};
+        }
+        return left;
+    }
+    void parse_const(bool module_level) {
+        std::string n=name();
+        Type expected=take(":")?type():Type::Void;
+        if(expected==Type::Void && tokens[pos-1].text=="void") fail("const cannot be void");
+        need("="); ConstVal v=const_expr();
+        if(expected!=Type::Void) same(expected,v.type);
+        if(module_level) {
+            if(module_user_consts.count(n)) fail("duplicate const: " + n);
+            module_user_consts.insert(n);
+            const_scopes[0][n]=v;
+        } else {
+            if(const_scopes.back().count(n) || scopes.back().count(n)) fail("duplicate local or const: " + n);
+            const_scopes.back()[n]=v;
+        }
+    }
+    size_t parse_extent(size_t max_extent,const char *err) {
+        if(at("<eof>")) fail("missing array extent");
+        if(!peek().is_string && !peek().text.empty() && isdigit((unsigned char)peek().text[0])) {
+            std::string n=peek().text; ++pos; char *end=nullptr; errno=0;
+            unsigned long long extent=strtoull(n.c_str(),&end,10);
+            if(*end || errno || extent==0 || extent>max_extent) fail(err);
+            return (size_t)extent;
+        }
+        ConstVal cv;
+        std::string n=name();
+        if(!find_const(n,cv) || cv.type!=Type::I64) fail(err);
+        int64_t val=(int64_t)cv.bits;
+        if(val<=0 || (uint64_t)val>max_extent) fail(err);
+        return (size_t)val;
     }
     void bind(const std::string &n,Variable v) {
         if(scopes.back().count(n)) fail("duplicate variable: " + n);
@@ -210,6 +347,140 @@ class Parser {
         if(fn && fn->owner.empty() && fn->name==n) fail("recursion is unsupported: "+n);
         // Previously declared user helpers shadow standard math names.
         for(const auto &f:module.functions) if(f.name==n) return helper_call(n);
+        if(n=="min" || n=="max" || n=="clamp" || n=="lerp" || n=="sign" ||
+           n=="deg2rad" || n=="rad2deg" || n=="wrap" || n=="abs") {
+            std::vector<Value> args;
+            if(!at(")")) do { args.push_back(expression()); } while(take(","));
+            need(")");
+            auto req_arity=[&](size_t k) { if(args.size()!=k) fail("wrong math argument count: "+n); };
+            if(n=="abs") {
+                req_arity(1);
+                if(args[0].type==Type::F64) {
+                    int idx=math_builtin_index("fabs");
+                    int dst=slot(); emit(Op::Math,Type::F64,dst,args[0].slot,-1,(uint64_t)idx);
+                    return {dst,Type::F64};
+                }
+                if(args[0].type==Type::I64) {
+                    int dst=slot(); emit(Op::Copy,Type::I64,dst,args[0].slot);
+                    auto z=constant(Type::I64,0);
+                    int cond=slot(); emit(Op::Lt,Type::I64,cond,args[0].slot,z.slot);
+                    int br=emit(Op::JumpFalse,Type::Bool,-1,cond);
+                    int neg=slot(); emit(Op::Neg,Type::I64,neg,args[0].slot);
+                    emit(Op::Copy,Type::I64,dst,neg);
+                    fn->code[br].immediate=fn->code.size();
+                    return {dst,Type::I64};
+                }
+                fail("math arguments must be i64 or f64: abs");
+            }
+            if(n=="min" || n=="max") {
+                req_arity(2); same(args[0].type,args[1].type);
+                if(args[0].type==Type::F64) {
+                    int idx=math_builtin_index(n=="min"?"fmin":"fmax");
+                    int dst=slot(); emit(Op::Math,Type::F64,dst,args[0].slot,args[1].slot,(uint64_t)idx);
+                    return {dst,Type::F64};
+                }
+                if(args[0].type==Type::I64) {
+                    int dst=slot(); emit(Op::Copy,Type::I64,dst,args[0].slot);
+                    int cond=slot(); emit(n=="min"?Op::Lt:Op::Gt,Type::I64,cond,args[1].slot,args[0].slot);
+                    int br=emit(Op::JumpFalse,Type::Bool,-1,cond);
+                    emit(Op::Copy,Type::I64,dst,args[1].slot);
+                    fn->code[br].immediate=fn->code.size();
+                    return {dst,Type::I64};
+                }
+                fail("math arguments must be i64 or f64: "+n);
+            }
+            if(n=="clamp") {
+                req_arity(3); same(args[0].type,args[1].type); same(args[0].type,args[2].type);
+                Type t=args[0].type;
+                if(t!=Type::F64 && t!=Type::I64) fail("math arguments must be i64 or f64: clamp");
+                int dst=slot(); emit(Op::Copy,t,dst,args[0].slot);
+                int c1=slot(); emit(Op::Lt,t,c1,dst,args[1].slot);
+                int b1=emit(Op::JumpFalse,Type::Bool,-1,c1);
+                emit(Op::Copy,t,dst,args[1].slot);
+                fn->code[b1].immediate=fn->code.size();
+                int c2=slot(); emit(Op::Gt,t,c2,dst,args[2].slot);
+                int b2=emit(Op::JumpFalse,Type::Bool,-1,c2);
+                emit(Op::Copy,t,dst,args[2].slot);
+                fn->code[b2].immediate=fn->code.size();
+                return {dst,t};
+            }
+            if(n=="lerp") {
+                req_arity(3);
+                if(args[0].type!=Type::F64 || args[1].type!=Type::F64 || args[2].type!=Type::F64)
+                    fail("math arguments must be f64: lerp");
+                int d=slot(); emit(Op::Sub,Type::F64,d,args[1].slot,args[0].slot);
+                int m=slot(); emit(Op::Mul,Type::F64,m,d,args[2].slot);
+                int r=slot(); emit(Op::Add,Type::F64,r,args[0].slot,m);
+                return {r,Type::F64};
+            }
+            if(n=="sign") {
+                req_arity(1); Type t=args[0].type;
+                if(t!=Type::F64 && t!=Type::I64) fail("math arguments must be i64 or f64: sign");
+                Value z = t==Type::I64 ? constant(Type::I64,0) : constant(Type::F64,f64_bits(0.0));
+                Value p1 = t==Type::I64 ? constant(Type::I64,1) : constant(Type::F64,f64_bits(1.0));
+                Value m1 = t==Type::I64 ? constant(Type::I64,(uint64_t)-1) : constant(Type::F64,f64_bits(-1.0));
+                int dst=slot(); emit(Op::Copy,t,dst,args[0].slot);
+                int clt=slot(); emit(Op::Lt,t,clt,args[0].slot,z.slot);
+                int blt=emit(Op::JumpFalse,Type::Bool,-1,clt);
+                emit(Op::Copy,t,dst,m1.slot);
+                int e1=emit(Op::Jump);
+                fn->code[blt].immediate=fn->code.size();
+                int cgt=slot(); emit(Op::Gt,t,cgt,args[0].slot,z.slot);
+                int bgt=emit(Op::JumpFalse,Type::Bool,-1,cgt);
+                emit(Op::Copy,t,dst,p1.slot);
+                int e2=emit(Op::Jump);
+                fn->code[bgt].immediate=fn->code.size();
+                int ceq=slot(); emit(Op::Eq,t,ceq,args[0].slot,z.slot);
+                int beq=emit(Op::JumpFalse,Type::Bool,-1,ceq);
+                emit(Op::Copy,t,dst,z.slot);
+                fn->code[beq].immediate=fn->code.size();
+                fn->code[e1].immediate=fn->code.size();
+                fn->code[e2].immediate=fn->code.size();
+                return {dst,t};
+            }
+            if(n=="deg2rad" || n=="rad2deg") {
+                req_arity(1);
+                if(args[0].type!=Type::F64) fail("math arguments must be f64: "+n);
+                double k = n=="deg2rad" ? (3.14159265358979323846 / 180.0) : (180.0 / 3.14159265358979323846);
+                auto kc=constant(Type::F64,f64_bits(k));
+                int r=slot(); emit(Op::Mul,Type::F64,r,args[0].slot,kc.slot);
+                return {r,Type::F64};
+            }
+            if(n=="wrap") {
+                req_arity(2); same(args[0].type,args[1].type);
+                Type t=args[0].type;
+                if(t==Type::I64) {
+                    auto z=constant(Type::I64,0);
+                    int posp=slot(); emit(Op::Gt,Type::I64,posp,args[1].slot,z.slot);
+                    emit(Op::Require,Type::Bool,-1,posp);
+                    int r=slot(); emit(Op::Rem,Type::I64,r,args[0].slot,args[1].slot);
+                    int neg=slot(); emit(Op::Lt,Type::I64,neg,r,z.slot);
+                    int br=emit(Op::JumpFalse,Type::Bool,-1,neg);
+                    int adj=slot(); emit(Op::Add,Type::I64,adj,r,args[1].slot);
+                    emit(Op::Copy,Type::I64,r,adj);
+                    fn->code[br].immediate=fn->code.size();
+                    return {r,Type::I64};
+                }
+                if(t==Type::F64) {
+                    auto z=constant(Type::F64,f64_bits(0.0));
+                    int posp=slot(); emit(Op::Gt,Type::F64,posp,args[1].slot,z.slot);
+                    emit(Op::Require,Type::Bool,-1,posp);
+                    int idx=math_builtin_index("fmod");
+                    int r=slot(); emit(Op::Math,Type::F64,r,args[0].slot,args[1].slot,(uint64_t)idx);
+                    int neg=slot(); emit(Op::Lt,Type::F64,neg,r,z.slot);
+                    int b1=emit(Op::JumpFalse,Type::Bool,-1,neg);
+                    int adj=slot(); emit(Op::Add,Type::F64,adj,r,args[1].slot);
+                    emit(Op::Copy,Type::F64,r,adj);
+                    fn->code[b1].immediate=fn->code.size();
+                    int ge=slot(); emit(Op::Ge,Type::F64,ge,r,args[1].slot);
+                    int b2=emit(Op::JumpFalse,Type::Bool,-1,ge);
+                    emit(Op::Copy,Type::F64,r,z.slot);
+                    fn->code[b2].immediate=fn->code.size();
+                    return {r,Type::F64};
+                }
+                fail("math arguments must be i64 or f64: wrap");
+            }
+        }
         int index=math_builtin_index(n);
         if(index<0) return helper_call(n);
         const auto &spec=math_builtin(index);
@@ -250,7 +521,12 @@ class Parser {
         }
         std::string n=name();
         if(take("(")) return function_call(n);
-        Variable v=find(n);
+        Variable v;
+        if(!find_var(n,v)) {
+            ConstVal cv;
+            if(find_const(n,cv)) return constant(cv.type,cv.bits);
+            fail("unknown variable: " + n);
+        }
         if(method_call(v)) return call_method(v);
         if(v.parameter>=0 && storage[v.parameter].borrowed()) {
             const auto &p=storage[v.parameter];
@@ -310,12 +586,8 @@ class Parser {
     void local_storage(Parameter p) {
         p.writable=true;
         if(take("[")) {
-            std::string extent=peek().text;
-            if(extent.empty() || !isdigit((unsigned char)extent[0])) fail("local array extent must be a positive literal");
-            ++pos; char *end=nullptr; errno=0;
-            auto count=strtoull(extent.c_str(),&end,10);
-            if(*end || errno || !count || count>8192) fail("local array extent exceeds storage limit (8192 cells)");
-            p.extent=(size_t)count; need("]");
+            p.extent=parse_extent(8192,"local array extent exceeds storage limit (8192 cells)");
+            need("]");
             if(!p.record.empty() && record(p.record)->is_class) fail("local class arrays are unsupported");
             if(p.type==Type::Bool) fail("bool arrays are unsupported");
         } else {
@@ -335,6 +607,7 @@ class Parser {
         bind(p.name,{{pointer,p.type},descriptor});
     }
     void simple() {
+        if(take("const")) { parse_const(false); return; }
         if(at("local") && is_ident_token(pos+1)) {
             ++pos;
             std::string n=name();
@@ -411,9 +684,9 @@ class Parser {
     bool statement() {
         Depth guard(*this);
         if(take("{")) {
-            scopes.emplace_back(); bool returns=false;
+            scopes.emplace_back(); const_scopes.emplace_back(); bool returns=false;
             while(!take("}")) { if(at("<eof>")) fail("unterminated block"); if(returns) fail("unreachable statement"); returns=statement(); }
-            scopes.pop_back(); return returns;
+            const_scopes.pop_back(); scopes.pop_back(); return returns;
         }
         if(take("return")) {
             if(fn->result==Type::Void) { end_stmt(); emit(Op::Return); }
@@ -432,7 +705,7 @@ class Parser {
         }
         bool isfor=take("for");
         if(isfor || take("while")) {
-            scopes.emplace_back(); need("(");
+            scopes.emplace_back(); const_scopes.emplace_back(); need("(");
             if(isfor) { simple(); need(";"); }
             int start=(int)fn->code.size(); emit(Op::Tick);
             auto v=expression(); same(v.type,Type::Bool);
@@ -447,7 +720,7 @@ class Parser {
             need(")"); if(!at("{")) fail("loop requires braces"); statement();
             for(auto &i:step) emit(i.op,i.type,i.dst,i.a,i.b,i.immediate,i.line);
             emit(Op::Jump,Type::Void,-1,-1,-1,start);
-            fn->code[branch].immediate=fn->code.size(); scopes.pop_back(); return false;
+            fn->code[branch].immediate=fn->code.size(); const_scopes.pop_back(); scopes.pop_back(); return false;
         }
         simple(); end_stmt(); return false;
     }
@@ -456,7 +729,8 @@ class Parser {
         f.name=owner.empty()?function_name:owner+"."+function_name;
         for(auto &other:module.functions) if(other.name==f.name) fail("duplicate function");
         if(owner.empty() && (f.name=="array" || (record(f.name) && record(f.name)->is_class))) fail("function name reserved for host array constructor");
-        fn=&f; scopes.clear(); scopes.emplace_back(); need("(");
+        fn=&f; scopes.clear(); scopes.emplace_back();
+        const_scopes.resize(1); const_scopes.emplace_back(); need("(");
         if(!owner.empty()) {
             Parameter self; self.name="this"; self.record=owner; self.instance=true;
             self.writable=!readonly_self; self.extent=1; self.stride=record(owner)->fields.size();
@@ -477,10 +751,8 @@ class Parser {
             if(take("[")) {
                 if(take("]")) p.dynamic=true;
                 else {
-                    if(at("<eof>")) fail("missing array extent");
-                    std::string n=peek().text; ++pos; char *end=nullptr; errno=0; unsigned long long extent=strtoull(n.c_str(),&end,10);
-                    if(n.empty() || !isdigit((unsigned char)n[0]) || *end || errno || extent==0 || extent>1048576) fail("array extent must be a literal in 1..1048576");
-                    p.extent=(size_t)extent; need("]");
+                    p.extent=parse_extent(1048576,"array extent must be a literal or i64 const in 1..1048576");
+                    need("]");
                 }
             }
             if(!p.record.empty()) {
@@ -504,6 +776,7 @@ class Parser {
         storage=f.parameters;
         if(!at("{")) fail("expected function body"); bool returns=statement();
         if(!returns) { if(f.result!=Type::Void) fail("function must return on every path"); emit(Op::Return); }
+        const_scopes.pop_back();
         module.functions.push_back(std::move(f)); fn=nullptr;
         if(module.functions.size()>256) fail("function limit exceeded");
     }
@@ -556,6 +829,15 @@ public:
         module.filenames.push_back(m.filename);
         imported_files.insert(m.filename);
         import_stack.push_back(m.filename);
+        const_scopes.emplace_back();
+        auto &mc = const_scopes[0];
+        mc["PI"]      = {Type::F64, f64_bits(3.14159265358979323846)};
+        mc["E"]       = {Type::F64, f64_bits(2.71828182845904523536)};
+        mc["TAU"]     = {Type::F64, f64_bits(2.0 * 3.14159265358979323846)};
+        mc["HALF_PI"] = {Type::F64, f64_bits(3.14159265358979323846 * 0.5)};
+        mc["SQRT2"]   = {Type::F64, f64_bits(1.41421356237309504880)};
+        mc["LN2"]     = {Type::F64, f64_bits(0.69314718055994530942)};
+        mc["LN10"]    = {Type::F64, f64_bits(2.30258509299404568402)};
         tokens = lex(source, 0);
     }
     void run() {
@@ -586,6 +868,10 @@ public:
                 tokens = std::move(saved_tokens);
                 pos = saved_pos;
                 import_stack.pop_back();
+                continue;
+            }
+            if(take("const")) {
+                parse_const(true); end_stmt();
                 continue;
             }
             bool is_class=take("class");
