@@ -125,6 +125,8 @@ std::shared_ptr<Executable> lower(const Function &f) {
         case Op::Copy: e.load(i.a); e.store(i.dst); break;
         case Op::LocalAddress:
             e.raw({0x48,0x8d,0x85}); e.word(e.displacement((int)i.immediate)); e.store(i.dst); break;
+        case Op::ElementAddress:
+            e.load(i.a); e.load(i.b,1); e.raw({0x48,0x8d,0x04,0xc8}); e.store(i.dst); break;
         case Op::Add: case Op::Sub: case Op::Mul: case Op::Div:
             if(i.type==Type::F64) {
                 e.fp_load(i.a); e.fp_load(i.b,1);

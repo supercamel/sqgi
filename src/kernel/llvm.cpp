@@ -244,6 +244,12 @@ void lower(Module &m) {
         case Op::Constant:out=constant(i.immediate);break;
         case Op::Copy:out=a;break;
         case Op::LocalAddress:out=LLVMBuildPtrToInt(b,storage.at(i.immediate),i64,"local.address");break;
+        case Op::ElementAddress: {
+            auto base=LLVMBuildIntToPtr(b,a,ptr,"array");
+            auto address=LLVMBuildGEP2(b,i64,base,&c,1,"element.addr");
+            out=LLVMBuildPtrToInt(b,address,i64,"element.addr.i");
+            break;
+        }
         case Op::LocalZero:
             LLVMBuildMemSet(b,storage.at(i.immediate),LLVMConstInt(LLVMInt8TypeInContext(l.context),0,false),constant(f.local_storage.at(i.immediate).cells*8),8);break;
         case Op::Call: {

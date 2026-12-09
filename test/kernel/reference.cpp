@@ -23,6 +23,7 @@ Status interpret(const Module &m,size_t index,Call &call) {
         case Op::Constant:out=i.immediate;break;
         case Op::Copy:out=a;break;
         case Op::LocalAddress:out=(uint64_t)(uintptr_t)storage.at(i.immediate).data();break;
+        case Op::ElementAddress:out=(uint64_t)(uintptr_t)(((const uint64_t*)(uintptr_t)a)+b);break;
         case Op::LocalZero:std::fill(storage.at(i.immediate).begin(),storage.at(i.immediate).end(),0);writes=false;break;
         case Op::Call: {
             const auto &site=f.calls.at(i.immediate);

@@ -1,5 +1,6 @@
 #pragma once
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <stdexcept>
 #include <string>
@@ -22,7 +23,7 @@ struct Parameter {
     size_t stride = 1; // 8-byte cells; prototype records contain i64/f64 only
 };
 enum class Op { Constant, Copy, Add, Sub, Mul, Div, Rem, Math, Neg, Eq, Ne, Lt, Le, Gt, Ge,
-                Call, LocalZero, LocalAddress, Load, Store, Bounds, Require, Jump, JumpFalse, Tick, Return };
+                Call, LocalZero, LocalAddress, ElementAddress, Load, Store, Bounds, Require, Jump, JumpFalse, Tick, Return };
 struct Instruction {
     Op op;
     Type type;
@@ -68,14 +69,18 @@ struct CompilationStats {
 };
 struct Module {
     std::string filename;
+    std::vector<std::string> filenames;
     std::vector<Record> records;
     std::vector<Function> functions;
     std::vector<std::shared_ptr<Executable>> native;
     CompilationStats stats;
 };
+using ImportResolver = std::function<bool(const std::string &importer, const std::string &path,
+                                          std::string &resolved_path, std::string &source_out,
+                                          std::string &error_out)>;
 bool supported();
 const char *backend_name();
-std::shared_ptr<Module> compile(const std::string &source, const std::string &filename);
+std::shared_ptr<Module> compile(const std::string &source, const std::string &filename, ImportResolver resolver = nullptr);
 // Prepared entries borrow executable storage: retain the Module while using one.
 struct PreparedCall { int (*entry)(Call *); bool floating; };
 PreparedCall prepare(const Module &, size_t function);

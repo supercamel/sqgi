@@ -8,19 +8,25 @@
 #include <cstdlib>
 #include <limits>
 #include <map>
+#include <set>
 #include <deque>
 #include <chrono>
 #include <sstream>
 
 namespace sqkernel {
 namespace {
-struct Token { std::string text; int line; };
+struct Token { std::string text; int line; uint32_t file; bool is_string; };
 struct Value { int slot; Type type; };
 struct Variable { Value value; int parameter; };
 class Parser {
     std::vector<Token> tokens;
     size_t pos = 0;
     Module &module;
+    ImportResolver resolver;
+    std::set<std::string> imported_files;
+    std::vector<std::string> import_stack;
+    size_t total_source_bytes = 0;
+    size_t total_tokens = 0;
     Function *fn = nullptr;
     std::vector<std::map<std::string, Variable>> scopes;
     // Parameter and local storage descriptors; only actual parameters enter the ABI.
@@ -32,16 +38,18 @@ class Parser {
         ~Depth() { --p.depth; }
     };
     const Token &peek() const { return tokens[pos]; }
-    bool at(const char *s) const { return peek().text == s; }
+    bool at(const char *s) const { return !peek().is_string && peek().text == s; }
     bool take(const char *s) { if(!at(s)) return false; ++pos; return true; }
     void need(const char *s) { if(!take(s)) fail(std::string("expected '") + s + "'"); }
     [[noreturn]] void fail(const std::string &s) const {
-        throw std::runtime_error(module.filename + ":" + std::to_string(peek().line) + ": " + s);
+        const std::string &fname = peek().file < module.filenames.size() ? module.filenames[peek().file] : module.filename;
+        throw std::runtime_error(fname + ":" + std::to_string(peek().line) + ": " + s);
     }
     std::string name() {
+        if(peek().is_string) fail("expected identifier");
         const std::string s = peek().text;
         if(s.empty() || !(isalpha((unsigned char)s[0]) || s[0]=='_')) fail("expected identifier");
-        static const char *reserved[] = {"export","struct","class","in","inout","if","else","for","while","return","require","true","false","i64","f64","bool","void"};
+        static const char *reserved[] = {"export","import","struct","class","in","inout","if","else","for","while","return","require","true","false","i64","f64","bool","void"};
         for(auto r:reserved) if(s==r) fail("reserved identifier: " + s);
         ++pos; return s;
     }
@@ -57,7 +65,7 @@ class Parser {
         if(fn->code.size() >= 8192) fail("instruction limit exceeded");
         if(dst>=0 && op!=Op::Store) {
             Type result=(op==Op::Eq || op==Op::Ne || op==Op::Lt || op==Op::Le || op==Op::Gt || op==Op::Ge)?Type::Bool:
-                op==Op::LocalAddress?Type::Pointer:t;
+                (op==Op::LocalAddress || op==Op::ElementAddress)?Type::Pointer:t;
             if(fn->slot_types.at(dst)!=Type::Void && fn->slot_types[dst]!=result) fail("inconsistent temporary type");
             fn->slot_types[dst]=result;
         }
@@ -79,14 +87,8 @@ class Parser {
         return nullptr;
     }
     struct Address { int pointer,index; Type type; bool writable; };
-    Address address(Variable v) {
+    Address address_from_index(Variable v, Value index) {
         const Parameter &p=storage[v.parameter];
-        Value index;
-        if(p.instance) index=constant(Type::I64,0);
-        else {
-            need("["); index=expression(); need("]"); same(index.type,Type::I64);
-            emit(Op::Bounds,Type::I64,-1,index.slot,p.length_slot,p.extent);
-        }
         size_t field=0;
         Type t=p.type;
         if(!p.record.empty()) {
@@ -100,21 +102,49 @@ class Parser {
         if(field) { auto k=constant(Type::I64,field); int s=slot(); emit(Op::Add,Type::I64,s,index.slot,k.slot); index={s,Type::I64}; }
         return {v.value.slot,index.slot,t,p.writable};
     }
-    Value helper_call(const std::string &n, const Variable *receiver=nullptr) {
+    Address address(Variable v) {
+        const Parameter &p=storage[v.parameter];
+        Value index;
+        if(p.instance) index=constant(Type::I64,0);
+        else {
+            need("["); index=expression(); need("]"); same(index.type,Type::I64);
+            emit(Op::Bounds,Type::I64,-1,index.slot,p.length_slot,p.extent);
+        }
+        return address_from_index(v,index);
+    }
+    Value helper_call(const std::string &n, const Variable *receiver=nullptr, int receiver_alias=-1) {
         const Function *callee=nullptr;
         for(auto &f:module.functions) if(f.name==n) callee=&f;
         if(!callee) fail("helper must be defined earlier; recursion and forward calls are unsupported: " + n);
         std::vector<Value> args;
         std::vector<int> references;
-        if(receiver) { args.push_back(receiver->value); references.push_back(receiver->parameter); }
+        std::vector<int> aliases;
+        if(receiver) {
+            args.push_back(receiver->value);
+            references.push_back(receiver->parameter);
+            aliases.push_back(receiver_alias>=0 ? receiver_alias : receiver->parameter);
+        }
         if(!at(")")) do {
             size_t i=args.size();
             if(i>=callee->parameters.size()) fail("wrong helper argument count");
             if(callee->parameters[i].borrowed()) {
                 auto v=find(name());
                 if(v.parameter<0 || !storage[v.parameter].borrowed()) fail("expected borrowed argument");
-                args.push_back(v.value); references.push_back(v.parameter);
-            } else { args.push_back(expression()); references.push_back(-1); }
+                if(callee->parameters[i].instance && !storage[v.parameter].instance &&
+                   !storage[v.parameter].record.empty() && at("[")) {
+                    // Allow passing a struct array element `arr[idx]` to `in/inout StructName`!
+                    const Parameter &sp=storage[v.parameter];
+                    need("["); Value idx=expression(); need("]"); same(idx.type,Type::I64);
+                    emit(Op::Bounds,Type::I64,-1,idx.slot,sp.length_slot,sp.extent);
+                    if(sp.stride!=1) { auto k=constant(Type::I64,sp.stride); int s=slot(); emit(Op::Mul,Type::I64,s,idx.slot,k.slot); idx={s,Type::I64}; }
+                    int ep=slot(Type::Pointer); emit(Op::ElementAddress,Type::Pointer,ep,v.value.slot,idx.slot);
+                    Parameter elem=sp; elem.instance=true; elem.dynamic=false; elem.extent=1; elem.length_slot=-1;
+                    int desc=(int)storage.size(); storage.push_back(elem);
+                    args.push_back({ep,Type::Void}); references.push_back(desc); aliases.push_back(v.parameter);
+                } else {
+                    args.push_back(v.value); references.push_back(v.parameter); aliases.push_back(v.parameter);
+                }
+            } else { args.push_back(expression()); references.push_back(-1); aliases.push_back(-1); }
         } while(take(","));
         need(")");
         if(args.size()!=callee->parameters.size()) fail("wrong helper argument count");
@@ -129,7 +159,7 @@ class Parser {
                    (!target.dynamic && (source.dynamic || source.extent!=target.extent)))
                     fail("borrowed argument schema/extent mismatch");
                 if(target.writable && !source.writable) fail("cannot pass in parameter to mutable helper or method");
-                for(size_t j=0;j<i;++j) if(references[j]==references[i] && (target.writable || callee->parameters[j].writable))
+                for(size_t j=0;j<i;++j) if(aliases[j]>=0 && aliases[j]==aliases[i] && (target.writable || callee->parameters[j].writable))
                     fail("overlapping mutable helper arguments");
                 if(target.dynamic) {
                     lengths.push_back(source.dynamic?source.length_slot:constant(Type::I64,source.extent).slot);
@@ -145,11 +175,26 @@ class Parser {
     }
     bool method_call(Variable v) const {
         return v.parameter>=0 && storage[v.parameter].instance &&
-               pos+2<tokens.size() && tokens[pos].text=="." && tokens[pos+2].text=="(";
+               pos+2<tokens.size() && !tokens[pos].is_string && tokens[pos].text=="." &&
+               !tokens[pos+2].is_string && tokens[pos+2].text=="(";
+    }
+    bool at_method_tail() const {
+        return pos+2<tokens.size() && !tokens[pos].is_string && tokens[pos].text=="." &&
+               !tokens[pos+2].is_string && tokens[pos+2].text=="(";
     }
     Value call_method(Variable v) {
         need("."); std::string method=name(); need("(");
         return helper_call(storage[v.parameter].record+"."+method,&v);
+    }
+    Value call_element_method(Variable v, Value index) {
+        const Parameter sp=storage[v.parameter];
+        if(sp.stride!=1) { auto k=constant(Type::I64,sp.stride); int s=slot(); emit(Op::Mul,Type::I64,s,index.slot,k.slot); index={s,Type::I64}; }
+        int ep=slot(Type::Pointer); emit(Op::ElementAddress,Type::Pointer,ep,v.value.slot,index.slot);
+        Parameter elem=sp; elem.instance=true; elem.dynamic=false; elem.extent=1; elem.length_slot=-1;
+        int desc=(int)storage.size(); storage.push_back(elem);
+        Variable ev{{ep,Type::Void},desc};
+        need("."); std::string method=name(); need("(");
+        return helper_call(sp.record+"."+method,&ev,v.parameter);
     }
     Value function_call(const std::string &n) {
         if(fn && fn->owner.empty() && fn->name==n) fail("recursion is unsupported: "+n);
@@ -203,6 +248,12 @@ class Parser {
                 need("len"); need("("); need(")");
                 if(!p.dynamic) return constant(Type::I64,p.extent);
                 int s=slot(); emit(Op::Copy,Type::I64,s,p.length_slot); return {s,Type::I64};
+            }
+            if(!p.instance && !p.record.empty()) {
+                need("["); Value idx=expression(); need("]"); same(idx.type,Type::I64);
+                emit(Op::Bounds,Type::I64,-1,idx.slot,p.length_slot,p.extent);
+                if(at_method_tail()) return call_element_method(v,idx);
+                Address a=address_from_index(v,idx); int s=slot(); emit(Op::Load,a.type,s,a.pointer,a.index); return {s,a.type};
             }
             Address a=address(v); int s=slot(); emit(Op::Load,a.type,s,a.pointer,a.index); return {s,a.type};
         }
@@ -294,7 +345,18 @@ class Parser {
         bool memory=v.parameter>=0 && storage[v.parameter].borrowed();
         Address a={-1,-1,Type::Void,false};
         Type t=v.value.type;
-        if(memory) { a=address(v); t=a.type; if(!a.writable) fail("cannot write an in parameter"); }
+        if(memory) {
+            const auto &p=storage[v.parameter];
+            if(!p.instance && !p.record.empty()) {
+                need("["); Value idx=expression(); need("]"); same(idx.type,Type::I64);
+                emit(Op::Bounds,Type::I64,-1,idx.slot,p.length_slot,p.extent);
+                if(at_method_tail()) { call_element_method(v,idx); return; }
+                a=address_from_index(v,idx);
+            } else {
+                a=address(v);
+            }
+            t=a.type; if(!a.writable) fail("cannot write an in parameter");
+        }
         std::string op=peek().text;
         if(op!="=" && op!="+=" && op!="-=" && op!="*=" && op!="%=") fail("expected assignment");
         ++pos;
@@ -350,7 +412,7 @@ class Parser {
         }
         simple(); need(";"); return false;
     }
-    void function(Type result,const std::string &function_name,bool exported,const std::string &owner="") {
+    void function(Type result,const std::string &function_name,bool exported,const std::string &owner="",bool readonly_self=false) {
         Function f; f.exported=exported; f.result=result; f.owner=owner;
         f.name=owner.empty()?function_name:owner+"."+function_name;
         for(auto &other:module.functions) if(other.name==f.name) fail("duplicate function");
@@ -358,7 +420,7 @@ class Parser {
         fn=&f; scopes.clear(); scopes.emplace_back(); need("(");
         if(!owner.empty()) {
             Parameter self; self.name="this"; self.record=owner; self.instance=true;
-            self.writable=true; self.extent=1; self.stride=record(owner)->fields.size();
+            self.writable=!readonly_self; self.extent=1; self.stride=record(owner)->fields.size();
             int s=slot(Type::Pointer); bind("this",{{s,Type::Void},0}); f.parameters.push_back(self);
         }
         if(!at(")")) do {
@@ -376,12 +438,17 @@ class Parser {
                     p.extent=(size_t)extent; need("]");
                 }
             }
-            if(!p.record.empty() && record(p.record)->is_class) {
-                if(p.dynamic || p.extent) fail("arrays of class references are not supported yet");
-                p.instance=true; p.extent=1;
+            if(!p.record.empty()) {
+                if(record(p.record)->is_class) {
+                    if(p.dynamic || p.extent) fail("arrays of class references are not supported yet");
+                    p.instance=true; p.extent=1;
+                } else if(!p.dynamic && p.extent==0 && borrow) {
+                    if(exported) fail("exported functions require array parameters for structs");
+                    p.instance=true; p.extent=1;
+                }
             }
-            if(borrow != p.borrowed()) fail("array parameters require in/inout, as do class references; scalar parameters are by value");
-            if(!p.record.empty() && !p.borrowed()) fail("structs require array parameters");
+            if(borrow != p.borrowed()) fail("array parameters require in/inout, as do struct/class references; scalar parameters are by value");
+            if(!p.record.empty() && !p.borrowed()) fail("structs require in/inout parameters");
             if(p.borrowed() && p.type==Type::Bool) fail("prototype bool arrays are unsupported");
             int s=slot(p.borrowed()?Type::Pointer:p.type); bind(p.name,{{s,p.type},(int)f.parameters.size()}); f.parameters.push_back(p);
             if(f.parameters.size()>MaxParameters) fail("parameter limit exceeded");
@@ -392,11 +459,13 @@ class Parser {
         if(!at("{")) fail("expected function body"); bool returns=statement();
         if(!returns) { if(f.result!=Type::Void) fail("function must return on every path"); emit(Op::Return); }
         module.functions.push_back(std::move(f)); fn=nullptr;
-        if(module.functions.size()>64) fail("function limit exceeded");
+        if(module.functions.size()>256) fail("function limit exceeded");
     }
-public:
-    Parser(Module &m,const std::string &source):module(m) {
-        if(source.size()>1024*1024) throw std::runtime_error("kernel source exceeds 1 MiB");
+    std::vector<Token> lex(const std::string &source, uint32_t file_id) {
+        total_source_bytes += source.size();
+        if(total_source_bytes > 1024*1024) throw std::runtime_error("kernel source exceeds 1 MiB");
+        const std::string &fname = module.filenames[file_id];
+        std::vector<Token> out;
         int line=1;
         for(size_t p=0;p<source.size();) {
             unsigned char c=source[p];
@@ -404,8 +473,21 @@ public:
             if(source.compare(p,2,"//")==0) { while(p<source.size() && source[p]!='\n') ++p; continue; }
             if(source.compare(p,2,"/*")==0) {
                 p+=2; while(p+1<source.size() && source.compare(p,2,"*/")!=0) { if(source[p]=='\n') ++line; ++p; }
-                if(p+1>=source.size()) throw std::runtime_error(m.filename+":"+std::to_string(line)+": unterminated comment");
+                if(p+1>=source.size()) throw std::runtime_error(fname+":"+std::to_string(line)+": unterminated comment");
                 p+=2; continue;
+            }
+            if(c=='"') {
+                ++p; std::string s;
+                while(p<source.size() && source[p]!='"') {
+                    if(source[p]=='\n' || source[p]=='\r') throw std::runtime_error(fname+":"+std::to_string(line)+": unterminated string literal");
+                    if(source[p]=='\\' && p+1<source.size()) { ++p; }
+                    s.push_back(source[p++]);
+                }
+                if(p>=source.size()) throw std::runtime_error(fname+":"+std::to_string(line)+": unterminated string literal");
+                ++p;
+                out.push_back({s,line,file_id,true});
+                if(++total_tokens>65536) throw std::runtime_error("kernel token limit exceeded");
+                continue;
             }
             size_t begin=p++;
             if(isalpha(c) || c=='_') { while(p<source.size() && (isalnum((unsigned char)source[p]) || source[p]=='_')) ++p; }
@@ -417,13 +499,49 @@ public:
                 std::string two=source.substr(begin,2);
                 if(two=="==" || two=="!=" || two=="<=" || two==">=" || two=="+=" || two=="-=" || two=="*=" || two=="%=" || two=="&&" || two=="||") ++p;
             }
-            tokens.push_back({source.substr(begin,p-begin),line});
-            if(tokens.size()>65536) throw std::runtime_error("kernel token limit exceeded");
+            out.push_back({source.substr(begin,p-begin),line,file_id,false});
+            if(++total_tokens>65536) throw std::runtime_error("kernel token limit exceeded");
         }
-        tokens.push_back({"<eof>",line});
+        out.push_back({"<eof>",line,file_id,false});
+        return out;
+    }
+public:
+    Parser(Module &m,const std::string &source,ImportResolver res=nullptr):module(m),resolver(std::move(res)) {
+        module.filenames.push_back(m.filename);
+        imported_files.insert(m.filename);
+        import_stack.push_back(m.filename);
+        tokens = lex(source, 0);
     }
     void run() {
         while(!at("<eof>")) {
+            if(take("import")) {
+                if(!peek().is_string) fail("import expects a string path literal");
+                uint32_t importer_id = peek().file;
+                std::string imp_path = peek().text;
+                ++pos; need(";");
+                if(!resolver) fail("import is unavailable without a file loader (use sqgi.kernel.load)");
+                std::string resolved, imp_source, imp_err;
+                if(!resolver(module.filenames[importer_id], imp_path, resolved, imp_source, imp_err)) {
+                    fail(imp_err.empty() ? ("cannot import " + imp_path) : imp_err);
+                }
+                if(std::find(import_stack.begin(), import_stack.end(), resolved) != import_stack.end()) {
+                    fail("circular import: " + resolved);
+                }
+                if(imported_files.count(resolved)) continue;
+                imported_files.insert(resolved);
+                import_stack.push_back(resolved);
+                uint32_t fid = (uint32_t)module.filenames.size();
+                module.filenames.push_back(resolved);
+                std::vector<Token> saved_tokens = std::move(tokens);
+                size_t saved_pos = pos;
+                tokens = lex(imp_source, fid);
+                pos = 0;
+                run();
+                tokens = std::move(saved_tokens);
+                pos = saved_pos;
+                import_stack.pop_back();
+                continue;
+            }
             bool is_class=take("class");
             if(is_class || take("struct")) {
                 Record r; r.name=name(); r.is_class=is_class;
@@ -435,15 +553,16 @@ public:
                 bool methods=false;
                 std::vector<std::string> members;
                 while(!take("}")) {
+                    bool ro_method = take("in");
                     Type t=type(); std::string n=name();
-                    if(is_class && (n=="this" || n=="constructor" || n[0]=='_')) fail("reserved member name");
+                    if((is_class || at("(")) && (n=="this" || n=="constructor" || n[0]=='_')) fail("reserved member name");
                     if(std::find(members.begin(),members.end(),n)!=members.end()) fail("duplicate field or method");
                     members.push_back(n);
                     if(at("(")) {
-                        if(!is_class) fail("structs cannot have methods");
-                        if(module.records[index].fields.empty()) fail("class requires fields before methods");
-                        methods=true; function(t,n,false,r.name);
+                        if(module.records[index].fields.empty()) fail("record requires fields before methods");
+                        methods=true; function(t,n,false,r.name,ro_method);
                     } else {
+                        if(ro_method) fail("in modifier only applies to methods");
                         if(methods) fail("fields must precede methods");
                         if(t==Type::Void || (!is_class && t==Type::Bool)) fail("unsupported field type");
                         need(";"); module.records[index].fields.push_back({n,t});
@@ -460,10 +579,10 @@ public:
 };
 }
 
-std::shared_ptr<Module> compile(const std::string &source,const std::string &filename) {
+std::shared_ptr<Module> compile(const std::string &source,const std::string &filename,ImportResolver resolver) {
     const auto start=std::chrono::steady_clock::now();
     if(!supported()) throw std::runtime_error("kernel native backend unavailable on this host");
-    auto m=std::make_shared<Module>(); m->filename=filename; Parser(*m,source).run();
+    auto m=std::make_shared<Module>(); m->filename=filename; Parser(*m,source,std::move(resolver)).run();
     verify(*m);
     for(auto &f:m->functions) {
         m->stats.instructions+=f.code.size(); m->stats.values+=f.slots;
@@ -556,6 +675,7 @@ void verify(const Module &m) {
                 break;
             }
             case Op::LocalAddress:result=Type::Pointer;break;
+            case Op::ElementAddress:read(i.a,Type::Pointer);read(i.b,Type::I64);result=Type::Pointer;break;
             case Op::LocalZero:case Op::Jump:case Op::Tick:produces=false;break;
             case Op::Load:read(i.a,Type::Pointer);read(i.b,Type::I64);break;
             case Op::Store:read(i.a,Type::Pointer);read(i.b,Type::I64);read(i.dst,i.type);produces=false;break;

@@ -330,11 +330,57 @@ void push_module(HSQUIRRELVM v,const std::shared_ptr<Module> &module) {
         closure(v,module->records[n].name.c_str(),instance_new,module,n);
     for(size_t n=0;n<module->functions.size();++n) if(module->functions[n].exported) closure(v,module->functions[n].name.c_str(),invoke,module,n);
 }
+bool read_kernel_file(const std::string &path, std::string &out, std::string &err) {
+    std::unique_ptr<FILE,CloseFile> file(g_fopen(path.c_str(),"rb"));
+    if(!file) { err="kernel: cannot open " + path; return false; }
+    out.clear(); char block[4096]; size_t count;
+    while((count=fread(block,1,sizeof(block),file.get()))!=0) {
+        out.append(block,count);
+        if(out.size()>1024*1024) { err="kernel source exceeds 1 MiB"; return false; }
+    }
+    if(ferror(file.get())) { err="kernel: source read failed"; return false; }
+    return true;
+}
+std::string canonical_path(const std::string &path) {
+    std::unique_ptr<gchar,decltype(&g_free)> canon(g_canonicalize_filename(path.c_str(),nullptr),g_free);
+    return canon ? std::string(canon.get()) : path;
+}
+bool resolve_kernel_import(const std::string &importer, const std::string &imp_path,
+                           std::string &resolved_out, std::string &source_out, std::string &err_out) {
+    if(imp_path.empty() || imp_path.find('\0')!=std::string::npos) {
+        err_out="kernel: invalid import path"; return false;
+    }
+    std::string candidate;
+    if(g_path_is_absolute(imp_path.c_str())) {
+        candidate=imp_path;
+    } else {
+        std::unique_ptr<gchar,decltype(&g_free)> dir(g_path_get_dirname(importer.c_str()),g_free);
+        std::unique_ptr<gchar,decltype(&g_free)> joined(g_build_filename(dir.get(),imp_path.c_str(),nullptr),g_free);
+        candidate=joined.get();
+    }
+    if(g_file_test(candidate.c_str(),G_FILE_TEST_IS_REGULAR)) {
+        resolved_out=canonical_path(candidate);
+        return read_kernel_file(resolved_out,source_out,err_out);
+    }
+    if(!g_path_is_absolute(imp_path.c_str())) {
+        const char *app_share=g_getenv("SQGI_APP_SHARE");
+        if(app_share && *app_share) {
+            std::unique_ptr<gchar,decltype(&g_free)> packaged(g_build_filename(app_share,imp_path.c_str(),nullptr),g_free);
+            if(g_file_test(packaged.get(),G_FILE_TEST_IS_REGULAR)) {
+                resolved_out=canonical_path(packaged.get());
+                return read_kernel_file(resolved_out,source_out,err_out);
+            }
+        }
+    }
+    err_out="kernel: cannot open import " + imp_path + " (resolved: " + candidate + ")";
+    return false;
+}
 SQInteger compile_source(HSQUIRRELVM v) {
     try {
         if(sq_gettop(v)<2 || sq_gettop(v)>3) throw std::runtime_error("kernel.compile expects source and optional filename");
         std::string source=string_arg(v,2),filename=sq_gettop(v)==3?string_arg(v,3):"<kernel>";
-        push_module(v,compile(source,filename)); return 1;
+        ImportResolver res = (sq_gettop(v)==3 && filename!="<kernel>") ? ImportResolver(resolve_kernel_import) : nullptr;
+        push_module(v,compile(source,filename,res)); return 1;
     } catch(const std::exception &e) { return sq_throwerror(v,e.what()); }
 }
 SQInteger load_source(HSQUIRRELVM v) {
@@ -342,25 +388,18 @@ SQInteger load_source(HSQUIRRELVM v) {
         if(sq_gettop(v)!=2) throw std::runtime_error("kernel.load expects filename");
         std::string filename=string_arg(v,2);
         if(filename.find('\0')!=std::string::npos) throw std::runtime_error("kernel: invalid filename");
-        std::unique_ptr<FILE,CloseFile> file(g_fopen(filename.c_str(),"rb"));
-        if(!file && !g_path_is_absolute(filename.c_str())) {
+        if(!g_file_test(filename.c_str(),G_FILE_TEST_IS_REGULAR) && !g_path_is_absolute(filename.c_str())) {
             const char *app_share=g_getenv("SQGI_APP_SHARE");
             if(app_share && *app_share) {
                 std::unique_ptr<gchar,decltype(&g_free)> packaged(
                     g_build_filename(app_share,filename.c_str(),nullptr),g_free);
-                file.reset(g_fopen(packaged.get(),"rb"));
-                if(file) filename=packaged.get();
+                if(g_file_test(packaged.get(),G_FILE_TEST_IS_REGULAR)) filename=packaged.get();
             }
         }
-        if(!file) throw std::runtime_error("kernel: cannot open " + filename);
-        std::string source; char block[4096];
-        size_t count;
-        while((count=fread(block,1,sizeof(block),file.get()))!=0) {
-            source.append(block,count);
-            if(source.size()>1024*1024) throw std::runtime_error("kernel source exceeds 1 MiB");
-        }
-        if(ferror(file.get())) throw std::runtime_error("kernel: source read failed");
-        push_module(v,compile(source,filename)); return 1;
+        std::string source,err;
+        if(!read_kernel_file(filename,source,err)) throw std::runtime_error(err);
+        std::string canon=canonical_path(filename);
+        push_module(v,compile(source,canon,resolve_kernel_import)); return 1;
     } catch(const std::exception &e) { return sq_throwerror(v,e.what()); }
 }
 }

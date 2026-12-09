@@ -1,5 +1,6 @@
 #include "kernel/kernel.h"
 #include <iostream>
+#include <map>
 #include <stdexcept>
 #include <vector>
 using namespace sqkernel;
@@ -106,6 +107,106 @@ int main() {
         for(size_t i=0;i<MaxParameters;++i) { args[MaxParameters+i]=i; total+=i; }
         Call call{args.data(),0,1000,0};
         check(execute(*many,0,call)==Success && call.result==total,"hidden ABI length slots truncated");
+
+        // Struct methods (mutating + read-only `in` methods, element calls, helper `in`/`inout` struct params, local struct arrays).
+        auto sm=compile(R"(
+            struct Vec2 {
+                i64 x;
+                i64 y;
+                in i64 dot(in Vec2 other) { return this.x*other.x + this.y*other.y; }
+                in i64 norm2() { return this.dot(this); }
+                void add_scaled(in Vec2 other, i64 k) { this.x += other.x*k; this.y += other.y*k; }
+            };
+            void bump(inout Vec2 v, i64 dx) { v.x += dx; }
+            export i64 step_vecs(inout Vec2 dst[], in Vec2 src[], i64 k) {
+                require(dst.len()==src.len());
+                Vec2 acc[1];
+                for (i64 i=0; i<dst.len(); i+=1) {
+                    dst[i].add_scaled(src[i], k);
+                    bump(dst[i], 1);
+                    acc[0].x += dst[i].norm2();
+                    acc[0].y += src[i].dot(dst[i]);
+                }
+                return acc[0].x + acc[0].y;
+            }
+            export i64 oob_method(inout Vec2 dst[], i64 idx) {
+                return dst[idx].norm2();
+            }
+        )","struct-methods.sqk");
+        {
+            for(size_t length: {size_t(0),size_t(1),size_t(4),size_t(13)}) {
+                std::vector<uint64_t> dst(length*2+2, 0x55AA), oracle=dst;
+                std::vector<uint64_t> src(length*2, 0);
+                for(size_t i=0;i<length;++i) {
+                    dst[1+i*2]=i+1; dst[1+i*2+1]=i+2;
+                    oracle[1+i*2]=i+1; oracle[1+i*2+1]=i+2;
+                    src[i*2]=i+3; src[i*2+1]=i+4;
+                }
+                uint64_t a_args[]={(uint64_t)(uintptr_t)(dst.data()+1),(uint64_t)(uintptr_t)src.data(),3,length,length};
+                uint64_t b_args[]={(uint64_t)(uintptr_t)(oracle.data()+1),(uint64_t)(uintptr_t)src.data(),3,length,length};
+                Call ca{a_args,0,1000,0}, cb{b_args,0,1000,0};
+                size_t fn=find(*sm,"step_vecs");
+                auto sa=execute(*sm,fn,ca), sb=interpret(*sm,fn,cb);
+                check(sa==Success && sa==sb && ca.result==cb.result && ca.fuel==cb.fuel,"struct method native/interpreter mismatch");
+                check(dst==oracle && dst.front()==0x55AA && dst.back()==0x55AA,"struct method effects/canary mismatch");
+                ++cases;
+            }
+            uint64_t single[]={10,20};
+            for(int64_t bad: {int64_t(-1), int64_t(1), int64_t(99)}) {
+                uint64_t a_args[]={(uint64_t)(uintptr_t)single,(uint64_t)bad,1};
+                Call ca{a_args,0,100,0}, cb{a_args,0,100,0};
+                size_t fn=find(*sm,"oob_method");
+                check(execute(*sm,fn,ca)==BoundsError && interpret(*sm,fn,cb)==BoundsError,"struct method bounds check failed");
+                ++cases;
+            }
+            auto expect_fail=[](const std::string &src,const std::string &needle,ImportResolver res=nullptr) {
+                bool threw=false;
+                try { compile(src,"reject.sqk",res); }
+                catch(const std::exception &e) {
+                    threw=true;
+                    if(std::string(e.what()).find(needle)==std::string::npos)
+                        throw std::runtime_error("unexpected error: "+std::string(e.what())+" (wanted: "+needle+")");
+                }
+                check(threw,("expected compile error: "+needle).c_str());
+            };
+            expect_fail("struct S{i64 x; void inc(){this.x+=1;}}; export void f(in S a[]){ a[0].inc(); }",
+                        "cannot pass in parameter to mutable");
+            expect_fail("struct S{i64 x; in void bad(){this.x=1;}}; export void f(in S a[]){ a[0].bad(); }",
+                        "cannot write an in parameter");
+            expect_fail("struct S{i64 x; void mix(inout S o[]){this.x+=o[0].x;}}; export void f(inout S a[]){ a[0].mix(a); }",
+                        "overlapping mutable");
+            expect_fail("struct S{i64 x; void mix(in S o[]){this.x+=o[0].x;}}; export void f(inout S a[]){ a[0].mix(a); }",
+                        "overlapping mutable");
+
+            // Import directive: diamond deduplication, cross-file calls, circular detection, error file:line reporting.
+            std::map<std::string,std::string> vfs={
+                {"common.sqk", "struct Pair { i64 a; i64 b; in i64 sum() { return this.a + this.b; } };"},
+                {"left.sqk",   "import \"common.sqk\";\ni64 left_val(in Pair p) { return p.sum() + 10; }"},
+                {"right.sqk",  "import \"common.sqk\";\ni64 right_val(in Pair p) { return p.sum() * 2; }"},
+                {"cyc_a.sqk",  "import \"cyc_b.sqk\";"},
+                {"cyc_b.sqk",  "import \"cyc_a.sqk\";"},
+                {"bad.sqk",    "\n\ni64 broken() { return 1 + 2.0; }"}
+            };
+            ImportResolver mem_res=[&](const std::string &,const std::string &imp,std::string &resolved,std::string &src,std::string &err)->bool {
+                auto it=vfs.find(imp);
+                if(it==vfs.end()) { err="missing "+imp; return false; }
+                resolved=imp; src=it->second; return true;
+            };
+            auto imp_mod=compile(
+                "import \"left.sqk\";\nimport \"right.sqk\";\n"
+                "export i64 combine(in Pair p[1]) { return left_val(p[0]) + right_val(p[0]); }\n",
+                "main.sqk", mem_res);
+            uint64_t pair[]={3,4};
+            uint64_t ia[]={(uint64_t)(uintptr_t)pair};
+            Call ca{ia,0,100,0}, cb{ia,0,100,0};
+            check(execute(*imp_mod,find(*imp_mod,"combine"),ca)==Success && ca.result==31,"imported diamond kernel wrong result");
+            check(interpret(*imp_mod,find(*imp_mod,"combine"),cb)==Success && cb.result==31,"imported diamond interpreter wrong result");
+            expect_fail("import \"cyc_a.sqk\";\nexport i64 f(){return 0;}","circular import",mem_res);
+            expect_fail("import \"nope.sqk\";\nexport i64 f(){return 0;}","missing nope.sqk",mem_res);
+            expect_fail("import \"common.sqk\";\nexport i64 f(){return 0;}","unavailable without a file loader",nullptr);
+            expect_fail("import \"bad.sqk\";\nexport i64 f(){return 0;}","bad.sqk:3:",mem_res);
+            ++cases;
+        }
         std::cout<<"typed modules: "<<cases<<" state/array cases and maximum hidden ABI passed\n";
         return 0;
     } catch(const std::exception &e) { std::cerr<<e.what()<<"\n"; return 1; }
