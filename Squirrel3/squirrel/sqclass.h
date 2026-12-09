@@ -60,7 +60,16 @@ public:
     }
     bool SetAttributes(const SQObjectPtr &key,const SQObjectPtr &val);
     bool GetAttributes(const SQObjectPtr &key,SQObjectPtr &outval);
-    void Lock() { _locked = true; if(_base) _base->Lock(); }
+    void Lock() {
+        if(!_locked) {
+            _locked = true;
+            _all_scalar_defaults = true;
+            for(SQUnsignedInteger i = 0; i < _defaultvalues.size(); ++i) {
+                if(ISREFCOUNTED(sq_type(_defaultvalues[i].val))) { _all_scalar_defaults = false; break; }
+            }
+        }
+        if(_base) _base->Lock();
+    }
     void Release() {
         if (_hook) { _hook(_typetag,0);}
         sq_delete(this, SQClass);
@@ -82,6 +91,11 @@ public:
     SQRELEASEHOOK _hook;
     bool _locked;
     bool _jit_tracked;
+    bool _all_scalar_defaults;
+    signed char _mt_get_ignores_string;
+    bool MtGetIgnoresString();
+    SQInstance *_instance_freelist;
+    SQInteger _instance_freelist_count;
     SQInteger _constructoridx;
     SQInteger _udsize;
 };
@@ -96,7 +110,13 @@ struct SQInstance : public SQDelegable
     SQInstance(SQSharedState *ss, SQInstance *c, SQInteger memsize);
 public:
     static SQInstance* Create(SQSharedState *ss,SQClass *theclass) {
-
+        if(theclass->_instance_freelist) {
+            SQInstance *inst = theclass->_instance_freelist;
+            theclass->_instance_freelist = (SQInstance *)inst->_userpointer;
+            theclass->_instance_freelist_count--;
+            inst->Reinit(ss, theclass);
+            return inst;
+        }
         SQInteger size = calcinstancesize(theclass);
         SQInstance *newinst = (SQInstance *)SQ_MALLOC(size);
         new (newinst) SQInstance(ss, theclass,size);
@@ -105,6 +125,7 @@ public:
         }
         return newinst;
     }
+    void Reinit(SQSharedState *ss, SQClass *theclass);
     SQInstance *Clone(SQSharedState *ss)
     {
         SQInteger size = calcinstancesize(_class);
@@ -142,10 +163,16 @@ public:
         if (_hook) { _hook(_userpointer,0);}
         _uiRef--;
         if(_uiRef > 0) return;
+        SQClass *cls = _class;
+        if(!_hook && !_weakref && cls && cls->_udsize == 0 && cls->_uiRef > 1 && cls->_instance_freelist_count < 64) {
+            Recycle(cls);
+            return;
+        }
         SQInteger size = _memsize;
         this->~SQInstance();
         SQ_FREE(this, size);
     }
+    void Recycle(SQClass *cls);
     void Finalize();
 #ifndef NO_GARBAGE_COLLECTOR
     void Mark(SQCollectable ** );

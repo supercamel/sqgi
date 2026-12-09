@@ -1708,6 +1708,9 @@ exception_restore:
                         }
                     }
                 }
+#ifdef SQ_ENABLE_JIT
+                if(SQJitFeedback *fb = SQ_JIT_FB_CUR()) sqjit_feedback_record_member_set(fb, SQ_JIT_FB_IP(), self, key, rhs);
+#endif
                 _GUARD(DerefInc(arg3, TARGET, self, key, rhs, false, selfidx));
                 }
                 SQ_VM_NEXT(_OP_COMPARITH);
@@ -2159,6 +2162,9 @@ SQInteger SQVM::FallBackGet(const SQObjectPtr &self,const SQObjectPtr &key,SQObj
         //go through
     case OT_INSTANCE: {
         SQObjectPtr closure;
+        if(sq_type(self) == OT_INSTANCE && sq_type(key) == OT_STRING && _instance(self)->_class->MtGetIgnoresString()) {
+            return FALLBACK_NO_MATCH;
+        }
         if(_delegable(self)->GetMetaMethod(this, MT_GET, closure)) {
 #ifdef SQ_ENABLE_JIT
             if(sq_type(closure) == OT_CLOSURE) {

@@ -318,6 +318,7 @@ if(SQ_ENABLE_JIT)
             Squirrel3/squirrel/jit/sqjit_object_inline.cpp
             Squirrel3/squirrel/jit/sqjit_llvm_objects.cpp
             Squirrel3/squirrel/jit/sqjit_llvm_table_predicate.cpp
+            Squirrel3/squirrel/jit/sqjit_ir.cpp
             Squirrel3/squirrel/jit/sqjit_llvm_general.cpp)
     elseif(SQGI_JIT_BACKEND STREQUAL "x64")
         list(APPEND SQUIRREL3_SRC

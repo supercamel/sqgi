@@ -7,6 +7,15 @@ see copyright notice in squirrel.h
 #include "sqfuncproto.h"
 #include "sqclosure.h"
 
+static void sqtable_on_epoch_guard_mutate(SQTable *self, SQSharedState *ss) {
+    ss->_jit_class_epoch++;
+    if(sq_type(ss->_array_default_delegate) == OT_TABLE && _table(ss->_array_default_delegate) == self) {
+        if(!self->Get(ss->_array_len_key, ss->_array_len_closure)) ss->_array_len_closure.Null();
+        if(!self->Get(ss->_array_push_key, ss->_array_push_closure)) ss->_array_push_closure.Null();
+        if(!self->Get(ss->_array_append_key, ss->_array_append_closure)) ss->_array_append_closure.Null();
+    }
+}
+
 SQTable::SQTable(SQSharedState *ss,SQInteger nInitialSize)
 {
     SQInteger pow2size=MINPOWER2;
@@ -29,7 +38,7 @@ void SQTable::Remove(const SQObjectPtr &key)
         _usednodes--;
         if (_usednodes <= _numofnodes / 8 && _numofnodes > MINPOWER2)
             Rehash(false);
-        if (_jit_epoch_guard && _sharedstate) _sharedstate->_jit_class_epoch++;
+        if (_jit_epoch_guard && _sharedstate) sqtable_on_epoch_guard_mutate(this, _sharedstate);
     }
 }
 
@@ -150,7 +159,7 @@ bool SQTable::NewSlot(const SQObjectPtr &key,const SQObjectPtr &val)
     if (n) {
         // Replacing a value preserves every cached slot location.
         n->val = val;
-        if (_jit_epoch_guard && _sharedstate) _sharedstate->_jit_class_epoch++;
+        if (_jit_epoch_guard && _sharedstate) sqtable_on_epoch_guard_mutate(this, _sharedstate);
         return false;
     }
     _HashNode *mp = &_nodes[h];
@@ -192,7 +201,7 @@ bool SQTable::NewSlot(const SQObjectPtr &key,const SQObjectPtr &val)
         if (sq_type(_firstfree->key) == OT_NULL && _firstfree->next == NULL) {
             mp->val = val;
             _usednodes++;
-            if (_jit_epoch_guard && _sharedstate) _sharedstate->_jit_class_epoch++;
+            if (_jit_epoch_guard && _sharedstate) sqtable_on_epoch_guard_mutate(this, _sharedstate);
             return true;  /* OK; table still has a free place */
         }
         else if (_firstfree == _nodes) break;  /* cannot decrement from here */
@@ -227,7 +236,7 @@ bool SQTable::Set(const SQObjectPtr &key, const SQObjectPtr &val)
     if (n) {
         // Replacing a value preserves every cached slot location.
         n->val = val;
-        if (_jit_epoch_guard && _sharedstate) _sharedstate->_jit_class_epoch++;
+        if (_jit_epoch_guard && _sharedstate) sqtable_on_epoch_guard_mutate(this, _sharedstate);
         return true;
     }
     return false;

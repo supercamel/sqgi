@@ -7,6 +7,7 @@
 #include "sqbytecode.h"
 #include "sqoptimizer.h"
 #include <limits>
+#include <cmath>
 #include <string.h>
 
 namespace {
@@ -63,10 +64,10 @@ void sq_optimize_bytecode(SQFuncState &fs)
     SQBytecodeAnalysis analysis;
     if(!analysis.Build(fs._instructions._vals, count, fs._stacksize)) return;
     // Escaped locals can change without an explicit write in this prototype.
-    // Keep this first pass within functions without captures or suspension.
+    // Only bail out if this function creates child closures (which may capture its locals) or yields.
     for(SQInteger ip = 0; ip < count; ++ip) {
         unsigned char op = fs._instructions[ip].op;
-        if(op == _OP_CLOSURE || op == _OP_GETOUTER || op == _OP_SETOUTER || op == _OP_CLOSE || op == _OP_YIELD) return;
+        if(op == _OP_CLOSURE || op == _OP_CLOSE || op == _OP_YIELD) return;
     }
     std::vector<SQObjectPtr> literals(fs._nliterals);
     SQObjectPtr cursor, key, value;
@@ -118,15 +119,57 @@ void sq_optimize_bytecode(SQFuncState &fs)
         case _OP_LOAD:
             if(i._arg1 >= 0 && i._arg1 < (SQInteger)literals.size()) result = literal(literals[i._arg1]);
             break;
-        case _OP_MOVE: result = values[i._arg1]; break;
+        case _OP_MOVE:
+            if(i._arg0 == i._arg1) { erase[ip] = true; result = values[i._arg1]; }
+            else result = values[i._arg1];
+            break;
+        case _OP_NEG:
+            if(values[i._arg1].known) {
+                if(values[i._arg1].type == OT_INTEGER && values[i._arg1].integer != std::numeric_limits<SQInteger>::min()) {
+                    result.known = true; result.type = OT_INTEGER; result.integer = -values[i._arg1].integer;
+                    if(result.integer >= std::numeric_limits<SQInt32>::min() && result.integer <= std::numeric_limits<SQInt32>::max())
+                        i = SQInstruction(_OP_LOADINT, i._arg0, result.integer);
+                    else i = SQInstruction(_OP_LOAD, i._arg0, fs.GetNumericConstant(result.integer));
+                } else if(values[i._arg1].type == OT_FLOAT && std::isfinite(values[i._arg1].floating)) {
+                    result.known = true; result.type = OT_FLOAT; result.floating = -values[i._arg1].floating;
+                    if(sizeof(SQFloat) == sizeof(SQInt32)) {
+                        SQInt32 bits = 0; memcpy(&bits, &result.floating, sizeof(bits));
+                        i = SQInstruction(_OP_LOADFLOAT, i._arg0, bits);
+                    } else {
+                        i = SQInstruction(_OP_LOAD, i._arg0, fs.GetNumericConstant(result.floating));
+                    }
+                }
+            }
+            break;
         case _OP_ADD: case _OP_SUB: case _OP_MUL: case _OP_DIV: case _OP_MOD:
-            if(values[i._arg1].known && values[i._arg2].known &&
-                values[i._arg1].type == OT_INTEGER && values[i._arg2].type == OT_INTEGER &&
-                integer_binary(i.op, values[i._arg2].integer, values[i._arg1].integer, result.integer)) {
-                result.known = true; result.type = OT_INTEGER;
-                if(result.integer >= std::numeric_limits<SQInt32>::min() && result.integer <= std::numeric_limits<SQInt32>::max())
-                    i = SQInstruction(_OP_LOADINT, i._arg0, result.integer);
-                else i = SQInstruction(_OP_LOAD, i._arg0, fs.GetNumericConstant(result.integer));
+            if(values[i._arg1].known && values[i._arg2].known) {
+                if(values[i._arg1].type == OT_INTEGER && values[i._arg2].type == OT_INTEGER &&
+                   integer_binary(i.op, values[i._arg2].integer, values[i._arg1].integer, result.integer)) {
+                    result.known = true; result.type = OT_INTEGER;
+                    if(result.integer >= std::numeric_limits<SQInt32>::min() && result.integer <= std::numeric_limits<SQInt32>::max())
+                        i = SQInstruction(_OP_LOADINT, i._arg0, result.integer);
+                    else i = SQInstruction(_OP_LOAD, i._arg0, fs.GetNumericConstant(result.integer));
+                } else if(i.op != _OP_MOD &&
+                          ((values[i._arg1].type == OT_FLOAT && (values[i._arg2].type == OT_FLOAT || values[i._arg2].type == OT_INTEGER)) ||
+                           (values[i._arg2].type == OT_FLOAT && values[i._arg1].type == OT_INTEGER))) {
+                    SQFloat lhs = (values[i._arg2].type == OT_FLOAT) ? values[i._arg2].floating : (SQFloat)values[i._arg2].integer;
+                    SQFloat rhs = (values[i._arg1].type == OT_FLOAT) ? values[i._arg1].floating : (SQFloat)values[i._arg1].integer;
+                    if(std::isfinite(lhs) && std::isfinite(rhs) && (i.op != _OP_DIV || rhs != (SQFloat)0.0)) {
+                        SQFloat fres = (i.op == _OP_ADD) ? (lhs + rhs)
+                                     : (i.op == _OP_SUB) ? (lhs - rhs)
+                                     : (i.op == _OP_MUL) ? (lhs * rhs)
+                                                         : (lhs / rhs);
+                        if(std::isfinite(fres)) {
+                            result.known = true; result.type = OT_FLOAT; result.floating = fres;
+                            if(sizeof(SQFloat) == sizeof(SQInt32)) {
+                                SQInt32 bits = 0; memcpy(&bits, &fres, sizeof(bits));
+                                i = SQInstruction(_OP_LOADFLOAT, i._arg0, bits);
+                            } else {
+                                i = SQInstruction(_OP_LOAD, i._arg0, fs.GetNumericConstant(fres));
+                            }
+                        }
+                    }
+                }
             }
             break;
         case _OP_JZ:

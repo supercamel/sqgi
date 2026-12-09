@@ -668,7 +668,15 @@ SQJitExecResult sqjit_try_execute_current(SQVM *v, SQObjectPtr &outres)
                 SQJitDiagProtoStats *entry = sqjit_diag_get_proto(proto);
                 if(entry) entry->exec_side_exits++;
             }
-            proto->_jit->_side_exit_count++;
+            if(ctx.trace) {
+            scprintf(_SC("[sqjit] side-exit proto '%s' ip %lld (count=%lld, gen=%lld, fb_ver=%lld/%lld)\n"),
+                sqjit_diag_proto_name(proto), (long long)_integer(result),
+                (long long)(proto->_jit->_side_exit_count + 1),
+                (long long)proto->_jit->_compile_gen,
+                (long long)(proto->_jit->_feedback ? proto->_jit->_feedback->version : -1),
+                (long long)proto->_jit->_compiled_fb_version);
+        }
+        proto->_jit->_side_exit_count++;
             if(proto->_jit->_compile_gen >= 4) {
                 sqjit_proto_note_guard_fail(proto, proto->_jit);
             }
@@ -689,6 +697,14 @@ SQJitExecResult sqjit_try_execute_current(SQVM *v, SQObjectPtr &outres)
             ctx.Diagnostics().total.proto_exec_side_exits++;
             SQJitDiagProtoStats *entry = sqjit_diag_get_proto(proto);
             if(entry) entry->exec_side_exits++;
+        }
+        if(ctx.trace) {
+            scprintf(_SC("[sqjit] side-exit proto '%s' ip %lld (count=%lld, gen=%lld, fb_ver=%lld/%lld)\n"),
+                sqjit_diag_proto_name(proto), (long long)_integer(result),
+                (long long)(proto->_jit->_side_exit_count + 1),
+                (long long)proto->_jit->_compile_gen,
+                (long long)(proto->_jit->_feedback ? proto->_jit->_feedback->version : -1),
+                (long long)proto->_jit->_compiled_fb_version);
         }
         proto->_jit->_side_exit_count++;
         if(!native->_is_general_tier || proto->_jit->_compile_gen >= 4) {

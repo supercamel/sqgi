@@ -18,6 +18,10 @@ SQClass::SQClass(SQSharedState *ss,SQClass *base)
     _udsize = 0;
     _locked = false;
     _jit_tracked = false;
+    _all_scalar_defaults = false;
+    _mt_get_ignores_string = -1;
+    _instance_freelist = NULL;
+    _instance_freelist_count = 0;
     _constructoridx = -1;
     if(_base) {
         _constructoridx = _base->_constructoridx;
@@ -35,6 +39,12 @@ SQClass::SQClass(SQSharedState *ss,SQClass *base)
 }
 
 void SQClass::Finalize() {
+    while(_instance_freelist) {
+        SQInstance *inst = _instance_freelist;
+        _instance_freelist = (SQInstance *)inst->_userpointer;
+        SQ_FREE(inst, inst->_memsize);
+    }
+    _instance_freelist_count = 64; // sentinel: do not recycle into finalized class
     _attributes.Null();
     _NULL_SQOBJECT_VECTOR(_defaultvalues,_defaultvalues.size());
     _methods.resize(0);
@@ -95,6 +105,7 @@ bool SQClass::NewSlot(SQSharedState *ss,const SQObjectPtr &key,const SQObjectPtr
                 _methods[_member_idx(temp)].val = theval;
             }
         }
+        _mt_get_ignores_string = -1;
         ss->_jit_class_epoch++;
         return true;
     }
@@ -102,8 +113,111 @@ bool SQClass::NewSlot(SQSharedState *ss,const SQObjectPtr &key,const SQObjectPtr
     m.val = val;
     _members->NewSlot(key,SQObjectPtr(_make_field_idx(_defaultvalues.size())));
     _defaultvalues.push_back(m);
+    _mt_get_ignores_string = -1;
     ss->_jit_class_epoch++;
     return true;
+}
+
+bool SQClass::MtGetIgnoresString()
+{
+    if(_mt_get_ignores_string != -1) return _mt_get_ignores_string != 0;
+    if(sq_type(_metamethods[MT_GET]) == OT_NULL) {
+        _mt_get_ignores_string = 1;
+        return true;
+    }
+    if(sq_type(_metamethods[MT_GET]) != OT_CLOSURE) {
+        _mt_get_ignores_string = 0;
+        return false;
+    }
+    SQFunctionProto *fp = _closure(_metamethods[MT_GET])->_function;
+    if(!fp || fp->_nparameters != 2 || fp->_varparams || fp->_bgenerator || fp->_ninstructions < 4) {
+        _mt_get_ignores_string = 0;
+        return false;
+    }
+    SQInteger N = fp->_ninstructions;
+    SQInteger ip = 0;
+    while(ip < N && fp->_instructions[ip].op == _OP_LINE) ip++;
+    if(ip >= N || fp->_instructions[ip].op != _OP_TYPEOF || fp->_instructions[ip]._arg1 != 1) {
+        _mt_get_ignores_string = 0;
+        return false;
+    }
+    SQInteger treg = fp->_instructions[ip]._arg0;
+    ip++;
+    while(ip < N && fp->_instructions[ip].op == _OP_LINE) ip++;
+    SQInteger lreg = -1;
+    SQObjectPtr lit_val;
+    if(ip < N && fp->_instructions[ip].op == _OP_LOAD &&
+       fp->_instructions[ip]._arg1 >= 0 && fp->_instructions[ip]._arg1 < fp->_nliterals &&
+       sq_type(fp->_literals[fp->_instructions[ip]._arg1]) == OT_STRING) {
+        lreg = fp->_instructions[ip]._arg0;
+        lit_val = fp->_literals[fp->_instructions[ip]._arg1];
+        ip++;
+        while(ip < N && fp->_instructions[ip].op == _OP_LINE) ip++;
+    }
+    if(ip >= N || (fp->_instructions[ip].op != _OP_EQ && fp->_instructions[ip].op != _OP_NE)) {
+        _mt_get_ignores_string = 0;
+        return false;
+    }
+    const SQInstruction &cmp = fp->_instructions[ip];
+    bool is_eq = (cmp.op == _OP_EQ);
+    SQObjectPtr cmp_str;
+    if(cmp._arg3 != 0) {
+        if(cmp._arg2 != treg || cmp._arg1 < 0 || cmp._arg1 >= fp->_nliterals ||
+           sq_type(fp->_literals[cmp._arg1]) != OT_STRING) {
+            _mt_get_ignores_string = 0;
+            return false;
+        }
+        cmp_str = fp->_literals[cmp._arg1];
+    } else {
+        if(lreg < 0 || !((cmp._arg2 == treg && cmp._arg1 == lreg) || (cmp._arg2 == lreg && cmp._arg1 == treg))) {
+            _mt_get_ignores_string = 0;
+            return false;
+        }
+        cmp_str = lit_val;
+    }
+    if(sq_type(cmp_str) != OT_STRING ||
+       (_string(cmp_str)->_len == 6 && scstrcmp(_stringval(cmp_str), _SC("string")) == 0)) {
+        _mt_get_ignores_string = 0;
+        return false;
+    }
+    SQInteger eqreg = cmp._arg0;
+    ip++;
+    while(ip < N && fp->_instructions[ip].op == _OP_LINE) ip++;
+    if(ip >= N || fp->_instructions[ip].op != _OP_JZ || fp->_instructions[ip]._arg0 != eqreg) {
+        _mt_get_ignores_string = 0;
+        return false;
+    }
+    // For _OP_EQ ("integer" == typeof(string) is false), _OP_JZ jumps to miss_ip.
+    // For _OP_NE ("integer" != typeof(string) is true), _OP_JZ falls through to ip + 1.
+    SQInteger miss_ip = is_eq ? (ip + 1 + fp->_instructions[ip]._arg1) : (ip + 1);
+    if(miss_ip < 0 || miss_ip >= N) {
+        _mt_get_ignores_string = 0;
+        return false;
+    }
+    while(miss_ip < N && fp->_instructions[miss_ip].op == _OP_LINE) miss_ip++;
+    if(miss_ip >= N) {
+        _mt_get_ignores_string = 0;
+        return false;
+    }
+    SQInteger nreg = -1;
+    const SQInstruction &lni = fp->_instructions[miss_ip];
+    if(lni.op == _OP_LOADNULLS && lni._arg1 >= 1) {
+        nreg = lni._arg0;
+    } else if(lni.op == _OP_LOAD && lni._arg1 >= 0 && lni._arg1 < fp->_nliterals &&
+              sq_type(fp->_literals[lni._arg1]) == OT_NULL) {
+        nreg = lni._arg0;
+    } else {
+        _mt_get_ignores_string = 0;
+        return false;
+    }
+    miss_ip++;
+    while(miss_ip < N && fp->_instructions[miss_ip].op == _OP_LINE) miss_ip++;
+    if(miss_ip < N && fp->_instructions[miss_ip].op == _OP_THROW && fp->_instructions[miss_ip]._arg0 == nreg) {
+        _mt_get_ignores_string = 1;
+        return true;
+    }
+    _mt_get_ignores_string = 0;
+    return false;
 }
 
 SQInstance *SQClass::CreateInstance()
@@ -182,6 +296,49 @@ SQInstance::SQInstance(SQSharedState *ss, SQInstance *i, SQInteger memsize)
         new (&_values[n]) SQObjectPtr(i->_values[n]);
     }
     Init(ss);
+}
+
+void SQInstance::Reinit(SQSharedState *ss, SQClass *theclass)
+{
+    _uiRef = 0;
+    _weakref = NULL;
+    _class = theclass;
+    SQUnsignedInteger nvalues = theclass->_defaultvalues.size();
+    const SQClassMember *defs = &theclass->_defaultvalues[0];
+    if(theclass->_all_scalar_defaults) {
+        for(SQUnsignedInteger n = 0; n < nvalues; n++) {
+            _values[n]._type = defs[n].val._type;
+            _values[n]._unVal = defs[n].val._unVal;
+        }
+    } else {
+        for(SQUnsignedInteger n = 0; n < nvalues; n++) {
+            const SQObjectPtr &def = defs[n].val;
+            _values[n]._type = def._type;
+            _values[n]._unVal = def._unVal;
+            __AddRef(def._type, def._unVal);
+        }
+    }
+    Init(ss);
+}
+
+void SQInstance::Recycle(SQClass *cls)
+{
+    REMOVE_FROM_CHAIN(&_sharedstate->_gc_chain, this);
+    SQUnsignedInteger nvalues = cls->_defaultvalues.size();
+    _class = NULL;
+    _delegate = NULL;
+    _NULL_SQOBJECT_VECTOR(_values, nvalues);
+    // Re-check AFTER nulling _values, because nested releases may have dropped cls->_uiRef or filled the freelist!
+    if(cls->_uiRef > 1 && cls->_instance_freelist_count < 64) {
+        _userpointer = (SQUserPointer)cls->_instance_freelist;
+        cls->_instance_freelist = this;
+        cls->_instance_freelist_count++;
+        __ObjRelease(cls);
+    } else {
+        SQInteger size = _memsize;
+        __ObjRelease(cls);
+        SQ_FREE(this, size);
+    }
 }
 
 void SQInstance::Finalize()

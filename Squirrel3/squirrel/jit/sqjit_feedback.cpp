@@ -66,6 +66,24 @@ void sqjit_feedback_record_arith(SQJitFeedback *fb, SQInteger ip, const SQObject
         s.rhs_types |= rm;
         fb->version++;
     }
+    if(sq_type(lhs) == OT_INSTANCE && s.shape_count < SQ_JIT_FB_MEGAMORPHIC) {
+        SQClass *cls = _instance(lhs)->_class;
+        if(!cls || !cls->_locked) return;
+        for(uint8_t k = 0; k < s.shape_count; ++k) {
+            if(weak_matches_ptr(s.shapes[k].weak_class, cls, OT_CLASS)) return;
+        }
+        if(s.shape_count < SQ_JIT_FB_MAX_POLY) {
+            auto &e = s.shapes[s.shape_count++];
+            e.weak_class = cls->GetWeakRef(OT_CLASS);
+            e.member_index = -1;
+            e.val_types = 0;
+            e.is_method = true;
+            fb->version++;
+        } else {
+            s.shape_count = SQ_JIT_FB_MEGAMORPHIC;
+            fb->version++;
+        }
+    }
 }
 
 static void record_member_common(SQJitFeedback *fb, SQInteger ip, const SQObjectPtr &recv,
