@@ -33,6 +33,7 @@
 #include <llvm-c/Target.h>
 
 #include <algorithm>
+#include <deque>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -810,7 +811,7 @@ struct IRBuilder {
         int32_t ret_var = -1;
     };
 
-    std::vector<ActiveFrame> stack_frames;
+    std::deque<ActiveFrame> stack_frames;
     std::vector<SQFunctionProto *> active_protos;
     const char *fail_reason = nullptr;
     SQInteger fail_ip = -1;
