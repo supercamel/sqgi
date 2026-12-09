@@ -3,6 +3,7 @@
 #include "sqjit.h"
 #include "sqjit_backend.h"
 #include "sqjit_object_plan.h"
+#include "sqjit_feedback.h"
 
 SQJitProto::SQJitProto()
 {
@@ -23,6 +24,11 @@ SQJitProto::SQJitProto()
     _guard_backoff_delay = 0;
     _version = 0;
     _eligibility = SQ_JIT_UNKNOWN;
+    _feedback = NULL;
+    _compile_gen = 0;
+    _side_exit_count = 0;
+    _compiled_fb_version = 0;
+    _loop_backedge_count = 0;
 }
 
 SQJitNative::SQJitNative()
@@ -33,6 +39,8 @@ SQJitNative::SQJitNative()
     _ninstructions = 0;
     _stack_live_slots = -1;
     _stack_storage_slots = -1;
+    _direct_entry = NULL;
+    _is_general_tier = false;
     _native_kind = SQ_JIT_NATIVE_RAW_CODE;
     _base_slot = -1;
     _field_literal_index = -1;
@@ -62,4 +70,11 @@ SQJitProto::~SQJitProto()
         _entry->~SQJitNative();
         sq_vm_free(_entry, sizeof(SQJitNative));
     }
+    for(SQJitNative *old : _retired_entries) {
+        if(old) {
+            old->~SQJitNative();
+            sq_vm_free(old, sizeof(SQJitNative));
+        }
+    }
+    delete _feedback;
 }

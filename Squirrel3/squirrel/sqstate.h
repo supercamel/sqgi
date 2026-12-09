@@ -139,6 +139,7 @@ public:
     bool _bytecode_optimization; // Internal switch for differential compiler tests.
     bool _debuginfo;
     bool _notifyallexceptions;
+    SQUnsignedInteger _jit_class_epoch;
     SQUserPointer _foreignptr;
     SQRELEASEHOOK _releasehook;
 private:

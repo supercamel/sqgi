@@ -673,7 +673,7 @@ int main()
     {
         SQVM *branch_vm = sq_open(64);
         SQJitContext &branch_ctx = sqjit_context(branch_vm->_sharedstate);
-        branch_ctx.enabled = true; branch_ctx.threshold = 1;
+        branch_ctx.enabled = true; branch_ctx.precise_exits = false; branch_ctx.threshold = 1;
         branch_ctx.trace = branch_ctx.trace_stats = false;
         sqjit_observe_enable(branch_vm);
         CHECK(run(branch_vm, _SC("function branchy(n) { local x=0; while(n>0) { local kind=typeof n;"

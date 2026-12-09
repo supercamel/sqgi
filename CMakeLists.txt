@@ -2,6 +2,17 @@ cmake_minimum_required(VERSION 3.16)
 project(sqgi VERSION 0.2.4 LANGUAGES C CXX)
 set(SQGI_VERSION "${PROJECT_VERSION}")
 
+# Single-configuration generators otherwise silently build without optimisation.
+# Also upgrade existing empty caches, while respecting explicit configurations
+# and the build settings of projects embedding SQGI with add_subdirectory().
+if(CMAKE_SOURCE_DIR STREQUAL PROJECT_SOURCE_DIR AND
+   NOT CMAKE_CONFIGURATION_TYPES AND "${CMAKE_BUILD_TYPE}" STREQUAL "")
+    set(CMAKE_BUILD_TYPE Release CACHE STRING "Choose the type of build" FORCE)
+    set_property(CACHE CMAKE_BUILD_TYPE PROPERTY STRINGS
+        Debug Release RelWithDebInfo MinSizeRel)
+    message(STATUS "SQGI: defaulting CMAKE_BUILD_TYPE to Release")
+endif()
+
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_STANDARD 11)
@@ -294,6 +305,7 @@ if(SQ_ENABLE_JIT)
         Squirrel3/squirrel/jit/sqjit_leaf.cpp
         Squirrel3/squirrel/jit/sqjit_object_plan.cpp
         Squirrel3/squirrel/jit/sqjit_specialize.cpp
+        Squirrel3/squirrel/jit/sqjit_feedback.cpp
     )
     if(SQGI_JIT_BACKEND STREQUAL "llvm")
         list(APPEND SQUIRREL3_SRC Squirrel3/squirrel/jit/sqjit_backend_llvm.cpp
@@ -305,7 +317,9 @@ if(SQ_ENABLE_JIT)
             Squirrel3/squirrel/jit/sqjit_dynamic_array.cpp
             Squirrel3/squirrel/jit/sqjit_object_inline.cpp
             Squirrel3/squirrel/jit/sqjit_llvm_objects.cpp
-            Squirrel3/squirrel/jit/sqjit_llvm_table_predicate.cpp)
+            Squirrel3/squirrel/jit/sqjit_llvm_table_predicate.cpp
+            Squirrel3/squirrel/jit/sqjit_ir.cpp
+            Squirrel3/squirrel/jit/sqjit_llvm_general.cpp)
     elseif(SQGI_JIT_BACKEND STREQUAL "x64")
         list(APPEND SQUIRREL3_SRC
             Squirrel3/squirrel/jit/sqjit_backend_x64.cpp
@@ -1309,6 +1323,8 @@ if(SQ_ENABLE_JIT)
         set_tests_properties(sqgi_test_cpp_sqjit_llvm PROPERTIES LABELS "jit;llvm")
         add_sqgi_c_test(sqgi_test_cpp_sqjit_input_plan test/cpp/test_sqjit_input_plan.cpp)
         set_tests_properties(sqgi_test_cpp_sqjit_input_plan PROPERTIES LABELS "jit;llvm")
+        add_sqgi_c_test(sqgi_test_cpp_sqjit_general test/cpp/test_sqjit_general.cpp)
+        set_tests_properties(sqgi_test_cpp_sqjit_general PROPERTIES LABELS "jit;llvm")
     endif()
     add_sqgi_c_test(sqgi_test_cpp_sqjit_leaf test/cpp/test_sqjit_leaf.cpp)
     set_tests_properties(sqgi_test_cpp_sqjit_leaf PROPERTIES LABELS "jit")

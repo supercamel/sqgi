@@ -7,6 +7,7 @@
 #include <vector>
 
 struct SQJitNative;
+struct SQJitFeedback;
 
 struct SQVM;
 struct SQFunctionProto;
@@ -60,6 +61,12 @@ struct SQJitProto {
     }
     SQInteger _version;
     SQJitEligibility _eligibility;
+    SQJitFeedback *_feedback;
+    SQInteger _compile_gen;
+    SQInteger _side_exit_count;
+    SQUnsignedInteger _compiled_fb_version;
+    SQUnsignedInteger _loop_backedge_count;
+    std::vector<SQJitNative *> _retired_entries;
 };
 
 bool sqjit_runtime_enabled(SQVM *v);

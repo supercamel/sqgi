@@ -354,6 +354,21 @@ const SQNativeMathSpec *sq_native_math_spec(SQFUNCTION function)
     for(const SQNativeMathSpec &spec : native_math_specs) if(spec.function && spec.function == function) return &spec;
     return NULL;
 }
+int sq_stdmath_extra_kind(SQFUNCTION function)
+{
+    if(function == math_abs) return 1;
+    if(function == math_min) return 2;
+    if(function == math_max) return 3;
+    if(function == math_clamp) return 4;
+    if(function == math_lerp) return 5;
+    if(function == math_deg2rad) return 6;
+    if(function == math_rad2deg) return 7;
+    if(function == math_tanh) return 8;
+    if(function == math_hypot) return 9;
+    if(function == math_isfinite) return 10;
+    if(function == math_isnan) return 11;
+    return 0;
+}
 // Pure numeric evaluators can use the existing scalar leaf-call ABI in both
 // interpreter-only and JIT builds. VM arity/type checks still precede this call;
 // bound environments and debugger hooks retain the ordinary native frame.

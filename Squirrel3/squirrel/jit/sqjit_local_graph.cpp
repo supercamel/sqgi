@@ -31,17 +31,17 @@ constexpr Mask uninitialized = UINT64_C(1)<<62;
 constexpr Mask null_value = UINT64_C(1)<<33;
 Mask object_bit(size_t n) { return Mask(0,UINT64_C(1)<<n); }
 Mask string_bit(size_t n) { return UINT64_C(1) << (1+n); }
-struct Object { bool table; SQInteger base; std::vector<SQInteger> keys; SQInteger klass=-1; Object(bool t,SQInteger b):table(t),base(b){} };
+struct Object { bool table; SQInteger base; std::vector<SQInteger> keys; SQInteger klass=-1; SQInteger delegate=-1; Object(bool t,SQInteger b):table(t),base(b){} };
 struct Shape { SQInteger object=-1, literal=-1; };
 struct Branch { SQInteger at, target; };
 bool single(Mask m) { return m.refs? !m.values && !(m.refs&(m.refs-1)): m.values && !(m.values&(m.values-1)); }
 }
 
 bool SQJitLocalGraphPlan::Build(SQFunctionProto *p, const std::vector<SQInteger> &incoming, SQObjectPtr *entry) {
-    lowered.Null(); temporary_writes.clear(); string_length=array_length=false;
-    if(!p || p->_ninstructions<=0 || p->_ninstructions>2048 || p->_bgenerator ||
+    lowered.Null(); temporary_writes.clear(); string_length=array_length=table_setdelegate=false;
+    if(!p || p->_ninstructions<=0 || p->_ninstructions>4096 || p->_bgenerator ||
        p->_varparams || p->_noutervalues || p->_ndefaultparams || p->_stacksize<=0 ||
-       p->_stacksize>192 || p->_nparameters<1 || p->_nparameters>p->_stacksize)return false;
+       p->_stacksize>=SQJitLeafPlan::MAX_SCALAR_SLOTS || p->_nparameters<1 || p->_nparameters>p->_stacksize)return false;
     // Reject unrelated functions before allocating analysis state. In
     // particular, constructors and arbitrary method calls are not graphs.
     unsigned allocations=0;
@@ -49,17 +49,20 @@ bool SQJitLocalGraphPlan::Build(SQFunctionProto *p, const std::vector<SQInteger>
         const auto &i=p->_instructions[ip];
         switch(i.op){
         case SQJIT_OP_INSTANCE:++allocations;break;
-        case SQJIT_OP_CLASS_GUARD:break;
+        case SQJIT_OP_CLASS_GUARD:case SQJIT_OP_CLASS_IS:break;
         case _OP_NEWOBJ:
             if(i._arg3!=NOT_ARRAY && i._arg3!=NOT_TABLE)return false;
             ++allocations;break;
-        case _OP_PREPCALLK:
-            if(i._arg1<0 || i._arg1>=p->_nliterals || sq_type(p->_literals[i._arg1])!=OT_STRING ||
-               _string(p->_literals[i._arg1])->_len!=3 ||
-               memcmp(_stringval(p->_literals[i._arg1]),_SC("len"),3*sizeof(SQChar)))return false;
+        case _OP_PREPCALLK:{
+            if(i._arg1<0 || i._arg1>=p->_nliterals || sq_type(p->_literals[i._arg1])!=OT_STRING)return false;
+            auto *ks=_string(p->_literals[i._arg1]);
+            bool is_len=(ks->_len==3 && !memcmp(ks->_val,_SC("len"),3*sizeof(SQChar)));
+            bool is_sd=(ks->_len==11 && !memcmp(ks->_val,_SC("setdelegate"),11*sizeof(SQChar)));
+            if(!is_len && !is_sd)return false;
             break;
+        }
         case SQJIT_OP_TOFLOAT:case SQJIT_OP_MATH:
-        case _OP_LOADNULLS:
+        case _OP_LOADNULLS:case _OP_THROW:
         case _OP_LINE:case _OP_LOADINT:case _OP_LOADFLOAT:case _OP_LOADBOOL:case _OP_LOAD:case _OP_DLOAD:
         case _OP_MOVE:case _OP_DMOVE:case _OP_GET:case _OP_GETK:case _OP_SET:
         case _OP_NEWSLOT:case _OP_APPENDARRAY:case _OP_CALL:
@@ -122,7 +125,8 @@ bool SQJitLocalGraphPlan::Build(SQFunctionProto *p, const std::vector<SQInteger>
     std::vector<Object> graph;
     std::vector<Shape> shape(p->_stacksize);
     std::vector<SQInteger> created(p->_ninstructions,-1), initialized(p->_ninstructions,-1), init_object(p->_ninstructions,-1);
-    bool nested=false;
+    bool nested=false, has_class_instance=false;
+    std::vector<SQInteger> prep_kind(p->_ninstructions,0); // 1=len, 2=setdelegate
     for(SQInteger ip=0;ip<p->_ninstructions;++ip){
         if(analysis.leaders[ip])shape.assign(p->_stacksize,Shape());
         const auto &i=p->_instructions[ip];auto old=shape;
@@ -130,11 +134,11 @@ bool SQJitLocalGraphPlan::Build(SQFunctionProto *p, const std::vector<SQInteger>
         if(i.op==_OP_NEWOBJ || i.op==SQJIT_OP_INSTANCE){
             if((i.op==_OP_NEWOBJ && i._arg3!=NOT_ARRAY && i._arg3!=NOT_TABLE) || i._arg1<0 || graph.size()==64)return false;
             created[ip]=graph.size();graph.emplace_back(i.op==SQJIT_OP_INSTANCE || i._arg3==NOT_TABLE,0);
-            if(i.op==SQJIT_OP_INSTANCE)graph.back().klass=i._arg1;
+            if(i.op==SQJIT_OP_INSTANCE){graph.back().klass=i._arg1;has_class_instance=true;}
             shape[i._arg0].object=created[ip];
         }else if(i.op==_OP_NEWSLOT || i.op==_OP_APPENDARRAY){
             SQInteger a=old[i.op==_OP_NEWSLOT?i._arg1:i._arg0].object;
-            if(a<0 || graph[a].keys.size()==8)return false;
+            if(a<0 || graph[a].keys.size()==32)return false;
             auto &g=graph[a];SQInteger key=g.keys.size();
             if(i.op==_OP_NEWSLOT){
                 auto lit=old[i._arg2].literal;
@@ -148,6 +152,27 @@ bool SQJitLocalGraphPlan::Build(SQFunctionProto *p, const std::vector<SQInteger>
             }
             init_object[ip]=a;initialized[ip]=g.keys.size();g.keys.push_back(key);
         }else if(i.op==_OP_SET){nested=nested || old[i._arg3].object>=0;
+        }else if(i.op==_OP_PREPCALLK){
+            shape[i._arg3]=old[i._arg2];
+            auto *ks=_string(p->_literals[i._arg1]);
+            prep_kind[ip]=(ks->_len==11 && !memcmp(ks->_val,_SC("setdelegate"),11*sizeof(SQChar)))?2:1;
+        }else if(i.op==_OP_CALL){
+            // Check if this is table.setdelegate(parent) within the same basic block.
+            SQInteger prep_at=ip-1;
+            while(prep_at>=0 && !analysis.leaders[prep_at+1] && !analysis.facts[prep_at].writes.test(i._arg1))--prep_at;
+            if(prep_at>=0 && prep_kind[prep_at]==2 && i._arg3==2){
+                SQInteger child=old[i._arg2].object, parent=old[i._arg2+1].object;
+                if(child<0 || parent<0 || child==parent || !graph[child].table || graph[child].klass>=0 ||
+                   !graph[parent].table || graph[parent].klass>=0 || graph[child].delegate>=0)return false;
+                // Prevent delegate cycles.
+                SQInteger walk=parent;
+                for(int depth=0;depth<8 && walk>=0;++depth){if(walk==child)return false;walk=graph[walk].delegate;}
+                if(walk>=0)return false;
+                graph[child].delegate=parent;
+                table_setdelegate=true;
+                nested=true;
+                if(i._arg0!=255)shape[i._arg0].object=child;
+            }
         }else if(i.op==_OP_LOAD || i.op==_OP_DLOAD){
             shape[i._arg0].literal=i._arg1;if(i.op==_OP_DLOAD)shape[i._arg2].literal=i._arg3;
         }else if(i.op==_OP_MOVE || i.op==_OP_DMOVE){
@@ -159,7 +184,7 @@ bool SQJitLocalGraphPlan::Build(SQFunctionProto *p, const std::vector<SQInteger>
     // and local string-literal arrays with .len() / byte indexing.
     bool string_index=false;
     SQInteger slots=p->_stacksize;
-    for(auto &g:graph){if(g.keys.empty())return false;g.base=slots;slots+=g.keys.size();}
+    for(auto &g:graph){if(g.keys.empty() && !(g.table && g.klass>=0) && g.table)return false;g.base=slots;slots+=g.keys.size();}
     if(slots+4>SQJitLeafPlan::MAX_SCALAR_SLOTS)return false;
     using State=std::vector<Mask>;
     std::vector<State> types(p->_ninstructions);
@@ -167,22 +192,35 @@ bool SQJitLocalGraphPlan::Build(SQFunctionProto *p, const std::vector<SQInteger>
     for(SQInteger n=1;n<p->_nparameters;++n)
         types[0][n]=(entry && sq_type(entry[n])==OT_FLOAT)?float_value:integer_value;
     for(SQInteger n=p->_stacksize;n<slots;++n)types[0][n]=absent;
-    auto cells=[&](Mask owners,Mask key,bool constant,SQInteger index){
+    auto cells=[&](Mask owners,Mask key,bool constant,SQInteger index,bool allow_delegate){
         std::vector<SQInteger> result;
         for(size_t a=0;a<graph.size();++a)if(owners&object_bit(a)){
             const auto &g=graph[a];
-            for(size_t e=0;e<g.keys.size();++e){
-                bool possible=g.table?(key&string_bit(g.keys[e]))!=0:(key&scalar)!=0;
-                if(!g.table && constant)possible=(key&scalar) && index==(SQInteger)e;
-                if(possible)result.push_back(g.base+e);
+            if(g.table){
+                Mask shadowed;
+                for(SQInteger cur=(SQInteger)a;cur>=0;cur=allow_delegate?graph[cur].delegate:-1){
+                    const auto &cg=graph[cur];
+                    for(size_t e=0;e<cg.keys.size();++e){
+                        Mask kb=string_bit(cg.keys[e]);
+                        if(shadowed&kb)continue;
+                        if(key&kb)result.push_back(cg.base+e);
+                        shadowed|=kb;
+                    }
+                }
+            }else{
+                for(size_t e=0;e<g.keys.size();++e){
+                    bool possible=(key&scalar)!=0;
+                    if(constant)possible=(key&scalar) && index==(SQInteger)e;
+                    if(possible)result.push_back(g.base+e);
+                }
             }
         }
         return result;
     };
-    auto member=[&](SQInteger ip,const State &s){const auto &i=p->_instructions[ip];return cells(s[i.op==_OP_GETK?i._arg2:i._arg1],i.op==_OP_GETK?literal_type(i._arg1):s[i._arg2],fixed[ip],indices[ip]);};
+    auto member=[&](SQInteger ip,const State &s){const auto &i=p->_instructions[ip];return cells(s[i.op==_OP_GETK?i._arg2:i._arg1],i.op==_OP_GETK?literal_type(i._arg1):s[i._arg2],fixed[ip],indices[ip],i.op!=_OP_SET);};
     std::set<SQInteger> pending{0};unsigned visits=0;
     while(!pending.empty()){
-        if(++visits>32768)return false;
+        if(++visits>65536)return false;
         SQInteger ip=*pending.begin();pending.erase(pending.begin());
         auto out=types[ip];const auto &in=types[ip];const auto &i=p->_instructions[ip];const auto &f=analysis.facts[ip];
         for(SQInteger r=0;r<p->_stacksize;++r)if(f.writes.test(r))out[r]=integer_value;
@@ -194,10 +232,12 @@ bool SQJitLocalGraphPlan::Build(SQFunctionProto *p, const std::vector<SQInteger>
             Mask value=i.op==_OP_NEWSLOT?in[i._arg3]:i._arg2==AAT_STACK?in[i._arg1]:i._arg2==AAT_LITERAL?literal_type(i._arg1):integer_value;
             out[graph[init_object[ip]].base+initialized[ip]]=value;
         }else switch(i.op){
+        case SQJIT_OP_CLASS_IS:out[i._arg0]=integer_value;break;
         case _OP_LOADFLOAT:case SQJIT_OP_TOFLOAT:case SQJIT_OP_MATH:out[i._arg0]=float_value;break;
         case _OP_ADD:case _OP_SUB:case _OP_MUL:case _OP_DIV:case _OP_MOD:
             out[i._arg0]=(in[i._arg1]==float_value || in[i._arg2]==float_value)?float_value:
                 ((in[i._arg1]|in[i._arg2])&float_value)?scalar:integer_value;break;
+        case _OP_AND:case _OP_OR:out[i._arg0]=in[i._arg2];break;
         case _OP_LOADNULLS:for(SQInteger n=0;n<i._arg1;++n)out[i._arg0+n]=null_value;break;
         case _OP_LOAD:case _OP_DLOAD:out[i._arg0]=literal_type(i._arg1);if(i.op==_OP_DLOAD)out[i._arg2]=literal_type(i._arg3);break;
         case _OP_MOVE:case _OP_DMOVE:out[i._arg0]=in[i._arg1];if(i.op==_OP_DMOVE)out[i._arg2]=i._arg3==i._arg0?out[i._arg0]:in[i._arg3];break;
@@ -209,15 +249,37 @@ bool SQJitLocalGraphPlan::Build(SQFunctionProto *p, const std::vector<SQInteger>
         }
         case _OP_SET:{auto targets=member(ip,in);for(auto cell:targets){if(targets.size()==1)out[cell]=in[i._arg3];else out[cell]|=in[i._arg3];}if(i._arg0!=255)out[i._arg0]=in[i._arg3];break;}
         case _OP_PREPCALLK:out[i._arg0]=callable;out[i._arg3]=in[i._arg2];break;
+        case _OP_CALL:{
+            SQInteger prep_at=ip-1;
+            while(prep_at>=0 && !analysis.leaders[prep_at+1] && !analysis.facts[prep_at].writes.test(i._arg1))--prep_at;
+            if(prep_at>=0 && prep_kind[prep_at]==2 && i._arg0!=255)out[i._arg0]=in[i._arg2];
+            break;
+        }
         default:break;
         }
-        auto merge=[&](SQInteger dest){
+        auto merge=[&](SQInteger dest,const State &st){
             if(dest<0 || dest>=p->_ninstructions)return;
-            if(types[dest].empty()){types[dest]=out;pending.insert(dest);return;}
-            bool changed=false;for(SQInteger n=0;n<slots;++n){Mask v=types[dest][n]|out[n];if(n>=p->_stacksize && (v&~absent))v=v&~absent;if(v!=types[dest][n]){types[dest][n]=v;changed=true;}}
+            if(types[dest].empty()){types[dest]=st;pending.insert(dest);return;}
+            bool changed=false;for(SQInteger n=0;n<slots;++n){Mask v=types[dest][n]|st[n];if(n>=p->_stacksize && (v&~absent))v=v&~absent;if(v!=types[dest][n]){types[dest][n]=v;changed=true;}}
             if(changed)pending.insert(dest);
         };
-        if(f.fallthrough)merge(ip+1);if(f.target>=0)merge(f.target);
+        if(i.op==_OP_JZ && ip>0 && !analysis.leaders[ip] &&
+           p->_instructions[ip-1].op==SQJIT_OP_CLASS_IS &&
+           p->_instructions[ip-1]._arg0==i._arg0 &&
+           p->_instructions[ip-1]._arg0!=p->_instructions[ip-1]._arg2 &&
+           in[p->_instructions[ip-1]._arg2] && !(in[p->_instructions[ip-1]._arg2]&~objects)){
+            const auto &prev=p->_instructions[ip-1];
+            SQInteger recv=prev._arg2,klass=prev._arg1;
+            Mask match,other;
+            for(size_t a=0;a<graph.size();++a)if(in[recv]&object_bit(a)){
+                if(graph[a].klass==klass)match|=object_bit(a); else other|=object_bit(a);
+            }
+            if(match){auto t=out;t[recv]=match;merge(ip+1,t);}
+            if(other){auto f_st=out;f_st[recv]=other;merge(f.target,f_st);}
+        }else{
+            if(f.fallthrough)merge(ip+1,out);
+            if(f.target>=0)merge(f.target,out);
+        }
     }
     // Encoded references/strings may only flow through local cells and moves.
     // No identity test, external mutation, arbitrary call or return can see one.
@@ -246,6 +308,9 @@ bool SQJitLocalGraphPlan::Build(SQFunctionProto *p, const std::vector<SQInteger>
             if(!s[i._arg0] || (s[i._arg0]&~objects))return false;
             for(size_t a=0;a<graph.size();++a)if((s[i._arg0]&object_bit(a)) && graph[a].klass!=i._arg1)return false;
             allow(i._arg0);break;
+        case SQJIT_OP_CLASS_IS:
+            if(!s[i._arg2] || (s[i._arg2]&~objects))return false;
+            allow(i._arg2);break;
         case _OP_MOVE:case _OP_DMOVE:allow(i._arg1);if(i.op==_OP_DMOVE)allow(i._arg3);break;
         case _OP_GET:case _OP_GETK:case _OP_SET:{
             SQInteger owner=i.op==_OP_GETK?i._arg2:i._arg1;Mask key=i.op==_OP_GETK?literal_type(i._arg1):s[i._arg2];
@@ -262,7 +327,17 @@ bool SQJitLocalGraphPlan::Build(SQFunctionProto *p, const std::vector<SQInteger>
             allow(owner);if(i.op!=_OP_GETK)allow(i._arg2);if(i.op==_OP_SET)allow(i._arg3);break;
         }
         case _OP_PREPCALLK:{
-            if(tokens[i._arg1]<0 || _string(p->_literals[i._arg1])->_len!=3 ||
+            if(tokens[i._arg1]<0)return false;
+            if(prep_kind[ip]==2){
+                SQInteger call_at=ip+1;
+                while(call_at<p->_ninstructions && !analysis.leaders[call_at] && p->_instructions[call_at].op!=_OP_CALL)++call_at;
+                if(call_at>=p->_ninstructions || p->_instructions[call_at].op!=_OP_CALL)return false;
+                const auto &next=p->_instructions[call_at];
+                if(next._arg1!=i._arg0 || next._arg2!=i._arg3 || next._arg3!=2 || i._arg0==i._arg3)return false;
+                Mask receiver=s[i._arg2];if(!receiver || (receiver&~objects) || !single(receiver))return false;
+                allow(i._arg2);break;
+            }
+            if(_string(p->_literals[i._arg1])->_len!=3 ||
                memcmp(_stringval(p->_literals[i._arg1]),_SC("len"),3*sizeof(SQChar)) ||
                ip+1>=p->_ninstructions)return false;
             const auto &next=p->_instructions[ip+1];
@@ -277,22 +352,46 @@ bool SQJitLocalGraphPlan::Build(SQFunctionProto *p, const std::vector<SQInteger>
             for(size_t a=0;a<graph.size();++a)if(receiver&object_bit(a)){if(graph[a].table)return false;array_length=true;}
             allow(i._arg2);break;
         }
-        case _OP_CALL:if(ip==0 || p->_instructions[ip-1].op!=_OP_PREPCALLK || s[i._arg1]!=callable)return false;allow(i._arg1);allow(i._arg2);break;
+        case _OP_CALL:{
+            SQInteger prep_at=ip-1;
+            while(prep_at>=0 && !analysis.leaders[prep_at+1] && !analysis.facts[prep_at].writes.test(i._arg1))--prep_at;
+            if(prep_at<0 || p->_instructions[prep_at].op!=_OP_PREPCALLK || s[i._arg1]!=callable)return false;
+            if(prep_kind[prep_at]==2){
+                if(i._arg3!=2 || !single(s[i._arg2]) || !single(s[i._arg2+1]) || (s[i._arg2]&~objects) || (s[i._arg2+1]&~objects))return false;
+                allow(i._arg1);allow(i._arg2);allow(i._arg2+1);
+            }else{
+                if(prep_at!=ip-1)return false;
+                allow(i._arg1);allow(i._arg2);
+            }
+            break;
+        }
+        case _OP_EQ:case _OP_NE:{
+            Mask rhs=i._arg3?literal_type(i._arg1):s[i._arg1];
+            if(s[i._arg2] && !(s[i._arg2]&~strings) && rhs && !(rhs&~strings)){
+                allow(i._arg2);if(!i._arg3)allow(i._arg1);
+            }
+            break;
+        }
+        case _OP_THROW:allow(i._arg0);break;
         case SQJIT_OP_TOFLOAT:case SQJIT_OP_MATH:
         case _OP_LOADNULLS:
         case _OP_LINE:case _OP_LOADINT:case _OP_LOADFLOAT:case _OP_LOADBOOL:case _OP_LOAD:case _OP_DLOAD:
         case _OP_ADD:case _OP_SUB:case _OP_MUL:case _OP_DIV:case _OP_MOD:case _OP_NEG:
         case _OP_BITW:case _OP_BWNOT:case _OP_NOT:case _OP_AND:case _OP_OR:
-        case _OP_EQ:case _OP_NE:case _OP_CMP:case _OP_JCMP:case _OP_JZ:case _OP_JMP:
+        case _OP_CMP:case _OP_JCMP:case _OP_JZ:case _OP_JMP:
         case _OP_RETURN:case _OP_INCL:case _OP_PINCL:break;
         default:return false;
         }
-        if((i.op==_OP_EQ || i.op==_OP_NE) && i._arg3 && (!literal_type(i._arg1) || (literal_type(i._arg1)&~scalar)))return false;
+        if((i.op==_OP_EQ || i.op==_OP_NE) && i._arg3){
+            Mask lt=literal_type(i._arg1);
+            bool str_eq=(s[i._arg2] && !(s[i._arg2]&~strings) && lt && !(lt&~strings));
+            if(!str_eq && (!lt || (lt&~scalar)))return false;
+        }
         for(SQInteger r=0;r<p->_stacksize;++r)if(analysis.facts[ip].reads.test(r)){
             if(!s[r] || (s[r]&uninitialized) || ((s[r]&~scalar) && !permitted.test(r)))return false;
         }
     }
-    if(!nested && !string_length && !string_index)return false;
+    if(!nested && !string_length && !string_index && !has_class_instance && !array_length)return false;
     SQInteger index=slots++, owner=slots++, compare=slots++, constant=slots++;
     std::vector<SQInstruction> code;std::vector<Branch> branches;
     std::vector<SQInteger> offsets(p->_ninstructions);
@@ -312,6 +411,56 @@ bool SQJitLocalGraphPlan::Build(SQFunctionProto *p, const std::vector<SQInteger>
         if(types[ip].empty()){emit(_OP_LINE);continue;}
         const auto &s=types[ip];
         if(i.op==SQJIT_OP_CLASS_GUARD)emit(_OP_LINE);
+        else if(i.op==SQJIT_OP_CLASS_IS){
+            Mask owners=s[i._arg2];
+            std::vector<SQInteger> matches;
+            SQInteger total_owners=0;
+            for(size_t a=0;a<graph.size();++a)if(owners&object_bit(a)){
+                ++total_owners;
+                if(graph[a].klass==i._arg1)matches.push_back((SQInteger)a);
+            }
+            if(matches.empty()){
+                emit(_OP_LOADINT,i._arg0,0);
+            }else if((SQInteger)matches.size()==total_owners){
+                emit(_OP_LOADINT,i._arg0,1);
+            }else if(matches.size()==1){
+                emit(_OP_LOADINT,constant,64+matches[0]);
+                emit(_OP_EQ,i._arg0,constant,i._arg2);
+            }else{
+                emit(_OP_LOADINT,i._arg0,1);
+                std::vector<SQInteger> done;
+                for(auto a:matches){
+                    emit(_OP_LOADINT,constant,64+a);
+                    emit(_OP_EQ,compare,constant,i._arg2);
+                    SQInteger skip=code.size();emit(_OP_JZ,compare);
+                    done.push_back(code.size());emit(_OP_JMP);
+                    patch(skip);
+                }
+                emit(_OP_LOADINT,i._arg0,0);
+                for(auto at:done)patch(at);
+            }
+        }
+        else if(i.op==_OP_JZ && ip>0 && !analysis.leaders[ip] &&
+                p->_instructions[ip-1].op==SQJIT_OP_CLASS_IS &&
+                p->_instructions[ip-1]._arg0==i._arg0 &&
+                p->_instructions[ip-1]._arg0!=p->_instructions[ip-1]._arg2 &&
+                s[p->_instructions[ip-1]._arg2] && !(s[p->_instructions[ip-1]._arg2]&~objects)){
+            const auto &prev=p->_instructions[ip-1];
+            SQInteger recv=prev._arg2,klass=prev._arg1;
+            bool any_match=false,any_other=false;
+            for(size_t a=0;a<graph.size();++a)if(s[recv]&object_bit(a)){
+                if(graph[a].klass==klass)any_match=true; else any_other=true;
+            }
+            if(!any_other){
+                emit(_OP_LINE);
+            }else if(!any_match){
+                branches.push_back({(SQInteger)code.size(),analysis.facts[ip].target});
+                emit(_OP_JMP);
+            }else{
+                branches.push_back({(SQInteger)code.size(),analysis.facts[ip].target});
+                code.push_back(i);
+            }
+        }
         else if(i.op==_OP_LOADNULLS){if(i._arg1==0)emit(_OP_LINE);for(SQInteger n=0;n<i._arg1;++n)emit(_OP_LOADINT,i._arg0+n,0);}
         else if(created[ip]>=0)emit(_OP_LOADINT,i._arg0,64+created[ip]);
         else if(initialized[ip]>=0){
@@ -329,14 +478,31 @@ bool SQJitLocalGraphPlan::Build(SQFunctionProto *p, const std::vector<SQInteger>
             for(size_t a=0;a<graph.size();++a)if(owners&object_bit(a)){
                 SQInteger next_owner=-1;if(!single(owners))next_owner=test(owner,64+a);
                 const auto &g=graph[a];
-                for(size_t e=0;e<g.keys.size();++e){
-                    if(g.table && !(keys&string_bit(g.keys[e])))continue;
-                    if(!g.table && fixed[ip] && indices[ip]!=(SQInteger)e)continue;
-                    SQInteger next=-1;
-                    if(!(g.table && single(keys)) && !(g.table?i.op==_OP_GETK:fixed[ip]))next=test(index,g.keys[e]);
-                    if(i.op==_OP_SET){emit(_OP_MOVE,g.base+e,i._arg3);if(i._arg0!=255)emit(_OP_MOVE,i._arg0,i._arg3);}
-                    else emit(_OP_MOVE,i._arg0,g.base+e);
-                    done.push_back(code.size());emit(_OP_JMP);if(next>=0)patch(next);
+                if(g.table){
+                    Mask shadowed;
+                    for(SQInteger cur=(SQInteger)a;cur>=0;cur=(i.op!=_OP_SET)?graph[cur].delegate:-1){
+                        const auto &cg=graph[cur];
+                        for(size_t e=0;e<cg.keys.size();++e){
+                            Mask kb=string_bit(cg.keys[e]);
+                            if(shadowed&kb)continue;
+                            shadowed|=kb;
+                            if(!(keys&kb))continue;
+                            SQInteger next=-1;
+                            if(!single(keys) && i.op!=_OP_GETK)next=test(index,cg.keys[e]);
+                            if(i.op==_OP_SET){emit(_OP_MOVE,cg.base+e,i._arg3);if(i._arg0!=255)emit(_OP_MOVE,i._arg0,i._arg3);}
+                            else emit(_OP_MOVE,i._arg0,cg.base+e);
+                            done.push_back(code.size());emit(_OP_JMP);if(next>=0)patch(next);
+                        }
+                    }
+                }else{
+                    for(size_t e=0;e<g.keys.size();++e){
+                        if(fixed[ip] && indices[ip]!=(SQInteger)e)continue;
+                        SQInteger next=-1;
+                        if(!fixed[ip])next=test(index,g.keys[e]);
+                        if(i.op==_OP_SET){emit(_OP_MOVE,g.base+e,i._arg3);if(i._arg0!=255)emit(_OP_MOVE,i._arg0,i._arg3);}
+                        else emit(_OP_MOVE,i._arg0,g.base+e);
+                        done.push_back(code.size());emit(_OP_JMP);if(next>=0)patch(next);
+                    }
                 }
                 fail();if(next_owner>=0)patch(next_owner);
             }
@@ -355,15 +521,27 @@ bool SQJitLocalGraphPlan::Build(SQFunctionProto *p, const std::vector<SQInteger>
             }
             fail();for(auto at:done)patch(at);
         }else if(i.op==_OP_PREPCALLK){
-            if(s[i._arg2]&strings)temporary_writes.push_back(code.size());
+            if((s[i._arg2]&strings) || prep_kind[ip]==2)temporary_writes.push_back(code.size());
             emit(_OP_MOVE,i._arg3,i._arg2);emit(_OP_LOADINT,i._arg0,0);
         }else if(i.op==_OP_CALL){
-            // Closed, guarded len binding; only an encoded local receiver flows here.
-            emit(_OP_MOVE,owner,i._arg2);std::vector<SQInteger> done;Mask receivers=s[i._arg2];
-            auto length=[&](SQInteger id,SQInteger size){SQInteger next=single(receivers)?-1:test(owner,id);if(i._arg0!=255)emit(_OP_LOADINT,i._arg0,size);done.push_back(code.size());emit(_OP_JMP);if(next>=0)patch(next);};
-            for(size_t n=0;n<representatives.size();++n)if(receivers&string_bit(n))length(n,_string(p->_literals[representatives[n]])->_len);
-            for(size_t a=0;a<graph.size();++a)if(receivers&object_bit(a))length(64+a,graph[a].keys.size());
-            fail();for(auto at:done)patch(at);
+            SQInteger prep_at=ip-1;
+            while(prep_at>=0 && !analysis.leaders[prep_at+1] && !analysis.facts[prep_at].writes.test(i._arg1))--prep_at;
+            if(prep_at>=0 && prep_kind[prep_at]==2){
+                if(i._arg0!=255)emit(_OP_MOVE,i._arg0,i._arg2);
+                else emit(_OP_LINE);
+            }else{
+                // Closed, guarded len binding; only an encoded local receiver flows here.
+                emit(_OP_MOVE,owner,i._arg2);std::vector<SQInteger> done;Mask receivers=s[i._arg2];
+                auto length=[&](SQInteger id,SQInteger size){SQInteger next=single(receivers)?-1:test(owner,id);if(i._arg0!=255)emit(_OP_LOADINT,i._arg0,size);done.push_back(code.size());emit(_OP_JMP);if(next>=0)patch(next);};
+                for(size_t n=0;n<representatives.size();++n)if(receivers&string_bit(n))length(n,_string(p->_literals[representatives[n]])->_len);
+                for(size_t a=0;a<graph.size();++a)if(receivers&object_bit(a))length(64+a,graph[a].keys.size());
+                fail();for(auto at:done)patch(at);
+            }
+        }else if(i.op==_OP_THROW){
+            fail();
+        }else if((i.op==_OP_EQ || i.op==_OP_NE) && i._arg3 && tokens[i._arg1]>=0){
+            emit(_OP_LOADINT,constant,tokens[i._arg1]);
+            emit((SQOpcode)i.op,i._arg0,constant,i._arg2,0);
         }else{
             if(i.op==_OP_JCMP)temporary_writes.push_back(code.size());
             if(analysis.facts[ip].target>=0)branches.push_back({(SQInteger)code.size(),analysis.facts[ip].target});code.push_back(i);

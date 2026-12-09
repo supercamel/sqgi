@@ -18,6 +18,12 @@
 #include "sqmemberslot.h"
 #ifdef SQ_ENABLE_JIT
 #include "jit/sqjit.h"
+#include "jit/sqjit_feedback.h"
+#define SQ_JIT_FB_CUR() ((jit_enabled && ci && sq_type(ci->_closure) == OT_CLOSURE && _closure(ci->_closure)->_function->_jit) ? _closure(ci->_closure)->_function->_jit->_feedback : (SQJitFeedback *)NULL)
+#define SQ_JIT_FB_IP() ((SQInteger)((ci->_ip - 1) - _closure(ci->_closure)->_function->_instructions))
+#define SQ_JIT_FB_ARITH(a, b) do { if(SQJitFeedback *fb = SQ_JIT_FB_CUR()) sqjit_feedback_record_arith(fb, SQ_JIT_FB_IP(), (a), (b)); } while(0)
+#else
+#define SQ_JIT_FB_ARITH(a, b) ((void)0)
 #endif
 #include <iostream>
 #include <limits>
@@ -511,7 +517,11 @@ bool SQVM::TypeOf(const SQObjectPtr &obj1,SQObjectPtr &dest)
             return CallMetaMethod(closure,MT_TYPEOF,1,dest);
         }
     }
-    dest = SQString::Create(_ss(this),GetTypeName(obj1));
+    // Numeric values cannot override typeof. Reuse the shared state's pinned
+    // strings instead of hashing the same spelling on every type check.
+    if(sq_type(obj1) == OT_INTEGER) dest = (*_ss(this)->_types)[0];
+    else if(sq_type(obj1) == OT_FLOAT) dest = (*_ss(this)->_types)[1];
+    else dest = SQString::Create(_ss(this),GetTypeName(obj1));
     return true;
 }
 
@@ -962,6 +972,9 @@ exception_restore:
             SQ_VM_CASE(_OP_DLOAD) TARGET = ci->_literals[arg1]; STK(arg2) = ci->_literals[arg3];SQ_VM_NEXT(_OP_DLOAD);
             SQ_VM_CASE(_OP_TAILCALL){
                 SQObjectPtr &t = STK(arg1);
+#ifdef SQ_ENABLE_JIT
+                if(SQJitFeedback *fb = SQ_JIT_FB_CUR()) sqjit_feedback_record_call(fb, SQ_JIT_FB_IP(), t, STK(arg2));
+#endif
                 if (sq_type(t) == OT_CLOSURE
                     && (!_closure(t)->_function->_bgenerator)){
                     SQObjectPtr clo = t;
@@ -994,6 +1007,9 @@ exception_restore:
                               }
             SQ_VM_CASE(_OP_CALL) {
                     SQObjectPtr clo = STK(arg1);
+#ifdef SQ_ENABLE_JIT
+                    if(SQJitFeedback *fb = SQ_JIT_FB_CUR()) sqjit_feedback_record_call(fb, SQ_JIT_FB_IP(), clo, STK(arg2));
+#endif
                     switch (sq_type(clo)) {
                     case OT_CLOSURE:
 #ifdef SQ_ENABLE_JIT
@@ -1300,6 +1316,9 @@ exception_restore:
                         SQArray *arr = _array(recv);
                         if((SQUnsignedInteger)index < (SQUnsignedInteger)arr->Size()) {
                             const SQObjectPtr &val = arr->_values[index];
+#ifdef SQ_ENABLE_JIT
+                            if(SQJitFeedback *fb = SQ_JIT_FB_CUR()) sqjit_feedback_record_member_get(fb, SQ_JIT_FB_IP(), recv, key, _realval(val));
+#endif
                             if(!ISREFCOUNTED(sq_type(val)) && !ISREFCOUNTED(sq_type(TARGET)) && !ISREFCOUNTED(sq_type(temp_reg))) {
                                 TARGET = val;
                                 SQ_VM_NEXT(_OP_GETK);
@@ -1333,6 +1352,9 @@ exception_restore:
                     !Get(recv, key, temp_reg, 0,arg2)) {
                     SQ_THROW();
                 }
+#ifdef SQ_ENABLE_JIT
+                if(SQJitFeedback *fb = SQ_JIT_FB_CUR()) sqjit_feedback_record_member_get(fb, SQ_JIT_FB_IP(), recv, key, temp_reg);
+#endif
                 _Swap(TARGET,temp_reg);//TARGET = temp_reg;
                 }
                 SQ_VM_NEXT(_OP_GETK);
@@ -1352,8 +1374,14 @@ exception_restore:
                 else slot = sq_member_raw_slot(STK(arg1), STK(arg2));
                 // Existing fields have ordinary assignment semantics. Missing
                 // fields and other receivers still use delegation/metamethods.
-                if(slot) *slot = STK(arg3);
+                if(slot) {
+                    *slot = STK(arg3);
+                    if(sq_type(STK(arg1)) == OT_TABLE && _table(STK(arg1))->_jit_epoch_guard) _ss(this)->_jit_class_epoch++;
+                }
                 else if(!Set(STK(arg1), STK(arg2), STK(arg3),arg1)) { SQ_THROW(); }
+#ifdef SQ_ENABLE_JIT
+                if(SQJitFeedback *fb = SQ_JIT_FB_CUR()) sqjit_feedback_record_member_set(fb, SQ_JIT_FB_IP(), STK(arg1), STK(arg2), STK(arg3));
+#endif
                 if(arg0 != 0xFF) TARGET = STK(arg3);
                 SQ_VM_NEXT(_OP_SET);
             }
@@ -1365,6 +1393,9 @@ exception_restore:
                         SQArray *arr = _array(STK(arg1));
                         if((SQUnsignedInteger)index < (SQUnsignedInteger)arr->Size()) {
                             const SQObjectPtr &val = arr->_values[index];
+#ifdef SQ_ENABLE_JIT
+                            if(SQJitFeedback *fb = SQ_JIT_FB_CUR()) sqjit_feedback_record_member_get(fb, SQ_JIT_FB_IP(), STK(arg1), STK(arg2), _realval(val));
+#endif
                             if(!ISREFCOUNTED(sq_type(val)) && !ISREFCOUNTED(sq_type(TARGET)) && !ISREFCOUNTED(sq_type(temp_reg))) {
                                 TARGET = val;
                                 SQ_VM_NEXT(_OP_GET);
@@ -1393,6 +1424,9 @@ exception_restore:
                 SQObjectPtr *slot = sq_member_raw_slot(STK(arg1), STK(arg2));
                 if(slot) temp_reg = _realval(*slot);
                 else if(!Get(STK(arg1), STK(arg2), temp_reg, 0,arg1)) { SQ_THROW(); }
+#ifdef SQ_ENABLE_JIT
+                if(SQJitFeedback *fb = SQ_JIT_FB_CUR()) sqjit_feedback_record_member_get(fb, SQ_JIT_FB_IP(), STK(arg1), STK(arg2), temp_reg);
+#endif
                 _Swap(TARGET,temp_reg);
                 SQ_VM_NEXT(_OP_GET);
             }
@@ -1404,6 +1438,9 @@ exception_restore:
                         SQArray *arr = _array(STK(arg1));
                         if((SQUnsignedInteger)index < (SQUnsignedInteger)arr->Size()) {
                             const SQObjectPtr &val = arr->_values[index];
+#ifdef SQ_ENABLE_JIT
+                            if(SQJitFeedback *fb = SQ_JIT_FB_CUR()) sqjit_feedback_record_member_get(fb, SQ_JIT_FB_IP(), STK(arg1), STK(arg2), _realval(val));
+#endif
                             if(!ISREFCOUNTED(sq_type(val)) && !ISREFCOUNTED(sq_type(TARGET)) && !ISREFCOUNTED(sq_type(temp_reg))) {
                                 TARGET = val;
                                 SQ_VM_NEXT(_OP_GET);
@@ -1427,11 +1464,17 @@ exception_restore:
                     }
                 }
                 if(!Get(STK(arg1), STK(arg2), temp_reg, 0,arg1)) { SQ_THROW(); }
+#ifdef SQ_ENABLE_JIT
+                if(SQJitFeedback *fb = SQ_JIT_FB_CUR()) sqjit_feedback_record_member_get(fb, SQ_JIT_FB_IP(), STK(arg1), STK(arg2), temp_reg);
+#endif
                 _Swap(TARGET,temp_reg);//TARGET = temp_reg;
                 SQ_VM_NEXT(_OP_GET);
 #endif
             SQ_VM_CASE(_OP_EQ){
                 const SQObjectPtr &o1 = STK(arg2), &o2 = COND_LITERAL;
+#ifdef SQ_ENABLE_JIT
+                if(SQJitFeedback *fb = SQ_JIT_FB_CUR()) sqjit_feedback_record_arith(fb, SQ_JIT_FB_IP(), o1, o2);
+#endif
                 if((sq_type(o1) | sq_type(o2)) == OT_INTEGER) {
                     TARGET = (_integer(o1) == _integer(o2));
                     SQ_VM_NEXT(_OP_EQ);
@@ -1442,6 +1485,9 @@ exception_restore:
                 }SQ_VM_NEXT(_OP_EQ);
             SQ_VM_CASE(_OP_NE){
                 const SQObjectPtr &o1 = STK(arg2), &o2 = COND_LITERAL;
+#ifdef SQ_ENABLE_JIT
+                if(SQJitFeedback *fb = SQ_JIT_FB_CUR()) sqjit_feedback_record_arith(fb, SQ_JIT_FB_IP(), o1, o2);
+#endif
                 if((sq_type(o1) | sq_type(o2)) == OT_INTEGER) {
                     TARGET = (_integer(o1) != _integer(o2));
                     SQ_VM_NEXT(_OP_NE);
@@ -1450,10 +1496,10 @@ exception_restore:
                 if(!IsEqual(o1, o2, res)) { SQ_THROW(); }
                 TARGET = (!res)?true:false;
                 } SQ_VM_NEXT(_OP_NE);
-            SQ_VM_CASE(_OP_ADD) _ARITH_(+,TARGET,STK(arg2),STK(arg1)); SQ_VM_NEXT(_OP_ADD);
-            SQ_VM_CASE(_OP_SUB) _ARITH_(-,TARGET,STK(arg2),STK(arg1)); SQ_VM_NEXT(_OP_SUB);
-            SQ_VM_CASE(_OP_MUL) _ARITH_(*,TARGET,STK(arg2),STK(arg1)); SQ_VM_NEXT(_OP_MUL);
-            SQ_VM_CASE(_OP_DIV) _ARITH_NOZERO(/,TARGET,STK(arg2),STK(arg1),_SC("division by zero")); SQ_VM_NEXT(_OP_DIV);
+            SQ_VM_CASE(_OP_ADD) { SQ_JIT_FB_ARITH(STK(arg2), STK(arg1)); _ARITH_(+,TARGET,STK(arg2),STK(arg1)); } SQ_VM_NEXT(_OP_ADD);
+            SQ_VM_CASE(_OP_SUB) { SQ_JIT_FB_ARITH(STK(arg2), STK(arg1)); _ARITH_(-,TARGET,STK(arg2),STK(arg1)); } SQ_VM_NEXT(_OP_SUB);
+            SQ_VM_CASE(_OP_MUL) { SQ_JIT_FB_ARITH(STK(arg2), STK(arg1)); _ARITH_(*,TARGET,STK(arg2),STK(arg1)); } SQ_VM_NEXT(_OP_MUL);
+            SQ_VM_CASE(_OP_DIV) { SQ_JIT_FB_ARITH(STK(arg2), STK(arg1)); _ARITH_NOZERO(/,TARGET,STK(arg2),STK(arg1),_SC("division by zero")); } SQ_VM_NEXT(_OP_DIV);
             SQ_VM_CASE(_OP_MOD)
                 if((sq_type(STK(arg2)) | sq_type(STK(arg1))) == OT_INTEGER) {
                     SQInteger divisor = _integer(STK(arg1));
@@ -1483,6 +1529,9 @@ exception_restore:
                 _GUARD(BW_OP(arg3, TARGET, o1, o2));
             } SQ_VM_NEXT(_OP_BITW);
             SQ_VM_CASE(_OP_RETURN)
+#ifdef SQ_ENABLE_JIT
+                if(SQJitFeedback *fb = SQ_JIT_FB_CUR()) { SQObjectPtr _ret_null; sqjit_feedback_record_return(fb, arg0 != 0xFF ? STK(arg1) : _ret_null); }
+#endif
                 if((ci)->_generator) {
                     (ci)->_generator->Kill();
                 }
@@ -1505,7 +1554,15 @@ exception_restore:
                 SQ_VM_NEXT(_OP_LOADROOT);
             SQ_VM_CASE(_OP_LOADBOOL) TARGET = arg1?true:false; SQ_VM_NEXT(_OP_LOADBOOL);
             SQ_VM_CASE(_OP_DMOVE) STK(arg0) = STK(arg1); STK(arg2) = STK(arg3); SQ_VM_NEXT(_OP_DMOVE);
-            SQ_VM_CASE(_OP_JMP) ci->_ip += (sarg1); SQ_VM_NEXT(_OP_JMP);
+            SQ_VM_CASE(_OP_JMP) {
+                ci->_ip += (sarg1);
+#ifdef SQ_ENABLE_JIT
+                if(sarg1 < 0 && jit_enabled) {
+                    SQJitProto *bj = _closure(ci->_closure)->_function->_jit;
+                    if(bj && !bj->_entry && ((++bj->_loop_backedge_count) & 15) == 0) bj->_hot_count++;
+                }
+#endif
+            } SQ_VM_NEXT(_OP_JMP);
             //case _OP_JNZ: if(!IsFalse(STK(arg0))) ci->_ip+=(sarg1); SQ_VM_NEXT(_OP_JMP);
             SQ_VM_CASE(_OP_JCMP)
 #ifdef SQ_ENABLE_JIT
@@ -1526,6 +1583,9 @@ exception_restore:
 #endif
                 {
                     const SQObjectPtr &o1 = STK(arg2), &o2 = STK(arg0);
+#ifdef SQ_ENABLE_JIT
+                    if(SQJitFeedback *fb = SQ_JIT_FB_CUR()) sqjit_feedback_record_arith(fb, SQ_JIT_FB_IP(), o1, o2);
+#endif
                     if((sq_type(o1) | sq_type(o2)) == OT_INTEGER) {
                         SQInteger i1 = _integer(o1), i2 = _integer(o2);
                         bool cond = false;
@@ -1648,6 +1708,9 @@ exception_restore:
                         }
                     }
                 }
+#ifdef SQ_ENABLE_JIT
+                if(SQJitFeedback *fb = SQ_JIT_FB_CUR()) sqjit_feedback_record_member_set(fb, SQ_JIT_FB_IP(), self, key, rhs);
+#endif
                 _GUARD(DerefInc(arg3, TARGET, self, key, rhs, false, selfidx));
                 }
                 SQ_VM_NEXT(_OP_COMPARITH);
@@ -1676,6 +1739,9 @@ exception_restore:
                         } SQ_VM_NEXT(_OP_PINCL);
             SQ_VM_CASE(_OP_CMP) {
                 const SQObjectPtr &o1 = STK(arg2), &o2 = STK(arg1);
+#ifdef SQ_ENABLE_JIT
+                if(SQJitFeedback *fb = SQ_JIT_FB_CUR()) sqjit_feedback_record_arith(fb, SQ_JIT_FB_IP(), o1, o2);
+#endif
                 if((sq_type(o1) | sq_type(o2)) == OT_INTEGER) {
                     SQInteger i1 = _integer(o1), i2 = _integer(o2);
                     switch((CmpOP)arg3) {
@@ -2096,6 +2162,9 @@ SQInteger SQVM::FallBackGet(const SQObjectPtr &self,const SQObjectPtr &key,SQObj
         //go through
     case OT_INSTANCE: {
         SQObjectPtr closure;
+        if(sq_type(self) == OT_INSTANCE && sq_type(key) == OT_STRING && _instance(self)->_class->MtGetIgnoresString()) {
+            return FALLBACK_NO_MATCH;
+        }
         if(_delegable(self)->GetMetaMethod(this, MT_GET, closure)) {
 #ifdef SQ_ENABLE_JIT
             if(sq_type(closure) == OT_CLOSURE) {
@@ -2373,6 +2442,17 @@ SQInteger prevstackbase = _stackbase;
 #endif
     switch(sq_type(closure)) {
     case OT_CLOSURE:
+#ifdef SQ_ENABLE_JIT
+        // Metamethods and embedding API calls reach Call rather than _OP_CALL.
+        // Reuse the same guarded entry before allocating an interpreter frame.
+        if(!_closure(closure)->_env && stackbase >= 0 && stackbase <= _top &&
+            nparams >= 0 && nparams <= _top - stackbase) {
+            SQFunctionProto *proto = _closure(closure)->_function;
+            if(proto->_jit && proto->_jit->_entry &&
+                sqjit_try_execute_closure(this, _closure(closure),
+                    &_stack._vals[stackbase], nparams, outres)) return true;
+        }
+#endif
         return Execute(closure, nparams, stackbase, outres, raiseerror);
         break;
     case OT_NATIVECLOSURE:{

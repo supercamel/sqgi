@@ -93,11 +93,13 @@ SQTable *CreateDefaultDelegate(SQSharedState *ss,const SQRegFunction *funcz)
         t->NewSlot(SQString::Create(ss,funcz[i].name),nc);
         i++;
     }
+    t->_jit_epoch_guard = true;
     return t;
 }
 
 void SQSharedState::Init()
 {
+    _jit_class_epoch = 1;
     _scratchpad=NULL;
     _scratchpadsize=0;
 #ifndef NO_GARBAGE_COLLECTOR
@@ -108,6 +110,9 @@ void SQSharedState::Init()
     sq_new(_metamethods,SQObjectPtrVec);
     sq_new(_systemstrings,SQObjectPtrVec);
     sq_new(_types,SQObjectPtrVec);
+    // Pin the common numeric typeof results for direct reuse by the VM.
+    _types->push_back(SQString::Create(this, _SC("integer")));
+    _types->push_back(SQString::Create(this, _SC("float")));
     _metamethodsmap = SQTable::Create(this,MT_LAST-1);
     //adding type strings to avoid memory trashing
     //types names

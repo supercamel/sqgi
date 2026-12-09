@@ -2400,3 +2400,28 @@ const SQRegFunction SQSharedState::_weakref_default_delegate_funcz[] = {
     {_SC("tostring"),default_delegate_tostring,1, _SC(".")},
     {NULL,(SQFUNCTION)0,0,NULL}
 };
+
+bool sq_nativeclosure_is_table_setdelegate(SQNativeClosure *nclosure)
+{
+    return nclosure && nclosure->_function == table_setdelegate;
+}
+
+bool sq_nativeclosure_is_array_filter(SQNativeClosure *nclosure)
+{
+    return nclosure && nclosure->_function == array_filter;
+}
+
+bool sq_nativeclosure_is_array_map(SQNativeClosure *nclosure)
+{
+    return nclosure && nclosure->_function == array_map;
+}
+
+bool sq_nativeclosure_is_array_reduce(SQNativeClosure *nclosure)
+{
+    return nclosure && nclosure->_function == array_reduce;
+}
+
+bool sq_nativeclosure_is_array_sort(SQNativeClosure *nclosure)
+{
+    return nclosure && nclosure->_function == array_sort;
+}

@@ -1,6 +1,6 @@
 # SQGI Cross-Runtime Benchmarks
 
-This directory contains the consolidated 40-case cross-runtime benchmark suite comparing **SQGI (LLVM JIT)** against **Node.js**, **GJS**, **Python**, and **C++ (`-O3 -march=native`)**.
+This directory contains the consolidated 76-case cross-runtime benchmark suite comparing **SQGI (LLVM JIT)** against **Node.js**, **GJS**, **Python**, and **C++ (`-O3 -march=native`)**.
 
 ## Layout
 

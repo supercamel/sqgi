@@ -667,6 +667,26 @@ static bool sqjit_compile_accessor_proto(SQFunctionProto *proto, SQJitNative *na
     SQInteger index_slot = -1;
     SQInteger access_ip = ip1;
     SQJitNativeKind kind = SQ_JIT_NATIVE_RAW_CODE;
+    // Integer subscripts are emitted as LOADINT + GET, rather than GETK.
+    // Accept that spelling too, but only when the load preserves the owner.
+    if(second.op == _OP_LOADINT && second._arg0 != field_get._arg0) {
+        SQInteger read_ip = sqjit_next_effective_ip(proto, ip1 + 1);
+        SQInteger return_ip = sqjit_next_effective_ip(proto, read_ip + 1);
+        if(read_ip < proto->_ninstructions && return_ip < proto->_ninstructions) {
+            const SQInstruction &read = proto->_instructions[read_ip];
+            if(read.op == _OP_GET && read._arg1 == field_get._arg0 &&
+                read._arg2 == second._arg0 &&
+                sqjit_return_matches_slot(proto->_instructions[return_ip], read._arg0)) {
+                native->_native_kind = SQ_JIT_NATIVE_FIELD_ARRAY_CONST_ACCESSOR;
+                native->_base_slot = field_get._arg2;
+                native->_field_literal_index = field_get._arg1;
+                native->_array_index = sqjit_native_loadint_value(second);
+                native->_index_slot = -1;
+                native->_code.SetStub((void *)sqjit_accessor_entry);
+                return true;
+            }
+        }
+    }
     if(second.op == _OP_PREPCALLK && second._arg0 == field_get._arg0 &&
         second._arg2 == field_get._arg0 &&
         second._arg1 >= 0 && second._arg1 < proto->_nliterals &&

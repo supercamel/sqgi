@@ -55,6 +55,18 @@ within a tight tolerance. It requires SQGI's int64/double configuration. Omit
 `--cpu` when Linux `taskset` is unavailable. `--output results.json` saves metadata,
 raw output and samples. Startup and GI boundary costs are outside this comparison.
 
+`accessor_calls.nut` is a standalone synthetic benchmark for constant-index
+field accessors, metamethod calls, and numeric `typeof` checks. It validates
+results and prints the median of five warmed samples per workload:
+
+```sh
+SQGI_JIT=0 build-jit-release/sqgi demo/benchmarks/accessor_calls.nut
+SQGI_JIT=1 build-jit-release/sqgi demo/benchmarks/accessor_calls.nut
+```
+
+Use the same optimised build configuration when comparing runtimes. An optional
+positional argument sets the iteration count (default: 500000).
+
 Compare two SQGI builds after changing the interpreter, GI bridge or JIT:
 
 ```sh

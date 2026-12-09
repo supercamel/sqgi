@@ -239,7 +239,7 @@ Install the normal build dependencies plus LLVM 18 development headers and the
 matching LLVM library, then build with:
 
 ```sh
-cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+cmake -S . -B build
 
 cmake --build build -j"$(nproc)"
 ```
@@ -489,13 +489,20 @@ cd sqgi
 sudo apt install cmake build-essential pkg-config \
   libglib2.0-dev libgirepository1.0-dev libffi-dev libcairo2-dev llvm-18-dev
 
-cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+cmake -S . -B build
 cmake --build build -j"$(nproc)"
 
 build/sqgi --version
 build/sqgi demo/gio/file_read.nut README.md
 build/sqgicheck demo/gio/file_read.nut
 ```
+
+Single-configuration generators (Makefiles and Ninja) default to an optimised
+`Release` build, including when reconfiguring an existing build with an empty
+build type. Use `-DCMAKE_BUILD_TYPE=Debug` for debugging or
+`-DCMAKE_BUILD_TYPE=RelWithDebInfo` for optimised code with debug symbols.
+Explicit build types are preserved. With multi-configuration generators, select
+the configuration when building: `cmake --build build --config Release`.
 
 Default CMake builds include the LLVM JIT and typed kernels, using LLVM 18
 headers and its matching library. JIT execution is enabled without environment
@@ -717,7 +724,7 @@ ctest --test-dir build --output-on-failure
 AddressSanitizer build:
 
 ```sh
-cmake -S . -B build-asan -DSQGI_ENABLE_ASAN=ON
+cmake -S . -B build-asan -DCMAKE_BUILD_TYPE=Debug -DSQGI_ENABLE_ASAN=ON
 cmake --build build-asan -j"$(nproc)"
 ```
 

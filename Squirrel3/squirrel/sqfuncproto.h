@@ -161,6 +161,7 @@ public:
     SQObjectPtr _name;
     SQInteger _stacksize;
     bool _bgenerator;
+    bool _jit_tracked;
     SQInteger _varparams;
 
     SQInteger _nlocalvarinfos;
