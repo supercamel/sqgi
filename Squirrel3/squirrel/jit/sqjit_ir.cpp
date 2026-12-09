@@ -108,16 +108,6 @@ static SQInteger ir_default_len_alive(SQSharedState *ss) {
     return (sq_type(v) == OT_NATIVECLOSURE && sq_nativeclosure_is_default_len(_nativeclosure(v))) ? 1 : 0;
 }
 
-static SQInteger ir_guards_alive(const IRArtifact *art) {
-    for(SQWeakRef *w : art->tracked_classes) {
-        if(!w || sq_type(w->_obj) != OT_CLASS) return 0;
-    }
-    for(SQWeakRef *w : art->tracked_protos) {
-        if(!w || sq_type(w->_obj) != OT_FUNCPROTO) return 0;
-    }
-    return 1;
-}
-
 static void ir_release_ref(SQRefCounted *rc) {
     if(rc) rc->Release();
 }
@@ -134,6 +124,33 @@ static void ir_deref_copy(SQObjectPtr *dst, const SQObjectPtr *src) {
 }
 
 static SQInstance *ir_alloc_inst(SQClass *cls) {
+    if(cls->_instance_freelist && cls->_all_scalar_defaults) {
+        SQInstance *inst = cls->_instance_freelist;
+        cls->_instance_freelist = (SQInstance *)inst->_userpointer;
+        cls->_instance_freelist_count--;
+        inst->_uiRef = 0;
+        inst->_weakref = NULL;
+        inst->_class = cls;
+        cls->_uiRef++;
+        inst->_delegate = cls->_members;
+        inst->_userpointer = NULL;
+        inst->_hook = NULL;
+        SQUnsignedInteger nvalues = cls->_defaultvalues.size();
+        const SQClassMember *defs = &cls->_defaultvalues[0];
+        for(SQUnsignedInteger n = 0; n < nvalues; n++) {
+            inst->_values[n]._type = defs[n].val._type;
+            inst->_values[n]._unVal = defs[n].val._unVal;
+        }
+#ifndef NO_GARBAGE_COLLECTOR
+        SQSharedState *ss = cls->_sharedstate;
+        inst->_sharedstate = ss;
+        inst->_next = ss->_gc_chain;
+        inst->_prev = NULL;
+        if(ss->_gc_chain) ss->_gc_chain->_prev = inst;
+        ss->_gc_chain = inst;
+#endif
+        return inst;
+    }
     return SQInstance::Create(cls->_sharedstate, cls);
 }
 
@@ -1583,6 +1600,24 @@ struct IRBuilder {
                 if(has_str_key && fb && ip < (SQInteger)fb->sites.size() && fb->sites[ip].lhs_types == SQ_FB_CLASS) {
                     int32_t did = snapshot_deopt(cur_bb, ip);
                     IRVal cp = ensure_ptr(cur_bb, rv, OT_CLASS, did);
+                    if(F.insts[cp].op == IR_K_PTR && F.insts[cp].imm_ptr != 0) {
+                        SQClass *cls = (SQClass *)(uintptr_t)F.insts[cp].imm_ptr;
+                        SQObjectPtr sval;
+                        if(cls->_locked && cls->Get(SQObjectPtr(key_str), sval) &&
+                           (sq_type(sval) == OT_FLOAT || sq_type(sval) == OT_INTEGER || sq_type(sval) == OT_BOOL)) {
+                            F.track_class(cls);
+                            F.needs_epoch = true;
+                            F.emit(cur_bb, IR_GUARD_EPOCH, T_VOID, {}, did);
+                            if(sq_type(sval) == OT_FLOAT) {
+                                rwrite(i._arg0, emit_box(cur_bb, emit_k_float(cur_bb, _float(sval)), OT_FLOAT));
+                            } else if(sq_type(sval) == OT_INTEGER) {
+                                rwrite(i._arg0, emit_box(cur_bb, emit_k_int(cur_bb, _integer(sval)), OT_INTEGER));
+                            } else {
+                                rwrite(i._arg0, emit_box(cur_bb, emit_k_bool(cur_bb, _integer(sval) != 0), OT_BOOL));
+                            }
+                            break;
+                        }
+                    }
                     IRVal gv = F.emit(cur_bb, IR_CLASS_GETK, T_BOXED, {cp}, did);
                     F.insts[gv].key = key_str;
                     rwrite(i._arg0, gv);
@@ -1613,12 +1648,20 @@ struct IRBuilder {
                     if(!rtbl->_delegate && rtbl->Get(SQObjectPtr(key_str), rv_root) &&
                        (sq_type(rv_root) == OT_CLASS || sq_type(rv_root) == OT_CLOSURE ||
                         sq_type(rv_root) == OT_NATIVECLOSURE || sq_type(rv_root) == OT_FLOAT)) {
+                        rtbl->_jit_epoch_guard = true;
                         F.needs_epoch = true;
                         int32_t did = snapshot_deopt(cur_bb, ip);
                         F.emit(cur_bb, IR_GUARD_EPOCH, T_VOID, {}, did);
-                        IRVal gv = F.emit(cur_bb, IR_TABLE_GETK, T_BOXED, {emit_k_ptr(cur_bb, (uintptr_t)rtbl)}, did);
-                        F.insts[gv].key = key_str;
-                        rwrite(i._arg0, gv);
+                        if(sq_type(rv_root) == OT_FLOAT) {
+                            rwrite(i._arg0, emit_box(cur_bb, emit_k_float(cur_bb, _float(rv_root)), OT_FLOAT));
+                        } else if(sq_type(rv_root) == OT_CLASS && _class(rv_root)->_locked) {
+                            F.track_class(_class(rv_root));
+                            rwrite(i._arg0, emit_box(cur_bb, emit_k_ptr(cur_bb, (uintptr_t)_class(rv_root)), OT_CLASS));
+                        } else {
+                            IRVal gv = F.emit(cur_bb, IR_TABLE_GETK, T_BOXED, {emit_k_ptr(cur_bb, (uintptr_t)rtbl)}, did);
+                            F.insts[gv].key = key_str;
+                            rwrite(i._arg0, gv);
+                        }
                         break;
                     }
                 }
@@ -3158,18 +3201,22 @@ struct IRToLLVM {
 
     // Write a (tag_v, val_v) pair into a SQObjectPtr slot (with proper AddRef on new & Release on old)!
     void store_boxed_to_slot(LLVMValueRef sp, LLVMValueRef tag_v, LLVMValueRef val_i64) {
-        // AddRef new first (handles self-overwrite safely)
-        auto is_nrc = LLVMBuildICmp(b, LLVMIntNE, LLVMBuildAnd(b, tag_v, LLVMConstInt(tag_ty, SQOBJECT_REF_COUNTED, false), "nrc"),
-                                    LLVMConstInt(tag_ty, 0, false), "inrc");
-        auto inc_bb = LLVMAppendBasicBlockInContext(c, fn, "si");
-        auto cpy_bb = LLVMAppendBasicBlockInContext(c, fn, "sc");
-        LLVMBuildCondBr(b, is_nrc, inc_bb, cpy_bb);
-        LLVMPositionBuilderAtEnd(b, inc_bb);
-        auto np = LLVMBuildIntToPtr(b, val_i64, ptr, "np");
-        auto nrp = byte_gep(np, (SQInteger)offsetof(SQRefCounted, _uiRef), "nrp");
-        LLVMBuildStore(b, LLVMBuildAdd(b, LLVMBuildLoad2(b, word, nrp, "nr"), integer(1), "nr1"), nrp);
-        LLVMBuildBr(b, cpy_bb);
-        LLVMPositionBuilderAtEnd(b, cpy_bb);
+        // AddRef new first (handles self-overwrite safely); skip branch completely for compile-time non-refcounted tags!
+        bool skip_addref = (LLVMIsAConstantInt(tag_v) != nullptr &&
+                            (LLVMConstIntGetZExtValue(tag_v) & (unsigned long long)SQOBJECT_REF_COUNTED) == 0ULL);
+        if(!skip_addref) {
+            auto is_nrc = LLVMBuildICmp(b, LLVMIntNE, LLVMBuildAnd(b, tag_v, LLVMConstInt(tag_ty, SQOBJECT_REF_COUNTED, false), "nrc"),
+                                        LLVMConstInt(tag_ty, 0, false), "inrc");
+            auto inc_bb = LLVMAppendBasicBlockInContext(c, fn, "si");
+            auto cpy_bb = LLVMAppendBasicBlockInContext(c, fn, "sc");
+            LLVMBuildCondBr(b, is_nrc, inc_bb, cpy_bb);
+            LLVMPositionBuilderAtEnd(b, inc_bb);
+            auto np = LLVMBuildIntToPtr(b, val_i64, ptr, "np");
+            auto nrp = byte_gep(np, (SQInteger)offsetof(SQRefCounted, _uiRef), "nrp");
+            LLVMBuildStore(b, LLVMBuildAdd(b, LLVMBuildLoad2(b, word, nrp, "nr"), integer(1), "nr1"), nrp);
+            LLVMBuildBr(b, cpy_bb);
+            LLVMPositionBuilderAtEnd(b, cpy_bb);
+        }
         null_slot_fast(sp);
         LLVMBuildStore(b, tag_v, slot_type_ptr(sp));
         LLVMBuildStore(b, val_i64, slot_val_ptr(sp));
@@ -4165,12 +4212,12 @@ static bool compile_ir_impl(SQFunctionProto *p, SQObjectPtr * /*entry_stack*/,
     if(!jit) return false;
 
     for(SQClass *cls : F.tracked_classes) {
-        SQWeakRef *w = cls->GetWeakRef(OT_CLASS);
-        if(w) { w->_uiRef++; artifact->tracked_classes.push_back(w); }
+        cls->_jit_tracked = true;
+        F.needs_epoch = true;
     }
     for(SQFunctionProto *tp : F.tracked_protos) {
-        SQWeakRef *w = tp->GetWeakRef(OT_FUNCPROTO);
-        if(w) { w->_uiRef++; artifact->tracked_protos.push_back(w); }
+        tp->_jit_tracked = true;
+        F.needs_epoch = true;
     }
 
     LLVMOrcThreadSafeContextRef ts_ctx = LLVMOrcCreateNewThreadSafeContext();
@@ -4242,10 +4289,6 @@ static bool compile_ir_impl(SQFunctionProto *p, SQObjectPtr * /*entry_stack*/,
         LLVMBuildCondBr(b, cond, nxt, gfail_bb);
         LLVMPositionBuilderAtEnd(b, nxt);
     };
-    if(!artifact->tracked_classes.empty() || !artifact->tracked_protos.empty()) {
-        auto alive = lowerer.helper_call((uintptr_t)&ir_guards_alive, word, {lowerer.ptr_const((uintptr_t)artifact.get())});
-        guard_entry(LLVMBuildICmp(b, LLVMIntNE, alive, lowerer.integer(0), "al"));
-    }
     if(F.needs_epoch) {
         auto ep = LLVMBuildLoad2(b, word, lowerer.ptr_const((uintptr_t)&ss->_jit_class_epoch), "ep");
         guard_entry(LLVMBuildICmp(b, LLVMIntEQ, ep, lowerer.integer((SQInteger)F.compiled_epoch), "epok"));
