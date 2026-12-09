@@ -262,6 +262,49 @@ class SqgiPkgScripts extends Base.SqgiPkgManifest {
         return true
     }
 
+    function is_local_kernel_import(path) {
+        if (!path.ends_with(".sqk")) return false
+        if (path.find("://") != null) return false
+        if (GLib.path_is_absolute(path) || this.is_windows_drive_path(path)) return false
+        return true
+    }
+
+    function kernel_import_literals(src_abs) {
+        local out = []
+        if (!src_abs.ends_with(".sqk") || !this.path_exists(src_abs)) return out
+        local text = this.read_file(src_abs)
+        local i = 0
+        while (i < text.len()) {
+            i = this.skip_script_trivia(text, i)
+            if (i >= text.len()) break
+            if (i + 6 <= text.len() && text.slice(i, i + 6) == "import" &&
+                (i == 0 || !this.is_identifier_char(text.slice(i - 1, i))) &&
+                (i + 6 >= text.len() || !this.is_identifier_char(text.slice(i + 6, i + 7)))) {
+                local j = this.skip_script_trivia(text, i + 6)
+                if (j < text.len() && text.slice(j, j + 1) == "\"") {
+                    j++
+                    local val = ""
+                    while (j < text.len() && text.slice(j, j + 1) != "\"") {
+                        if (text.slice(j, j + 1) == "\\" && j + 1 < text.len()) {
+                            j++
+                            val += text.slice(j, j + 1)
+                        } else {
+                            val += text.slice(j, j + 1)
+                        }
+                        j++
+                    }
+                    if (j < text.len() && text.slice(j, j + 1) == "\"") {
+                        if (val != "" && !out.contains(val)) out.push(val)
+                        i = j + 1
+                        continue
+                    }
+                }
+            }
+            i++
+        }
+        return out
+    }
+
     function script_source_for_import(src_abs, import_path, source_root = null) {
         local path = this.normalize_script_import_path(import_path)
         local sibling = GLib.build_filenamev([this.dirname(src_abs), path])

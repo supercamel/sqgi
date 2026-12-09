@@ -107,5 +107,13 @@ local records=sqgi.kernel.compile("struct "+long_type+" { f64 x; }; struct Diffe
 local record_buffer=records.array(long_type,1);record_buffer.set(0,{x=42.0});
 check(records.read(record_buffer)==42.0,"long record schema name");
 fails(function(){records.read(records.array("DifferentRecord",1));},"schema/extent mismatch");
+// import("*.sqk"): caller-relative resolution, per-VM caching, and shared buffer schema identity.
+local imp1 = import("kernel/geometry.sqk");
+local imp2 = import("test/kernel/geometry.sqk");
+check(imp1 == imp2, "import(*.sqk) caches compiled module per VM");
+local ibuf = imp1.array("Point", 8);
+ibuf.set(0, { x = 3.0, y = 4.0 });
+check(imp2.sum_squared(ibuf, 1) == 25.0, "imported kernel modules share buffer schema");
+fails(function() { import("kernel/does-not-exist.sqk"); }, "cannot open");
 collectgarbage();
 print("kernel Squirrel integration tests passed\n");

@@ -1,6 +1,9 @@
 #include "sqgi_import.h"
 #include "sqgi_gi.h"
 #include "sqgi_system.h"
+#ifdef SQGI_ENABLE_KERNELS
+#include "sqgi_kernel.h"
+#endif
 
 #include <squirrel.h>
 #include <sqstdio.h>
@@ -286,6 +289,51 @@ static SQInteger sqgi_import_nut(HSQUIRRELVM v, const char *name)
     return 1;
 }
 
+static SQInteger sqgi_import_sqk(HSQUIRRELVM v, const char *name)
+{
+#ifndef SQGI_ENABLE_KERNELS
+    (void)name;
+    return sq_throwerror(v, "import: typed kernels are not enabled in this build");
+#else
+    SQInteger top = sq_gettop(v);
+    char *resolved = sqgi_resolve_nut_import_path(v, name);
+    if (!resolved) return sq_throwerror(v, "import: out of memory");
+    char *key = sqgi_module_key(resolved);
+
+    sq_pushregistrytable(v);
+    sq_pushstring(v, SQGI_MODULE_CACHE, -1);
+    sq_rawget(v, -2);
+    sq_remove(v, -2);
+    SQInteger cache = sq_gettop(v);
+
+    sq_pushstring(v, key, -1);
+    if (SQ_SUCCEEDED(sq_rawget(v, cache))) {
+        sq_getfreevariable(v, -1, 0);
+        sq_remove(v, -2); /* entry */
+        sq_remove(v, -2); /* cache */
+        g_free(key);
+        free(resolved);
+        return 1;
+    }
+
+    SQRESULT result = sqgi_kernel_load_file(v, resolved);
+    free(resolved);
+    if (SQ_FAILED(result)) {
+        sq_settop(v, top);
+        g_free(key);
+        return result;
+    }
+
+    sq_pushstring(v, key, -1);
+    sq_push(v, -2); /* kernel module table */
+    sq_newclosure(v, sqgi_module_export, 1);
+    sq_rawset(v, cache);
+    sq_remove(v, cache);
+    g_free(key);
+    return 1;
+#endif
+}
+
 static SQInteger sqgi_import(HSQUIRRELVM v)
 {
     SQInteger nargs = sq_gettop(v); /* includes 'this' at index 1 */
@@ -302,10 +350,13 @@ static SQInteger sqgi_import(HSQUIRRELVM v)
         return 1;
     }
 
-    /* Check if it's a .nut file */
+    /* Check if it's a .nut or .sqk file */
     size_t len = strlen(name);
     if (len >= 4 && strcmp(name + len - 4, ".nut") == 0) {
         return sqgi_import_nut(v, name);
+    }
+    if (len >= 4 && strcmp(name + len - 4, ".sqk") == 0) {
+        return sqgi_import_sqk(v, name);
     }
 
     /* GI namespace */

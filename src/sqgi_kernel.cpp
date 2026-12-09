@@ -426,6 +426,18 @@ bool sqgi_kernel_inline_receiver(const SQKernelInline &k,const HSQOBJECT &value,
 }
 extern "C" void sqgi_llvm_register(HSQUIRRELVM v);
 #endif
+extern "C" SQRESULT sqgi_kernel_load_file(HSQUIRRELVM v, const char *filename) {
+    try {
+        if(!filename) throw std::runtime_error("kernel: invalid filename");
+        std::string path(filename);
+        if(path.find('\0')!=std::string::npos) throw std::runtime_error("kernel: invalid filename");
+        std::string source,err;
+        if(!read_kernel_file(path,source,err)) throw std::runtime_error(err);
+        std::string canon=canonical_path(path);
+        push_module(v,compile(source,canon,resolve_kernel_import));
+        return SQ_OK;
+    } catch(const std::exception &e) { return sq_throwerror(v,e.what()); }
+}
 extern "C" void sqgi_kernel_register(HSQUIRRELVM v) {
 #ifdef SQGI_ENABLE_LLVM_SQUIRREL
     sqgi_llvm_register(v);

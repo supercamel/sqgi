@@ -60,7 +60,7 @@ export function transform(input: Point[MAX_POINTS], inout output: Point[MAX_POIN
 ```
 
 ```squirrel
-local m = sqgi.kernel.load("transform.sqk");
+local m = import("transform.sqk");
 local input = m.array("Point", 8);
 local output = m.array("Point", 8);
 input.set(0, { x = 3.0, y = 4.0 });
@@ -68,14 +68,21 @@ m.transform(input, output, 1, 2.0);
 print(output.get(0).x + "\n"); // 6
 ```
 
+`import("path.sqk")` compiles the kernel module once per VM, caches its export
+table, and resolves relative paths against the calling script (falling back to
+the working directory and `SQGI_APP_SHARE` in packaged apps). Multiple scripts
+that `import` the same `.sqk` file share the same compiled module and can pass
+each other's typed buffers and class instances.
+
 For in-memory source, use `sqgi.kernel.compile(source, optional_filename)`.
-`load(path)` resolves paths against the process working directory, then falls
-back to `SQGI_APP_SHARE` for relative paths in packaged applications. Paths are
-not relative to the importing script. `sqgipkg` automatically bundles literal
-`sqgi.kernel.load("path.sqk")` references from staged scripts; computed paths
-require an explicit `files` mapping. Only `export` functions become module functions; class names become constructors.
-Helper functions must be defined before callers. Closures and typed buffers
-retain the compiled module independently of the module table's lifetime.
+`sqgi.kernel.load(path)` is also available for uncached CWD-relative loading.
+`sqgipkg` automatically bundles literal `import("path.sqk")` and
+`sqgi.kernel.load("path.sqk")` references (along with transitive `.sqk`
+`import "..."` dependencies); computed paths require an explicit `files`
+mapping. Only `export` functions become module functions; class names become
+constructors. Helper functions must be defined before callers. Closures and
+typed buffers retain the compiled module independently of the module table's
+lifetime.
 
 The [geometry example](https://github.com/supercamel/sqgi/blob/master/demo/kernels/geometry.sqk) also demonstrates
 helper functions and reduction over struct fields.

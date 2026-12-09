@@ -36,9 +36,44 @@ class SqgiPkgStaging extends Base.SqgiPkgRecipes {
         this.report_inc(opts, "script_links")
     }
 
+    function stage_kernel_file(opts, appdir, src_abs, dest_rel, staged) {
+        dest_rel = this.relative_dest(dest_rel)
+        if (this.table_get(staged, dest_rel, false)) return
+        if (!this.path_exists(src_abs)) this.fail("kernel source not found: " + src_abs)
+        this.copy_into_appdir(src_abs, appdir, dest_rel, "kernel source")
+        staged[dest_rel] <- true
+        this.report_inc(opts, "resources")
+
+        foreach (imp in this.kernel_import_literals(src_abs)) {
+            if (!this.is_local_kernel_import(imp)) continue
+            local rel = this.normalize_script_import_path(imp)
+            local dep_src = GLib.build_filenamev([this.dirname(src_abs), rel])
+            if (!this.path_exists(dep_src))
+                this.fail("imported kernel not found: " + imp + " from " + src_abs)
+            local dep_dest = this.script_dest_for_import(dest_rel, imp)
+            this.stage_kernel_file(opts, appdir, dep_src, dep_dest, staged)
+        }
+    }
+
     function stage_script_imports(opts, appdir, src_abs, dest_rel, staged, source_root = null, dest_root_rel = null) {
         this.stage_script_kernels(opts, appdir, src_abs, staged)
         foreach (import_path in this.script_import_literals(src_abs)) {
+            if (this.is_local_kernel_import(import_path)) {
+                local path = this.normalize_script_import_path(import_path)
+                local dep_src = GLib.build_filenamev([this.dirname(src_abs), path])
+                local dep_dest = this.script_dest_for_import(dest_rel, import_path)
+                if (!this.path_exists(dep_src) && source_root != null) {
+                    local rooted = GLib.build_filenamev([source_root, path])
+                    if (this.path_exists(rooted)) {
+                        dep_src = rooted
+                        dep_dest = this.script_dest_for_import(dest_rel, import_path, dest_root_rel)
+                    }
+                }
+                if (!this.path_exists(dep_src))
+                    this.fail("imported kernel not found: " + import_path + " from " + src_abs)
+                this.stage_kernel_file(opts, appdir, dep_src, dep_dest, staged)
+                continue
+            }
             if (!this.is_local_script_import(import_path)) continue
 
             local path = this.normalize_script_import_path(import_path)
@@ -70,10 +105,7 @@ class SqgiPkgStaging extends Base.SqgiPkgRecipes {
             if (!this.path_exists(src))
                 this.fail("kernel source not found: " + path + " from " + src_abs)
             local dest = GLib.build_filenamev([this.app_script_root_rel(opts), relative])
-            if (this.table_get(staged, dest, false)) continue
-            this.copy_into_appdir(src, appdir, dest, "kernel source")
-            staged[dest] <- true
-            this.report_inc(opts, "resources")
+            this.stage_kernel_file(opts, appdir, src, dest, staged)
         }
     }
 
