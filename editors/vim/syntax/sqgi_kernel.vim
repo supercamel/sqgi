@@ -8,10 +8,10 @@ syntax match sqgiOperator /[+*\/%=!<>?&|^~:-]/
 syntax match sqgiNumber /\<0[xX][0-9a-fA-F]\+\>/
 syntax match sqgiNumber /\<\d\+\%(\.\d*\)\?\%([eE][+-]\?\d\+\)\?\>/
 syntax match sqgiNumber /\%(\w\|\.\)\@<!\.\d\+\%([eE][+-]\?\d\+\)\?\>/
-syntax keyword sqgiKeyword export struct class in inout if else for while return require
+syntax keyword sqgiKeyword export import const function local struct class this in inout if else for while return require
 syntax keyword sqgiType i64 f64 bool void
-syntax keyword sqgiConstant true false
-syntax keyword sqgiBuiltin abs acos acosh asin asinh atan atan2 atanh cbrt ceil copysign cos cosh erf erfc exp exp2 expm1 fabs floor fmax fmin fmod hypot isfinite isinf isnan lgamma log log10 log1p log2 pow remainder round signbit sin sinh sqrt tan tanh tgamma trunc
+syntax keyword sqgiConstant true false PI E TAU HALF_PI SQRT2 LN2 LN10
+syntax keyword sqgiBuiltin abs acos acosh asin asinh atan atan2 atanh cbrt ceil clamp copysign cos cosh deg2rad erf erfc exp exp2 expm1 fabs floor fmax fmin fmod hypot isfinite isinf isnan lerp lgamma log log10 log1p log2 max min pow rad2deg remainder round sign signbit sin sinh sqrt tan tanh tgamma trunc wrap
 syntax match sqgiEscape /\\./ contained
 syntax region sqgiString start=/"/ skip=/\\./ end=/"/ oneline contains=sqgiEscape,@Spell
 syntax region sqgiCharacter start=/'/ skip=/\\./ end=/'/ oneline contains=sqgiEscape

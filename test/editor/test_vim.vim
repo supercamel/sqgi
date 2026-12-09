@@ -50,7 +50,10 @@ call assert_equal('sqgi_kernel', &filetype)
 call setline(1, ['export f64 length(f64 x) {',
       \ '  require(isfinite(x)); return sqrt(x) % .5;',
       \ '}', 'struct Point { i64 x; bool valid; };',
-      \ '// sqrt(f64)', 'f64 sqrtish = 1;'])
+      \ '// sqrt(f64)', 'f64 sqrtish = 1;',
+      \ 'import "math.sqk"',
+      \ 'const SCALE = PI * 2.0',
+      \ 'export function norm(x: f64): f64 { local y = clamp(deg2rad(x), -TAU, TAU); return y }'])
 call s:Group(1, 'export', 'sqgiKeyword')
 call s:Group(1, 'f64', 'sqgiType')
 call s:Group(1, 'length', 'sqgiFunction')
@@ -64,6 +67,14 @@ call s:Group(4, 'i64', 'sqgiType')
 call s:Group(4, 'bool', 'sqgiType')
 call s:Group(5, 'sqrt', 'sqgiComment')
 call s:Group(6, 'sqrtish', '')
+call s:Group(7, 'import', 'sqgiKeyword')
+call s:Group(8, 'const', 'sqgiKeyword')
+call s:Group(8, 'PI', 'sqgiConstant')
+call s:Group(9, 'function', 'sqgiKeyword')
+call s:Group(9, 'local', 'sqgiKeyword')
+call s:Group(9, 'clamp', 'sqgiBuiltin')
+call s:Group(9, 'deg2rad', 'sqgiBuiltin')
+call s:Group(9, 'TAU', 'sqgiConstant')
 setlocal filetype=text
 doautocmd BufRead sqgi-editor-test.sqk
 call assert_equal('text', &filetype)
