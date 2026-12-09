@@ -645,11 +645,9 @@ static SQInteger gen_prepcall(SQVM *vm, SQClosure *cur_clo, SQInteger stackbase,
 
 // Cold epilogue for inline fast direct call when callee did not take the fast return path
 // (either st != SQ_JIT_NATIVE_RETURNED, or vm->_openouters != NULL).
-// Note: inline fast push wrote raw OT_CLOSURE + clo to ci->_closure WITHOUT AddRef,
-// so we AddRef clo first to transfer real ownership to ci->_closure before LeaveFrame/ET_RESUME_VM.
+// Inline fast push already owns a reference on ci->_closure.
 static SQInteger gen_direct_call_epilogue(SQVM *vm, SQClosure *clo, SQInteger newbase, SQInteger nargs,
                                           SQInteger st, SQObjectPtr *out) {
-    clo->_uiRef++;
     if(st == SQ_JIT_NATIVE_RETURNED) {
         vm->LeaveFrame();
         return 1;
@@ -2933,8 +2931,10 @@ struct GenEmitter {
                               : LLVMBuildLoad2(b, pointer, byte_gep(fp_p, (SQInteger)offsetof(SQFunctionProto, _instructions), "insp"), "ins");
         LLVMBuildStore(b, lits, byte_gep(nci, (SQInteger)offsetof(SQVM::CallInfo, _literals), "clitp"));
         LLVMBuildStore(b, insns, byte_gep(nci, (SQInteger)offsetof(SQVM::CallInfo, _ip), "cipp"));
-        // Store raw OT_CLOSURE + clo_ptr into nci->_closure WITHOUT refcount churn!
+        // Own a reference on nci->_closure so tail-call deopt / LeaveFrame can never drop clo_ptr to 0 prematurely!
         auto nci_clo = byte_gep(nci, (SQInteger)offsetof(SQVM::CallInfo, _closure), "cclop");
+        auto clo_rp = byte_gep(clo_ptr, (SQInteger)offsetof(SQRefCounted, _uiRef), "clorp");
+        LLVMBuildStore(b, LLVMBuildAdd(b, LLVMBuildLoad2(b, word, clo_rp, "clor"), integer(1), "clor1"), clo_rp);
         LLVMBuildStore(b, LLVMConstInt(tag_ty, OT_CLOSURE, false), slot_type_ptr(nci_clo));
         LLVMBuildStore(b, LLVMBuildPtrToInt(b, clo_ptr, word, "cloi"), slot_val_ptr(nci_clo));
 
@@ -2965,8 +2965,7 @@ struct GenEmitter {
         auto cstk2 = LLVMBuildLoad2(b, pointer, byte_gep(vm_p, (SQInteger)offsetof(SQVM, _callsstack), "cstk2p"), "cstk2");
         auto nci2 = LLVMBuildGEP2(b, i8, cstk2, &ci_off, 1, "nci2");
         auto nci2_clo = byte_gep(nci2, (SQInteger)offsetof(SQVM::CallInfo, _closure), "cclo2p");
-        LLVMBuildStore(b, LLVMConstInt(tag_ty, OT_NULL, false), slot_type_ptr(nci2_clo));
-        LLVMBuildStore(b, integer(0), slot_val_ptr(nci2_clo));
+        null_slot_fast(nci2_clo);
         auto prev_css_off = LLVMBuildMul(b, LLVMBuildSub(b, css, integer(1), "pcss"), integer((SQInteger)sizeof(SQVM::CallInfo)), "pcio");
         auto prev_ci2 = LLVMBuildGEP2(b, i8, cstk2, &prev_css_off, 1, "pci2");
         LLVMBuildStore(b, css, css_p);

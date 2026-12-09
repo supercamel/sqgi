@@ -246,7 +246,6 @@ typedef SQInteger (*IRDirectFn)(SQVM *, SQClosure *, SQInteger, SQObjectPtr *);
 
 static SQInteger ir_direct_call_epilogue(SQVM *vm, SQClosure *clo, SQInteger newbase, SQInteger nargs,
                                          SQInteger st, SQObjectPtr *out) {
-    clo->_uiRef++;
     if(st == SQ_JIT_NATIVE_RETURNED) {
         vm->LeaveFrame();
         return 1;
@@ -488,6 +487,7 @@ struct IRInst {
     SQFloat imm_f = 0.0;
     uintptr_t imm_ptr = 0;
     SQClass *cls = nullptr;
+    std::vector<SQClass *> extra_cls;
     SQString *key = nullptr;
     SQInteger field_idx = -1;
     int subop = 0;
@@ -775,8 +775,8 @@ struct IRBuilder {
     IRFunc &F;
     SSAVars ssa;
     static constexpr SQInteger MAX_INLINE_DEPTH = 8;
-    static constexpr SQInteger MAX_CALLEE_INSNS = 280;
-    static constexpr size_t    MAX_IR_NODES     = 5000;
+    static constexpr SQInteger MAX_CALLEE_INSNS = 65;
+    static constexpr size_t    MAX_IR_NODES     = 8000;
 
     struct ActiveFrame {
         SQFunctionProto *proto = nullptr;
@@ -971,10 +971,25 @@ struct IRBuilder {
         return false;
     }
 
+    bool find_const_string_key_ssa(SQFunctionProto *fp, const SQBytecodeAnalysis &an,
+                                   SQInteger ip, SQInteger key_reg, IRVal key_val, SQString *&out_str) {
+        if(find_const_string_key(fp, an, ip, key_reg, out_str)) return true;
+        if(key_val >= 0 && key_val < (IRVal)F.insts.size() && F.insts[key_val].op == IR_K_BOXED_LIT) {
+            const SQObjectPtr *lit = (const SQObjectPtr *)(uintptr_t)F.insts[key_val].imm_ptr;
+            if(lit && sq_type(*lit) == OT_STRING) {
+                out_str = _string(*lit);
+                return true;
+            }
+        }
+        return false;
+    }
+
     bool can_inline(SQFunctionProto *cfp, SQInteger depth) {
         if(depth >= MAX_INLINE_DEPTH || !cfp) return false;
         if(cfp->_ninstructions > MAX_CALLEE_INSNS || !ir_proto_opcodes_ok(cfp)) return false;
-        if(F.insts.size() >= MAX_IR_NODES) return false;
+        if(F.insts.size() >= 4000) return false;
+        if(F.insts.size() >= 2000 && cfp->_ninstructions > 80) return false;
+        if(F.insts.size() >= 800 && cfp->_ninstructions > 150) return false;
         for(SQFunctionProto *ap : active_protos) if(ap == cfp) return false;
         return true;
     }
@@ -1482,7 +1497,8 @@ struct IRBuilder {
                 SQInteger recv_reg = (i.op == _OP_GETK) ? i._arg2 : i._arg1;
                 bool is_k = (i.op == _OP_GETK);
                 SQString *key_str = nullptr;
-                bool has_str_key = find_const_string_key(fp, cur_af.analysis, ip, is_k ? -1 : i._arg2, key_str);
+                bool has_str_key = find_const_string_key_ssa(fp, cur_af.analysis, ip, is_k ? -1 : i._arg2,
+                                                             is_k ? -1 : rread(i._arg2), key_str);
                 IRVal rv = rread(recv_reg);
                 // Table GETK on virtual/local NEW_TABLE only (non-virtual tables fall back to general tier for exact release/delegate semantics)
                 if(has_str_key && F.insts[rv].op == IR_BOX && F.insts[rv].imm_i == OT_TABLE &&
@@ -1572,10 +1588,26 @@ struct IRBuilder {
                     rwrite(i._arg0, gv);
                     break;
                 }
+                // Table member read (e.g. `fm.forces`, `res.moment`)
+                if(has_str_key && fb && ip < (SQInteger)fb->sites.size() && fb->sites[ip].lhs_types == SQ_FB_TABLE) {
+                    int32_t did = snapshot_deopt(cur_bb, ip);
+                    IRVal tp = ensure_ptr(cur_bb, rv, OT_TABLE, did);
+                    IRVal gv = F.emit(cur_bb, IR_TABLE_GETK, T_BOXED, {tp}, did);
+                    F.insts[gv].key = key_str;
+                    rwrite(i._arg0, gv);
+                    break;
+                }
                 // Delegate / roottable lookup via OT_INSTANCE (immutable class/closure/float constants like `Vector`/`Quaternion`/`TAU`/`PI`)
+                bool known_ctor_miss = (is_k && has_str_key && i._arg1 == 0 && known_ctor_cls != nullptr &&
+                                        known_ctor_inst >= 0 && known_ctor_cls->_locked);
+                if(known_ctor_miss) {
+                    SQObjectPtr tmp_m;
+                    if(known_ctor_cls->_members->Get(SQObjectPtr(key_str), tmp_m)) known_ctor_miss = false;
+                }
                 if(is_k && has_str_key && sample_clo && sample_clo->_root &&
-                   sq_type(sample_clo->_root->_obj) == OT_TABLE && fb && ip < (SQInteger)fb->sites.size() &&
-                   (fb->sites[ip].lhs_types & SQ_FB_INSTANCE) && fb->sites[ip].shape_count == 0) {
+                   sq_type(sample_clo->_root->_obj) == OT_TABLE &&
+                   (known_ctor_miss || (fb && ip < (SQInteger)fb->sites.size() &&
+                    (fb->sites[ip].lhs_types & SQ_FB_INSTANCE) && fb->sites[ip].shape_count == 0))) {
                     SQTable *rtbl = _table(sample_clo->_root->_obj);
                     SQObjectPtr rv_root;
                     if(!rtbl->_delegate && rtbl->Get(SQObjectPtr(key_str), rv_root) &&
@@ -1602,7 +1634,8 @@ struct IRBuilder {
                         break;
                     }
                 }
-                if(fb && ip < (SQInteger)fb->sites.size() && fb->sites[ip].lhs_types == 0) {
+                if((!fb && known_ctor_cls != nullptr && recv_reg != 0) ||
+                   (fb && ip < (SQInteger)fb->sites.size() && fb->sites[ip].lhs_types == 0)) {
                     emit_deopt_term(cur_bb, ip);
                     break;
                 }
@@ -1614,7 +1647,7 @@ struct IRBuilder {
                     break;
                 }
                 SQString *key_str = nullptr;
-                if(!find_const_string_key(fp, cur_af.analysis, ip, i._arg2, key_str)) {
+                if(!find_const_string_key_ssa(fp, cur_af.analysis, ip, i._arg2, rread(i._arg2), key_str)) {
                     if(fb && ip < (SQInteger)fb->sites.size() && fb->sites[ip].lhs_types == 0) {
                         emit_deopt_term(cur_bb, ip);
                         break;
@@ -1808,16 +1841,103 @@ struct IRBuilder {
                     stack_frames.back().prep_map.erase(pmit);
                 }
                 SQInteger deopt_ip = (pi.prep_ip >= 0) ? pi.prep_ip : ip;
-                if(!fb || ip >= (SQInteger)fb->sites.size()) { pop_frame(); return false; }
+                // Static-type / ctor fast path for `num.tofloat()` / `num.tointeger()` even if callee feedback isn't allocated yet!
+                if(pi.prep_ip >= 0 && i._arg3 == 1 && pi.key && pi.recv_val >= 0 &&
+                   (known_ctor_cls != nullptr ||
+                    (F.insts[pi.recv_val].op == IR_BOX &&
+                     (F.insts[pi.recv_val].imm_i == OT_FLOAT || F.insts[pi.recv_val].imm_i == OT_INTEGER))) &&
+                   sq_type(F.ss->_number_default_delegate) == OT_TABLE) {
+                    const SQChar *ks = _stringval(SQObjectPtr(pi.key));
+                    if(scstrcmp(ks, _SC("tofloat")) == 0 || scstrcmp(ks, _SC("tointeger")) == 0) {
+                        SQObjectPtr dval;
+                        if(_table(F.ss->_number_default_delegate)->Get(SQObjectPtr(pi.key), dval) &&
+                           sq_type(dval) == OT_NATIVECLOSURE && !_nativeclosure(dval)->_env) {
+                            F.needs_epoch = true;
+                            int32_t did = snapshot_deopt(cur_bb, deopt_ip);
+                            F.emit(cur_bb, IR_GUARD_EPOCH, T_VOID, {}, did);
+                            IRVal builtin_res = -1;
+                            if(scstrcmp(ks, _SC("tofloat")) == 0) {
+                                IRVal fv = ensure_float(cur_bb, pi.recv_val, did);
+                                builtin_res = emit_box(cur_bb, fv, OT_FLOAT);
+                            } else if(F.insts[pi.recv_val].imm_i == OT_INTEGER) {
+                                builtin_res = pi.recv_val;
+                            } else {
+                                IRVal fv = ensure_float(cur_bb, pi.recv_val, did);
+                                builtin_res = emit_box(cur_bb, F.emit(cur_bb, IR_FTOI, T_INT, {fv}), OT_INTEGER);
+                            }
+                            if(is_tail) {
+                                if(stack_frames.size() == 1) {
+                                    F.emit(cur_bb, IR_RET, T_VOID, {builtin_res});
+                                    F.blocks[cur_bb].terminated = true;
+                                } else {
+                                    ssa.write_var(cur_af.ret_var, cur_bb, builtin_res);
+                                    F.add_edge(cur_bb, cur_af.ret_bb);
+                                    IRVal jb = F.emit(cur_bb, IR_BR, T_VOID); F.insts[jb].succ0 = cur_af.ret_bb;
+                                    F.blocks[cur_bb].terminated = true;
+                                }
+                            } else {
+                                rwrite(i._arg0, builtin_res);
+                            }
+                            break;
+                        }
+                    }
+                }
+                if(!fb || ip >= (SQInteger)fb->sites.size()) {
+                    if((known_ctor_cls != nullptr && pi.prep_ip >= 0 && pi.key &&
+                        scstrcmp(_stringval(SQObjectPtr(pi.key)), _SC("tofloat")) != 0 &&
+                        scstrcmp(_stringval(SQObjectPtr(pi.key)), _SC("tointeger")) != 0) ||
+                       (pi.prep_ip >= 0 && pi.recv_val >= 0 && F.insts[pi.recv_val].op == IR_K_NULL)) {
+                        emit_deopt_term(cur_bb, deopt_ip);
+                        break;
+                    }
+                    pop_frame(); return false;
+                }
                 const auto &sf = fb->sites[ip];
                 if(sf.call_count == 0) {
                     emit_deopt_term(cur_bb, deopt_ip);
                     break;
                 }
-                if(sf.call_count != 1 || sq_type(sf.calls[0].weak_target) != OT_WEAKREF) {
+                // Support monomorphic OR same-target polymorphic calls (e.g. inherited base-class methods across subclasses)!
+                std::vector<SQClass *> call_classes;
+                if(sf.call_count < 1 || sf.call_count > SQ_JIT_FB_MAX_POLY ||
+                   sq_type(sf.calls[0].weak_target) != OT_WEAKREF) {
                     pop_frame(); return false;
                 }
                 const SQObject &to = _weakref(sf.calls[0].weak_target)->_obj;
+                {
+                    bool same_target_ok = true;
+                    for(uint8_t ck = 0; ck < sf.call_count; ++ck) {
+                        if(sq_type(sf.calls[ck].weak_target) != OT_WEAKREF) { same_target_ok = false; break; }
+                        const SQObject &tk = _weakref(sf.calls[ck].weak_target)->_obj;
+                        if(sq_type(tk) != sq_type(to) || _rawval(tk) != _rawval(to)) { same_target_ok = false; break; }
+                        if(sf.call_count > 1) {
+                            if(pi.prep_ip < 0 || sq_type(sf.calls[ck].weak_class) != OT_WEAKREF ||
+                               sq_type(_weakref(sf.calls[ck].weak_class)->_obj) != OT_CLASS) {
+                                same_target_ok = false; break;
+                            }
+                            SQClass *cc = _class(_weakref(sf.calls[ck].weak_class)->_obj);
+                            if(!cc->_locked) { same_target_ok = false; break; }
+                            call_classes.push_back(cc);
+                        } else if(sq_type(sf.calls[0].weak_class) == OT_WEAKREF &&
+                                  sq_type(_weakref(sf.calls[0].weak_class)->_obj) == OT_CLASS) {
+                            call_classes.push_back(_class(_weakref(sf.calls[0].weak_class)->_obj));
+                        }
+                    }
+                    if(!same_target_ok) { pop_frame(); return false; }
+                }
+                auto emit_call_class_guard = [&](IRVal rp, int32_t did) -> bool {
+                    if(call_classes.empty()) return false;
+                    for(SQClass *cc : call_classes) {
+                        if(!cc->_locked) return false;
+                        F.track_class(cc);
+                    }
+                    IRVal gc = F.emit(cur_bb, IR_GUARD_CLASS, T_VOID, {rp}, did);
+                    F.insts[gc].cls = call_classes[0];
+                    for(size_t ci = 1; ci < call_classes.size(); ++ci) {
+                        F.insts[gc].extra_cls.push_back(call_classes[ci]);
+                    }
+                    return true;
+                };
 
                 // Builtin shortcut: assert(cond [, msg]) -> guard cond truthy, else deopt to throw!
                 if(pi.prep_ip >= 0 && (i._arg3 == 2 || i._arg3 == 3) && sq_type(to) == OT_NATIVECLOSURE &&
@@ -1830,14 +1950,9 @@ struct IRBuilder {
                         F.needs_epoch = true;
                         int32_t did = snapshot_deopt(cur_bb, deopt_ip);
                         F.emit(cur_bb, IR_GUARD_EPOCH, T_VOID, {}, did);
-                        if(sq_type(sf.calls[0].weak_class) == OT_WEAKREF &&
-                           sq_type(_weakref(sf.calls[0].weak_class)->_obj) == OT_CLASS) {
-                            SQClass *mcls = _class(_weakref(sf.calls[0].weak_class)->_obj);
-                            if(!mcls->_locked) { pop_frame(); return false; }
-                            F.track_class(mcls);
+                        if(!call_classes.empty()) {
                             IRVal rp = ensure_ptr(cur_bb, pi.recv_val, OT_INSTANCE, did);
-                            IRVal gc = F.emit(cur_bb, IR_GUARD_CLASS, T_VOID, {rp}, did);
-                            F.insts[gc].cls = mcls;
+                            if(!emit_call_class_guard(rp, did)) { pop_frame(); return false; }
                         }
                         IRVal cond = ensure_bool(cur_bb, rread(i._arg2 + 1));
                         F.emit(cur_bb, IR_GUARD_TRUE, T_VOID, {cond}, did);
@@ -1923,16 +2038,11 @@ struct IRBuilder {
                     int mop = ir_match_native_math(nc, i._arg3, is_extra);
                     if(!mop) { pop_frame(); return false; }
                     int32_t did = snapshot_deopt(cur_bb, deopt_ip);
-                    if(pi.prep_ip >= 0 && sq_type(sf.calls[0].weak_class) == OT_WEAKREF &&
-                       sq_type(_weakref(sf.calls[0].weak_class)->_obj) == OT_CLASS) {
-                        SQClass *mcls = _class(_weakref(sf.calls[0].weak_class)->_obj);
-                        if(!mcls->_locked) { pop_frame(); return false; }
-                        F.track_class(mcls);
+                    if(pi.prep_ip >= 0 && !call_classes.empty()) {
                         F.needs_epoch = true;
                         F.emit(cur_bb, IR_GUARD_EPOCH, T_VOID, {}, did);
                         IRVal rp = ensure_ptr(cur_bb, pi.recv_val, OT_INSTANCE, did);
-                        IRVal gc = F.emit(cur_bb, IR_GUARD_CLASS, T_VOID, {rp}, did);
-                        F.insts[gc].cls = mcls;
+                        if(!emit_call_class_guard(rp, did)) { pop_frame(); return false; }
                     } else if(pi.prep_ip < 0) {
                         IRVal fp_v = ensure_ptr(cur_bb, rread(i._arg1), OT_NATIVECLOSURE, did);
                         IRVal eq = F.emit(cur_bb, IR_ICMP, T_BOOL, {fp_v, emit_k_ptr(cur_bb, (uintptr_t)nc)});
@@ -2026,21 +2136,20 @@ struct IRBuilder {
                     SQClosure *ctor = _closure(ctor_obj);
                     SQFunctionProto *cfp = ctor->_function;
                     SQInteger min_a = cfp->_nparameters - cfp->_ndefaultparams;
-                    if(ctor->_env || i._arg3 < min_a || i._arg3 > cfp->_nparameters || !can_inline(cfp, depth + 1)) {
+                    bool ctor_can_inline = can_inline(cfp, depth + 1) ||
+                        (depth + 1 < MAX_INLINE_DEPTH && cfp->_ninstructions <= 80 &&
+                         ir_proto_opcodes_ok(cfp) && F.insts.size() + 200 < MAX_IR_NODES &&
+                         std::find(active_protos.begin(), active_protos.end(), cfp) == active_protos.end());
+                    if(ctor->_env || i._arg3 < min_a || i._arg3 > cfp->_nparameters || !ctor_can_inline) {
                         pop_frame(); return false;
                     }
                     F.track_class(cls);
                     F.needs_epoch = true;
                     int32_t did = snapshot_deopt(cur_bb, deopt_ip);
                     F.emit(cur_bb, IR_GUARD_EPOCH, T_VOID, {}, did);
-                    if(pi.prep_ip >= 0 && sq_type(sf.calls[0].weak_class) == OT_WEAKREF &&
-                       sq_type(_weakref(sf.calls[0].weak_class)->_obj) == OT_CLASS) {
-                        SQClass *mcls = _class(_weakref(sf.calls[0].weak_class)->_obj);
-                        if(!mcls->_locked) { pop_frame(); return false; }
-                        F.track_class(mcls);
+                    if(pi.prep_ip >= 0 && !call_classes.empty()) {
                         IRVal rp = ensure_ptr(cur_bb, pi.recv_val, OT_INSTANCE, did);
-                        IRVal gc = F.emit(cur_bb, IR_GUARD_CLASS, T_VOID, {rp}, did);
-                        F.insts[gc].cls = mcls;
+                        if(!emit_call_class_guard(rp, did)) { pop_frame(); return false; }
                     } else if(pi.prep_ip < 0) {
                         IRVal cp = ensure_ptr(cur_bb, rread(i._arg1), OT_CLASS, did);
                         IRVal eq = F.emit(cur_bb, IR_ICMP, T_BOOL, {cp, emit_k_ptr(cur_bb, (uintptr_t)cls)});
@@ -2105,17 +2214,12 @@ struct IRBuilder {
                     int32_t did = snapshot_deopt(cur_bb, deopt_ip);
                     IRVal clo_ptr = -1;
                     IRVal recv_box = -1;
-                    bool is_method = (pi.prep_ip >= 0 && sq_type(sf.calls[0].weak_class) == OT_WEAKREF &&
-                                      sq_type(_weakref(sf.calls[0].weak_class)->_obj) == OT_CLASS);
+                    bool is_method = (pi.prep_ip >= 0 && !call_classes.empty());
                     if(is_method) {
-                        SQClass *tcls = _class(_weakref(sf.calls[0].weak_class)->_obj);
-                        if(!tcls->_locked) { pop_frame(); return false; }
-                        F.track_class(tcls);
                         F.needs_epoch = true;
                         F.emit(cur_bb, IR_GUARD_EPOCH, T_VOID, {}, did);
                         IRVal rp = ensure_ptr(cur_bb, pi.recv_val, OT_INSTANCE, did);
-                        IRVal gc = F.emit(cur_bb, IR_GUARD_CLASS, T_VOID, {rp}, did);
-                        F.insts[gc].cls = tcls;
+                        if(!emit_call_class_guard(rp, did)) { pop_frame(); return false; }
                         clo_ptr = emit_k_ptr(cur_bb, (uintptr_t)tc);
                         recv_box = emit_box(cur_bb, rp, OT_INSTANCE);
                     } else if(pi.prep_ip < 0) {
@@ -2426,10 +2530,16 @@ static void opt_guards_and_fold(IRFunc &F) {
             } else if(ins.op == IR_GUARD_CLASS) {
                 IRVal p = ins.args[0];
                 auto it = st.known_cls.find(p);
-                if(it != st.known_cls.end() && it->second == ins.cls) {
-                    ins.dead = true;
-                } else {
-                    st.known_cls[p] = ins.cls;
+                if(ins.extra_cls.empty()) {
+                    if(it != st.known_cls.end() && it->second == ins.cls) {
+                        ins.dead = true;
+                    } else {
+                        st.known_cls[p] = ins.cls;
+                    }
+                } else if(it != st.known_cls.end()) {
+                    bool matched = (it->second == ins.cls);
+                    for(SQClass *ec : ins.extra_cls) if(it->second == ec) matched = true;
+                    if(matched) ins.dead = true;
                 }
             } else if(ins.op == IR_INSTANCEOF) {
                 IRVal lv = ins.args[0];
@@ -3133,6 +3243,21 @@ struct IRToLLVM {
                 }
             }
         }
+        // Track which IR values are referenced in live deopts (needed to know if IR_GET_FIELD can skip OT_WEAKREF check).
+        std::vector<bool> used_in_deopt(NI, false);
+        for(size_t d = 0; d < F.deopts.size(); ++d) {
+            if(!deopt_used[d]) continue;
+            const auto &di = F.deopts[d];
+            for(const auto &df : di.frames) {
+                if(df.clo_val >= 0 && df.clo_val < (IRVal)NI) used_in_deopt[df.clo_val] = true;
+                for(const auto &rv : df.regs) if(rv.second >= 0 && rv.second < (IRVal)NI) used_in_deopt[rv.second] = true;
+                for(const auto &pp : df.pending_preps) if(pp.recv_val >= 0 && pp.recv_val < (IRVal)NI) used_in_deopt[pp.recv_val] = true;
+            }
+            for(const auto &vo : di.virtual_objs) {
+                for(IRVal fv : vo.field_vals) if(fv >= 0 && fv < (IRVal)NI) used_in_deopt[fv] = true;
+                for(const auto &te : vo.table_entries) if(te.second >= 0 && te.second < (IRVal)NI) used_in_deopt[te.second] = true;
+            }
+        }
         // Only retain IR_GET_FIELD / IR_ARR_GET / IR_TABLE_GETK in an owned alloca if:
         //  1) it is NOT solely consumed by scalar unbox guards, AND
         //  2) a mutation/call can execute between its definition and a use (e.g. `swap_with`).
@@ -3177,6 +3302,7 @@ struct IRToLLVM {
                 const IRInst &ins = F.insts[id];
                 if(ins.dead) continue;
                 bool needs_own = (ins.op == IR_NEW_INST || ins.op == IR_NEW_TABLE) ||
+                    (ins.op == IR_CALL_DIRECT && !only_scalar_use[id] && (max_use_mut[id] > def_mut[id] || used_in_deopt[id])) ||
                     ((ins.op == IR_GET_FIELD || ins.op == IR_ARR_GET || ins.op == IR_TABLE_GETK || ins.op == IR_CLASS_GETK) &&
                      !only_scalar_use[id] && max_use_mut[id] > def_mut[id]);
                 if(needs_own) {
@@ -3333,7 +3459,11 @@ struct IRToLLVM {
                 }
                 case IR_GUARD_CLASS: {
                     auto cp = LLVMBuildLoad2(b, ptr, byte_gep(vals[ins.args[0]], (SQInteger)offsetof(SQInstance, _class), "cp"), "cls");
-                    emit_guard(LLVMBuildICmp(b, LLVMIntEQ, cp, ptr_const((uintptr_t)ins.cls), "cm"), ins.deopt_id);
+                    auto ok = LLVMBuildICmp(b, LLVMIntEQ, cp, ptr_const((uintptr_t)ins.cls), "cm");
+                    for(SQClass *ec : ins.extra_cls) {
+                        ok = LLVMBuildOr(b, ok, LLVMBuildICmp(b, LLVMIntEQ, cp, ptr_const((uintptr_t)ec), "cme"), "cmo");
+                    }
+                    emit_guard(ok, ins.deopt_id);
                     break;
                 }
                 case IR_GUARD_CLO_PROTO: {
@@ -3440,31 +3570,38 @@ struct IRToLLVM {
                     auto fsp = byte_gep(vals[ins.args[0]], (SQInteger)offsetof(SQInstance, _values) + ins.field_idx * (SQInteger)sizeof(SQObjectPtr), "fsp");
                     auto raw_t = LLVMBuildLoad2(b, tag_ty, slot_type_ptr(fsp), "ft");
                     auto raw_v = LLVMBuildLoad2(b, word, slot_val_ptr(fsp), "fv");
-                    // Dereference OT_WEAKREF transparently (matches Squirrel's _realval)!
-                    auto is_wr = LLVMBuildICmp(b, LLVMIntEQ, raw_t, LLVMConstInt(tag_ty, OT_WEAKREF, false), "iwr");
-                    auto wr_bb = LLVMAppendBasicBlockInContext(c, fn, "gf_wr");
-                    auto dn_bb = LLVMAppendBasicBlockInContext(c, fn, "gf_dn");
-                    LLVMBasicBlockRef from_bb = LLVMGetInsertBlock(b);
-                    LLVMBuildCondBr(b, is_wr, wr_bb, dn_bb);
-                    LLVMPositionBuilderAtEnd(b, wr_bb);
-                    auto wr_p = LLVMBuildIntToPtr(b, raw_v, ptr, "wrp");
-                    auto obj_p = byte_gep(wr_p, (SQInteger)offsetof(SQWeakRef, _obj), "wro");
-                    auto dr_t = LLVMBuildLoad2(b, tag_ty, slot_type_ptr(obj_p), "wrt");
-                    auto dr_v = LLVMBuildLoad2(b, word, slot_val_ptr(obj_p), "wrv");
-                    LLVMBuildBr(b, dn_bb);
-                    LLVMPositionBuilderAtEnd(b, dn_bb);
-                    auto pt = LLVMBuildPhi(b, tag_ty, "gft");
-                    auto pv = LLVMBuildPhi(b, word, "gfv");
-                    LLVMValueRef tvs[2] = {raw_t, dr_t};
-                    LLVMValueRef vvs[2] = {raw_v, dr_v};
-                    LLVMBasicBlockRef pbs[2] = {from_bb, wr_bb};
-                    LLVMAddIncoming(pt, tvs, pbs, 2);
-                    LLVMAddIncoming(pv, vvs, pbs, 2);
-                    vals[id] = pt;
-                    box_vals[id] = pv;
+                    if(only_scalar_use[id] && !used_in_deopt[id]) {
+                        // Fast path: value is only ever consumed by scalar unbox guards (OT_FLOAT/INT/BOOL)
+                        // and not directly in any deopt snapshot; an OT_WEAKREF tag will naturally fail the guard!
+                        vals[id] = raw_t;
+                        box_vals[id] = raw_v;
+                    } else {
+                        // Dereference OT_WEAKREF transparently (matches Squirrel's _realval)!
+                        auto is_wr = LLVMBuildICmp(b, LLVMIntEQ, raw_t, LLVMConstInt(tag_ty, OT_WEAKREF, false), "iwr");
+                        auto wr_bb = LLVMAppendBasicBlockInContext(c, fn, "gf_wr");
+                        auto dn_bb = LLVMAppendBasicBlockInContext(c, fn, "gf_dn");
+                        LLVMBasicBlockRef from_bb = LLVMGetInsertBlock(b);
+                        LLVMBuildCondBr(b, is_wr, wr_bb, dn_bb);
+                        LLVMPositionBuilderAtEnd(b, wr_bb);
+                        auto wr_p = LLVMBuildIntToPtr(b, raw_v, ptr, "wrp");
+                        auto obj_p = byte_gep(wr_p, (SQInteger)offsetof(SQWeakRef, _obj), "wro");
+                        auto dr_t = LLVMBuildLoad2(b, tag_ty, slot_type_ptr(obj_p), "wrt");
+                        auto dr_v = LLVMBuildLoad2(b, word, slot_val_ptr(obj_p), "wrv");
+                        LLVMBuildBr(b, dn_bb);
+                        LLVMPositionBuilderAtEnd(b, dn_bb);
+                        auto pt = LLVMBuildPhi(b, tag_ty, "gft");
+                        auto pv = LLVMBuildPhi(b, word, "gfv");
+                        LLVMValueRef tvs[2] = {raw_t, dr_t};
+                        LLVMValueRef vvs[2] = {raw_v, dr_v};
+                        LLVMBasicBlockRef pbs[2] = {from_bb, wr_bb};
+                        LLVMAddIncoming(pt, tvs, pbs, 2);
+                        LLVMAddIncoming(pv, vvs, pbs, 2);
+                        vals[id] = pt;
+                        box_vals[id] = pv;
+                    }
                     auto oit = owned_alloc_slot.find(id);
                     if(oit != owned_alloc_slot.end()) {
-                        store_boxed_to_slot(oit->second, pt, pv);
+                        store_boxed_to_slot(oit->second, vals[id], box_vals[id]);
                     }
                     break;
                 }
@@ -3706,6 +3843,8 @@ struct IRToLLVM {
                         LLVMBuildStore(b, ptr_const((uintptr_t)known_fp->_literals), byte_gep(nci, (SQInteger)offsetof(SQVM::CallInfo, _literals), "clitp"));
                         LLVMBuildStore(b, ptr_const((uintptr_t)known_fp->_instructions), byte_gep(nci, (SQInteger)offsetof(SQVM::CallInfo, _ip), "cipp"));
                         auto nci_clo = byte_gep(nci, (SQInteger)offsetof(SQVM::CallInfo, _closure), "cclop");
+                        auto clo_rp = byte_gep(clo_ptr, (SQInteger)offsetof(SQRefCounted, _uiRef), "clorp");
+                        LLVMBuildStore(b, LLVMBuildAdd(b, LLVMBuildLoad2(b, word, clo_rp, "clor"), integer(1), "clor1"), clo_rp);
                         LLVMBuildStore(b, LLVMConstInt(tag_ty, OT_CLOSURE, false), slot_type_ptr(nci_clo));
                         LLVMBuildStore(b, LLVMBuildPtrToInt(b, clo_ptr, word, "cloi"), slot_val_ptr(nci_clo));
                         LLVMBuildStore(b, LLVMBuildAdd(b, css, integer(1), "css1"), css_p);
@@ -3732,8 +3871,7 @@ struct IRToLLVM {
                         auto cstk2 = LLVMBuildLoad2(b, ptr, byte_gep(vm_p, (SQInteger)offsetof(SQVM, _callsstack), "cstk2p"), "cstk2");
                         auto nci2 = LLVMBuildGEP2(b, i8, cstk2, &ci_off, 1, "nci2");
                         auto nci2_clo = byte_gep(nci2, (SQInteger)offsetof(SQVM::CallInfo, _closure), "cclo2p");
-                        LLVMBuildStore(b, LLVMConstInt(tag_ty, OT_NULL, false), slot_type_ptr(nci2_clo));
-                        LLVMBuildStore(b, integer(0), slot_val_ptr(nci2_clo));
+                        null_slot_fast(nci2_clo);
                         auto prev_css_off = LLVMBuildMul(b, LLVMBuildSub(b, css, integer(1), "pcss"), integer((SQInteger)sizeof(SQVM::CallInfo)), "pcio");
                         auto prev_ci2 = LLVMBuildGEP2(b, i8, cstk2, &prev_css_off, 1, "pci2");
                         LLVMBuildStore(b, css, css_p);
@@ -3765,6 +3903,10 @@ struct IRToLLVM {
                     }
                     vals[id] = LLVMBuildLoad2(b, tag_ty, slot_type_ptr(call_res), "crt");
                     box_vals[id] = LLVMBuildLoad2(b, word, slot_val_ptr(call_res), "crv");
+                    auto oit = owned_alloc_slot.find(id);
+                    if(oit != owned_alloc_slot.end()) {
+                        store_boxed_to_slot(oit->second, vals[id], box_vals[id]);
+                    }
                     break;
                 }
                 case IR_BR:
@@ -4148,8 +4290,15 @@ static bool compile_ir_impl(SQFunctionProto *p, SQObjectPtr * /*entry_stack*/,
         return false;
     }
     if(trace_ir) {
-        std::fprintf(stderr, "[sqjit-ir] COMPILED '%s' (blocks=%zu, insts=%zu, deopts=%zu, def_len=%d)\n",
-                     pname, rpo.size(), F.insts.size(), F.deopts.size(), F.needs_default_len ? 1 : 0);
+        size_t n_ni = 0, n_cd = 0, n_ip = 0;
+        for(IRBlockId bb : rpo) for(IRVal id : F.blocks[bb].insns) {
+            if(F.insts[id].dead) continue;
+            if(F.insts[id].op == IR_NEW_INST || F.insts[id].op == IR_NEW_TABLE) ++n_ni;
+            else if(F.insts[id].op == IR_CALL_DIRECT) ++n_cd;
+            else if(F.insts[id].op == IR_INPLACE_SET_INST) ++n_ip;
+        }
+        std::fprintf(stderr, "[sqjit-ir] COMPILED '%s' (blocks=%zu, insts=%zu, deopts=%zu, alloc=%zu, calls=%zu, inplace=%zu, owned=%zu)\n",
+                     pname, rpo.size(), F.insts.size(), F.deopts.size(), n_ni, n_cd, n_ip, lowerer.owned_allocas.size());
         if(dump_llvm && (std::strcmp(pname, "get_len") == 0 || std::strcmp(pname, "outer_call") == 0)) {
             LLVMDumpModule(mod);
         }

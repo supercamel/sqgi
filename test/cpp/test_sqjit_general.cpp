@@ -926,8 +926,73 @@ int main()
         sq_close(v);
     }
 
+    // 14. Typed SSA IR tier: IR_CALL_DIRECT return-value lifetime across subsequent direct calls,
+    //     returned-table _OP_GETK, and same-target polymorphic method dispatch across subclasses.
+    {
+        SQVM *v = sq_open(128);
+        SQJitContext &ctx = sqjit_context(v->_sharedstate);
+        ctx.enabled = true; ctx.precise_exits = true; ctx.threshold = 4;
+        CHECK(run(v, _SC(R"SQ(
+            class Box2 {
+                a = 0.0; b = 0.0
+                constructor(ia, ib) { this.a = ia; this.b = ib }
+            }
+            // Big enough to avoid inlining (>65 insns) so callers use IR_CALL_DIRECT:
+            function make_pair_heavy(x) {
+                local s = x
+                for (local i = 0; i < 4; i++) {
+                    s = s + 0.25
+                    s = s * 1.0
+                    s = s + 0.0
+                    s = s - 0.0
+                    s = s * 1.0
+                    s = s + 0.0
+                    s = s - 0.0
+                    s = s * 1.0
+                }
+                return { first = Box2(s, s + 1.0), second = Box2(s + 2.0, s + 3.0) }
+            }
+            function combine_two_calls(x) {
+                local t1 = make_pair_heavy(x)
+                local t2 = make_pair_heavy(x + 10.0)
+                return t1.first.a + t1.second.b + t2.first.a + t2.second.b
+            }
+            for (local i = 0; i < 32; i++) {
+                local r = combine_two_calls(1.0)
+                // t1: s=2 -> first.a=2, second.b=5; t2: s=12 -> first.a=12, second.b=15 => sum=34
+                if (r < 33.999999 || r > 34.000001) throw "direct call lifetime mismatch: " + r
+            }
+
+            // Same-target polymorphic inherited method across SubA / SubB, plus override in SubC:
+            class PolyBase {
+                v = 0.0
+                constructor(iv) { this.v = iv }
+                function helper() { return this.v * 2.0 }
+                function run_poly() { return this.helper() + 1.0 }
+            }
+            class PolySubA extends PolyBase { a = 1 }
+            class PolySubB extends PolyBase { b = 2 }
+            class PolySubC extends PolyBase {
+                function helper() { return this.v * 10.0 }
+            }
+            local sa = PolySubA(3.0)
+            local sb = PolySubB(4.0)
+            for (local i = 0; i < 32; i++) {
+                local obj = (i % 2 == 0) ? sa : sb
+                local r = obj.run_poly()
+                local exp = (i % 2 == 0) ? 7.0 : 9.0
+                if (r < exp - 1e-6 || r > exp + 1e-6) throw "poly inherited method mismatch: " + r
+            }
+            // SubC overrides helper() -> must deopt and return 51.0 (not 11.0)!
+            local sc = PolySubC(5.0)
+            local rc = sc.run_poly()
+            if (rc < 50.999999 || rc > 51.000001) throw "poly override deopt mismatch: " + rc
+        )SQ")), "typed SSA IR direct-call return lifetime, table GETK, and same-target polymorphic dispatch");
+        sq_close(v);
+    }
+
     if(failures == 0) {
-        fprintf(stdout, "[OK] general-purpose speculative LLVM JIT tier tests (13 groups)\n");
+        fprintf(stdout, "[OK] general-purpose speculative LLVM JIT tier tests (14 groups)\n");
     }
     return failures ? 1 : 0;
 }
