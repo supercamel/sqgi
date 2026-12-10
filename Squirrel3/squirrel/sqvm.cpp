@@ -19,7 +19,7 @@
 #ifdef SQ_ENABLE_JIT
 #include "jit/sqjit.h"
 #include "jit/sqjit_feedback.h"
-#define SQ_JIT_FB_CUR() ((jit_enabled && ci && sq_type(ci->_closure) == OT_CLOSURE && _closure(ci->_closure)->_function->_jit) ? _closure(ci->_closure)->_function->_jit->_feedback : (SQJitFeedback *)NULL)
+#define SQ_JIT_FB_CUR() ((jit_enabled && ci && sq_type(ci->_closure) == OT_CLOSURE && _closure(ci->_closure)->_function->_jit && _closure(ci->_closure)->_function->_jit->_feedback && _closure(ci->_closure)->_function->_jit->_feedback->active) ? _closure(ci->_closure)->_function->_jit->_feedback : (SQJitFeedback *)NULL)
 #define SQ_JIT_FB_IP() ((SQInteger)((ci->_ip - 1) - _closure(ci->_closure)->_function->_instructions))
 #define SQ_JIT_FB_ARITH(a, b) do { if(SQJitFeedback *fb = SQ_JIT_FB_CUR()) sqjit_feedback_record_arith(fb, SQ_JIT_FB_IP(), (a), (b)); } while(0)
 #else

@@ -58,12 +58,15 @@ SQRESULT sq_stackinfos(HSQUIRRELVM v, SQInteger level, SQStackInfos *si)
 
 void SQVM::Raise_Error(const SQChar *s, ...)
 {
-    va_list vl;
+    va_list vl, vl_len;
     va_start(vl, s);
-    SQInteger buffersize = (SQInteger)scstrlen(s)+(NUMBER_MAX_CHAR*2);
-    scvsprintf(_sp(sq_rsl(buffersize)),buffersize, s, vl);
+    va_copy(vl_len, vl);
+    int needed = scvsprintf(NULL, 0, s, vl_len);
+    va_end(vl_len);
+    SQInteger buffersize = (needed >= 0) ? ((SQInteger)needed + 1) : ((SQInteger)scstrlen(s) + (NUMBER_MAX_CHAR * 2));
+    scvsprintf(_sp(sq_rsl(buffersize)), buffersize, s, vl);
     va_end(vl);
-    _lasterror = SQString::Create(_ss(this),_spval,-1);
+    _lasterror = SQString::Create(_ss(this), _spval, -1);
 }
 
 void SQVM::Raise_Error(const SQObjectPtr &desc)

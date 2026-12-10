@@ -177,8 +177,7 @@ SQInteger instance_new(HSQUIRRELVM v) {
             const auto &f=h->module->functions[i];
             if(f.owner==r.name) {
                 std::string mname=f.name.substr(r.name.size()+1);
-                closure(v,mname.c_str(),invoke,h->module,i);
-                closure(v,(mname+"_async").c_str(),invoke_async,h->module,i);
+                closure(v,mname.c_str(),f.is_async?invoke_async:invoke,h->module,i);
             }
         }
         sq_setdelegate(v,-2); return 1;
@@ -518,8 +517,8 @@ void push_module(HSQUIRRELVM v,const std::shared_ptr<Module> &module) {
     for(size_t n=0;n<module->records.size();++n) if(module->records[n].is_class)
         closure(v,module->records[n].name.c_str(),instance_new,module,n);
     for(size_t n=0;n<module->functions.size();++n) if(module->functions[n].exported) {
-        closure(v,module->functions[n].name.c_str(),invoke,module,n);
-        closure(v,(module->functions[n].name+"_async").c_str(),invoke_async,module,n);
+        const auto &f=module->functions[n];
+        closure(v,f.name.c_str(),f.is_async?invoke_async:invoke,module,n);
     }
 }
 bool read_kernel_file(const std::string &path, std::string &out, std::string &err) {

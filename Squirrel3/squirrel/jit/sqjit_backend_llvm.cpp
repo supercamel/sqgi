@@ -18,6 +18,7 @@
 #include "sqjit_dynamic_array.h"
 #include "sqjit_object_inline.h"
 #include "sqjit_intrinsics.h"
+#include "sqjit_feedback.h"
 #include "sqjit_llvm_objects.h"
 #include "sqjit_llvm_general.h"
 #include "sqjit_backend.h"
@@ -1519,6 +1520,28 @@ SQJitCompileResult sqjit_backend_compile_proto(SQFunctionProto *p, SQObjectPtr *
         if(allow_side_exits && !native->_scalarized && sqjit_context(p->_sharedstate).precise_exits) {
             if(attempt.Finish(false).retryable && (!p->_jit || p->_jit->_fail_count < SQ_JIT_TRANSIENT_RETRY_LIMIT))
                 return attempt.Finish(false);
+            SQJitContext &gctx = sqjit_context(p->_sharedstate);
+            if(gctx.threshold >= 100 && p->_jit) {
+                bool has_loop = p->_jit->_loop_backedge_count > 0;
+                if(!has_loop) {
+                    for(SQInteger ip = 0; ip < p->_ninstructions; ++ip) {
+                        const SQInstruction &ins = p->_instructions[ip];
+                        if((ins.op == _OP_JMP || ins.op == _OP_JZ ||
+                            ins.op == _OP_FOREACH || ins.op == _OP_POSTFOREACH) &&
+                           ins._arg1 < 0) {
+                            has_loop = true;
+                            break;
+                        }
+                    }
+                }
+                if(!has_loop) {
+                    SQInteger general_threshold = gctx.threshold * 8;
+                    if(p->_jit->_hot_count < general_threshold && p->_jit->_feedback) {
+                        p->_jit->_feedback->next_compile_hot = general_threshold;
+                        return attempt.Finish(false);
+                    }
+                }
+            }
             if(sqjit_llvm_general_compile(p, stack, closure, native))
                 return SQJitCompileResult::Success(SQ_JIT_BACKEND_LLVM);
             auto result=sqjit_llvm_object_compile(p,0,p->_ninstructions-1,0,&native->_code,false);

@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(sqgi VERSION 0.3.0 LANGUAGES C CXX)
+project(sqgi VERSION 0.3.1 LANGUAGES C CXX)
 set(SQGI_VERSION "${PROJECT_VERSION}")
 
 # Single-configuration generators otherwise silently build without optimisation.
@@ -912,6 +912,8 @@ add_sqgi_nut_test(sqgi_test_jit_perf_correctness        test_jit_perf_correctnes
 add_sqgi_nut_test(sqgi_test_jit_perf_correctness_runtime test_jit_perf_correctness.nut)
 add_sqgi_nut_test(sqgi_test_jit_async_suspend           test_jit_async_suspend.nut)
 add_sqgi_nut_test(sqgi_test_jit_async_suspend_runtime   test_jit_async_suspend.nut)
+add_sqgi_nut_test(sqgi_test_jit_side_exit_bailout       test_jit_side_exit_bailout.nut)
+add_sqgi_nut_test(sqgi_test_jit_membercache_offset      test_jit_membercache_offset.nut)
 set(JIT_TESTS
     sqgi_test_jit_math
     sqgi_test_jit_math_runtime
@@ -922,7 +924,9 @@ set(JIT_TESTS
     sqgi_test_jit_perf_correctness
     sqgi_test_jit_perf_correctness_runtime
     sqgi_test_jit_async_suspend
-    sqgi_test_jit_async_suspend_runtime)
+    sqgi_test_jit_async_suspend_runtime
+    sqgi_test_jit_side_exit_bailout
+    sqgi_test_jit_membercache_offset)
 if(SQGI_HAS_NATIVE_JIT)
     add_sqgi_nut_test(sqgi_test_jit_native_runtime      test_jit_fastpath.nut)
     list(APPEND JIT_TESTS sqgi_test_jit_native_runtime)
@@ -949,6 +953,15 @@ set_tests_properties(sqgi_test_jit_async_suspend PROPERTIES
 set_tests_properties(sqgi_test_jit_async_suspend_runtime PROPERTIES
     ENVIRONMENT "${SQGI_TEST_ENV};SQGI_JIT=1;SQGI_JIT_THRESHOLD=2;SQGI_JIT_TRACE=0"
     PASS_REGULAR_EXPRESSION "test_jit_async_suspend.nut passed"
+)
+set_tests_properties(sqgi_test_jit_side_exit_bailout PROPERTIES
+    ENVIRONMENT "${SQGI_TEST_ENV};SQGI_JIT=1;SQGI_JIT_THRESHOLD=2;SQGI_JIT_TRACE=1"
+    PASS_REGULAR_EXPRESSION "test_jit_side_exit_bailout.nut passed"
+    FAIL_REGULAR_EXPRESSION "count=20"
+)
+set_tests_properties(sqgi_test_jit_membercache_offset PROPERTIES
+    ENVIRONMENT "${SQGI_TEST_ENV};SQGI_JIT=1;SQGI_JIT_IR=0"
+    PASS_REGULAR_EXPRESSION "jit membercache offset test passed"
 )
 if(SQGI_HAS_NATIVE_JIT)
     set_tests_properties(sqgi_test_jit_fastpath_runtime PROPERTIES
@@ -1120,6 +1133,10 @@ if(Python3_Interpreter_FOUND)
         add_test(NAME sqgi_test_kernel_packaging
             COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tools/sqgipkg_tests/test_kernel_packaging.py $<TARGET_FILE:sqgi-bin>)
         set_tests_properties(sqgi_test_kernel_packaging PROPERTIES LABELS "kernels;packaging" TIMEOUT 180)
+        add_test(NAME sqgi_test_kernel_cache
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/test/test_kernel_cache.py
+                ${CMAKE_CROSSCOMPILING_EMULATOR} $<TARGET_FILE:sqgi-bin>)
+        set_tests_properties(sqgi_test_kernel_cache PROPERTIES LABELS "kernel" TIMEOUT 60)
     endif()
     if(SQGI_HAS_NATIVE_JIT)
         add_test(NAME sqgi_test_jit_defaults

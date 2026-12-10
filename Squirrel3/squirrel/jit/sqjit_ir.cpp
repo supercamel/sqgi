@@ -276,7 +276,7 @@ static SQInteger ir_direct_call_epilogue(SQVM *vm, SQClosure *clo, SQInteger new
         SQFunctionProto *fp = clo->_function;
         SQInteger resume_ip = _integer(*out);
         if(resume_ip != -2) vm->ci->_ip = &fp->_instructions[resume_ip];
-        if(fp->_jit) fp->_jit->_side_exit_count++;
+        sqjit_record_side_exit(fp);
         SQInteger old_traps = vm->_suspended_traps;
         SQBool old_root = vm->_suspended_root;
         vm->_suspended_traps = 0;
@@ -364,7 +364,7 @@ static SQInteger ir_call_closure_direct(SQVM *vm, SQClosure *clo, SQInteger newb
         if(st == SQ_JIT_NATIVE_SIDE_EXIT) {
             SQInteger resume_ip = _integer(*out);
             if(resume_ip != -2) vm->ci->_ip = &fp->_instructions[resume_ip];
-            jit->_side_exit_count++;
+            sqjit_record_side_exit(fp);
             SQInteger old_traps = vm->_suspended_traps;
             SQBool old_root = vm->_suspended_root;
             vm->_suspended_traps = 0;
@@ -729,7 +729,7 @@ struct SSAVars {
 // ---------------- Pass 1: Bytecode -> Typed SSA IR + Inliner ----------------
 
 static bool ir_proto_opcodes_ok(SQFunctionProto *fp) {
-    if(!fp || fp->_bgenerator || fp->_varparams || fp->_ninstructions <= 0) return false;
+    if(!fp || fp->_bgenerator || fp->_varparams || fp->_ninstructions <= 0 || fp->_ninstructions > 256) return false;
     for(SQInteger ip = 0; ip < fp->_ninstructions; ++ip) {
         switch(fp->_instructions[ip].op) {
         case _OP_LINE: case _OP_LOAD: case _OP_DLOAD: case _OP_LOADINT:
@@ -4516,7 +4516,7 @@ static bool compile_ir_impl(SQFunctionProto *p, SQObjectPtr * /*entry_stack*/,
     }
     if(verr) LLVMDisposeMessage(verr);
 
-    checked_ir(artifact->shared_jit->run_o2_passes(mod));
+    checked_ir(artifact->shared_jit->run_o1_passes(mod));
     LLVMOrcThreadSafeModuleRef tsm = LLVMOrcCreateNewThreadSafeModule(mod, ts_ctx);
     mod = nullptr;
     ts_ctx = nullptr;

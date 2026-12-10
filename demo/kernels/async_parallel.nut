@@ -27,7 +27,7 @@ async function main() {
     // 1. Fan out 4 kernel runs in parallel across worker threads.
     local tasks = []
     foreach (samples in batches) {
-        tasks.append(m.process_batch_async(weights, samples, iterations))
+        tasks.append(m.process_batch(weights, samples, iterations))
     }
 
     local totals = await sqgi.all(tasks)
@@ -39,7 +39,7 @@ async function main() {
 
     // 2. Cooperatively cancel an unbounded worker kernel via task.cancel().
     local progress = m.array("i64", 1)
-    local job = m.search_until_cancelled_async(progress)
+    local job = m.search_until_cancelled(progress)
     await sqgi.sleep(15)
     job.cancel("demo timeout")
 

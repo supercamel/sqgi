@@ -212,11 +212,13 @@ std::shared_ptr<Executable> lower(const Function &f) {
         case Op::Tick: {
             e.raw({0x49,0x83,0x7c,0x24,0x10,0x00}); e.guard(0x85,BudgetError,i.line);
             e.raw({0x49,0xff,0x4c,0x24,0x10});
-            e.raw({0x49,0x8b,0x44,0x24,0x20, 0x48,0x85,0xc0}); // mov rax, [r12+0x20]; test rax, rax
-            size_t no_cancel=e.branch(0x84);                  // jz no_cancel
-            e.raw({0x48,0x83,0x38,0x00});                     // cmp qword ptr [rax], 0
-            e.guard(0x84,CancelledError,i.line);              // je ok; else CancelledError
-            e.patch(no_cancel,e.bytes.size());
+            if(f.needs_cancel) {
+                e.raw({0x49,0x8b,0x44,0x24,0x20, 0x48,0x85,0xc0}); // mov rax, [r12+0x20]; test rax, rax
+                size_t no_cancel=e.branch(0x84);                  // jz no_cancel
+                e.raw({0x48,0x83,0x38,0x00});                     // cmp qword ptr [rax], 0
+                e.guard(0x84,CancelledError,i.line);              // je ok; else CancelledError
+                e.patch(no_cancel,e.bytes.size());
+            }
             break;
         }
         case Op::Jump: e.branches.push_back({e.branch(),(size_t)i.immediate}); break;

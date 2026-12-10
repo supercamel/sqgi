@@ -3,6 +3,7 @@
 #include "sqfuncproto.h"
 #include "sqvm.h"
 #include "sqclosure.h"
+#include "sqstring.h"
 #include "sqjit.h"
 #include "sqjit_backend.h"
 #include "sqjit_platform.h"
@@ -98,9 +99,12 @@ static bool sqjit_compile_proto(SQFunctionProto *proto, SQObjectPtr *entry_stack
         if(entry) entry->compile_result = result;
     }
     if(!result) {
-        sqjit_diag_record_reject(proto, result);
         native->~SQJitNative();
         sq_vm_free(native, sizeof(SQJitNative));
+        if(jit->_feedback && jit->_feedback->next_compile_hot > jit->_hot_count) {
+            return false;
+        }
+        sqjit_diag_record_reject(proto, result);
         bool transient_reject = result.retryable;
         jit->_fail_count++;
         if(transient_reject && jit->_fail_count < SQ_JIT_TRANSIENT_RETRY_LIMIT) {
@@ -108,6 +112,7 @@ static bool sqjit_compile_proto(SQFunctionProto *proto, SQObjectPtr *entry_stack
         }
         else {
             jit->_eligibility = SQ_JIT_NEVER;
+            if(jit->_feedback) { delete jit->_feedback; jit->_feedback = NULL; }
         }
         if(ctx.collect_stats) {
             ctx.Diagnostics().total.proto_compile_failures++;
@@ -163,6 +168,37 @@ SQInteger sqjit_hot_threshold(SQVM *v)
     return ctx.threshold;
 }
 
+void sqjit_record_side_exit(SQFunctionProto *proto, bool inlined_callee_exit)
+{
+    if(!proto || !proto->_jit) return;
+    SQJitProto *jit = proto->_jit;
+    jit->_side_exit_count++;
+    if(jit->_feedback) jit->_feedback->active = true;
+    if(!jit->_entry || !jit->_entry->_is_general_tier) return;
+    const bool fb_changed = inlined_callee_exit ||
+        (jit->_feedback && jit->_feedback->version != jit->_compiled_fb_version);
+    const SQInteger max_gen = 2;
+    if((!fb_changed && jit->_side_exit_count >= 64) ||
+       (jit->_compile_gen >= max_gen && jit->_side_exit_count >= 64)) {
+        jit->_retired_entries.push_back(jit->_entry);
+        jit->_entry = NULL;
+        jit->_eligibility = SQ_JIT_NEVER;
+        if(jit->_feedback) { delete jit->_feedback; jit->_feedback = NULL; }
+        return;
+    }
+    if(fb_changed && jit->_side_exit_count >= 4 && jit->_compile_gen < max_gen) {
+        jit->_retired_entries.push_back(jit->_entry);
+        jit->_entry = NULL;
+        jit->_hot_count = 0;
+        if(jit->_feedback) jit->_feedback->next_compile_hot = 0;
+        jit->_side_exit_count = 0;
+        jit->_guard_fail_count = 0;
+        jit->_guard_backoff_until = 0;
+        jit->_guard_backoff_delay = 0;
+        jit->_compile_gen++;
+    }
+}
+
 void sqjit_on_function_enter(SQVM *v, SQFunctionProto *proto)
 {
     if(!v) { return; }
@@ -186,26 +222,43 @@ void sqjit_on_function_enter(SQVM *v, SQFunctionProto *proto)
     jit->_hot_count++;
     SQClosure *closure = (v && v->ci) ? _closure(v->ci->_closure) : NULL;
     SQObjectPtr *entry_stack = (v && v->ci) ? &v->_stack._vals[v->_stackbase] : NULL;
-    if(!jit->_feedback && !proto->_bgenerator && jit->_hot_count >= 1) {
+    SQInteger fb_threshold = ctx.threshold >= 100 ? 64 : 1;
+    if(!jit->_feedback && !proto->_bgenerator && jit->_eligibility != SQ_JIT_NEVER &&
+       (jit->_hot_count >= fb_threshold || jit->_loop_backedge_count >= (SQUnsignedInteger)fb_threshold)) {
         jit->_feedback = new SQJitFeedback(proto->_nparameters, proto->_ninstructions);
     }
-    if(jit->_feedback && entry_stack && (!jit->_entry || jit->_side_exit_count > 0)) {
+    if(jit->_feedback) {
+        bool want_fb = (ctx.threshold < 100) || (jit->_side_exit_count > 0) ||
+                       (jit->_hot_count <= fb_threshold + 192);
+        jit->_feedback->active = want_fb;
+    }
+    if(jit->_feedback && jit->_feedback->active && entry_stack && (!jit->_entry || jit->_side_exit_count > 0)) {
         sqjit_feedback_record_entry(jit->_feedback, entry_stack, proto->_nparameters);
     }
     if(jit->_entry && jit->_entry->_is_general_tier &&
        (jit->_side_exit_count >= 4 || jit->_guard_fail_count >= 4) &&
-       jit->_compile_gen < 4 && jit->_feedback &&
+       jit->_compile_gen < 2 && jit->_feedback &&
        (jit->_feedback->version != jit->_compiled_fb_version || jit->_guard_fail_count >= 4)) {
         // Feedback has widened or epoch invalidated: retire old entry safely and recompile.
         jit->_retired_entries.push_back(jit->_entry);
         jit->_entry = NULL;
+        jit->_hot_count = 0;
+        jit->_feedback->next_compile_hot = 0;
         jit->_side_exit_count = 0;
         jit->_guard_fail_count = 0;
         jit->_guard_backoff_until = 0;
         jit->_guard_backoff_delay = 0;
         jit->_compile_gen++;
     }
-    if(jit->_hot_count >= ctx.threshold && !jit->_entry && jit->_eligibility != SQ_JIT_NEVER) {
+    SQInteger effective_threshold = ctx.threshold;
+    if(ctx.threshold >= 100 && proto->_ninstructions > 64) {
+        SQInteger scale = proto->_ninstructions / 16;
+        if(scale > 32) scale = 32;
+        effective_threshold = ctx.threshold * scale;
+    }
+    SQInteger next_compile_hot = jit->_feedback ? jit->_feedback->next_compile_hot : 0;
+    if(jit->_hot_count >= effective_threshold && jit->_hot_count >= next_compile_hot &&
+       !jit->_entry && jit->_eligibility != SQ_JIT_NEVER) {
         if(ctx.collect_stats) {
             ctx.Diagnostics().total.proto_hot++;
             SQJitDiagProtoStats *entry = sqjit_diag_get_proto(proto);
@@ -214,8 +267,8 @@ void sqjit_on_function_enter(SQVM *v, SQFunctionProto *proto)
             }
         }
         if(ctx.trace) {
-            scprintf(_SC("[sqjit] hot proto '%s' reached JIT threshold\n"),
-                sqjit_diag_proto_name(proto));
+            scprintf(_SC("[sqjit] hot proto '%s' reached JIT threshold (hot=%lld, insns=%lld)\n"),
+                sqjit_diag_proto_name(proto), (long long)jit->_hot_count, (long long)proto->_ninstructions);
         }
         sqjit_compile_proto(proto, entry_stack, closure, jit);
     }
@@ -669,14 +722,16 @@ SQJitExecResult sqjit_try_execute_current(SQVM *v, SQObjectPtr &outres)
                 if(entry) entry->exec_side_exits++;
             }
             if(ctx.trace) {
-            scprintf(_SC("[sqjit] side-exit proto '%s' ip %lld (count=%lld, gen=%lld, fb_ver=%lld/%lld)\n"),
-                sqjit_diag_proto_name(proto), (long long)_integer(result),
+            const SQChar *src = sq_type(proto->_sourcename) == OT_STRING ? _stringval(proto->_sourcename) : _SC("?");
+            scprintf(_SC("[sqjit] side-exit proto '%s' (%s) ip %lld (count=%lld, gen=%lld, fb_ver=%lld/%lld)\n"),
+                sqjit_diag_proto_name(proto), src,
+                (long long)_integer(result),
                 (long long)(proto->_jit->_side_exit_count + 1),
                 (long long)proto->_jit->_compile_gen,
                 (long long)(proto->_jit->_feedback ? proto->_jit->_feedback->version : -1),
                 (long long)proto->_jit->_compiled_fb_version);
         }
-        proto->_jit->_side_exit_count++;
+        sqjit_record_side_exit(proto, true);
             if(proto->_jit->_compile_gen >= 4) {
                 sqjit_proto_note_guard_fail(proto, proto->_jit);
             }
@@ -699,14 +754,17 @@ SQJitExecResult sqjit_try_execute_current(SQVM *v, SQObjectPtr &outres)
             if(entry) entry->exec_side_exits++;
         }
         if(ctx.trace) {
-            scprintf(_SC("[sqjit] side-exit proto '%s' ip %lld (count=%lld, gen=%lld, fb_ver=%lld/%lld)\n"),
-                sqjit_diag_proto_name(proto), (long long)_integer(result),
+            const SQChar *src = sq_type(proto->_sourcename) == OT_STRING ? _stringval(proto->_sourcename) : _SC("?");
+            SQInteger line = proto->GetLine(&proto->_instructions[_integer(result)]);
+            scprintf(_SC("[sqjit] side-exit proto '%s' (%s:%lld) ip %lld op=%d (count=%lld, gen=%lld, fb_ver=%lld/%lld)\n"),
+                sqjit_diag_proto_name(proto), src, (long long)line,
+                (long long)_integer(result), (int)proto->_instructions[_integer(result)].op,
                 (long long)(proto->_jit->_side_exit_count + 1),
                 (long long)proto->_jit->_compile_gen,
                 (long long)(proto->_jit->_feedback ? proto->_jit->_feedback->version : -1),
                 (long long)proto->_jit->_compiled_fb_version);
         }
-        proto->_jit->_side_exit_count++;
+        sqjit_record_side_exit(proto, false);
         if(!native->_is_general_tier || proto->_jit->_compile_gen >= 4) {
             sqjit_proto_note_guard_fail(proto, proto->_jit);
         }
@@ -725,6 +783,9 @@ SQJitExecResult sqjit_try_execute_current(SQVM *v, SQObjectPtr &outres)
     }
     if(status != SQ_JIT_NATIVE_RETURNED) {
         return SQ_JIT_EXEC_ERROR;
+    }
+    if(proto->_jit && proto->_jit->_side_exit_count > 0) {
+        proto->_jit->_side_exit_count--;
     }
     v->_stack._vals[v->_stackbase] = result;
     if(v->Return(1, 0, v->temp_reg)) {

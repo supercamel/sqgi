@@ -46,6 +46,8 @@ struct Function {
     bool checked = false;
     int slots = 0;
     bool exported = false;
+    bool is_async = false;
+    bool needs_cancel = false;
     std::string owner; // class name for an instance method
     size_t argument_slots() const {
         size_t n = parameters.size();

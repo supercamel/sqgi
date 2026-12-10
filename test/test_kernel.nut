@@ -122,14 +122,17 @@ fails(function() { import("kernel/does-not-exist.sqk"); }, "cannot open");
     local async_mod = sqgi.kernel.compile(@"
         class Acc {
             total: i64
-            function add_n(n: i64): i64 {
+            async function add_n(n: i64): i64 {
                 for (local i = 0; i < n; i++) {
                     this.total++
                 }
                 return this.total
             }
         }
-        export function scale(src: f64[], inout dst: f64[], k: f64): f64 {
+        export function sync_only(x: i64): i64 {
+            return x + 1
+        }
+        export async function scale(src: f64[], inout dst: f64[], k: f64): f64 {
             require(src.len() == dst.len())
             local sum = 0.0
             for (local i = 0; i < src.len(); i++) {
@@ -138,30 +141,36 @@ fails(function() { import("kernel/does-not-exist.sqk"); }, "cannot open");
             }
             return sum
         }
-        export function big_loop(n: i64): i64 {
+        export async function big_loop(n: i64): i64 {
             local s = 0
             for (local i = 0; i < n; i++) { s++ }
             return s
         }
-        export function spin(inout flag: i64[1]) {
+        export async function spin(inout flag: i64[1]) {
             while (true) { flag[0]++ }
         }
-        export function oob(inout a: i64[2]) {
+        export async function oob(inout a: i64[2]) {
             a[2] = 1
         }
     ", "async_test.sqk");
+
+    // Sync exports stay sync-only (no duplicate *_async binding).
+    check(async_mod.sync_only(41) == 42, "sync export remains synchronous");
+    check(!("sync_only_async" in async_mod), "sync export does not generate _async wrapper");
+    fails(function() { sqgi.kernel.compile("async function helper(): i64 { return 1 }", "bad_async_helper.sqk"); }, "async only applies");
+    fails(function() { sqgi.kernel.compile("struct S { x: i64\n async function f(): i64 { return this.x } }", "bad_async_struct.sqk"); }, "async methods");
 
     local loop = GLib.MainLoop.new(null, false);
     local async_err = null;
 
     async function run_async_tests() {
         // 1. >1M loop ticks (exceeds sync 1M cap, succeeds on worker thread)
-        local big = await async_mod.big_loop_async(1500000);
+        local big = await async_mod.big_loop(1500000);
         check(big == 1500000, "async kernel exceeds 1M tick cap");
 
         // 2. Typed class async method
         local acc = async_mod.Acc();
-        local acc_res = await acc.add_n_async(50000);
+        local acc_res = await acc.add_n(50000);
         check(acc_res == 50000 && acc.total == 50000, "typed class async method");
 
         // 3. Parallel fan-out sharing a read-only buffer + runtime borrow lock checks
@@ -170,14 +179,14 @@ fails(function() { import("kernel/does-not-exist.sqk"); }, "cannot open");
         local dst2 = async_mod.array("f64", 1024);
         for (local i = 0; i < 1024; i++) src.set(i, 1.0);
 
-        local t1 = async_mod.scale_async(src, dst1, 2.0);
-        local t2 = async_mod.scale_async(src, dst2, 3.0);
+        local t1 = async_mod.scale(src, dst1, 2.0);
+        local t2 = async_mod.scale(src, dst2, 3.0);
         // While in flight: src is read-locked (get ok, set rejected), dst1 is write-locked (get/set/call rejected)
         check(src.get(0) == 1.0, "read-locked buffer allows main-thread get");
         fails(function() { src.set(0, 9.0); }, "locked");
         fails(function() { dst1.get(0); }, "locked");
         fails(function() { dst1.set(0, 9.0); }, "locked");
-        fails(function() { async_mod.scale_async(src, dst1, 4.0); }, "locked");
+        fails(function() { async_mod.scale(src, dst1, 4.0); }, "locked");
 
         local sums = await sqgi.all([t1, t2]);
         check(sums[0] == 2048.0 && sums[1] == 3072.0, "parallel async kernels with shared read-only buffer");
@@ -187,7 +196,7 @@ fails(function() { import("kernel/does-not-exist.sqk"); }, "cannot open");
 
         // 4. Cooperative cancellation of infinite loop via task.cancel()
         local flag = async_mod.array("i64", 1);
-        local spin_task = async_mod.spin_async(flag);
+        local spin_task = async_mod.spin(flag);
         await sqgi.sleep(15);
         spin_task.cancel("user stopped");
         local cancelled = false;
@@ -207,7 +216,7 @@ fails(function() { import("kernel/does-not-exist.sqk"); }, "cannot open");
         local oob_buf = async_mod.array("i64", 2);
         local oob_caught = false;
         try {
-            await async_mod.oob_async(oob_buf);
+            await async_mod.oob(oob_buf);
         } catch (e) {
             oob_caught = ("" + e).find("out of bounds") != null;
         }

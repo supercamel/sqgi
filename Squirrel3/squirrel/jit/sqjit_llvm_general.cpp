@@ -686,7 +686,7 @@ static SQInteger gen_direct_call_epilogue(SQVM *vm, SQClosure *clo, SQInteger ne
                 (long long)(fp->_jit && fp->_jit->_feedback ? fp->_jit->_feedback->version : -1),
                 (long long)(fp->_jit ? fp->_jit->_compiled_fb_version : -1));
         }
-        if(fp->_jit) fp->_jit->_side_exit_count++;
+        sqjit_record_side_exit(fp);
         SQInteger old_traps = vm->_suspended_traps;
         SQBool old_root = vm->_suspended_root;
         vm->_suspended_traps = 0;
@@ -782,7 +782,7 @@ static SQInteger gen_call_closure_direct(SQVM *vm, SQClosure *clo, SQInteger new
                     (long long)(jit->_feedback ? jit->_feedback->version : -1),
                     (long long)jit->_compiled_fb_version);
             }
-            jit->_side_exit_count++;
+            sqjit_record_side_exit(fp);
             SQInteger old_traps = vm->_suspended_traps;
             SQBool old_root = vm->_suspended_root;
             vm->_suspended_traps = 0;
@@ -1027,7 +1027,7 @@ struct CallSiteSpec {
 };
 
 static bool proto_opcodes_supported(SQFunctionProto *p, bool allow_closure_op) {
-    if(!p || p->_bgenerator || p->_ninstructions <= 0 || p->_ninstructions > 1024 ||
+    if(!p || p->_bgenerator || p->_ninstructions <= 0 || p->_ninstructions > 256 ||
        p->_stacksize <= 0 || p->_stacksize > 255) return false;
     const SQInteger N = p->_ninstructions;
     for(SQInteger ip = 0; ip < N; ++ip) {
@@ -1270,13 +1270,13 @@ static bool build_proto_plan(
                 }
             }
         }
-        if(plan.member_shapes[ip].empty() && i.op == _OP_GETK && ip < (SQInteger)p->_membercache.size()) {
-            const auto &mc = p->_membercache[ip];
-            if(mc._kind == SQ_MEMBER_CACHE_INSTANCE_FIELD && sq_type(mc._owner) == OT_CLASS) {
-                SQClass *cls = _class(mc._owner);
-                if(cls->_locked && mc._index >= 0 && mc._index < (SQInteger)cls->_defaultvalues.size()) {
-                    uint16_t vt = sqjit_type_mask_of(sq_type(cls->_defaultvalues[mc._index].val));
-                    plan.member_shapes[ip].push_back(PolyShape(cls, (int32_t)mc._index, vt, false));
+        if(plan.member_shapes[ip].empty() && i.op == _OP_GETK) {
+            const SQMemberCache *mcp = p->MemberCacheAt(ip);
+            if(mcp && mcp->_kind == SQ_MEMBER_CACHE_INSTANCE_FIELD && sq_type(mcp->_owner) == OT_CLASS) {
+                SQClass *cls = _class(mcp->_owner);
+                if(cls->_locked && mcp->_index >= 0 && mcp->_index < (SQInteger)cls->_defaultvalues.size()) {
+                    uint16_t vt = sqjit_type_mask_of(sq_type(cls->_defaultvalues[mcp->_index].val));
+                    plan.member_shapes[ip].push_back(PolyShape(cls, (int32_t)mcp->_index, vt, false));
                     plan.member_const_keys[ip] = const_key;
                     register_class(cls);
                 }
@@ -3357,7 +3357,7 @@ struct GenEmitter {
         if(cfp->_bgenerator || cfp->_varparams || (!allow_defaults && cfp->_ndefaultparams)) return false;
         SQInteger max_insns = allow_defaults ? 95 : 80;
         if(cfp->_ninstructions <= 0 || cfp->_ninstructions > max_insns || cfp->_stacksize > 48) return false;
-        if(total_inlined_insns + cfp->_ninstructions > 1800) return false;
+        if(total_inlined_insns + cfp->_ninstructions > 384) return false;
         if(!proto_opcodes_supported(cfp, false)) return false;
         for(auto *ap : active_protos) if(ap == cfp) return false;
         if(cfp->_ninstructions > 35) {
@@ -3373,7 +3373,7 @@ struct GenEmitter {
     // Verify recursively that an inline candidate has NO non-inlined calls (so vm->ci callstack stays exact!).
     bool proto_can_inline_fully(SQFunctionProto *cfp, SQInteger depth, SQInteger &budget, bool allow_defaults = false) {
         if(!can_inline_callee(cfp, depth, allow_defaults)) return false;
-        if(budget + cfp->_ninstructions > 1800) return false;
+        if(budget + cfp->_ninstructions > 384) return false;
         SQBytecodeAnalysis an;
         if(!an.Build(cfp->_instructions, cfp->_ninstructions, cfp->_stacksize)) return false;
         SQJitFeedback *fb = cfp->_jit ? cfp->_jit->_feedback : nullptr;
@@ -3450,7 +3450,7 @@ struct GenEmitter {
                         if(!ctor->_env && i._arg3 >= min_a && i._arg3 <= ctor_fp->_nparameters &&
                            ctor_fp->_jit && ctor_fp->_jit->_feedback &&
                            can_inline_callee(ctor_fp, depth + 1, true) &&
-                           budget + ctor_fp->_ninstructions <= 1800) {
+                           budget + ctor_fp->_ninstructions <= 384) {
                             budget += ctor_fp->_ninstructions;
                             continue;
                         }
@@ -6470,7 +6470,7 @@ static bool compile_general_impl(SQFunctionProto *p, SQObjectPtr *entry_stack, S
     }
     if(err) LLVMDisposeMessage(err);
 
-    checked(artifact->shared_jit->run_o2_passes(ir.module));
+    checked(artifact->shared_jit->run_o1_passes(ir.module));
     auto tsm = LLVMOrcCreateNewThreadSafeModule(ir.module, ir.thread);
     ir.module = nullptr;
 

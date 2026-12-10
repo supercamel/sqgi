@@ -213,10 +213,17 @@ cannot freeze the main thread. For long-running or parallel work, use the
 
 ## Async threaded kernels
 
-Every exported kernel function `fn` and typed class method `method` also exposes
-an idiomatic `fn_async(...)` / `method_async(...)` variant that executes on a
-GLib worker thread pool and returns a standard `sqgi.Task` (matching GIO's
-`*_async` convention):
+Exported kernel functions and typed class methods are **synchronous by default**
+(so sync kernels pay no cancellation-check overhead). Mark a function or class
+method with the `async` keyword (`export async function fn(...)` or
+`async function method(...)` / `in async function method(...)`) to execute it on
+a GLib worker thread pool and return a standard `sqgi.Task`:
+
+```squirrel
+// drone_sim.sqk
+export async function plane_step_n(inout body: Body, cfg: Config, env: Env,
+                                   dt: f64, steps: i64): f64 { ... }
+```
 
 ```squirrel
 local sim = import("drone_sim.sqk")
@@ -224,8 +231,8 @@ local sim = import("drone_sim.sqk")
 async function run_parallel() {
     // Fan out across CPU cores; read-only buffers (cfg, env) can be shared safely
     local tasks = [
-        sim.plane_step_n_async(body1, cfg, env, pa1, bats1, mp, md1, contacts1, 0.001, 50000),
-        sim.plane_step_n_async(body2, cfg, env, pa2, bats2, mp, md2, contacts2, 0.001, 50000),
+        sim.plane_step_n(body1, cfg, env, 0.001, 50000),
+        sim.plane_step_n(body2, cfg, env, 0.001, 50000),
     ]
     await sqgi.all(tasks)
 }

@@ -78,6 +78,7 @@ bool sqjit_try_execute_closure(SQVM *v, SQClosure *closure, SQObjectPtr *stack, 
 bool sqjit_native_call_fits_stack(SQVM *v, SQObjectPtr *stack, SQInteger slots, SQInteger live_slots = -1);
 bool sqjit_try_execute_current_loop(SQVM *v, SQInteger header_ip, bool *error = NULL);
 SQJitExecResult sqjit_try_execute_current(SQVM *v, SQObjectPtr &outres);
+void sqjit_record_side_exit(SQFunctionProto *proto, bool inlined_callee_exit = false);
 void sqjit_release_proto(SQFunctionProto *proto);
 
 #endif // _SQJIT_H_

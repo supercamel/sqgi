@@ -724,8 +724,8 @@ class Parser {
         }
         simple(); end_stmt(); return false;
     }
-    void function(Type result,const std::string &function_name,bool exported,const std::string &owner="",bool readonly_self=false,bool parse_return_type=false) {
-        Function f; f.exported=exported; f.result=result; f.owner=owner;
+    void function(Type result,const std::string &function_name,bool exported,const std::string &owner="",bool readonly_self=false,bool parse_return_type=false,bool is_async=false) {
+        Function f; f.exported=exported; f.is_async=is_async; f.result=result; f.owner=owner;
         f.name=owner.empty()?function_name:owner+"."+function_name;
         for(auto &other:module.functions) if(other.name==f.name) fail("duplicate function");
         if(owner.empty() && (f.name=="array" || (record(f.name) && record(f.name)->is_class))) fail("function name reserved for host array constructor");
@@ -885,16 +885,19 @@ public:
                 std::vector<std::string> members;
                 while(!take("}")) {
                     bool ro_method = take("in");
+                    bool async_method = take("async");
+                    if(!ro_method && async_method) ro_method = take("in");
+                    if(async_method && !is_class) fail("async methods are only supported on classes");
                     if(take("function")) {
                         std::string n=name();
                         if(n=="this" || n=="constructor" || n[0]=='_') fail("reserved member name");
                         if(std::find(members.begin(),members.end(),n)!=members.end()) fail("duplicate field or method");
                         members.push_back(n);
                         if(module.records[index].fields.empty()) fail("record requires fields before methods");
-                        methods=true; function(Type::Void,n,false,r.name,ro_method,true);
+                        methods=true; function(Type::Void,n,false,r.name,ro_method,true,async_method);
                         continue;
                     }
-                    if(!ro_method && is_ident_token(pos) && pos+1<tokens.size() && !tokens[pos+1].is_string && tokens[pos+1].text==":") {
+                    if(!ro_method && !async_method && is_ident_token(pos) && pos+1<tokens.size() && !tokens[pos+1].is_string && tokens[pos+1].text==":") {
                         std::string n=name(); need(":"); Type t=type();
                         if(is_class && (n=="this" || n=="constructor" || n[0]=='_')) fail("reserved member name");
                         if(std::find(members.begin(),members.end(),n)!=members.end()) fail("duplicate field or method");
@@ -911,9 +914,10 @@ public:
                     members.push_back(n);
                     if(at("(")) {
                         if(module.records[index].fields.empty()) fail("record requires fields before methods");
-                        methods=true; function(t,n,false,r.name,ro_method);
+                        methods=true; function(t,n,false,r.name,ro_method,false,async_method);
                     } else {
                         if(ro_method) fail("in modifier only applies to methods");
+                        if(async_method) fail("async modifier only applies to methods");
                         if(methods) fail("fields must precede methods");
                         if(t==Type::Void || (!is_class && t==Type::Bool)) fail("unsupported field type");
                         end_stmt(); module.records[index].fields.push_back({n,t});
@@ -924,12 +928,14 @@ public:
                 continue;
             }
             bool exported=take("export");
+            bool is_async=take("async");
+            if(is_async && !exported) fail("async only applies to exported functions and class methods");
             if(take("function")) {
                 std::string n=name();
-                function(Type::Void,n,exported,"",false,true);
+                function(Type::Void,n,exported,"",false,true,is_async);
             } else {
                 Type result=type(); std::string n=name();
-                function(result,n,exported);
+                function(result,n,exported,"",false,false,is_async);
             }
         }
     }
@@ -950,6 +956,13 @@ std::shared_ptr<Module> compile(const std::string &source,const std::string &fil
         for(const auto &call:f.calls) {
             f.floating=f.floating || m->functions.at(call.function).floating;
             f.checked=f.checked || m->functions.at(call.function).checked;
+        }
+    }
+    for(size_t i=m->functions.size(); i>0; --i) {
+        auto &f=m->functions[i-1];
+        if(f.is_async) f.needs_cancel=true;
+        if(f.needs_cancel) {
+            for(const auto &call:f.calls) m->functions.at(call.function).needs_cancel=true;
         }
     }
     lower(*m);

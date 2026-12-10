@@ -6,7 +6,7 @@ struct Sample {
 }
 
 // Heavy per-batch transform; safe to fan out across worker threads while sharing `weights`.
-export function process_batch(weights: f64[], inout samples: Sample[], iterations: i64): f64 {
+export async function process_batch(weights: f64[], inout samples: Sample[], iterations: i64): f64 {
     require(weights.len() == samples.len())
     require(iterations >= 0)
 
@@ -28,7 +28,7 @@ export function process_batch(weights: f64[], inout samples: Sample[], iteration
 }
 
 // Long-running loop used to demonstrate cooperative cancellation via task.cancel().
-export function search_until_cancelled(inout progress: i64[1]) {
+export async function search_until_cancelled(inout progress: i64[1]) {
     while (true) {
         progress[0]++
     }

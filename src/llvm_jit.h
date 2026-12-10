@@ -152,7 +152,7 @@ inline LLVMOrcObjectLayerRef object_layer(void *, LLVMOrcExecutionSessionRef ses
 #endif
 
 namespace sqgi_llvm {
-inline LLVMErrorRef create_jit(LLVMOrcLLJITRef *jit) {
+inline LLVMErrorRef create_jit(LLVMOrcLLJITRef *jit, LLVMCodeGenOptLevel opt_level = LLVMCodeGenLevelDefault) {
 #if defined(_WIN32) && (defined(__x86_64__) || defined(_M_X64))
     auto builder = LLVMOrcCreateLLJITBuilder();
 #if defined(__MINGW32__)
@@ -170,7 +170,30 @@ inline LLVMErrorRef create_jit(LLVMOrcLLJITRef *jit) {
     // LLVM takes ownership of the builder even if creation fails.
     auto error = LLVMOrcCreateLLJIT(jit, builder);
 #else
-    auto error = LLVMOrcCreateLLJIT(jit, nullptr);
+    LLVMOrcLLJITBuilderRef builder = nullptr;
+    if(opt_level != LLVMCodeGenLevelDefault) {
+        char *triple = LLVMGetDefaultTargetTriple();
+        LLVMTargetRef target = nullptr;
+        char *message = nullptr;
+        if(triple && !LLVMGetTargetFromTriple(triple, &target, &message)) {
+            char *cpu = LLVMGetHostCPUName();
+            char *features = LLVMGetHostCPUFeatures();
+            LLVMTargetMachineRef tm = LLVMCreateTargetMachine(
+                target, triple, cpu, features,
+                opt_level, LLVMRelocDefault, LLVMCodeModelJITDefault);
+            LLVMDisposeMessage(cpu);
+            LLVMDisposeMessage(features);
+            if(tm) {
+                builder = LLVMOrcCreateLLJITBuilder();
+                auto jtmb = LLVMOrcJITTargetMachineBuilderCreateFromTargetMachine(tm);
+                LLVMOrcLLJITBuilderSetJITTargetMachineBuilder(builder, jtmb);
+            }
+        } else if(message) {
+            LLVMDisposeMessage(message);
+        }
+        if(triple) LLVMDisposeMessage(triple);
+    }
+    auto error = LLVMOrcCreateLLJIT(jit, builder);
 #endif
     if(error) return error;
     error = detail::bind_runtime_symbols(*jit);
@@ -237,6 +260,13 @@ inline LLVMErrorRef add_module(LLVMOrcLLJITRef jit, LLVMOrcThreadSafeModuleRef m
     return add_module_with_rt(jit, nullptr, module, nullptr);
 }
 
+inline LLVMErrorRef run_o1_passes(LLVMModuleRef module, LLVMTargetMachineRef machine = nullptr) {
+    auto options = LLVMCreatePassBuilderOptions();
+    auto err = LLVMRunPasses(module, "function(sroa,early-cse,simplifycfg)", machine, options);
+    LLVMDisposePassBuilderOptions(options);
+    return err;
+}
+
 inline LLVMErrorRef run_o2_passes(LLVMModuleRef module, LLVMTargetMachineRef machine = nullptr) {
     auto options = LLVMCreatePassBuilderOptions();
     auto err = LLVMRunPasses(module, "default<O2>", machine, options);
@@ -247,6 +277,7 @@ inline LLVMErrorRef run_o2_passes(LLVMModuleRef module, LLVMTargetMachineRef mac
 struct SharedJit {
     LLVMOrcLLJITRef jit = nullptr;
     LLVMTargetMachineRef target_machine = nullptr;
+    LLVMCodeGenOptLevel opt_level = LLVMCodeGenLevelNone;
     std::mutex mutex;
     uint64_t next_id = 0;
     bool math_bound = false;
@@ -273,13 +304,18 @@ struct SharedJit {
             char *cpu = LLVMGetHostCPUName();
             char *features = LLVMGetHostCPUFeatures();
             target_machine = LLVMCreateTargetMachine(target, triple, cpu, features,
-                LLVMCodeGenLevelDefault, LLVMRelocDefault, LLVMCodeModelJITDefault);
+                opt_level, LLVMRelocDefault, LLVMCodeModelJITDefault);
             LLVMDisposeMessage(cpu);
             LLVMDisposeMessage(features);
         } else if(message) {
             LLVMDisposeMessage(message);
         }
         return target_machine;
+    }
+
+    LLVMErrorRef run_o1_passes(LLVMModuleRef module) {
+        std::lock_guard<std::mutex> lock(mutex);
+        return sqgi_llvm::run_o1_passes(module, get_target_machine_locked());
     }
 
     LLVMErrorRef run_o2_passes(LLVMModuleRef module) {
@@ -305,7 +341,7 @@ inline std::shared_ptr<SharedJit> get_or_create_shared_jit(Context &ctx, LLVMErr
     if(out_err) *out_err = LLVMErrorSuccess;
     if(ctx.llvm_jit_owner) return *static_cast<std::shared_ptr<SharedJit> *>(ctx.llvm_jit_owner);
     auto shared = std::make_shared<SharedJit>();
-    auto err = create_jit(&shared->jit);
+    auto err = create_jit(&shared->jit, shared->opt_level);
     if(err) {
         if(out_err) *out_err = err;
         else LLVMConsumeError(err);

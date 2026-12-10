@@ -12,7 +12,16 @@
 #include <cstring>
 #include <cstdlib>
 #include <cstdio>
+#include <atomic>
+#include <fstream>
 #include <mutex>
+#if defined(_WIN32)
+#include <direct.h>
+#include <process.h>
+#else
+#include <sys/stat.h>
+#include <unistd.h>
+#endif
 #if defined(__x86_64__) || defined(_M_X64)
 #include <xmmintrin.h>
 #endif
@@ -41,6 +50,188 @@ LLVMBool compiler_runtime_symbol(void *prefix,LLVMOrcSymbolStringPoolEntryRef sy
     return !std::strcmp(name,"memcpy") || !std::strcmp(name,"memmove") ||
            !std::strcmp(name,"memset") || !std::strcmp(name,"__chkstk");
 }
+struct Sha256 {
+    uint32_t s[8] = {0x6a09e667u,0xbb67ae85u,0x3c6ef372u,0xa54ff53au,0x510e527fu,0x9b05688cu,0x1f83d9abu,0x5be0cd19u};
+    uint8_t buf[64]{};
+    size_t len = 0;
+    uint64_t total = 0;
+    static uint32_t rotr(uint32_t x, unsigned n) { return (x >> n) | (x << (32 - n)); }
+    void block(const uint8_t *p) {
+        static const uint32_t k[64] = {
+            0x428a2f98u,0x71374491u,0xb5c0fbcfu,0xe9b5dba5u,0x3956c25bu,0x59f111f1u,0x923f82a4u,0xab1c5ed5u,
+            0xd807aa98u,0x12835b01u,0x243185beu,0x550c7dc3u,0x72be5d74u,0x80deb1feu,0x9bdc06a7u,0xc19bf174u,
+            0xe49b69c1u,0xefbe4786u,0x0fc19dc6u,0x240ca1ccu,0x2de92c6fu,0x4a7484aau,0x5cb0a9dcu,0x76f988dau,
+            0x983e5152u,0xa831c66du,0xb00327c8u,0xbf597fc7u,0xc6e00bf3u,0xd5a79147u,0x06ca6351u,0x14292967u,
+            0x27b70a85u,0x2e1b2138u,0x4d2c6dfcu,0x53380d13u,0x650a7354u,0x766a0abbu,0x81c2c92eu,0x92722c85u,
+            0xa2bfe8a1u,0xa81a664bu,0xc24b8b70u,0xc76c51a3u,0xd192e819u,0xd6990624u,0xf40e3585u,0x106aa070u,
+            0x19a4c116u,0x1e376c08u,0x2748774cu,0x34b0bcb5u,0x391c0cb3u,0x4ed8aa4au,0x5b9cca4fu,0x682e6ff3u,
+            0x748f82eeu,0x78a5636fu,0x84c87814u,0x8cc70208u,0x90befffau,0xa4506cebu,0xbef9a3f7u,0xc67178f2u
+        };
+        uint32_t w[64];
+        for(int i=0;i<16;++i) w[i]=(uint32_t(p[4*i])<<24)|(uint32_t(p[4*i+1])<<16)|(uint32_t(p[4*i+2])<<8)|uint32_t(p[4*i+3]);
+        for(int i=16;i<64;++i) {
+            uint32_t s0=rotr(w[i-15],7)^rotr(w[i-15],18)^(w[i-15]>>3);
+            uint32_t s1=rotr(w[i-2],17)^rotr(w[i-2],19)^(w[i-2]>>10);
+            w[i]=w[i-16]+s0+w[i-7]+s1;
+        }
+        uint32_t a=s[0],b=s[1],c=s[2],d=s[3],e=s[4],f=s[5],g=s[6],h=s[7];
+        for(int i=0;i<64;++i) {
+            uint32_t t1=h+(rotr(e,6)^rotr(e,11)^rotr(e,25))+((e&f)^(~e&g))+k[i]+w[i];
+            uint32_t t2=(rotr(a,2)^rotr(a,13)^rotr(a,22))+((a&b)^(a&c)^(b&c));
+            h=g; g=f; f=e; e=d+t1; d=c; c=b; b=a; a=t1+t2;
+        }
+        s[0]+=a; s[1]+=b; s[2]+=c; s[3]+=d; s[4]+=e; s[5]+=f; s[6]+=g; s[7]+=h;
+    }
+    void update(const void *data, size_t n) {
+        const uint8_t *p=static_cast<const uint8_t*>(data);
+        total+=n;
+        while(n>0) {
+            size_t take=64-len; if(take>n) take=n;
+            std::memcpy(buf+len,p,take); len+=take; p+=take; n-=take;
+            if(len==64) { block(buf); len=0; }
+        }
+    }
+    void str(const char *t) { size_t n=t?std::strlen(t):0; u64(n); if(n) update(t,n); }
+    void str(const std::string &t) { u64(t.size()); if(!t.empty()) update(t.data(),t.size()); }
+    void u64(uint64_t v) { update(&v,sizeof(v)); }
+    std::string hex() {
+        uint64_t bits=total*8;
+        uint8_t pad=0x80; update(&pad,1);
+        uint8_t zero=0; while(len!=56) update(&zero,1);
+        uint8_t be[8]; for(int i=0;i<8;++i) be[i]=uint8_t(bits>>(56-8*i));
+        update(be,8);
+        static const char *digits="0123456789abcdef";
+        std::string out(64,'0');
+        for(int i=0;i<8;++i) for(int j=0;j<8;++j) out[i*8+j]=digits[(s[i]>>(28-4*j))&0xf];
+        return out;
+    }
+};
+constexpr uint64_t CACHE_MAGIC = 0x53514B4F43414331ULL; // "SQKOCAC1"
+struct CacheHeader { uint64_t magic; uint64_t llvm_instructions; };
+
+void make_dirs(const std::string &dir) {
+    if(dir.empty()) return;
+    std::string cur;
+    for(size_t i=0;i<dir.size();++i) {
+        char c=dir[i];
+        cur.push_back(c);
+        if((c=='/' || c=='\\') && cur.size()>1) {
+#if defined(_WIN32)
+            _mkdir(cur.c_str());
+#else
+            mkdir(cur.c_str(), 0755);
+#endif
+        }
+    }
+#if defined(_WIN32)
+    _mkdir(cur.c_str());
+#else
+    mkdir(cur.c_str(), 0755);
+#endif
+}
+
+std::string kernel_cache_dir() {
+    const char *env=std::getenv("SQGI_KERNEL_CACHE");
+    if(env && env[0]=='0') return {};
+    if(std::getenv("SQGI_KERNEL_DUMP_IR") || std::getenv("SQGI_KERNEL_NOINLINE")) return {};
+    if(const char *override_dir=std::getenv("SQGI_KERNEL_CACHE_DIR")) {
+        if(*override_dir) return std::string(override_dir);
+    }
+    if(const char *xdg=std::getenv("XDG_CACHE_HOME")) {
+        if(*xdg) return std::string(xdg)+"/sqgi/kernels";
+    }
+#if defined(_WIN32)
+    if(const char *local=std::getenv("LOCALAPPDATA")) {
+        if(*local) return std::string(local)+"\\sqgi\\kernels";
+    }
+#else
+    if(const char *home=std::getenv("HOME")) {
+        if(*home) return std::string(home)+"/.cache/sqgi/kernels";
+    }
+#endif
+    return {};
+}
+
+std::string compute_cache_key(const Module &m, const char *triple, const char *data_layout,
+                              const char *cpu, const char *features) {
+    Sha256 h;
+    h.str("sqgi-kernel-obj-v2");
+    unsigned major=0,minor=0,patch=0;
+    LLVMGetVersion(&major,&minor,&patch);
+    h.u64(major); h.u64(minor); h.u64(patch);
+    h.str(triple); h.str(data_layout); h.str(cpu); h.str(features);
+    h.u64(m.functions.size());
+    for(const auto &f:m.functions) {
+        h.u64((uint64_t)f.result); h.u64((uint64_t)f.slots);
+        h.u64((uint64_t)f.floating); h.u64((uint64_t)f.checked);
+        h.u64((uint64_t)f.exported); h.u64((uint64_t)f.is_async);
+        h.u64((uint64_t)f.needs_cancel);
+        h.u64(f.slot_types.size());
+        for(auto t:f.slot_types) h.u64((uint64_t)t);
+        h.u64(f.parameters.size());
+        for(const auto &p:f.parameters) {
+            h.u64((uint64_t)p.type); h.u64((uint64_t)p.extent); h.u64((uint64_t)p.stride);
+            h.u64((uint64_t)p.writable); h.u64((uint64_t)p.dynamic); h.u64((uint64_t)p.instance);
+            h.u64((uint64_t)p.length_slot); h.str(p.record);
+        }
+        h.u64(f.local_storage.size());
+        for(const auto &ls:f.local_storage) {
+            h.u64((uint64_t)ls.first); h.u64((uint64_t)ls.cells);
+        }
+        h.u64(f.calls.size());
+        for(const auto &cs:f.calls) {
+            h.u64((uint64_t)cs.function); h.u64(cs.arguments.size());
+            for(auto a:cs.arguments) h.u64((uint64_t)a);
+        }
+        h.u64(f.code.size());
+        for(const auto &ins:f.code) {
+            h.u64((uint64_t)ins.op); h.u64((uint64_t)ins.type);
+            h.u64((uint64_t)ins.dst); h.u64((uint64_t)ins.a); h.u64((uint64_t)ins.b);
+            h.u64((uint64_t)ins.immediate); h.u64((uint64_t)ins.line); h.u64((uint64_t)ins.function);
+        }
+    }
+    return h.hex();
+}
+
+bool read_cached_object(const std::string &path, std::vector<char> &obj_out, uint64_t &llvm_insns_out) {
+    std::ifstream in(path, std::ios::binary | std::ios::ate);
+    if(!in) return false;
+    auto sz=in.tellg();
+    if(sz <= (std::streamoff)sizeof(CacheHeader) || sz > (std::streamoff)(sizeof(CacheHeader)+16*1024*1024)) return false;
+    in.seekg(0, std::ios::beg);
+    CacheHeader hdr{};
+    if(!in.read(reinterpret_cast<char*>(&hdr), sizeof(hdr))) return false;
+    if(hdr.magic != CACHE_MAGIC) return false;
+    size_t obj_sz = (size_t)sz - sizeof(CacheHeader);
+    obj_out.resize(obj_sz);
+    if(!in.read(obj_out.data(), (std::streamsize)obj_sz)) return false;
+    llvm_insns_out = hdr.llvm_instructions;
+    return true;
+}
+
+void write_cached_object(const std::string &dir, const std::string &path, const char *data, size_t size, uint64_t llvm_insns) {
+    if(path.empty() || !data || size==0 || size>16*1024*1024) return;
+    make_dirs(dir);
+    static std::atomic<uint64_t> seq{0};
+#if defined(_WIN32)
+    long pid = (long)_getpid();
+#else
+    long pid = (long)getpid();
+#endif
+    std::string tmp = path + ".tmp." + std::to_string(pid) + "." + std::to_string(++seq);
+    {
+        std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
+        if(!out) return;
+        CacheHeader hdr{CACHE_MAGIC, llvm_insns};
+        out.write(reinterpret_cast<const char*>(&hdr), sizeof(hdr));
+        out.write(data, (std::streamsize)size);
+        if(!out.good()) { out.close(); std::remove(tmp.c_str()); return; }
+    }
+    if(std::rename(tmp.c_str(), path.c_str()) != 0) {
+        std::remove(tmp.c_str());
+    }
+}
+
 struct Lowering {
     LLVMOrcThreadSafeContextRef thread_context=nullptr;
     LLVMContextRef context=nullptr;
@@ -61,6 +252,9 @@ struct JitOwner {
     LLVMOrcLLJITRef jit=nullptr;
     char symbol_prefix=0;
     size_t object_bytes=0;
+    std::string cache_write_dir;
+    std::string cache_write_path;
+    uint64_t cache_llvm_instructions=0;
     ~JitOwner() { if(jit) if(auto error=LLVMOrcDisposeLLJIT(jit)) LLVMConsumeError(error); }
 };
 class Executable {
@@ -94,6 +288,10 @@ void lower(Module &m) {
                 return LLVMCreateStringError("kernel module object budget exceeded (16777216 bytes)");
             }
             owner.object_bytes+=bytes;
+            if(!owner.cache_write_path.empty()) {
+                write_cached_object(owner.cache_write_dir, owner.cache_write_path, LLVMGetBufferStart(*object), bytes, owner.cache_llvm_instructions);
+                owner.cache_write_path.clear();
+            }
             return LLVMErrorSuccess;
         },owner.get());
     // Optimizers/codegen may introduce memory helpers or Windows stack probes.
@@ -109,30 +307,83 @@ void lower(Module &m) {
     size_t math_count; const auto *catalog=math_builtins(math_count);
     for(size_t n=0;n<math_count;++n) {
         const auto &spec=catalog[n];
-        if(!spec.intrinsic || !std::strcmp(spec.name,"abs")) continue;
-        LLVMOrcCSymbolMapPair symbol{};
-        symbol.Name=LLVMOrcLLJITMangleAndIntern(owner->jit,spec.name);
-        symbol.Sym.Address=spec.binary?(uintptr_t)spec.binary:(uintptr_t)spec.unary;
-        symbol.Sym.Flags.GenericFlags=LLVMJITSymbolGenericFlagsExported | LLVMJITSymbolGenericFlagsCallable;
-        math_symbols.push_back(symbol);
+        if(spec.intrinsic) {
+            if(!std::strcmp(spec.name,"abs")) continue;
+            LLVMOrcCSymbolMapPair symbol{};
+            symbol.Name=LLVMOrcLLJITMangleAndIntern(owner->jit,spec.name);
+            symbol.Sym.Address=spec.binary?(uintptr_t)spec.binary:(uintptr_t)spec.unary;
+            symbol.Sym.Flags.GenericFlags=LLVMJITSymbolGenericFlagsExported | LLVMJITSymbolGenericFlagsCallable;
+            math_symbols.push_back(symbol);
+        } else {
+            uintptr_t address=spec.unary?(uintptr_t)spec.unary:
+                spec.binary?(uintptr_t)spec.binary:(uintptr_t)spec.predicate;
+            if(!address) continue;
+            std::string sym="sqgi.kernel.math."; sym+=spec.name;
+            LLVMOrcCSymbolMapPair symbol{};
+            symbol.Name=LLVMOrcLLJITMangleAndIntern(owner->jit,sym.c_str());
+            symbol.Sym.Address=address;
+            symbol.Sym.Flags.GenericFlags=LLVMJITSymbolGenericFlagsExported | LLVMJITSymbolGenericFlagsCallable;
+            math_symbols.push_back(symbol);
+        }
     }
     auto symbols=LLVMOrcAbsoluteSymbols(math_symbols.data(),math_symbols.size());
     auto define_error=LLVMOrcJITDylibDefine(LLVMOrcLLJITGetMainJITDylib(owner->jit),symbols);
     if(define_error) { LLVMOrcDisposeMaterializationUnit(symbols); checked(define_error); }
+    const char *triple=LLVMOrcLLJITGetTripleString(owner->jit);
+    const char *data_layout=LLVMOrcLLJITGetDataLayoutStr(owner->jit);
+    char *cpu=LLVMGetHostCPUName(),*features=LLVMGetHostCPUFeatures();
+    std::string cache_dir=kernel_cache_dir();
+    std::string cache_path;
+    if(!cache_dir.empty()) {
+        cache_path=cache_dir+"/"+compute_cache_key(m,triple,data_layout,cpu,features)+".sqko";
+        std::vector<char> cached_obj;
+        uint64_t cached_insns=0;
+        if(read_cached_object(cache_path,cached_obj,cached_insns)) {
+            LLVMDisposeMessage(cpu); LLVMDisposeMessage(features);
+            LLVMMemoryBufferRef buf=LLVMCreateMemoryBufferWithMemoryRangeCopy(cached_obj.data(),cached_obj.size(),m.filename.c_str());
+            if(buf) {
+                LLVMErrorRef add_err=LLVMOrcLLJITAddObjectFile(owner->jit,LLVMOrcLLJITGetMainJITDylib(owner->jit),buf);
+                if(!add_err) {
+                    std::vector<std::shared_ptr<Executable>> entries;
+                    bool lookup_ok=true;
+                    for(size_t index=0;index<m.functions.size();++index) {
+                        LLVMOrcExecutorAddress address=0;
+                        LLVMErrorRef lerr=LLVMOrcLLJITLookup(owner->jit,&address,("kernel.entry."+std::to_string(index)).c_str());
+                        if(lerr) { LLVMConsumeError(lerr); lookup_ok=false; break; }
+                        auto executable=std::make_shared<Executable>();
+                        executable->owner=owner;
+                        executable->floating=uses_floating_environment(m.functions[index]);
+                        executable->entry=(int(*)(Call*))(uintptr_t)address;
+                        entries.push_back(std::move(executable));
+                    }
+                    if(lookup_ok) {
+                        m.stats.llvm_instructions=(size_t)cached_insns;
+                        m.stats.object_bytes=owner->object_bytes;
+                        m.native=std::move(entries);
+                        return;
+                    }
+                } else {
+                    LLVMConsumeError(add_err);
+                }
+            }
+            // Corrupt or incompatible cache entry: remove and fall through to normal compile.
+            std::remove(cache_path.c_str());
+            cpu=LLVMGetHostCPUName(); features=LLVMGetHostCPUFeatures();
+        }
+    }
     Lowering l;
     l.thread_context=LLVMOrcCreateNewThreadSafeContext();
     l.context=LLVMOrcThreadSafeContextGetContext(l.thread_context);
     l.module=LLVMModuleCreateWithNameInContext(m.filename.c_str(),l.context);
     l.builder=LLVMCreateBuilderInContext(l.context);
     auto b=l.builder;
-    const char *triple=LLVMOrcLLJITGetTripleString(owner->jit);
     LLVMSetTarget(l.module,triple);
-    LLVMSetDataLayout(l.module,LLVMOrcLLJITGetDataLayoutStr(owner->jit));
+    LLVMSetDataLayout(l.module,data_layout);
     LLVMTargetRef target=nullptr; char *error=nullptr;
     if(LLVMGetTargetFromTriple(triple,&target,&error)) {
+        LLVMDisposeMessage(cpu); LLVMDisposeMessage(features);
         std::string message=error; LLVMDisposeMessage(error); throw std::runtime_error(message);
     }
-    char *cpu=LLVMGetHostCPUName(),*features=LLVMGetHostCPUFeatures();
     l.machine=LLVMCreateTargetMachine(target,triple,cpu,features,LLVMCodeGenLevelAggressive,LLVMRelocDefault,LLVMCodeModelJITDefault);
     LLVMDisposeMessage(cpu); LLVMDisposeMessage(features);
     if(!l.machine) throw std::runtime_error("kernel LLVM target-machine creation failed");
@@ -179,9 +430,9 @@ void lower(Module &m) {
     for(int n=0;n<f.slots;++n) slots[n]=LLVMBuildAlloca(b,f.slot_types[n]==Type::F64?fp:i64,"slot");
     auto fuel=LLVMBuildAlloca(b,i64,"fuel");
     auto field=[&](unsigned n) {auto offset=constant(n);return LLVMBuildGEP2(b,i64,ctx,&offset,1,"context.field");};
-    auto fuel_field=ctx?field(2):nullptr,line_field=ctx?field(3):nullptr,cancel_field=ctx?field(4):nullptr;
+    auto fuel_field=ctx?field(2):nullptr,line_field=ctx?field(3):nullptr,cancel_field=(ctx && f.needs_cancel)?field(4):nullptr;
     if(ctx) LLVMBuildStore(b,LLVMBuildLoad2(b,i64,fuel_field,"initial.fuel"),fuel);
-    auto cancel_ptr=ctx?LLVMBuildLoad2(b,ptr,cancel_field,"cancel.ptr"):nullptr;
+    auto cancel_ptr=cancel_field?LLVMBuildLoad2(b,ptr,cancel_field,"cancel.ptr"):nullptr;
     auto public_args=public_entry?LLVMBuildLoad2(b,ptr,ctx,"arguments"):nullptr;
     for(size_t n=0;n<f.argument_slots();++n) {
         LLVMValueRef value=nullptr;
@@ -332,9 +583,9 @@ void lower(Module &m) {
                 callee=LLVMGetNamedFunction(l.module,spec.intrinsic);
                 if(!callee) callee=LLVMAddFunction(l.module,spec.intrinsic,type);
             } else {
-                uintptr_t address=spec.unary?(uintptr_t)spec.unary:
-                    spec.binary?(uintptr_t)spec.binary:(uintptr_t)spec.predicate;
-                callee=LLVMConstIntToPtr(constant(address),ptr);
+                std::string sym="sqgi.kernel.math."; sym+=spec.name;
+                callee=LLVMGetNamedFunction(l.module,sym.c_str());
+                if(!callee) callee=LLVMAddFunction(l.module,sym.c_str(),type);
             }
             LLVMValueRef args[]={real(a),spec.binary?real(c):nullptr};
             auto result=LLVMBuildCall2(b,type,callee,args,spec.arity(),"math.result");
@@ -409,6 +660,11 @@ void lower(Module &m) {
         char *ir=LLVMPrintModuleToString(l.module);
         std::fprintf(stderr,"; kernel function: %s\n%s\n",m.filename.c_str(),ir);
         LLVMDisposeMessage(ir);
+    }
+    if(!cache_path.empty()) {
+        owner->cache_write_dir=cache_dir;
+        owner->cache_write_path=cache_path;
+        owner->cache_llvm_instructions=m.stats.llvm_instructions;
     }
     auto safe_module=LLVMOrcCreateNewThreadSafeModule(l.module,l.thread_context);
     l.module=nullptr; // ownership transfers to the JIT, including error paths

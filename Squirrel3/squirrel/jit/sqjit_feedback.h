@@ -73,6 +73,8 @@ struct SQJitFeedback {
     SQInteger sample_count = 0;
     uint64_t version = 0; // Incremented whenever any type mask or polymorphic entry widens.
     uint16_t ret_types = 0; // Observed return value SQJitTypeMask.
+    bool active = true; // False once warmup window completes until a side-exit re-enables profiling.
+    SQInteger next_compile_hot = 0; // Deferred general-tier compilation threshold for non-looping protos.
     std::vector<uint16_t> param_types;
     std::vector<SQObjectPtr> param_classes; // OT_WEAKREF -> SQClass (monomorphic class hint)
     std::vector<uint8_t> param_class_state; // 0 = unset, 1 = mono, 2 = poly/non-inst
