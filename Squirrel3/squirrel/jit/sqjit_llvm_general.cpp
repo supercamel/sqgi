@@ -2613,6 +2613,13 @@ struct GenEmitter {
     }
 
     void cleanup_dirty_boxed(FrameState &F) {
+        bool has_captured = false;
+        for(SQInteger r = 0; r < F.plan.p->_stacksize; ++r) {
+            if(F.plan.captured[r]) { has_captured = true; break; }
+        }
+        if(has_captured) {
+            helper_call((uintptr_t)&gen_close_outers, void_ty, {vm_p, frame_sbase_i64(F), integer(0)});
+        }
         for(SQInteger r = 0; r < F.plan.p->_stacksize; ++r) {
             if(F.dirty_boxed[r]) {
                 null_slot_fast(raw_slot_ptr(F.slot_offset + r));

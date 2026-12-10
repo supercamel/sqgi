@@ -108,6 +108,20 @@ async function run_async_tests() {
         local vi = await async_vinst_across_await(i + 1, i + 2)
         check(vi == (i + 1) * 10 + (i + 2) + (2 * i + 3), "async_vinst_across_await failed at " + i)
     }
+
+    // Regression: JIT-compiled functions returning closures that capture locals
+    // (e.g. sqgi.all) must close open outers BEFORE cleanup_dirty_boxed nulls slots.
+    local function make_adder(base_val) {
+        local box = { v = base_val }
+        return function(x) { return box.v + x }
+    }
+    for (local i = 0; i < 6; i++) {
+        local add = make_adder(i * 10)
+        check(add(5) == i * 10 + 5, "closure outer preserved after JIT return at " + i)
+    }
+    local both = await sqgi.all([sqgi.sleep(1), sqgi.sleep(1)])
+    check(both.len() == 2, "sqgi.all resolves under JIT")
+
     print("test_jit_async_suspend.nut passed\n")
 }
 
