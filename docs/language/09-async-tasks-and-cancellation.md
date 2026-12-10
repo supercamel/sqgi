@@ -36,6 +36,7 @@ You create tasks in a few ways:
 | `sqgi.timeout_add(ms, fn)` | Low-level GLib timer (returns source id, not a task) |
 | `sqgi.gio_async(initiator, finisher)` | Wraps a GIO `_async/_finish` pair as a task |
 | `await obj.method_async(...)` | Auto-wrapping of any GI async method |
+| `await kernel.fn_async(...)` | Threaded native [typed kernel](../kernels/README.md#async-threaded-kernels) execution (cancellable via `task.cancel()`) |
 | Calling an `async function(...)` | The call itself returns a Task |
 | `sqgi.all(tasks)` / `sqgi.race(tasks)` | Combinator tasks |
 

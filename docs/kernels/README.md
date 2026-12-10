@@ -243,6 +243,8 @@ async function run_parallel() {
   module and buffer storage, so main-thread errors or VM teardown never race
   with in-flight workers.
 
+See [the async parallel demo](https://github.com/supercamel/sqgi/blob/master/demo/kernels/async_parallel.nut) for a complete example of parallel worker fan-out and cancellation.
+
 ## Using kernels efficiently
 
 Load or compile a module once, retain its functions, and reuse its typed buffers.

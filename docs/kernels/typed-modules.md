@@ -86,6 +86,11 @@ assert(counter.value == 28);
 - The same bounds, strict arithmetic, error propagation and shared per-call loop
   budget apply to compiled method chains. Writes before
   an error remain visible and execution is never retried.
+- Every exported function `m.fn(...)` and typed class method `obj.method(...)`
+  also exposes a threaded `m.fn_async(...)` / `obj.method_async(...)` variant
+  returning a `sqgi.Task` with cooperative cancellation (`task.cancel()`) and
+  runtime borrow locking on the receiver and buffer arguments. See
+  [async threaded kernels](README.md#async-threaded-kernels).
 
 ## Keeping a whole single-object workflow compiled
 
