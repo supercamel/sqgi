@@ -4364,18 +4364,31 @@ struct GenEmitter {
                     }
                     store_u(i._arg0, res);
                 } else if(outt == FT_FLOAT && i.op != _OP_MOD) {
-                    auto get_f = [&](SQInteger reg, FlowType ft) -> LLVMValueRef {
-                        if(ft == FT_FLOAT) return LLVMBuildBitCast(b, load_u(reg), real, "fl");
-                        if(ft == FT_INT) return LLVMBuildSIToFP(b, load_u(reg), real, "cl");
+                    auto get_f = [&](SQInteger reg, FlowType ft, LLVMValueRef &is_f_out) -> LLVMValueRef {
+                        if(ft == FT_FLOAT) {
+                            is_f_out = LLVMConstInt(LLVMInt1TypeInContext(c), 1, false);
+                            return LLVMBuildBitCast(b, load_u(reg), real, "fl");
+                        }
+                        if(ft == FT_INT) {
+                            is_f_out = LLVMConstInt(LLVMInt1TypeInContext(c), 0, false);
+                            return LLVMBuildSIToFP(b, load_u(reg), real, "cl");
+                        }
                         auto sp = slot_ptr(F, reg);
                         auto t = LLVMBuildLoad2(b, tag_ty, slot_type_ptr(sp), "nt");
                         auto v = LLVMBuildLoad2(b, word, slot_val_ptr(sp), "nv");
                         auto is_f = LLVMBuildICmp(b, LLVMIntEQ, t, LLVMConstInt(tag_ty, OT_FLOAT, false), "isf");
                         auto is_i = LLVMBuildICmp(b, LLVMIntEQ, t, LLVMConstInt(tag_ty, OT_INTEGER, false), "isi");
                         guard_deopt(F, LLVMBuildOr(b, is_f, is_i, "isn"), ip);
+                        is_f_out = is_f;
                         return LLVMBuildSelect(b, is_f, LLVMBuildBitCast(b, v, real, "fv"), LLVMBuildSIToFP(b, v, real, "iv"), "nf");
                     };
-                    auto fl = get_f(i._arg2, lt), fr = get_f(i._arg1, rt);
+                    LLVMValueRef l_is_f = nullptr, r_is_f = nullptr;
+                    auto fl = get_f(i._arg2, lt, l_is_f), fr = get_f(i._arg1, rt, r_is_f);
+                    // Soundness: if both operands are OT_INTEGER at runtime, Squirrel performs exact
+                    // 64-bit integer arithmetic (preserving integer type and >53-bit precision).
+                    if(lt != FT_FLOAT && rt != FT_FLOAT) {
+                        guard_deopt(F, LLVMBuildOr(b, l_is_f, r_is_f, "anyf"), ip);
+                    }
                     LLVMValueRef res = (i.op == _OP_ADD) ? LLVMBuildFAdd(b, fl, fr, "fadd")
                                      : (i.op == _OP_SUB) ? LLVMBuildFSub(b, fl, fr, "fsub")
                                      : (i.op == _OP_MUL) ? LLVMBuildFMul(b, fl, fr, "fmul")

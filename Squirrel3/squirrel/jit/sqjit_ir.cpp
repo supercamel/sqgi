@@ -903,6 +903,49 @@ struct IRBuilder {
         return F.emit(bb, IR_DEOPT, T_VOID, {}, did);
     }
 
+    bool is_known_float(IRVal v) const {
+        const IRInst &ins = F.insts[v];
+        return ins.ty == T_FLOAT || (ins.op == IR_BOX && ins.imm_i == OT_FLOAT);
+    }
+
+    bool is_known_int(IRVal v) const {
+        const IRInst &ins = F.insts[v];
+        return ins.ty == T_INT || (ins.op == IR_BOX && ins.imm_i == OT_INTEGER);
+    }
+
+    IRVal ensure_float_strict(IRBlockId bb, IRVal v, int32_t deopt_id) {
+        F.uses_float = true;
+        const IRInst &ins = F.insts[v];
+        if(ins.ty == T_FLOAT) return v;
+        if(ins.op == IR_BOX && ins.imm_i == OT_FLOAT) return ins.args[0];
+        IRVal id = F.emit(bb, IR_GUARD_TAG, T_FLOAT, {v}, deopt_id);
+        F.insts[id].imm_i = OT_FLOAT;
+        return id;
+    }
+
+    // Soundness: binary float arithmetic/comparison is only valid when at least
+    // one operand is OT_FLOAT at runtime. If both are OT_INTEGER, Squirrel uses
+    // exact 64-bit integer arithmetic/comparison (preserving int type and >53-bit precision).
+    std::pair<IRVal, IRVal> ensure_float_pair(IRBlockId bb, IRVal lv, IRVal rv,
+                                              uint16_t lt, uint16_t rt, int32_t deopt_id) {
+        if(is_known_float(lv) || is_known_float(rv)) {
+            return {ensure_float(bb, lv, deopt_id), ensure_float(bb, rv, deopt_id)};
+        }
+        if(is_known_int(lv) || rt == SQ_FB_FLOAT) {
+            return {ensure_float(bb, lv, deopt_id), ensure_float_strict(bb, rv, deopt_id)};
+        }
+        if(is_known_int(rv) || lt == SQ_FB_FLOAT) {
+            return {ensure_float_strict(bb, lv, deopt_id), ensure_float(bb, rv, deopt_id)};
+        }
+        IRVal lf_is = F.emit(bb, IR_TYPEOF_IS, T_BOOL, {lv});
+        F.insts[lf_is].imm_i = OT_FLOAT;
+        IRVal rf_is = F.emit(bb, IR_TYPEOF_IS, T_BOOL, {rv});
+        F.insts[rf_is].imm_i = OT_FLOAT;
+        IRVal either = F.emit(bb, IR_SELECT, T_BOOL, {lf_is, emit_k_bool(bb, true), rf_is});
+        F.emit(bb, IR_GUARD_TRUE, T_VOID, {either}, deopt_id);
+        return {ensure_float(bb, lv, deopt_id), ensure_float(bb, rv, deopt_id)};
+    }
+
     IRVal ensure_float(IRBlockId bb, IRVal v, int32_t deopt_id) {
         F.uses_float = true;
         const IRInst &ins = F.insts[v];
@@ -1360,11 +1403,10 @@ struct IRBuilder {
                              : (i.op == _OP_MUL) ? IR_IMUL : (i.op == _OP_DIV) ? IR_IDIV : IR_IMOD;
                     rwrite(i._arg0, emit_box(cur_bb, F.emit(cur_bb, iop, T_INT, {li, ri}), OT_INTEGER));
                 } else if(i.op != _OP_MOD) {
-                    IRVal lf = ensure_float(cur_bb, lv, did);
-                    IRVal rf = ensure_float(cur_bb, rv, did);
+                    auto fp_pair = ensure_float_pair(cur_bb, lv, rv, lt, rt, did);
                     IROp fop = (i.op == _OP_ADD) ? IR_FADD : (i.op == _OP_SUB) ? IR_FSUB
                              : (i.op == _OP_MUL) ? IR_FMUL : IR_FDIV;
-                    rwrite(i._arg0, emit_box(cur_bb, F.emit(cur_bb, fop, T_FLOAT, {lf, rf}), OT_FLOAT));
+                    rwrite(i._arg0, emit_box(cur_bb, F.emit(cur_bb, fop, T_FLOAT, {fp_pair.first, fp_pair.second}), OT_FLOAT));
                 } else {
                     pop_frame(); return false;
                 }
@@ -1411,7 +1453,8 @@ struct IRBuilder {
                     F.insts[c].subop = is_ne ? LLVMIntNE : LLVMIntEQ;
                     rwrite(i._arg0, emit_box(cur_bb, c, OT_BOOL));
                 } else {
-                    IRVal c = F.emit(cur_bb, IR_FCMP, T_BOOL, {ensure_float(cur_bb, lv, did), ensure_float(cur_bb, rv, did)});
+                    auto fp_pair = ensure_float_pair(cur_bb, lv, rv, lt, rt, did);
+                    IRVal c = F.emit(cur_bb, IR_FCMP, T_BOOL, {fp_pair.first, fp_pair.second});
                     F.insts[c].subop = is_ne ? LLVMRealUNE : LLVMRealOEQ;
                     rwrite(i._arg0, emit_box(cur_bb, c, OT_BOOL));
                 }
@@ -1435,7 +1478,8 @@ struct IRBuilder {
                     F.insts[cond].subop = (cmp_op == CMP_L) ? LLVMIntSLT : (cmp_op == CMP_LE) ? LLVMIntSLE
                                         : (cmp_op == CMP_G) ? LLVMIntSGT : LLVMIntSGE;
                 } else {
-                    cond = F.emit(cur_bb, IR_FCMP, T_BOOL, {ensure_float(cur_bb, lv, did), ensure_float(cur_bb, rv, did)});
+                    auto fp_pair = ensure_float_pair(cur_bb, lv, rv, lt, rt, did);
+                    cond = F.emit(cur_bb, IR_FCMP, T_BOOL, {fp_pair.first, fp_pair.second});
                     F.insts[cond].subop = (cmp_op == CMP_L) ? LLVMRealOLT : (cmp_op == CMP_LE) ? LLVMRealOLE
                                         : (cmp_op == CMP_G) ? LLVMRealOGT : LLVMRealOGE;
                 }

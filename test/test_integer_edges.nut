@@ -56,4 +56,25 @@ class Compared {
 }
 check(compare_branches(Compared(-1),Compared(1))==3,
       "comparison metamethod fallback");
+// Float-trained polymorphic arithmetic and comparisons must retain exact 64-bit
+// integer semantics (result type, truncating division, and >53-bit precision)
+// when later called with two integer operands.
+function poly_sub(a,b) { return a-b; }
+function poly_div(a,b) { return a/b; }
+function poly_eq(a,b) { return a==b; }
+function poly_lt(a,b) { return a<b; }
+for(local i=0;i<20;i++) {
+    poly_sub(i.tofloat(), 0.5);
+    poly_div(i.tofloat(), 2.0);
+    poly_eq(i.tofloat(), 0.5);
+    poly_lt(i.tofloat(), 0.5);
+}
+local big_lo = 9007199254740992; // 2^53
+local big_hi = 9007199254740993; // 2^53 + 1
+local d = poly_sub(big_hi, big_lo);
+check(d == 1 && typeof(d) == "integer", "float-trained sub preserves 64-bit integer precision and type");
+local q = poly_div(5, 2);
+check(q == 2 && typeof(q) == "integer", "float-trained div preserves integer division");
+check(!poly_eq(big_hi, big_lo), "float-trained eq preserves >53-bit integer inequality");
+check(poly_lt(big_lo, big_hi) && !poly_lt(big_hi, big_lo), "float-trained lt preserves >53-bit integer ordering");
 print("integer edge tests passed\n");
