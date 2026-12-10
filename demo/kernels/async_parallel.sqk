@@ -1,0 +1,35 @@
+// Async threaded kernel demo: parallel batch work + cooperative cancellation.
+
+struct Sample {
+    x: f64
+    y: f64
+}
+
+// Heavy per-batch transform; safe to fan out across worker threads while sharing `weights`.
+export function process_batch(weights: f64[], inout samples: Sample[], iterations: i64): f64 {
+    require(weights.len() == samples.len())
+    require(iterations >= 0)
+
+    for (local iter = 0; iter < iterations; iter++) {
+        for (local i = 0; i < samples.len(); i++) {
+            local w = weights[i]
+            local x = samples[i].x
+            local y = samples[i].y
+            samples[i].x = x + (y - x) * w
+            samples[i].y = y - (y - x) * w
+        }
+    }
+
+    local total = 0.0
+    for (local i = 0; i < samples.len(); i++) {
+        total += samples[i].x + samples[i].y
+    }
+    return total
+}
+
+// Long-running loop used to demonstrate cooperative cancellation via task.cancel().
+export function search_until_cancelled(inout progress: i64[1]) {
+    while (true) {
+        progress[0]++
+    }
+}

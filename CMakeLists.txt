@@ -745,7 +745,7 @@ if(SQGI_ENABLE_KERNELS)
                 ENVIRONMENT "${SQGI_TEST_ENV}" WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
                 LABELS "kernel;demo" TIMEOUT 30)
         endforeach()
-        foreach(demo geometry reductions particles image matrix routing histogram stencil astar typed_objects compiled_workflow math)
+        foreach(demo geometry reductions particles image matrix routing histogram stencil astar typed_objects compiled_workflow math async_parallel)
             add_test(NAME sqgi_demo_kernel_${demo} COMMAND sqgi-bin "${CMAKE_SOURCE_DIR}/demo/kernels/${demo}.nut")
             set_tests_properties(sqgi_demo_kernel_${demo} PROPERTIES
                 ENVIRONMENT "${SQGI_TEST_ENV}" WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
