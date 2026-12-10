@@ -195,17 +195,21 @@ local function resolve_platform(engine, manifest, flags, command) {
 local function convert_asset(base_dir, item, root_prefix) {
     local from_rel = typeof(item) == "string" ? item : item.from
     local to_rel = (typeof(item) == "table" && "to" in item) ? clean_rel(item.to) : clean_rel(from_rel)
-    local dest = root_prefix + (to_rel != "" ? "/" + to_rel : "")
-    local spec = {
-        path = mpath(base_dir, from_rel),
-        dest = dest,
+    local to_dir = root_prefix + (to_rel != "" ? "/" + to_rel : "")
+    local inc = (typeof(item) == "table" && "include" in item) ? item.include.slice() : ["**"]
+    local exc = (typeof(item) == "table" && "exclude" in item) ? item.exclude.slice() : []
+    local opt = (typeof(item) == "table" && "optional" in item) ? item.optional : false
+    return {
+        kind = "file_rule",
+        from = mpath(base_dir, from_rel),
+        to = to_dir,
+        dest = null,
+        include = inc,
+        exclude = exc,
+        match = "",
+        optional = opt,
+        label = "asset",
     }
-    if (typeof(item) == "table") {
-        if ("include" in item) spec.include <- item.include.slice()
-        if ("exclude" in item) spec.exclude <- item.exclude.slice()
-        if ("optional" in item) spec.optional <- item.optional
-    }
-    return spec
 }
 
 local function convert_native(engine, base_dir, list, platform) {

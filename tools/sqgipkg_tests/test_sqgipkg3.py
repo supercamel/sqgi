@@ -342,6 +342,24 @@ class SqgiPkg3Tests(unittest.TestCase):
         self.assertFalse(data["ok"])
         self.assertTrue(any("definitely-not-a-real-host-tool-xyz" in d["message"] for d in data["diagnostics"]))
 
+    def test_check_with_assets(self):
+        (self.root / "src").mkdir()
+        (self.root / "src" / "main.nut").write_text('print("ok\\n")\n')
+        (self.root / "assets").mkdir()
+        (self.root / "assets" / "model.json").write_text('{"ok": true}\n')
+        (self.root / "sqgipkg.json").write_text(json.dumps({
+            "schema_version": 3,
+            "name": "AssetCheckTest",
+            "id": "org.example.assetcheck",
+            "entry": "src/main.nut",
+            "assets": ["assets"],
+            "targets": { "linux": { "arches": ["x86_64"] } }
+        }))
+        out = self.run3("check", "--json")
+        data = json.loads(out)
+        self.assertTrue(data["ok"])
+        self.assertTrue(any("model.json" in d.get("message", "") for d in data["diagnostics"]))
+
 
 if __name__ == "__main__":
     suite = unittest.defaultTestLoader.loadTestsFromTestCase(SqgiPkg3Tests)
