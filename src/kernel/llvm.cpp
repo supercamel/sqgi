@@ -16,6 +16,13 @@
 #include <fstream>
 #include <mutex>
 #if defined(_WIN32)
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
 #include <direct.h>
 #include <process.h>
 #else
@@ -227,9 +234,15 @@ void write_cached_object(const std::string &dir, const std::string &path, const 
         out.write(data, (std::streamsize)size);
         if(!out.good()) { out.close(); std::remove(tmp.c_str()); return; }
     }
+#if defined(_WIN32)
+    if(!MoveFileExA(tmp.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING)) {
+        std::remove(tmp.c_str());
+    }
+#else
     if(std::rename(tmp.c_str(), path.c_str()) != 0) {
         std::remove(tmp.c_str());
     }
+#endif
 }
 
 struct Lowering {
