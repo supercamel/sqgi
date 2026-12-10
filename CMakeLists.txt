@@ -337,6 +337,13 @@ if(SQ_ENABLE_JIT)
     else()
         list(APPEND SQUIRREL3_SRC Squirrel3/squirrel/jit/sqjit_backend_none.cpp)
     endif()
+    if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+        foreach(_jit_src IN LISTS SQUIRREL3_SRC)
+            if(_jit_src MATCHES "^Squirrel3/squirrel/jit/.*\\.cpp$")
+                set_source_files_properties("${_jit_src}" PROPERTIES COMPILE_OPTIONS "-Wno-invalid-offsetof")
+            endif()
+        endforeach()
+    endif()
 endif()
 
 # ── SQGI core objects ─────────────────────────────────────────────────────────
