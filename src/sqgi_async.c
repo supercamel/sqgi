@@ -229,6 +229,17 @@ static SQInteger sq_fn_task_new(HSQUIRRELVM v)
     return 1;
 }
 
+void sqgi_task_push_new(HSQUIRRELVM v)
+{
+    sq_newtable(v);
+    sqgi_task_init(v, -1);
+}
+
+void sqgi_task_settle_external(HSQUIRRELVM v, SQInteger task_idx, SQInteger value_idx, SQBool is_error)
+{
+    sqgi_task_settle(v, task_idx, value_idx, is_error);
+}
+
 /* ── Wake jobs (deferred to GLib idle) ───────────────────────────────────── */
 
 typedef struct {

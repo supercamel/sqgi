@@ -115,5 +115,110 @@ local ibuf = imp1.array("Point", 8);
 ibuf.set(0, { x = 3.0, y = 4.0 });
 check(imp2.sum_squared(ibuf, 1) == 25.0, "imported kernel modules share buffer schema");
 fails(function() { import("kernel/does-not-exist.sqk"); }, "cannot open");
+
+// Async threaded kernels: Task/await, >1M ticks, parallel shared-in fan-out, borrow locks, cancellation, errors.
+{
+    local GLib = import("GLib");
+    local async_mod = sqgi.kernel.compile(@"
+        class Acc {
+            total: i64
+            function add_n(n: i64): i64 {
+                for (local i = 0; i < n; i++) {
+                    this.total++
+                }
+                return this.total
+            }
+        }
+        export function scale(src: f64[], inout dst: f64[], k: f64): f64 {
+            require(src.len() == dst.len())
+            local sum = 0.0
+            for (local i = 0; i < src.len(); i++) {
+                dst[i] = src[i] * k
+                sum += dst[i]
+            }
+            return sum
+        }
+        export function big_loop(n: i64): i64 {
+            local s = 0
+            for (local i = 0; i < n; i++) { s++ }
+            return s
+        }
+        export function spin(inout flag: i64[1]) {
+            while (true) { flag[0]++ }
+        }
+        export function oob(inout a: i64[2]) {
+            a[2] = 1
+        }
+    ", "async_test.sqk");
+
+    local loop = GLib.MainLoop.new(null, false);
+    local async_err = null;
+
+    async function run_async_tests() {
+        // 1. >1M loop ticks (exceeds sync 1M cap, succeeds on worker thread)
+        local big = await async_mod.big_loop_async(1500000);
+        check(big == 1500000, "async kernel exceeds 1M tick cap");
+
+        // 2. Typed class async method
+        local acc = async_mod.Acc();
+        local acc_res = await acc.add_n_async(50000);
+        check(acc_res == 50000 && acc.total == 50000, "typed class async method");
+
+        // 3. Parallel fan-out sharing a read-only buffer + runtime borrow lock checks
+        local src = async_mod.array("f64", 1024);
+        local dst1 = async_mod.array("f64", 1024);
+        local dst2 = async_mod.array("f64", 1024);
+        for (local i = 0; i < 1024; i++) src.set(i, 1.0);
+
+        local t1 = async_mod.scale_async(src, dst1, 2.0);
+        local t2 = async_mod.scale_async(src, dst2, 3.0);
+        // While in flight: src is read-locked (get ok, set rejected), dst1 is write-locked (get/set/call rejected)
+        check(src.get(0) == 1.0, "read-locked buffer allows main-thread get");
+        fails(function() { src.set(0, 9.0); }, "locked");
+        fails(function() { dst1.get(0); }, "locked");
+        fails(function() { dst1.set(0, 9.0); }, "locked");
+        fails(function() { async_mod.scale_async(src, dst1, 4.0); }, "locked");
+
+        local sums = await sqgi.all([t1, t2]);
+        check(sums[0] == 2048.0 && sums[1] == 3072.0, "parallel async kernels with shared read-only buffer");
+        // Locks released after completion
+        check(dst1.get(0) == 2.0 && dst2.get(0) == 3.0, "buffers unlocked after async completion");
+        src.set(0, 5.0);
+
+        // 4. Cooperative cancellation of infinite loop via task.cancel()
+        local flag = async_mod.array("i64", 1);
+        local spin_task = async_mod.spin_async(flag);
+        await sqgi.sleep(15);
+        spin_task.cancel("user stopped");
+        local cancelled = false;
+        try {
+            await spin_task;
+        } catch (e) {
+            if (typeof(e) == "table" && ("__cancelled" in e) && e.__cancelled && e.reason == "user stopped") {
+                cancelled = true;
+            }
+        }
+        check(cancelled, "async kernel cooperative cancellation");
+        // Give the worker a moment to finish unwinding and release the lock
+        await sqgi.sleep(20);
+        check(flag.get(0) > 0, "cancelled kernel ran on worker thread and released lock");
+
+        // 5. Async runtime error propagation
+        local oob_buf = async_mod.array("i64", 2);
+        local oob_caught = false;
+        try {
+            await async_mod.oob_async(oob_buf);
+        } catch (e) {
+            oob_caught = ("" + e).find("out of bounds") != null;
+        }
+        check(oob_caught, "async kernel error rejects Task");
+    }
+
+    run_async_tests()
+        .then(function(_) { loop.quit(); })
+        .catch(function(e) { async_err = e; loop.quit(); });
+    loop.run();
+    if (async_err != null) throw async_err;
+}
 collectgarbage();
 print("kernel Squirrel integration tests passed\n");

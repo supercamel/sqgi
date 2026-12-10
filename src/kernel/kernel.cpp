@@ -959,7 +959,8 @@ std::shared_ptr<Module> compile(const std::string &source,const std::string &fil
 const char *status_name(Status s) {
     switch(s) { case Success:return "success"; case BoundsError:return "array index out of bounds";
     case RequirementError:return "require failed"; case BudgetError:return "execution budget exceeded";
-    case ArithmeticError:return "invalid integer division or remainder"; } return "unknown kernel error";
+    case ArithmeticError:return "invalid integer division or remainder";
+    case CancelledError:return "cancelled"; } return "unknown kernel error";
 }
 bool uses_floating_environment(const Function &f) {
     if(f.floating) return true;

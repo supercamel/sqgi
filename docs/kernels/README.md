@@ -206,20 +206,51 @@ interpreter fallback.
 
 Host arrays contain at most 1,048,576 elements and occupy at most 64 MiB.
 
-Each Squirrel call has a fixed budget of 1,000,000 loop-condition evaluations,
-including the final false condition. There is no
-wall-clock deadline or asynchronous cancellation API yet. Calls are synchronous
-and may block the UI. These checks do not make generated code a security sandbox.
+Each synchronous Squirrel call has a fixed budget of 1,000,000 loop-condition
+evaluations, including the final false condition, so accidental infinite loops
+cannot freeze the main thread. For long-running or parallel work, use the
+`_async` variants below. These checks do not make generated code a security sandbox.
+
+## Async threaded kernels
+
+Every exported kernel function `fn` and typed class method `method` also exposes
+an idiomatic `fn_async(...)` / `method_async(...)` variant that executes on a
+GLib worker thread pool and returns a standard `sqgi.Task` (matching GIO's
+`*_async` convention):
+
+```squirrel
+local sim = import("drone_sim.sqk")
+
+async function run_parallel() {
+    // Fan out across CPU cores; read-only buffers (cfg, env) can be shared safely
+    local tasks = [
+        sim.plane_step_n_async(body1, cfg, env, pa1, bats1, mp, md1, contacts1, 0.001, 50000),
+        sim.plane_step_n_async(body2, cfg, env, pa2, bats2, mp, md2, contacts2, 0.001, 50000),
+    ]
+    await sqgi.all(tasks)
+}
+```
+
+- **Cooperative cancellation**: Async kernels have no 1,000,000-tick cap and
+  instead check a cooperative cancellation flag on every loop tick. Calling
+  `task.cancel("reason")` signals the running worker thread to exit promptly
+  and rejects the `Task` with `{ __cancelled = true, reason = "reason" }`.
+- **Runtime borrow locks**: While an async kernel is in flight, `in` buffers are
+  read-locked (concurrent reads and other `in` calls are allowed; writes are
+  rejected) and `inout` buffers are write-locked (all main-thread reads, writes,
+  and conflicting calls are rejected until the worker completes).
+- **Safe lifetimes**: Worker threads retain their own references to the compiled
+  module and buffer storage, so main-thread errors or VM teardown never race
+  with in-flight workers.
 
 ## Using kernels efficiently
 
 Load or compile a module once, retain its functions, and reuse its typed buffers.
-Repeated `load` calls recompile the source. For small calculations, compilation
-and per-element `set`/`get` conversion can cost more than execution saves.
-Batch work inside a kernel instead of calling it once per element from Squirrel.
-
-Kernel calls are synchronous. Keep interactive workloads bounded so a long
-calculation does not block the application's main loop.
+Repeated `load` calls recompile the source (`import("*.sqk")` caches per VM).
+For small calculations, compilation and per-element `set`/`get` conversion can
+cost more than execution saves. Batch work inside a kernel instead of calling it
+once per element from Squirrel, and use `*_async` for long-running work so the
+application's main loop stays responsive.
 
 ## Standard math functions and constants
 

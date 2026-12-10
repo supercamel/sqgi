@@ -43,6 +43,10 @@ extern "C" {
 void sqgi_async_register(HSQUIRRELVM v);
 /* Cancel owned sources and release pending coroutine bindings before sq_close. */
 void sqgi_async_shutdown(HSQUIRRELVM v);
+/* Push a new pending sqgi.Task onto the stack (for native async integrations). */
+void sqgi_task_push_new(HSQUIRRELVM v);
+/* Settle a pending sqgi.Task from C/C++ (no-op if already settled/cancelled). */
+void sqgi_task_settle_external(HSQUIRRELVM v, SQInteger task_idx, SQInteger value_idx, SQBool is_error);
 
 #ifdef __cplusplus
 }

@@ -28,7 +28,7 @@ Status interpret(const Module &m,size_t index,Call &call) {
         case Op::Call: {
             const auto &site=f.calls.at(i.immediate);
             std::vector<uint64_t> args; for(int s:site.arguments) args.push_back(slots.at(s));
-            Call child{args.data(),0,call.fuel,0,0};
+            Call child{args.data(),0,call.fuel,0,0,call.cancel};
             auto status=interpret(m,site.function,child); call.fuel=child.fuel;
             if(status!=Success) {call.error_line=child.error_line;call.error_function=child.error_function;return status;}
             out=child.result; writes=i.dst>=0; break;
@@ -59,7 +59,7 @@ Status interpret(const Module &m,size_t index,Call &call) {
         case Op::Store:((uint64_t*)(uintptr_t)a)[b]=slots[i.dst]; writes=false;break;
         case Op::Bounds:if(a>=(i.b>=0?b:i.immediate)) return fail(BoundsError,i.line);writes=false;break;
         case Op::Require:if(!a) return fail(RequirementError,i.line);writes=false;break;
-        case Op::Tick:if(!call.fuel) return fail(BudgetError,i.line);--call.fuel;writes=false;break;
+        case Op::Tick:if(!call.fuel) return fail(BudgetError,i.line);--call.fuel;if(call.cancel && *call.cancel) return fail(CancelledError,i.line);writes=false;break;
         case Op::Jump:pc=i.immediate;writes=false;break;
         case Op::JumpFalse:if(!a) pc=i.immediate;writes=false;break;
         case Op::Return:if(i.type!=Type::Void) call.result=a;return Success;

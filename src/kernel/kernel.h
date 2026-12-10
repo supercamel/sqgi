@@ -59,8 +59,9 @@ struct Call {
     uint64_t fuel;
     uint32_t error_line;
     uint32_t error_function;
+    const volatile uint64_t *cancel;
 };
-enum Status { Success, BoundsError, RequirementError, BudgetError, ArithmeticError };
+enum Status { Success, BoundsError, RequirementError, BudgetError, ArithmeticError, CancelledError };
 class Executable;
 struct CompilationStats {
     size_t instructions=0, values=0, local_bytes=0;

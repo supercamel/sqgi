@@ -1,13 +1,18 @@
 #include "sqgi_kernel.h"
+#include "sqgi_async.h"
+#include "sqgi_vm.h"
+#include "sqgi_signal.h"
 #include "kernel/kernel.h"
+#include <atomic>
 #include <cstring>
 #include <cstdio>
+#include <limits>
+#include <gio/gio.h>
 #include <glib/gstdio.h>
 #include <new>
 #include <vector>
 #ifdef SQGI_ENABLE_LLVM_SQUIRREL
 #include "kernel/inline.h"
-#include <atomic>
 #endif
 
 namespace {
@@ -33,8 +38,10 @@ struct Buffer {
     Type type;
     const Record *schema; // Immutable record owned by module; null for scalars.
     size_t count, stride;
-    std::vector<uint64_t> cells;
+    std::shared_ptr<std::vector<uint64_t>> cells;
     bool instance;
+    uint32_t read_locks;
+    bool write_locked;
 };
 struct CloseFile { void operator()(FILE *file) const { fclose(file); } };
 SQInteger release_holder(SQUserPointer p,SQInteger) { ((Holder*)p)->~Holder(); return 0; }
@@ -91,18 +98,22 @@ size_t buffer_index(HSQUIRRELVM v,const Buffer &b) {
 SQInteger buffer_get(HSQUIRRELVM v) {
     try {
         if(sq_gettop(v)!=2) throw std::runtime_error("kernel array.get expects index");
-        auto b=userdata<Buffer>(v,1,&buffer_tag); size_t offset=buffer_index(v,*b);
+        auto b=userdata<Buffer>(v,1,&buffer_tag);
+        if(b->write_locked) throw std::runtime_error("kernel: buffer is locked by an active async call");
+        size_t offset=buffer_index(v,*b);
         if(auto r=record(*b)) {
             sq_newtable(v);
-            for(size_t n=0;n<r->fields.size();++n) { sq_pushstring(v,r->fields[n].name.c_str(),-1); push_scalar(v,r->fields[n].type,b->cells[offset+n]); sq_newslot(v,-3,SQFalse); }
-        } else push_scalar(v,b->type,b->cells[offset]);
+            for(size_t n=0;n<r->fields.size();++n) { sq_pushstring(v,r->fields[n].name.c_str(),-1); push_scalar(v,r->fields[n].type,(*b->cells)[offset+n]); sq_newslot(v,-3,SQFalse); }
+        } else push_scalar(v,b->type,(*b->cells)[offset]);
         return 1;
     } catch(const std::exception &e) { return sq_throwerror(v,e.what()); }
 }
 SQInteger buffer_set(HSQUIRRELVM v) {
     try {
         if(sq_gettop(v)!=3) throw std::runtime_error("kernel array.set expects index, value");
-        auto b=userdata<Buffer>(v,1,&buffer_tag); size_t offset=buffer_index(v,*b);
+        auto b=userdata<Buffer>(v,1,&buffer_tag);
+        if(b->write_locked || b->read_locks>0) throw std::runtime_error("kernel: buffer is locked by an active async call");
+        size_t offset=buffer_index(v,*b);
         if(auto r=record(*b)) {
             if(sq_gettype(v,3)!=OT_TABLE || (size_t)sq_getsize(v,3)!=r->fields.size()) throw std::runtime_error("kernel: struct value requires exact field table");
             std::vector<uint64_t> values;
@@ -111,8 +122,8 @@ SQInteger buffer_set(HSQUIRRELVM v) {
                 if(SQ_FAILED(sq_rawget(v,3))) throw std::runtime_error("kernel: missing struct field " + f.name);
                 values.push_back(scalar(v,-1,f.type)); sq_poptop(v);
             }
-            for(size_t n=0;n<values.size();++n) b->cells[offset+n]=values[n];
-        } else b->cells[offset]=scalar(v,3,b->type);
+            for(size_t n=0;n<values.size();++n) (*b->cells)[offset+n]=values[n];
+        } else (*b->cells)[offset]=scalar(v,3,b->type);
         return 0;
     } catch(const std::exception &e) { return sq_throwerror(v,e.what()); }
 }
@@ -137,29 +148,38 @@ size_t instance_field(HSQUIRRELVM v,const Buffer &b) {
 SQInteger instance_get(HSQUIRRELVM v) {
     try {
         if(sq_gettop(v)!=2) throw std::runtime_error("kernel: invalid field read");
-        auto b=userdata<Buffer>(v,1,&buffer_tag); auto i=instance_field(v,*b);
-        push_scalar(v,b->schema->fields[i].type,b->cells[i]); return 1;
+        auto b=userdata<Buffer>(v,1,&buffer_tag);
+        if(b->write_locked) throw std::runtime_error("kernel: instance is locked by an active async call");
+        auto i=instance_field(v,*b);
+        push_scalar(v,b->schema->fields[i].type,(*b->cells)[i]); return 1;
     } catch(const std::exception &e) { return sq_throwerror(v,e.what()); }
 }
 SQInteger instance_set(HSQUIRRELVM v) {
     try {
         if(sq_gettop(v)!=3) throw std::runtime_error("kernel: invalid field write");
-        auto b=userdata<Buffer>(v,1,&buffer_tag); auto i=instance_field(v,*b);
-        b->cells[i]=scalar(v,3,b->schema->fields[i].type); return 0;
+        auto b=userdata<Buffer>(v,1,&buffer_tag);
+        if(b->write_locked || b->read_locks>0) throw std::runtime_error("kernel: instance is locked by an active async call");
+        auto i=instance_field(v,*b);
+        (*b->cells)[i]=scalar(v,3,b->schema->fields[i].type); return 0;
     } catch(const std::exception &e) { return sq_throwerror(v,e.what()); }
 }
+SQInteger invoke_async(HSQUIRRELVM v);
 SQInteger instance_new(HSQUIRRELVM v) {
     try {
         if(sq_gettop(v)!=2) throw std::runtime_error("kernel class constructor expects no arguments");
         auto h=userdata<Holder>(v,-1,&holder_tag);
         const auto &r=h->module->records[h->index];
-        Buffer value{h->module,Type::Void,&r,1,r.fields.size(),std::vector<uint64_t>(r.fields.size(),0),true};
+        Buffer value{h->module,Type::Void,&r,1,r.fields.size(),std::make_shared<std::vector<uint64_t>>(r.fields.size(),0),true,0,false};
         void *p=sq_newuserdata(v,sizeof(Buffer)); new(p) Buffer(std::move(value));
         sq_settypetag(v,-1,&buffer_tag); sq_setreleasehook(v,-1,release_buffer);
         sq_newtable(v); method(v,"_get",instance_get); method(v,"_set",instance_set);
         for(size_t i=0;i<h->module->functions.size();++i) {
             const auto &f=h->module->functions[i];
-            if(f.owner==r.name) closure(v,f.name.substr(r.name.size()+1).c_str(),invoke,h->module,i);
+            if(f.owner==r.name) {
+                std::string mname=f.name.substr(r.name.size()+1);
+                closure(v,mname.c_str(),invoke,h->module,i);
+                closure(v,(mname+"_async").c_str(),invoke_async,h->module,i);
+            }
         }
         sq_setdelegate(v,-2); return 1;
     } catch(const std::exception &e) { return sq_throwerror(v,e.what()); }
@@ -179,7 +199,7 @@ SQInteger array_new(HSQUIRRELVM v) {
         }
         if(count<0 || count>1048576 || (uint64_t)count*stride>8*1024*1024) throw std::runtime_error("kernel: array allocation limit exceeded");
         // Construct into a temporary first: allocation failure cannot leave a half-built userdata.
-        Buffer value{h->module,element_type,schema,(size_t)count,stride,std::vector<uint64_t>((size_t)count*stride,0),false};
+        Buffer value{h->module,element_type,schema,(size_t)count,stride,std::make_shared<std::vector<uint64_t>>((size_t)count*stride,0),false,0,false};
         void *p=sq_newuserdata(v,sizeof(Buffer)); new(p) Buffer(std::move(value));
         sq_settypetag(v,-1,&buffer_tag); sq_setreleasehook(v,-1,release_buffer);
         sq_newtable(v); method(v,"get",buffer_get); method(v,"set",buffer_set); method(v,"len",buffer_len); sq_setdelegate(v,-2);
@@ -205,11 +225,13 @@ void run(Holder &h,const void *objects,SQInteger count,SQUnsignedInteger stride,
         auto b=static_cast<Buffer*>(data);
         if(b->module!=h.module || b->type!=p.type || b->schema!=h.schemas[n] || b->instance!=p.instance || (!p.dynamic && b->count!=p.extent))
             throw std::runtime_error("kernel: array schema/extent mismatch for " + p.name);
+        if(b->write_locked || (p.writable && b->read_locks>0))
+            throw std::runtime_error("kernel: buffer is locked by an active async call");
         for(size_t j=0;j<borrowed_count;++j)
             if(borrowed[j].buffer==b && (borrowed[j].writable || p.writable))
                 throw std::runtime_error("kernel: overlapping mutable arguments");
         borrowed[borrowed_count++]={b,p.writable};
-        arguments[n]=(uint64_t)(uintptr_t)b->cells.data();
+        arguments[n]=(uint64_t)(uintptr_t)b->cells->data();
         if(p.dynamic) arguments[p.length_slot]=b->count;
     }
     // Both adapters retain the closure/module and all buffers for this call.
@@ -247,9 +269,9 @@ template<size_t N,bool Instance=false> SQRESULT invoke_scalars(SQUserPointer con
         if(SQ_FAILED(sq_getobjuserdata(&receiver,&data,&tag)) || tag!=&buffer_tag)
             return invoke_leaf(context,objects,count,stride,result,error);
         auto b=static_cast<Buffer*>(data);
-        if(b->module!=h.module || b->type!=Type::Void || b->schema!=h.schemas[0] || !b->instance || b->count!=1)
+        if(b->module!=h.module || b->type!=Type::Void || b->schema!=h.schemas[0] || !b->instance || b->count!=1 || b->write_locked || b->read_locks>0)
             return invoke_leaf(context,objects,count,stride,result,error);
-        arguments[0]=(uint64_t)(uintptr_t)b->cells.data();
+        arguments[0]=(uint64_t)(uintptr_t)b->cells->data();
     }
     for(size_t n=0;n<N;++n) {
         const auto &value=*reinterpret_cast<const HSQOBJECT*>(static_cast<const char*>(objects)+(n+1)*stride);
@@ -289,20 +311,187 @@ SQInteger invoke(HSQUIRRELVM v) {
         sq_pushobject(v,result);return 1;
     } catch(const std::exception &e) { return sq_throwerror(v,e.what()); }
 }
+struct AsyncBorrowed {
+    HSQOBJECT obj;
+    Buffer *buffer;
+    std::shared_ptr<std::vector<uint64_t>> cells;
+    bool writable;
+};
+struct AsyncKernelJob {
+    HSQUIRRELVM vm;
+    HSQOBJECT task_obj;
+    std::shared_ptr<Module> module;
+    size_t index;
+    PreparedCall prepared;
+    uint64_t arguments[MaxParameters*2];
+    std::vector<AsyncBorrowed> borrowed;
+    GCancellable *cancellable;
+    gulong cancel_handler_id;
+    volatile uint64_t cancel_flag;
+    Status status;
+    uint64_t result;
+    uint32_t error_line;
+    uint32_t error_function;
+};
+void async_kernel_on_cancel(GCancellable *, gpointer data) {
+    auto *job=static_cast<AsyncKernelJob*>(data);
+    __atomic_store_n(&job->cancel_flag, (uint64_t)1, __ATOMIC_RELEASE);
+}
+gboolean async_kernel_complete(gpointer data) {
+    auto *job=static_cast<AsyncKernelJob*>(data);
+    if(job->cancel_handler_id && job->cancellable) {
+        g_cancellable_disconnect(job->cancellable, job->cancel_handler_id);
+        job->cancel_handler_id=0;
+    }
+    if(job->vm && !sqgi_signal_vm_is_closing(job->vm)) {
+        HSQUIRRELVM v=job->vm;
+        for(auto &b:job->borrowed) {
+            if(b.writable) b.buffer->write_locked=false;
+            else if(b.buffer->read_locks>0) b.buffer->read_locks--;
+            sq_release(v, &b.obj);
+        }
+        SQInteger top=sq_gettop(v);
+        sq_pushobject(v, job->task_obj);
+        sq_pushstring(v, "__cancellable_ptr", -1);
+        sq_pushuserpointer(v, nullptr);
+        sq_rawset(v, -3);
+        const Function &f=job->module->functions[job->index];
+        if(job->status==Success) {
+            if(f.result==Type::Void) sq_pushnull(v);
+            else push_scalar(v, f.result, job->result);
+            sqgi_task_settle_external(v, -2, -1, SQFalse);
+        } else if(job->status==CancelledError) {
+            sq_newtable(v);
+            sq_pushstring(v, "__cancelled", -1); sq_pushbool(v, SQTrue); sq_rawset(v, -3);
+            sq_pushstring(v, "reason", -1); sq_pushstring(v, "cancelled", -1); sq_rawset(v, -3);
+            sqgi_task_settle_external(v, -2, -1, SQTrue);
+        } else {
+            std::string msg=job->module->filename+":"+std::to_string(job->error_line)+": "+
+                job->module->functions.at(job->error_function).name+": "+status_name(job->status);
+            sq_pushstring(v, msg.c_str(), (SQInteger)msg.size());
+            sqgi_task_settle_external(v, -2, -1, SQTrue);
+        }
+        sq_settop(v, top);
+        sq_release(v, &job->task_obj);
+    }
+    if(job->cancellable) g_object_unref(job->cancellable);
+    delete job;
+    return G_SOURCE_REMOVE;
+}
+void async_kernel_worker(gpointer data, gpointer) {
+    auto *job=static_cast<AsyncKernelJob*>(data);
+    Call call{job->arguments, 0, std::numeric_limits<uint64_t>::max(), 0, 0, &job->cancel_flag};
+    job->status=execute(job->prepared, call);
+    job->result=call.result;
+    job->error_line=call.error_line;
+    job->error_function=call.error_function;
+    g_idle_add_full(G_PRIORITY_DEFAULT, async_kernel_complete, job, nullptr);
+}
+GThreadPool *async_kernel_pool() {
+    static GThreadPool *pool=nullptr;
+    static std::atomic<bool> inited{false};
+    if(!inited.load(std::memory_order_acquire)) {
+        static GMutex mu;
+        g_mutex_lock(&mu);
+        if(!pool) {
+            gint threads=(gint)g_get_num_processors();
+            if(threads<1) threads=1;
+            pool=g_thread_pool_new(async_kernel_worker, nullptr, threads, FALSE, nullptr);
+        }
+        inited.store(true, std::memory_order_release);
+        g_mutex_unlock(&mu);
+    }
+    return pool;
+}
+SQInteger invoke_async(HSQUIRRELVM v) {
+    try {
+        auto h=userdata<Holder>(v,-1,&holder_tag);
+        SQInteger count=sq_gettop(v)-1;
+        const Function &f=h->module->functions[h->index];
+        if(count!=(SQInteger)f.parameters.size()+(f.owner.empty()?1:0))
+            throw std::runtime_error("kernel: wrong argument count for " + f.name);
+        HSQUIRRELVM root_v=sqgi_root_vm(v);
+        auto *job=new AsyncKernelJob{};
+        job->vm=root_v;
+        job->module=h->module;
+        job->index=h->index;
+        job->prepared=h->prepared;
+        job->cancel_flag=0;
+        job->status=Success;
+        try {
+            for(size_t n=0;n<f.parameters.size();++n) {
+                const Parameter &p=f.parameters[n];
+                HSQOBJECT value;
+                sq_getstackobj(v, (SQInteger)(n+(f.owner.empty()?2:1)), &value);
+                if(!p.borrowed()) { job->arguments[n]=scalar_value(value,p.type); continue; }
+                void *data=nullptr,*tag=nullptr;
+                if(SQ_FAILED(sq_getobjuserdata(&value,&data,&tag)) || tag!=&buffer_tag)
+                    throw std::runtime_error("kernel: invalid typed handle");
+                auto b=static_cast<Buffer*>(data);
+                if(b->module!=h->module || b->type!=p.type || b->schema!=h->schemas[n] || b->instance!=p.instance || (!p.dynamic && b->count!=p.extent))
+                    throw std::runtime_error("kernel: array schema/extent mismatch for " + p.name);
+                if(b->write_locked || (p.writable && b->read_locks>0))
+                    throw std::runtime_error("kernel: buffer is locked by an active async call");
+                for(const auto &prev:job->borrowed)
+                    if(prev.buffer==b && (prev.writable || p.writable))
+                        throw std::runtime_error("kernel: overlapping mutable arguments");
+                job->borrowed.push_back({value, b, b->cells, p.writable});
+                job->arguments[n]=(uint64_t)(uintptr_t)b->cells->data();
+                if(p.dynamic) job->arguments[p.length_slot]=b->count;
+            }
+        } catch(...) {
+            delete job;
+            throw;
+        }
+        // Acquire borrow locks and addref buffer handles now that all validation succeeded.
+        for(auto &b:job->borrowed) {
+            if(b.writable) b.buffer->write_locked=true;
+            else b.buffer->read_locks++;
+            sq_addref(root_v, &b.obj);
+        }
+        sqgi_task_push_new(v);
+        sq_getstackobj(v, -1, &job->task_obj);
+        sq_addref(root_v, &job->task_obj);
+        job->cancellable=g_cancellable_new();
+        job->cancel_handler_id=g_cancellable_connect(job->cancellable, G_CALLBACK(async_kernel_on_cancel), job, nullptr);
+        sq_pushstring(v, "__cancellable_ptr", -1);
+        sq_pushuserpointer(v, job->cancellable);
+        sq_rawset(v, -3);
+        GError *gerr=nullptr;
+        if(!g_thread_pool_push(async_kernel_pool(), job, &gerr)) {
+            std::string emsg=gerr ? gerr->message : "failed to schedule async kernel";
+            if(gerr) g_error_free(gerr);
+            for(auto &b:job->borrowed) {
+                if(b.writable) b.buffer->write_locked=false;
+                else if(b.buffer->read_locks>0) b.buffer->read_locks--;
+                sq_release(root_v, &b.obj);
+            }
+            g_cancellable_disconnect(job->cancellable, job->cancel_handler_id);
+            g_object_unref(job->cancellable);
+            sq_release(root_v, &job->task_obj);
+            sq_poptop(v);
+            delete job;
+            throw std::runtime_error("kernel: " + emsg);
+        }
+        return 1;
+    } catch(const std::exception &e) { return sq_throwerror(v,e.what()); }
+}
 void closure(HSQUIRRELVM v,const char *name,SQFUNCTION function,const std::shared_ptr<Module> &module,size_t index) {
     sq_pushstring(v,name,-1);
     // Resolve record identity once, after compilation has finished growing the
     // module's record vector. Each holder and buffer retains that module.
     Holder value(module,index);
-    if(function==invoke) for(const auto &parameter:module->functions[index].parameters) {
+    if(function==invoke || function==invoke_async) for(const auto &parameter:module->functions[index].parameters) {
         const Record *schema=nullptr;
         if(!parameter.record.empty())for(const auto &record:module->records)
             if(record.name==parameter.record) { schema=&record; break; }
         value.schemas.push_back(schema);
     }
     SQLEAFFUNCTION leaf=invoke_leaf;
-    if(function==invoke) {
+    if(function==invoke || function==invoke_async) {
         value.prepared=prepare(*module,index);
+    }
+    if(function==invoke) {
         const auto &f=module->functions[index];
         const bool instance=!f.owner.empty();
         const size_t offset=instance?1:0;
@@ -328,7 +517,10 @@ void push_module(HSQUIRRELVM v,const std::shared_ptr<Module> &module) {
     sq_newtable(v); closure(v,"array",array_new,module,0);
     for(size_t n=0;n<module->records.size();++n) if(module->records[n].is_class)
         closure(v,module->records[n].name.c_str(),instance_new,module,n);
-    for(size_t n=0;n<module->functions.size();++n) if(module->functions[n].exported) closure(v,module->functions[n].name.c_str(),invoke,module,n);
+    for(size_t n=0;n<module->functions.size();++n) if(module->functions[n].exported) {
+        closure(v,module->functions[n].name.c_str(),invoke,module,n);
+        closure(v,(module->functions[n].name+"_async").c_str(),invoke_async,module,n);
+    }
 }
 bool read_kernel_file(const std::string &path, std::string &out, std::string &err) {
     std::unique_ptr<FILE,CloseFile> file(g_fopen(path.c_str(),"rb"));
@@ -421,8 +613,8 @@ bool sqgi_kernel_inline_receiver(const SQKernelInline &k,const HSQOBJECT &value,
     const auto &b=*static_cast<Buffer*>(data);
     const Record *schema=nullptr;
     for(const auto &r:k.module->records)if(r.name==f.owner)schema=&r;
-    if(b.module!=k.module || b.type!=Type::Void || b.schema!=schema || !b.instance || b.count!=1)return false;
-    cells=static_cast<Buffer*>(data)->cells.data();return true;
+    if(b.module!=k.module || b.type!=Type::Void || b.schema!=schema || !b.instance || b.count!=1 || b.write_locked || b.read_locks>0)return false;
+    cells=static_cast<Buffer*>(data)->cells->data();return true;
 }
 extern "C" void sqgi_llvm_register(HSQUIRRELVM v);
 #endif

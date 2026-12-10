@@ -79,7 +79,7 @@ bool supported() {
 }
 const char *backend_name() { return "llvm"; }
 void lower(Module &m) {
-    static_assert(offsetof(Call,result)==8 && offsetof(Call,fuel)==16 && offsetof(Call,error_line)==24 && offsetof(Call,error_function)==28 && sizeof(Call)==32,"kernel ABI requires 64-bit pointers");
+    static_assert(offsetof(Call,result)==8 && offsetof(Call,fuel)==16 && offsetof(Call,error_line)==24 && offsetof(Call,error_function)==28 && offsetof(Call,cancel)==32 && sizeof(Call)==40,"kernel ABI requires 64-bit pointers");
     initialize();
     auto owner=std::make_shared<JitOwner>();
     checked(sqgi_llvm::create_jit(&owner->jit));
@@ -179,8 +179,9 @@ void lower(Module &m) {
     for(int n=0;n<f.slots;++n) slots[n]=LLVMBuildAlloca(b,f.slot_types[n]==Type::F64?fp:i64,"slot");
     auto fuel=LLVMBuildAlloca(b,i64,"fuel");
     auto field=[&](unsigned n) {auto offset=constant(n);return LLVMBuildGEP2(b,i64,ctx,&offset,1,"context.field");};
-    auto fuel_field=ctx?field(2):nullptr,line_field=ctx?field(3):nullptr;
+    auto fuel_field=ctx?field(2):nullptr,line_field=ctx?field(3):nullptr,cancel_field=ctx?field(4):nullptr;
     if(ctx) LLVMBuildStore(b,LLVMBuildLoad2(b,i64,fuel_field,"initial.fuel"),fuel);
+    auto cancel_ptr=ctx?LLVMBuildLoad2(b,ptr,cancel_field,"cancel.ptr"):nullptr;
     auto public_args=public_entry?LLVMBuildLoad2(b,ptr,ctx,"arguments"):nullptr;
     for(size_t n=0;n<f.argument_slots();++n) {
         LLVMValueRef value=nullptr;
@@ -364,7 +365,20 @@ void lower(Module &m) {
         case Op::Tick: {
             auto remaining=LLVMBuildLoad2(b,i64,fuel,"fuel");
             guard(boolean(remaining),BudgetError,i.line);
-            LLVMBuildStore(b,LLVMBuildSub(b,remaining,constant(1),"consume.fuel"),fuel);break;
+            LLVMBuildStore(b,LLVMBuildSub(b,remaining,constant(1),"consume.fuel"),fuel);
+            if(cancel_ptr) {
+                auto has_cancel=LLVMBuildICmp(b,LLVMIntNE,cancel_ptr,LLVMConstNull(ptr),"has.cancel");
+                auto check_bb=LLVMAppendBasicBlockInContext(l.context,function,"cancel.check");
+                auto cont_bb=LLVMAppendBasicBlockInContext(l.context,function,"cancel.cont");
+                LLVMBuildCondBr(b,has_cancel,check_bb,cont_bb);
+                LLVMPositionBuilderAtEnd(b,check_bb);
+                auto flag=LLVMBuildLoad2(b,i64,cancel_ptr,"cancel.flag");
+                LLVMSetVolatile(flag,1);
+                guard(LLVMBuildICmp(b,LLVMIntEQ,flag,constant(0),"not.cancelled"),CancelledError,i.line);
+                LLVMBuildBr(b,cont_bb);
+                LLVMPositionBuilderAtEnd(b,cont_bb);
+            }
+            break;
         }
         case Op::Jump:LLVMBuildBr(b,blocks.at(i.immediate));break;
         case Op::JumpFalse:LLVMBuildCondBr(b,boolean(a),blocks[pc+1],blocks.at(i.immediate));break;

@@ -103,7 +103,7 @@ public:
 };
 }
 std::shared_ptr<Executable> lower(const Function &f) {
-    static_assert(offsetof(Call,result)==8 && offsetof(Call,fuel)==16 && offsetof(Call,error_line)==24,"kernel ABI requires 64-bit pointers");
+    static_assert(offsetof(Call,result)==8 && offsetof(Call,fuel)==16 && offsetof(Call,error_line)==24 && offsetof(Call,cancel)==32,"kernel ABI requires 64-bit pointers");
     Emitter e; e.frame_slots=f.slots;
     e.raw({0x55,0x48,0x89,0xe5,0x41,0x54}); // rbp, r12 preserved
 #ifdef _WIN32
@@ -209,9 +209,16 @@ std::shared_ptr<Executable> lower(const Function &f) {
             e.guard(0x82,BoundsError,i.line); break; // unsigned < rejects negatives
         case Op::Require:
             e.load(i.a); e.raw({0x48,0x85,0xc0}); e.guard(0x85,RequirementError,i.line); break;
-        case Op::Tick:
+        case Op::Tick: {
             e.raw({0x49,0x83,0x7c,0x24,0x10,0x00}); e.guard(0x85,BudgetError,i.line);
-            e.raw({0x49,0xff,0x4c,0x24,0x10}); break;
+            e.raw({0x49,0xff,0x4c,0x24,0x10});
+            e.raw({0x49,0x8b,0x44,0x24,0x20, 0x48,0x85,0xc0}); // mov rax, [r12+0x20]; test rax, rax
+            size_t no_cancel=e.branch(0x84);                  // jz no_cancel
+            e.raw({0x48,0x83,0x38,0x00});                     // cmp qword ptr [rax], 0
+            e.guard(0x84,CancelledError,i.line);              // je ok; else CancelledError
+            e.patch(no_cancel,e.bytes.size());
+            break;
+        }
         case Op::Jump: e.branches.push_back({e.branch(),(size_t)i.immediate}); break;
         case Op::JumpFalse:
             e.load(i.a); e.raw({0x48,0x85,0xc0}); e.branches.push_back({e.branch(0x84),(size_t)i.immediate}); break;
