@@ -910,6 +910,8 @@ set_tests_properties(sqgi_test_integer_edges_runtime PROPERTIES
     PASS_REGULAR_EXPRESSION "integer edge tests passed")
 add_sqgi_nut_test(sqgi_test_jit_perf_correctness        test_jit_perf_correctness.nut)
 add_sqgi_nut_test(sqgi_test_jit_perf_correctness_runtime test_jit_perf_correctness.nut)
+add_sqgi_nut_test(sqgi_test_jit_async_suspend           test_jit_async_suspend.nut)
+add_sqgi_nut_test(sqgi_test_jit_async_suspend_runtime   test_jit_async_suspend.nut)
 set(JIT_TESTS
     sqgi_test_jit_math
     sqgi_test_jit_math_runtime
@@ -918,7 +920,9 @@ set(JIT_TESTS
     sqgi_test_jit_correctness
     sqgi_test_jit_correctness_runtime
     sqgi_test_jit_perf_correctness
-    sqgi_test_jit_perf_correctness_runtime)
+    sqgi_test_jit_perf_correctness_runtime
+    sqgi_test_jit_async_suspend
+    sqgi_test_jit_async_suspend_runtime)
 if(SQGI_HAS_NATIVE_JIT)
     add_sqgi_nut_test(sqgi_test_jit_native_runtime      test_jit_fastpath.nut)
     list(APPEND JIT_TESTS sqgi_test_jit_native_runtime)
@@ -937,6 +941,14 @@ set_tests_properties(sqgi_test_jit_correctness_runtime PROPERTIES
 )
 set_tests_properties(sqgi_test_jit_perf_correctness_runtime PROPERTIES
     ENVIRONMENT "${SQGI_TEST_ENV};SQGI_JIT=1;SQGI_JIT_THRESHOLD=1;SQGI_JIT_TRACE=0"
+)
+set_tests_properties(sqgi_test_jit_async_suspend PROPERTIES
+    ENVIRONMENT "${SQGI_TEST_ENV};SQGI_JIT=0"
+    PASS_REGULAR_EXPRESSION "test_jit_async_suspend.nut passed"
+)
+set_tests_properties(sqgi_test_jit_async_suspend_runtime PROPERTIES
+    ENVIRONMENT "${SQGI_TEST_ENV};SQGI_JIT=1;SQGI_JIT_THRESHOLD=2;SQGI_JIT_TRACE=0"
+    PASS_REGULAR_EXPRESSION "test_jit_async_suspend.nut passed"
 )
 if(SQGI_HAS_NATIVE_JIT)
     set_tests_properties(sqgi_test_jit_fastpath_runtime PROPERTIES

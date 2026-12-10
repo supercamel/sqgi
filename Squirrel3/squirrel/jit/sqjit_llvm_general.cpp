@@ -461,7 +461,7 @@ static SQInstance *gen_alloc_inst(SQClass *cls) {
     return cls->CreateInstance();
 }
 
-static SQInteger gen_call_closure_direct(SQVM *vm, SQClosure *clo, SQInteger newbase, SQInteger nargs, SQObjectPtr *out);
+static SQInteger gen_call_closure_direct(SQVM *vm, SQClosure *clo, SQInteger newbase, SQInteger nargs, SQObjectPtr *out, SQInteger target = -1);
 
 static SQInteger gen_arith_slow(SQVM *vm, SQClosure *cur_clo, SQInteger stackbase, SQInteger ip,
                                 SQInteger op, SQInteger dst, SQInteger lhs_reg, SQInteger rhs_reg) {
@@ -709,15 +709,19 @@ static SQInteger gen_direct_call_epilogue(SQVM *vm, SQClosure *clo, SQInteger ne
         bool ok = vm->Execute(dummy, 0, 0, *out, SQFalse, SQVM::ET_RESUME_VM);
         vm->_suspended_traps = old_traps;
         vm->_suspended_root = old_root;
-        return ok ? 1 : 0;
+        if(!ok) return 0;
+        if(vm->_suspended) return 2;
+        return 1;
     }
     // SQ_JIT_NATIVE_GUARD_FAILED
     vm->LeaveFrame();
     SQObjectPtr clo_obj(clo);
-    return vm->Call(clo_obj, nargs, newbase, *out, SQFalse) ? 1 : 0;
+    if(!vm->Call(clo_obj, nargs, newbase, *out, SQFalse)) return 0;
+    if(vm->_suspended) return 2;
+    return 1;
 }
 
-static SQInteger gen_call_closure_direct(SQVM *vm, SQClosure *clo, SQInteger newbase, SQInteger nargs, SQObjectPtr *out) {
+static SQInteger gen_call_closure_direct(SQVM *vm, SQClosure *clo, SQInteger newbase, SQInteger nargs, SQObjectPtr *out, SQInteger target) {
     if((vm->_nnativecalls + 1) > MAX_NATIVE_CALLS) {
         vm->Raise_Error(_SC("Native stack overflow"));
         return 0;
@@ -745,7 +749,7 @@ static SQInteger gen_call_closure_direct(SQVM *vm, SQClosure *clo, SQInteger new
         vm->ci->_closure = clo;
         vm->ci->_literals = fp->_literals;
         vm->ci->_ip = fp->_instructions;
-        vm->ci->_target = -1;
+        vm->ci->_target = (SQInt32)target;
         SQJitDirectFn dfn = (SQJitDirectFn)nat->_direct_entry;
         SQInteger st = dfn(vm, clo, newbase, out);
         if(st == SQ_JIT_NATIVE_RETURNED) {
@@ -798,7 +802,9 @@ static SQInteger gen_call_closure_direct(SQVM *vm, SQClosure *clo, SQInteger new
             bool ok = vm->Execute(dummy, 0, 0, *out, SQFalse, SQVM::ET_RESUME_VM);
             vm->_suspended_traps = old_traps;
             vm->_suspended_root = old_root;
-            return ok ? 1 : 0;
+            if(!ok) return 0;
+            if(vm->_suspended) return 2;
+            return 1;
         }
         vm->LeaveFrame();
     }
@@ -807,7 +813,9 @@ static SQInteger gen_call_closure_direct(SQVM *vm, SQClosure *clo, SQInteger new
         return 1;
     }
     SQObjectPtr clo_obj(clo);
-    return vm->Call(clo_obj, nargs, newbase, *out, SQFalse) ? 1 : 0;
+    if(!vm->Call(clo_obj, nargs, newbase, *out, SQFalse)) return 0;
+    if(vm->_suspended) return 2;
+    return 1;
 }
 
 static SQInteger gen_call_general(SQVM *vm, SQClosure *cur_clo, SQInteger stackbase, SQInteger ip,
@@ -820,7 +828,8 @@ static SQInteger gen_call_general(SQVM *vm, SQClosure *cur_clo, SQInteger stackb
     SQObjectPtr res;
     switch(sq_type(clo)) {
     case OT_CLOSURE: {
-        SQInteger cr = gen_call_closure_direct(vm, _closure(clo), newbase, nargs, &res);
+        SQInteger target = (dst == 255) ? -1 : dst;
+        SQInteger cr = gen_call_closure_direct(vm, _closure(clo), newbase, nargs, &res, target);
         if(cr == 0) return 0;
         if(cr == 2) { if(extra_out) *extra_out = res; return 2; }
         if(dst != 255) vm->_stack._vals[stackbase + dst] = res;
@@ -896,6 +905,7 @@ static SQInteger gen_call_general(SQVM *vm, SQClosure *cur_clo, SQInteger stackb
     }
     default: {
         if(!vm->Call(clo, nargs, newbase, res, SQFalse)) return 0;
+        if(vm->_suspended) { if(extra_out) *extra_out = res; return 2; }
         if(dst != 255) vm->_stack._vals[stackbase + dst] = res;
         return 1;
     }
@@ -2849,7 +2859,8 @@ struct GenEmitter {
     void emit_fast_direct_call(FrameState &F, SQInteger ip, LLVMValueRef clo_ptr,
                                LLVMValueRef newbase, SQInteger nargs, bool known_valid_sig,
                                SQFunctionProto *known_fp = nullptr,
-                               LLVMValueRef release_on_err = nullptr) {
+                               LLVMValueRef release_on_err = nullptr,
+                               SQInteger call_dst = -1) {
         // Sync caller ci->_ip before calling callee.
         auto ci_p = LLVMBuildLoad2(b, pointer, byte_gep(vm_p, (SQInteger)offsetof(SQVM, ci), "cip"), "ci");
         LLVMBuildStore(b, ptr_const((uintptr_t)&F.plan.p->_instructions[ip + 1]),
@@ -2924,7 +2935,7 @@ struct GenEmitter {
         LLVMBuildStore(b, LLVMConstInt(i32, 1, false), byte_gep(nci, (SQInteger)offsetof(SQVM::CallInfo, _ncalls), "ncp"));
         LLVMBuildStore(b, LLVMConstNull(pointer), byte_gep(nci, (SQInteger)offsetof(SQVM::CallInfo, _generator), "gp"));
         LLVMBuildStore(b, integer(0), byte_gep(nci, (SQInteger)offsetof(SQVM::CallInfo, _root), "rp"));
-        LLVMBuildStore(b, LLVMConstInt(i32, -1, true), byte_gep(nci, (SQInteger)offsetof(SQVM::CallInfo, _target), "tgp"));
+        LLVMBuildStore(b, LLVMConstInt(i32, (SQInt32)call_dst, true), byte_gep(nci, (SQInteger)offsetof(SQVM::CallInfo, _target), "tgp"));
         auto lits = known_fp ? ptr_const((uintptr_t)known_fp->_literals)
                              : LLVMBuildLoad2(b, pointer, byte_gep(fp_p, (SQInteger)offsetof(SQFunctionProto, _literals), "litsp"), "lits");
         auto insns = known_fp ? ptr_const((uintptr_t)known_fp->_instructions)
@@ -2980,16 +2991,34 @@ struct GenEmitter {
             fail_bb = LLVMAppendBasicBlockInContext(c, fn, "dcerr");
         }
 
+        auto susp_bb = LLVMAppendBasicBlockInContext(c, fn, "dcsusp");
+
         LLVMPositionBuilderAtEnd(b, epil_bb);
         auto eok = helper_call((uintptr_t)&gen_direct_call_epilogue, word, {vm_p, clo_ptr, newbase, integer(nargs), st, call_res_alloca});
         reload_svals();
-        LLVMBuildCondBr(b, LLVMBuildICmp(b, LLVMIntNE, eok, integer(0), "eokb"), done_bb, fail_bb);
+        auto epil_sp_bb = LLVMAppendBasicBlockInContext(c, fn, "dcesp");
+        LLVMBuildCondBr(b, LLVMBuildICmp(b, LLVMIntEQ, eok, integer(1), "eok1"), done_bb, epil_sp_bb);
+        LLVMPositionBuilderAtEnd(b, epil_sp_bb);
+        LLVMBuildCondBr(b, LLVMBuildICmp(b, LLVMIntEQ, eok, integer(2), "eok2"), susp_bb, fail_bb);
 
         // SLOW FALLBACK CALL PATH (uncompiled callee, stack grow, debug hook, etc.)
         LLVMPositionBuilderAtEnd(b, slow_bb);
-        auto sok = helper_call((uintptr_t)&gen_call_closure_direct, word, {vm_p, clo_ptr, newbase, integer(nargs), call_res_alloca});
+        auto sok = helper_call((uintptr_t)&gen_call_closure_direct, word, {vm_p, clo_ptr, newbase, integer(nargs), call_res_alloca, integer(call_dst)});
         reload_svals();
-        LLVMBuildCondBr(b, LLVMBuildICmp(b, LLVMIntNE, sok, integer(0), "sokb"), done_bb, fail_bb);
+        auto slow_sp_bb = LLVMAppendBasicBlockInContext(c, fn, "dcssp");
+        LLVMBuildCondBr(b, LLVMBuildICmp(b, LLVMIntEQ, sok, integer(1), "sok1"), done_bb, slow_sp_bb);
+        LLVMPositionBuilderAtEnd(b, slow_sp_bb);
+        LLVMBuildCondBr(b, LLVMBuildICmp(b, LLVMIntEQ, sok, integer(2), "sok2"), susp_bb, fail_bb);
+
+        LLVMPositionBuilderAtEnd(b, susp_bb);
+        if(F.parent == nullptr) {
+            SQInteger next_ip = ip + 1 < F.plan.p->_ninstructions ? ip + 1 : ip;
+            emit_materialize_vinsts_cold(F, next_ip);
+            materialize_live_at(F, next_ip, F.plan.out_ft[ip], call_dst >= 0 ? call_dst : 255);
+        }
+        copy_slot_fast(out_p, call_res_alloca);
+        null_slot_fast(call_res_alloca);
+        LLVMBuildRet(b, integer(SQ_JIT_NATIVE_SUSPENDED));
 
         if(release_on_err) {
             LLVMPositionBuilderAtEnd(b, fail_bb);
@@ -5731,7 +5760,8 @@ struct GenEmitter {
                     auto newbase = LLVMBuildAdd(b, frame_sbase_i64(F), integer(i._arg2), "nb");
                     LLVMBuildStore(b, LLVMConstInt(tag_ty, OT_NULL, false), slot_type_ptr(call_res_alloca));
                     LLVMBuildStore(b, integer(0), slot_val_ptr(call_res_alloca));
-                    emit_fast_direct_call(F, ip, cptr, newbase, cs.target_proto->_nparameters, true, cs.target_proto);
+                    SQInteger dc_dst = (i.op == _OP_TAILCALL || i._arg0 == 255) ? -1 : (SQInteger)i._arg0;
+                    emit_fast_direct_call(F, ip, cptr, newbase, cs.target_proto->_nparameters, true, cs.target_proto, nullptr, dc_dst);
                     for(SQInteger a = i._arg3; a < cs.target_proto->_nparameters; ++a) {
                         if(i._arg2 + a >= S) null_slot_fast(raw_slot_ptr(F.slot_offset + i._arg2 + a));
                     }
@@ -5860,7 +5890,8 @@ struct GenEmitter {
                             auto newbase = LLVMBuildAdd(b, frame_sbase_i64(F), integer(i._arg2), "nb");
                             LLVMBuildStore(b, LLVMConstInt(tag_ty, OT_NULL, false), slot_type_ptr(call_res_alloca));
                             LLVMBuildStore(b, integer(0), slot_val_ptr(call_res_alloca));
-                            emit_fast_direct_call(F, ip, ptr_const((uintptr_t)tclo), newbase, tclo->_function->_nparameters, true, tclo->_function);
+                            SQInteger dc_dst = (i.op == _OP_TAILCALL || i._arg0 == 255) ? -1 : (SQInteger)i._arg0;
+                            emit_fast_direct_call(F, ip, ptr_const((uintptr_t)tclo), newbase, tclo->_function->_nparameters, true, tclo->_function, nullptr, dc_dst);
                             for(SQInteger a = i._arg3; a < tclo->_function->_nparameters; ++a) {
                                 if(i._arg2 + a >= S) null_slot_fast(raw_slot_ptr(F.slot_offset + i._arg2 + a));
                             }
@@ -5949,7 +5980,8 @@ struct GenEmitter {
                 auto newbase = LLVMBuildAdd(b, frame_sbase_i64(F), integer(i._arg2), "nb");
                 LLVMBuildStore(b, LLVMConstInt(tag_ty, OT_NULL, false), slot_type_ptr(call_res_alloca));
                 LLVMBuildStore(b, integer(0), slot_val_ptr(call_res_alloca));
-                emit_fast_direct_call(F, ip, cptr, newbase, i._arg3, false);
+                SQInteger dc_dst = (i.op == _OP_TAILCALL || i._arg0 == 255) ? -1 : (SQInteger)i._arg0;
+                emit_fast_direct_call(F, ip, cptr, newbase, i._arg3, false, nullptr, nullptr, dc_dst);
                 if(i.op == _OP_TAILCALL) {
                     copy_slot_fast(out_p, call_res_alloca);
                     null_slot_fast(call_res_alloca);
@@ -5986,6 +6018,10 @@ struct GenEmitter {
                 auto gtail_bb = LLVMAppendBasicBlockInContext(c, fn, "gtl");
                 LLVMBuildCondBr(b, is_susp, gsusp_bb, gtail_bb);
                 LLVMPositionBuilderAtEnd(b, gsusp_bb);
+                if(i.op != _OP_TAILCALL) {
+                    emit_materialize_vinsts_cold(F, next_ip);
+                    materialize_live_at(F, next_ip, F.plan.out_ft[ip], call_dst);
+                }
                 copy_slot_fast(out_p, call_res_alloca);
                 null_slot_fast(call_res_alloca);
                 LLVMBuildRet(b, integer(SQ_JIT_NATIVE_SUSPENDED));
