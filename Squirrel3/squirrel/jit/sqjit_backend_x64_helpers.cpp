@@ -73,19 +73,18 @@ SQInteger sqjit_helper_member_set_array(SQInteger *l, SQObjectPtr *s, SQInteger 
 SQInteger sqjit_helper_member_set_string(SQInteger *l, SQObjectPtr *s, SQInteger b, SQString *k, SQInteger v)
 { return v ? set_member_pointer(l,s,b,k,SQObjectPtr((SQString *)(intptr_t)v)) : SQ_JIT_NATIVE_GUARD_FAILED; }
 
+static SQInteger read_integer_member(const SQObjectPtr &owner, const SQObject &key, SQInteger &out)
+{
+    SQObjectPtr *value = sq_member_raw_slot(owner, key);
+    if(!value || sq_type(*value) != OT_INTEGER) return SQ_JIT_NATIVE_GUARD_FAILED;
+    out = _integer(*value);
+    return SQ_JIT_NATIVE_RETURNED;
+}
+
 SQInteger sqjit_helper_table_get_integer(SQObjectPtr *stack, SQInteger table_reg, const SQObjectPtr *key, SQInteger *out)
 {
-    if(!stack || !out || !key || table_reg < 0) {
-        return SQ_JIT_NATIVE_GUARD_FAILED;
-    }
-
-    SQObjectPtr *value = sq_member_raw_slot(stack[table_reg], *key);
-    if(!value || sq_type(*value) != OT_INTEGER) {
-        return SQ_JIT_NATIVE_GUARD_FAILED;
-    }
-
-    *out = _integer(*value);
-    return SQ_JIT_NATIVE_RETURNED;
+    if(!stack || !out || !key || table_reg < 0) return SQ_JIT_NATIVE_GUARD_FAILED;
+    return read_integer_member(stack[table_reg], *key, *out);
 }
 
 SQInteger sqjit_helper_table_get_float(SQObjectPtr *stack, SQInteger table_reg, const SQObjectPtr *key, SQFloat *out)
@@ -101,13 +100,6 @@ SQInteger sqjit_helper_table_get_float(SQObjectPtr *stack, SQInteger table_reg, 
 
     *out = _float(*value);
     return SQ_JIT_NATIVE_RETURNED;
-}
-
-static SQInteger sqjit_write_log_record_array(SQInteger *slot, const SQObjectPtr &target,
-    SQInteger index)
-{
-    SQJitWriteLog *log = sqjit_write_log_ensure(slot);
-    return log && log->RecordArray(target, index) ? SQ_JIT_NATIVE_RETURNED : SQ_JIT_NATIVE_GUARD_FAILED;
 }
 
 static SQInteger sqjit_write_log_record_table(SQInteger *slot, const SQObjectPtr &target,
@@ -127,15 +119,8 @@ SQInteger sqjit_helper_array_set_integer_logged(SQInteger *log_slot, SQObjectPtr
         return SQ_JIT_NATIVE_GUARD_FAILED;
     }
 
-    if(sqjit_write_log_record_array(log_slot, stack[array_reg], index) != SQ_JIT_NATIVE_RETURNED) {
-        return SQ_JIT_NATIVE_GUARD_FAILED;
-    }
-
-    SQObjectPtr new_value(value);
-    if(!_array(stack[array_reg])->Set(index, new_value)) {
-        return SQ_JIT_NATIVE_GUARD_FAILED;
-    }
-    return SQ_JIT_NATIVE_RETURNED;
+    return sqjit_helper_array_ptr_set_integer_logged(log_slot,
+        (SQInteger)(intptr_t)_array(stack[array_reg]), index, value);
 }
 
 SQInteger sqjit_helper_array_set_float_logged(SQInteger *log_slot, SQObjectPtr *stack,
@@ -145,54 +130,31 @@ SQInteger sqjit_helper_array_set_float_logged(SQInteger *log_slot, SQObjectPtr *
         return SQ_JIT_NATIVE_GUARD_FAILED;
     }
 
-    if(sqjit_write_log_record_array(log_slot, stack[array_reg], index) != SQ_JIT_NATIVE_RETURNED) {
-        return SQ_JIT_NATIVE_GUARD_FAILED;
-    }
-
-    SQObjectPtr new_value(*value);
-    if(!_array(stack[array_reg])->Set(index, new_value)) {
-        return SQ_JIT_NATIVE_GUARD_FAILED;
-    }
-    return SQ_JIT_NATIVE_RETURNED;
+    return sqjit_helper_array_ptr_set_float_logged(log_slot,
+        (SQInteger)(intptr_t)_array(stack[array_reg]), index, value);
 }
 
 SQInteger sqjit_helper_array_ptr_set_integer_logged(SQInteger *log_slot, SQInteger array_ptr,
     SQInteger index, SQInteger value)
 {
-    if(!log_slot || !array_ptr) {
-        return SQ_JIT_NATIVE_GUARD_FAILED;
-    }
-
     SQArray *array = (SQArray *)(intptr_t)array_ptr;
-    SQObjectPtr target(array);
-    if(sqjit_write_log_record_array(log_slot, target, index) != SQ_JIT_NATIVE_RETURNED) {
-        return SQ_JIT_NATIVE_GUARD_FAILED;
-    }
-
-    SQObjectPtr new_value(value);
-    if(!array->Set(index, new_value)) {
-        return SQ_JIT_NATIVE_GUARD_FAILED;
-    }
+    if(!log_slot || !array) return SQ_JIT_NATIVE_GUARD_FAILED;
+    SQJitWriteLog *log = sqjit_write_log_ensure(log_slot);
+    SQObjectPtr *slot = log ? log->RecordArraySlot(array, index) : NULL;
+    if(!slot) return SQ_JIT_NATIVE_GUARD_FAILED;
+    *slot = SQObjectPtr(value);
     return SQ_JIT_NATIVE_RETURNED;
 }
 
 SQInteger sqjit_helper_array_ptr_set_float_logged(SQInteger *log_slot, SQInteger array_ptr,
     SQInteger index, const SQFloat *value)
 {
-    if(!log_slot || !array_ptr || !value) {
-        return SQ_JIT_NATIVE_GUARD_FAILED;
-    }
-
     SQArray *array = (SQArray *)(intptr_t)array_ptr;
-    SQObjectPtr target(array);
-    if(sqjit_write_log_record_array(log_slot, target, index) != SQ_JIT_NATIVE_RETURNED) {
-        return SQ_JIT_NATIVE_GUARD_FAILED;
-    }
-
-    SQObjectPtr new_value(*value);
-    if(!array->Set(index, new_value)) {
-        return SQ_JIT_NATIVE_GUARD_FAILED;
-    }
+    if(!log_slot || !array || !value) return SQ_JIT_NATIVE_GUARD_FAILED;
+    SQJitWriteLog *log = sqjit_write_log_ensure(log_slot);
+    SQObjectPtr *slot = log ? log->RecordArraySlot(array, index) : NULL;
+    if(!slot) return SQ_JIT_NATIVE_GUARD_FAILED;
+    *slot = SQObjectPtr(*value);
     return SQ_JIT_NATIVE_RETURNED;
 }
 
@@ -220,8 +182,12 @@ SQInteger sqjit_helper_table_get_integer_string(SQObjectPtr *stack, SQInteger ta
     SQString *string, SQInteger *out)
 {
     if(!string || !stack || !out || table_reg < 0) return SQ_JIT_NATIVE_GUARD_FAILED;
-    SQObjectPtr key(string);
-    return sqjit_helper_table_get_integer(stack, table_reg, &key, out);
+    // The native operand already has an owner. Raw lookup cannot release it
+    // or invoke user code, so wrapping it in another owning pointer is redundant.
+    SQObject key = {};
+    key._type = OT_STRING;
+    _string(key) = string;
+    return read_integer_member(stack[table_reg], key, *out);
 }
 
 SQInteger sqjit_helper_table_set_integer_string_logged(SQInteger *log_slot, SQObjectPtr *stack,

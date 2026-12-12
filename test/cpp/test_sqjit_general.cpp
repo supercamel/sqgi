@@ -190,7 +190,7 @@ int main()
 
         for(const SQChar *fn : {_SC("step_chain"), _SC("step_ast"), _SC("step_bus"), _SC("step_scene")}) {
             SQFunctionProto *fp = find_proto(v_jit, fn);
-            CHECK(fp && fp->_jit && fp->_jit->_entry && fp->_jit->_entry->_is_general_tier &&
+            CHECK(fp && fp->_jit && fp->_jit->_entry && fp->_jit->_entry->_general_tier &&
                   fp->_jit->_entry->_direct_entry != NULL, "persistent step compiled in general tier with direct_entry");
         }
         sq_close(v_jit);
@@ -1026,6 +1026,14 @@ int main()
             // sum = (1+10)+(2+20)+(3+30) = 66.0
             if (r2 < 65.999999 || r2 > 66.000001) throw "loop sroa deopt mismatch: " + r2
         )SQ")), "typed SSA IR loop-carried virtual instance SROA + mid-loop deopt materialization");
+#ifndef NO_GARBAGE_COLLECTOR
+        // The script returned a scalar and retained no instance. Inspect before GC or VM teardown.
+        SQInteger live_instances = 0;
+        for(auto *object = v->_sharedstate->_gc_chain; object; object = object->_next) {
+            if(object->GetType() == OT_INSTANCE) ++live_instances;
+        }
+        CHECK(live_instances == 0, "loop temporaries released every materialized instance");
+#endif
         sq_close(v);
     }
 

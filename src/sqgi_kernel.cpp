@@ -82,6 +82,23 @@ uint64_t scalar(HSQUIRRELVM v,SQInteger i,Type t) {
     if(SQ_FAILED(sq_getstackobj(v,i,&value))) throw std::runtime_error("kernel: missing scalar argument");
     return scalar_value(value,t);
 }
+// Synchronous callers root the original string. Workers can outlive their VM,
+// so give each async argument its own stable allocation before dispatch.
+using ByteCopies=std::vector<std::string>;
+uint64_t byte_buffer(const HSQOBJECT &value,const Parameter &p,uint64_t *arguments,ByteCopies *copies=nullptr) {
+    static_assert(sizeof(SQChar)==1,"kernel byte buffers require byte strings");
+    const SQChar *data=nullptr;
+    SQInteger length=0;
+    if(SQ_FAILED(sq_getobjstringandsize(&value,&data,&length)))
+        throw std::runtime_error("kernel: expected string for byte buffer " + p.name);
+    if(p.dynamic) arguments[p.length_slot]=(uint64_t)length;
+    else if((size_t)length!=p.extent) throw std::runtime_error("kernel: byte buffer extent mismatch for " + p.name);
+    if(copies) {
+        copies->emplace_back(data,(size_t)length);
+        data=copies->back().data();
+    }
+    return (uint64_t)(uintptr_t)data;
+}
 void push_scalar(HSQUIRRELVM v,Type t,uint64_t bits) {
     if(t==Type::F64) { double d; memcpy(&d,&bits,8); sq_pushfloat(v,d); }
     else if(t==Type::Bool) sq_pushbool(v,bits?SQTrue:SQFalse);
@@ -218,6 +235,7 @@ void run(Holder &h,const void *objects,SQInteger count,SQUnsignedInteger stride,
         const HSQOBJECT &value=*reinterpret_cast<const HSQOBJECT*>(
             static_cast<const char*>(objects)+(n+(f.owner.empty()?1:0))*stride);
         if(!p.borrowed()) { arguments[n]=scalar_value(value,p.type); continue; }
+        if(p.type==Type::ByteBuffer) { arguments[n]=byte_buffer(value,p,arguments); continue; }
         void *data=nullptr,*tag=nullptr;
         if(SQ_FAILED(sq_getobjuserdata(&value,&data,&tag)) || tag!=&buffer_tag)
             throw std::runtime_error("kernel: invalid typed handle");
@@ -324,6 +342,7 @@ struct AsyncKernelJob {
     PreparedCall prepared;
     uint64_t arguments[MaxParameters*2];
     std::vector<AsyncBorrowed> borrowed;
+    ByteCopies byte_copies;
     GCancellable *cancellable;
     gulong cancel_handler_id;
     volatile uint64_t cancel_flag;
@@ -423,6 +442,12 @@ SQInteger invoke_async(HSQUIRRELVM v) {
                 HSQOBJECT value;
                 sq_getstackobj(v, (SQInteger)(n+(f.owner.empty()?2:1)), &value);
                 if(!p.borrowed()) { job->arguments[n]=scalar_value(value,p.type); continue; }
+                if(p.type==Type::ByteBuffer) {
+                    // Keep data pointers stable even for short inline strings.
+                    if(job->byte_copies.empty()) job->byte_copies.reserve(f.parameters.size());
+                    job->arguments[n]=byte_buffer(value,p,job->arguments,&job->byte_copies);
+                    continue;
+                }
                 void *data=nullptr,*tag=nullptr;
                 if(SQ_FAILED(sq_getobjuserdata(&value,&data,&tag)) || tag!=&buffer_tag)
                     throw std::runtime_error("kernel: invalid typed handle");

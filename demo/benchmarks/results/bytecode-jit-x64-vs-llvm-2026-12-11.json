@@ -1,0 +1,4300 @@
+{
+  "baseline_backend": "handwritten x86-64",
+  "candidate_backend": "LLVM",
+  "build": {
+    "os": "Linux-7.0.0-44-generic-x86_64-with-glibc2.39",
+    "compiler": "GCC 13.3",
+    "llvm": "18.1.3",
+    "cmake_build_type": "Release",
+    "release_cxx_flags": "-O3 -DNDEBUG",
+    "lto": false,
+    "pgo": false,
+    "threaded_dispatch": false,
+    "typed_kernel_backend": "LLVM",
+    "base_revision": "3647b26ce84a8011be5af7556355d68fc53e87a5",
+    "workspace": "working tree with x86-64 and LLVM audit changes"
+  },
+  "cpu": "Intel Core i7-12700, logical CPU 8",
+  "suite": "76 ordinary-Squirrel bytecode workloads",
+  "ratio": "median x86-64 time divided by median LLVM time, equal weight per workload for geometric mean",
+  "manifest_sha256": "a33a0f5a22c202c7f3ba96db3a54403b8e6f95f61101895ed54e4e1a06d9dda3",
+  "harness_sha256": "8a55ae71bc3095adc5e90206f03c14e410e6895d961d8e1c93fcb7510dd04f39",
+  "interpreter_checksums": {
+    "direct_call": "906539",
+    "branch_call": "679960",
+    "float_call": "5.0551181102362204",
+    "numeric_loop": "476967365",
+    "vector": "0.031420930054158067",
+    "dynamic_member": "468468",
+    "dynamic_key_get_set": "1035873",
+    "object_member_write_fallback": "916932",
+    "array_append": "1089696",
+    "array_write": "300880",
+    "array_read": "400000",
+    "array_float": "320000",
+    "math_intrinsic": "120825.09441420523",
+    "math_variable": "15622.42768469596",
+    "matrix": "-0.4681957443995195",
+    "mandelbrot": "88833",
+    "nbody_step": "-90.657085367556448",
+    "sieve_primes": "3122882",
+    "gcd_collatz": "331309",
+    "rk4_oscillator": "-9.8170577759849671",
+    "bitwise_crc32": "261382314",
+    "heapsort_small": "661412833",
+    "fsm_dispatch": "1062971",
+    "biquad_dsp": "1322.3922802610984",
+    "recursive_tak": "18666",
+    "fft_radix2": "512000",
+    "ray_sphere": "604.09216626556247",
+    "levenshtein_dp": "74667",
+    "closure_map_reduce": "6719168",
+    "string_hash_parse": "383458000",
+    "string_concat_build": "1933000",
+    "string_slice_search": "8330000",
+    "string_case_ascii": "2660000",
+    "string_split_join": "2848000",
+    "string_glob_match": "28000",
+    "string_rle_encode": "2026000",
+    "binary_search": "554670",
+    "hash_table_churn": "128304000",
+    "bfs_grid_path": "112000",
+    "lu_solve_4x4": "44426.233536931089",
+    "shunting_yard_eval": "294000",
+    "json_mini_parse": "869071312",
+    "ini_config_parse": "8724000",
+    "bytecode_stack_vm": "9968000",
+    "dijkstra_small": "1107500",
+    "knapsack_01_dp": "1466000",
+    "lz77_compress": "21050000",
+    "base64_roundtrip": "2861667",
+    "mergesort_int": "210144566",
+    "regex_nfa_match": "20000",
+    "oo_shapes_polymorphic": "837.48890557446782",
+    "oo_entity_simulation": "192.13534193116365",
+    "oo_expr_ast_eval": "9676250",
+    "oo_bank_ledger": "195567",
+    "oo_ring_queue": "98312387",
+    "oo_state_machine": "1010227509",
+    "oo_bst_dynamic": "176520",
+    "oo_lru_cache": "7123311",
+    "oo_particle_pool": "136.17609922826011",
+    "oo_dynamic_ast": "33752000",
+    "oo_scene_graph": "41.625000000000291",
+    "oo_method_loop": "123.08053999473307",
+    "foreach_array_table": "145076024",
+    "table_nested_index": "4583120",
+    "template_render": "2623000",
+    "closure_stateful_prng": "12262351",
+    "closure_event_bus": "158446592",
+    "array_higher_order": "24507752",
+    "grid_2d_life": "100948",
+    "array_sort_objects": "6054781",
+    "recursive_descent_expr": "626000",
+    "quicksort_recursive": "65874560",
+    "default_params_varargs": "203942304",
+    "try_catch_hot_guard": "9718417",
+    "generator_stream": "57467520",
+    "delegate_proxy_props": "3023336"
+  },
+  "threshold_runs": {
+    "1": {
+      "summary": {
+        "llvm_lower": 74,
+        "x64_lower": 2,
+        "equal": 0,
+        "geometric_mean": 12.496446362759917,
+        "median": 14.17628477637085,
+        "llvm_over_10pct": 74,
+        "x64_over_10pct": 1
+      },
+      "binaries": {
+        "baseline": "/tmp/sqgi-x64-study.cUK7bP/x64/sqgi",
+        "candidate": "/tmp/sqgi-jit-fixes.bE0i6e/rel/sqgi"
+      },
+      "binary_sha256": {
+        "baseline": "1e29fdcde5dbd3bbcc830e6e5f0e7b5710676061fef16da85de43bae8d804109",
+        "candidate": "c3ee527ad6842a270ca3769791809c8bc587d421f8a118e5de0b8ab5861a428e"
+      },
+      "script_sha256": "0b8949b38f7e0ca28acdd75aeeb397fadf7559a4f6e92b5274317f20fce64723",
+      "runs": 5,
+      "iterations": 8000,
+      "warmups": 5,
+      "threshold": 1,
+      "jit": 1,
+      "cpu": 8,
+      "comparisons": {
+        "direct_call": {
+          "baseline_us": 0.006488,
+          "candidate_us": 0.006562,
+          "speedup": 0.9887229503200243
+        },
+        "branch_call": {
+          "baseline_us": 0.006088,
+          "candidate_us": 0.004375,
+          "speedup": 1.391542857142857
+        },
+        "float_call": {
+          "baseline_us": 0.002619,
+          "candidate_us": 0.002188,
+          "speedup": 1.196983546617916
+        },
+        "numeric_loop": {
+          "baseline_us": 0.005913,
+          "candidate_us": 0.009681,
+          "speedup": 0.610784009916331
+        },
+        "vector": {
+          "baseline_us": 0.1005,
+          "candidate_us": 0.03275,
+          "speedup": 3.068702290076336
+        },
+        "dynamic_member": {
+          "baseline_us": 0.568625,
+          "candidate_us": 0.0215,
+          "speedup": 26.447674418604656
+        },
+        "dynamic_key_get_set": {
+          "baseline_us": 0.04075,
+          "candidate_us": 0.012125,
+          "speedup": 3.3608247422680413
+        },
+        "object_member_write_fallback": {
+          "baseline_us": 0.0755,
+          "candidate_us": 0.017,
+          "speedup": 4.441176470588235
+        },
+        "array_append": {
+          "baseline_us": 0.045,
+          "candidate_us": 0.00725,
+          "speedup": 6.206896551724137
+        },
+        "array_write": {
+          "baseline_us": 0.0145,
+          "candidate_us": 0.011,
+          "speedup": 1.3181818181818183
+        },
+        "array_read": {
+          "baseline_us": 0.002194,
+          "candidate_us": 0.000194,
+          "speedup": 11.309278350515465
+        },
+        "array_float": {
+          "baseline_us": 0.002188,
+          "candidate_us": 0.000631,
+          "speedup": 3.4675118858954037
+        },
+        "math_intrinsic": {
+          "baseline_us": 0.03125,
+          "candidate_us": 0.014625,
+          "speedup": 2.1367521367521367
+        },
+        "math_variable": {
+          "baseline_us": 0.06025,
+          "candidate_us": 0.052125,
+          "speedup": 1.1558752997601918
+        },
+        "matrix": {
+          "baseline_us": 0.121,
+          "candidate_us": 0.016,
+          "speedup": 7.5625
+        },
+        "mandelbrot": {
+          "baseline_us": 1.113625,
+          "candidate_us": 0.04525,
+          "speedup": 24.610497237569064
+        },
+        "nbody_step": {
+          "baseline_us": 3.10025,
+          "candidate_us": 0.216625,
+          "speedup": 14.311598384304673
+        },
+        "sieve_primes": {
+          "baseline_us": 1.306625,
+          "candidate_us": 0.262875,
+          "speedup": 4.970518307180218
+        },
+        "gcd_collatz": {
+          "baseline_us": 0.159375,
+          "candidate_us": 0.09075,
+          "speedup": 1.756198347107438
+        },
+        "rk4_oscillator": {
+          "baseline_us": 1.01475,
+          "candidate_us": 0.034625,
+          "speedup": 29.30685920577617
+        },
+        "bitwise_crc32": {
+          "baseline_us": 4.51525,
+          "candidate_us": 0.056625,
+          "speedup": 79.73951434878587
+        },
+        "heapsort_small": {
+          "baseline_us": 20.48175,
+          "candidate_us": 1.429125,
+          "speedup": 14.331671477302546
+        },
+        "fsm_dispatch": {
+          "baseline_us": 4.1725,
+          "candidate_us": 0.136625,
+          "speedup": 30.539798719121688
+        },
+        "biquad_dsp": {
+          "baseline_us": 0.32,
+          "candidate_us": 0.10625,
+          "speedup": 3.011764705882353
+        },
+        "recursive_tak": {
+          "baseline_us": 42.5965,
+          "candidate_us": 1.855125,
+          "speedup": 22.96152550367226
+        },
+        "fft_radix2": {
+          "baseline_us": 29.6815,
+          "candidate_us": 0.824125,
+          "speedup": 36.01577430608221
+        },
+        "ray_sphere": {
+          "baseline_us": 0.83175,
+          "candidate_us": 0.02125,
+          "speedup": 39.141176470588235
+        },
+        "levenshtein_dp": {
+          "baseline_us": 5.977875,
+          "candidate_us": 0.811125,
+          "speedup": 7.369856680536293
+        },
+        "closure_map_reduce": {
+          "baseline_us": 1.156625,
+          "candidate_us": 0.082375,
+          "speedup": 14.040971168437025
+        },
+        "string_hash_parse": {
+          "baseline_us": 0.614125,
+          "candidate_us": 0.049375,
+          "speedup": 12.437974683544304
+        },
+        "string_concat_build": {
+          "baseline_us": 1.089875,
+          "candidate_us": 0.133875,
+          "speedup": 8.140989729225023
+        },
+        "string_slice_search": {
+          "baseline_us": 1.7015,
+          "candidate_us": 0.139625,
+          "speedup": 12.186213070725158
+        },
+        "string_case_ascii": {
+          "baseline_us": 0.244375,
+          "candidate_us": 0.034375,
+          "speedup": 7.1090909090909085
+        },
+        "string_split_join": {
+          "baseline_us": 0.653125,
+          "candidate_us": 0.0895,
+          "speedup": 7.297486033519553
+        },
+        "string_glob_match": {
+          "baseline_us": 5.298,
+          "candidate_us": 0.541625,
+          "speedup": 9.781675513501039
+        },
+        "string_rle_encode": {
+          "baseline_us": 2.2635,
+          "candidate_us": 0.250875,
+          "speedup": 9.022421524663677
+        },
+        "binary_search": {
+          "baseline_us": 6.358,
+          "candidate_us": 0.289875,
+          "speedup": 21.933592065545493
+        },
+        "hash_table_churn": {
+          "baseline_us": 0.93675,
+          "candidate_us": 0.114,
+          "speedup": 8.217105263157894
+        },
+        "bfs_grid_path": {
+          "baseline_us": 14.898875,
+          "candidate_us": 0.760875,
+          "speedup": 19.58123870543782
+        },
+        "lu_solve_4x4": {
+          "baseline_us": 1.070125,
+          "candidate_us": 0.123375,
+          "speedup": 8.673758865248226
+        },
+        "shunting_yard_eval": {
+          "baseline_us": 4.991875,
+          "candidate_us": 0.265125,
+          "speedup": 18.82838283828383
+        },
+        "json_mini_parse": {
+          "baseline_us": 12.003375,
+          "candidate_us": 0.344875,
+          "speedup": 34.805001812250815
+        },
+        "ini_config_parse": {
+          "baseline_us": 3.55225,
+          "candidate_us": 0.233375,
+          "speedup": 15.221210498125334
+        },
+        "bytecode_stack_vm": {
+          "baseline_us": 30.850875,
+          "candidate_us": 1.2585,
+          "speedup": 24.514004767580452
+        },
+        "dijkstra_small": {
+          "baseline_us": 12.22725,
+          "candidate_us": 0.73075,
+          "speedup": 16.73246664385905
+        },
+        "knapsack_01_dp": {
+          "baseline_us": 19.217625,
+          "candidate_us": 2.10925,
+          "speedup": 9.11111769586346
+        },
+        "lz77_compress": {
+          "baseline_us": 12.937,
+          "candidate_us": 1.2595,
+          "speedup": 10.27153632393807
+        },
+        "base64_roundtrip": {
+          "baseline_us": 3.04075,
+          "candidate_us": 0.17375,
+          "speedup": 17.500719424460435
+        },
+        "mergesort_int": {
+          "baseline_us": 31.74625,
+          "candidate_us": 4.119625,
+          "speedup": 7.7061018903419605
+        },
+        "regex_nfa_match": {
+          "baseline_us": 17.44525,
+          "candidate_us": 1.128875,
+          "speedup": 15.453659616875209
+        },
+        "oo_shapes_polymorphic": {
+          "baseline_us": 0.82275,
+          "candidate_us": 0.027125,
+          "speedup": 30.331797235023043
+        },
+        "oo_entity_simulation": {
+          "baseline_us": 11.63825,
+          "candidate_us": 0.286125,
+          "speedup": 40.675404106596766
+        },
+        "oo_expr_ast_eval": {
+          "baseline_us": 1.346625,
+          "candidate_us": 0.00325,
+          "speedup": 414.34615384615387
+        },
+        "oo_bank_ledger": {
+          "baseline_us": 0.46575,
+          "candidate_us": 0.07275,
+          "speedup": 6.402061855670103
+        },
+        "oo_ring_queue": {
+          "baseline_us": 3.180875,
+          "candidate_us": 0.152375,
+          "speedup": 20.875307629204265
+        },
+        "oo_state_machine": {
+          "baseline_us": 0.210875,
+          "candidate_us": 0.005,
+          "speedup": 42.175
+        },
+        "oo_bst_dynamic": {
+          "baseline_us": 0.39175,
+          "candidate_us": 0.014125,
+          "speedup": 27.734513274336283
+        },
+        "oo_lru_cache": {
+          "baseline_us": 0.589625,
+          "candidate_us": 0.0355,
+          "speedup": 16.609154929577464
+        },
+        "oo_particle_pool": {
+          "baseline_us": 1.37825,
+          "candidate_us": 0.05475,
+          "speedup": 25.17351598173516
+        },
+        "oo_dynamic_ast": {
+          "baseline_us": 1.161125,
+          "candidate_us": 0.078625,
+          "speedup": 14.767885532591414
+        },
+        "oo_scene_graph": {
+          "baseline_us": 2.89725,
+          "candidate_us": 0.15975,
+          "speedup": 18.136150234741784
+        },
+        "oo_method_loop": {
+          "baseline_us": 1.715,
+          "candidate_us": 0.494,
+          "speedup": 3.4716599190283404
+        },
+        "foreach_array_table": {
+          "baseline_us": 0.449875,
+          "candidate_us": 0.024,
+          "speedup": 18.744791666666668
+        },
+        "table_nested_index": {
+          "baseline_us": 0.151375,
+          "candidate_us": 0.0165,
+          "speedup": 9.174242424242424
+        },
+        "template_render": {
+          "baseline_us": 1.270125,
+          "candidate_us": 0.355125,
+          "speedup": 3.5765575501583946
+        },
+        "closure_stateful_prng": {
+          "baseline_us": 0.168125,
+          "candidate_us": 0.001375,
+          "speedup": 122.27272727272728
+        },
+        "closure_event_bus": {
+          "baseline_us": 0.168625,
+          "candidate_us": 0.011375,
+          "speedup": 14.824175824175825
+        },
+        "array_higher_order": {
+          "baseline_us": 2.596625,
+          "candidate_us": 0.063,
+          "speedup": 41.21626984126984
+        },
+        "grid_2d_life": {
+          "baseline_us": 8.468125,
+          "candidate_us": 0.638375,
+          "speedup": 13.265126297239084
+        },
+        "array_sort_objects": {
+          "baseline_us": 4.941625,
+          "candidate_us": 0.46225,
+          "speedup": 10.690373174689022
+        },
+        "recursive_descent_expr": {
+          "baseline_us": 2.92725,
+          "candidate_us": 0.124,
+          "speedup": 23.606854838709676
+        },
+        "quicksort_recursive": {
+          "baseline_us": 3.15725,
+          "candidate_us": 0.481625,
+          "speedup": 6.555411367765377
+        },
+        "default_params_varargs": {
+          "baseline_us": 0.551,
+          "candidate_us": 0.00525,
+          "speedup": 104.95238095238095
+        },
+        "try_catch_hot_guard": {
+          "baseline_us": 0.2775,
+          "candidate_us": 0.00475,
+          "speedup": 58.42105263157895
+        },
+        "generator_stream": {
+          "baseline_us": 1.0555,
+          "candidate_us": 0.01025,
+          "speedup": 102.97560975609757
+        },
+        "delegate_proxy_props": {
+          "baseline_us": 0.852,
+          "candidate_us": 0.002375,
+          "speedup": 358.7368421052632
+        }
+      },
+      "samples": {
+        "baseline": {
+          "direct_call": [
+            0.008581,
+            0.003744,
+            0.003744,
+            0.006488,
+            0.0066
+          ],
+          "branch_call": [
+            0.008256,
+            0.003006,
+            0.003,
+            0.006687,
+            0.006088
+          ],
+          "float_call": [
+            0.002956,
+            0.001525,
+            0.001531,
+            0.002619,
+            0.002619
+          ],
+          "numeric_loop": [
+            0.006319,
+            0.005888,
+            0.005894,
+            0.005913,
+            0.005913
+          ],
+          "vector": [
+            0.12225,
+            0.060625,
+            0.0605,
+            0.105125,
+            0.1005
+          ],
+          "dynamic_member": [
+            0.81275,
+            0.28175,
+            0.28675,
+            0.568625,
+            0.577625
+          ],
+          "dynamic_key_get_set": [
+            0.06075,
+            0.02175,
+            0.023125,
+            0.04075,
+            0.042
+          ],
+          "object_member_write_fallback": [
+            0.13925,
+            0.04,
+            0.04,
+            0.0755,
+            0.077125
+          ],
+          "array_append": [
+            0.059125,
+            0.027875,
+            0.02725,
+            0.045,
+            0.045
+          ],
+          "array_write": [
+            0.02275,
+            0.008,
+            0.0075,
+            0.0145,
+            0.0145
+          ],
+          "array_read": [
+            0.002306,
+            0.001025,
+            0.0011,
+            0.002194,
+            0.002194
+          ],
+          "array_float": [
+            0.003531,
+            0.001756,
+            0.001756,
+            0.002638,
+            0.002188
+          ],
+          "math_intrinsic": [
+            0.047375,
+            0.026,
+            0.026,
+            0.03125,
+            0.03125
+          ],
+          "math_variable": [
+            0.086875,
+            0.046,
+            0.045875,
+            0.06025,
+            0.060625
+          ],
+          "matrix": [
+            0.17575,
+            0.062625,
+            0.06475,
+            0.125,
+            0.121
+          ],
+          "mandelbrot": [
+            2.195,
+            0.69825,
+            0.705375,
+            1.113625,
+            1.11575
+          ],
+          "nbody_step": [
+            4.907,
+            1.619875,
+            1.624125,
+            3.113625,
+            3.10025
+          ],
+          "sieve_primes": [
+            1.704125,
+            0.685375,
+            0.6865,
+            1.319,
+            1.306625
+          ],
+          "gcd_collatz": [
+            0.159375,
+            0.115,
+            0.116,
+            0.176375,
+            0.171125
+          ],
+          "rk4_oscillator": [
+            1.581875,
+            0.5495,
+            0.530875,
+            1.022,
+            1.01475
+          ],
+          "bitwise_crc32": [
+            7.14925,
+            3.2385,
+            3.304,
+            4.649125,
+            4.51525
+          ],
+          "heapsort_small": [
+            37.73275,
+            13.734375,
+            13.3655,
+            20.514875,
+            20.48175
+          ],
+          "fsm_dispatch": [
+            8.451125,
+            3.15925,
+            3.124,
+            4.314625,
+            4.1725
+          ],
+          "biquad_dsp": [
+            0.443625,
+            0.272,
+            0.266,
+            0.4115,
+            0.32
+          ],
+          "recursive_tak": [
+            64.7795,
+            22.59525,
+            21.914375,
+            42.696875,
+            42.5965
+          ],
+          "fft_radix2": [
+            38.246375,
+            17.6205,
+            17.46725,
+            29.6815,
+            29.805
+          ],
+          "ray_sphere": [
+            1.63525,
+            0.513,
+            0.500625,
+            0.832,
+            0.83175
+          ],
+          "levenshtein_dp": [
+            9.131625,
+            3.30525,
+            3.2325,
+            5.977875,
+            6.045
+          ],
+          "closure_map_reduce": [
+            1.938875,
+            0.7225,
+            0.71225,
+            1.156625,
+            1.183125
+          ],
+          "string_hash_parse": [
+            1.12425,
+            0.43175,
+            0.42225,
+            0.614125,
+            0.61425
+          ],
+          "string_concat_build": [
+            1.695,
+            0.684125,
+            0.66525,
+            1.089875,
+            1.102
+          ],
+          "string_slice_search": [
+            2.721625,
+            0.9805,
+            0.93175,
+            1.71625,
+            1.7015
+          ],
+          "string_case_ascii": [
+            0.37625,
+            0.146375,
+            0.142625,
+            0.244375,
+            0.24775
+          ],
+          "string_split_join": [
+            0.74,
+            0.358875,
+            0.347125,
+            0.653125,
+            0.654625
+          ],
+          "string_glob_match": [
+            10.44975,
+            3.812,
+            3.739875,
+            5.298,
+            5.43425
+          ],
+          "string_rle_encode": [
+            3.473,
+            1.29525,
+            1.26775,
+            2.2635,
+            2.29025
+          ],
+          "binary_search": [
+            11.99525,
+            4.525125,
+            4.4115,
+            6.358,
+            6.455375
+          ],
+          "hash_table_churn": [
+            1.636375,
+            0.56225,
+            0.581625,
+            0.93675,
+            0.9465
+          ],
+          "bfs_grid_path": [
+            26.83025,
+            10.306125,
+            9.93525,
+            15.002,
+            14.898875
+          ],
+          "lu_solve_4x4": [
+            1.560375,
+            0.56625,
+            0.552375,
+            1.070125,
+            1.093125
+          ],
+          "shunting_yard_eval": [
+            9.35475,
+            3.467875,
+            3.387,
+            4.991875,
+            5.1075
+          ],
+          "json_mini_parse": [
+            18.68725,
+            7.13575,
+            7.009875,
+            12.003375,
+            12.142875
+          ],
+          "ini_config_parse": [
+            5.905375,
+            2.1625,
+            2.1085,
+            3.6485,
+            3.55225
+          ],
+          "bytecode_stack_vm": [
+            54.178125,
+            20.9275,
+            20.360875,
+            31.79825,
+            30.850875
+          ],
+          "dijkstra_small": [
+            12.22725,
+            12.15275,
+            12.204625,
+            17.394625,
+            17.543875
+          ],
+          "knapsack_01_dp": [
+            19.147375,
+            19.217625,
+            18.973375,
+            31.049125,
+            31.4595
+          ],
+          "lz77_compress": [
+            12.838,
+            12.937,
+            12.662875,
+            17.27275,
+            17.280125
+          ],
+          "base64_roundtrip": [
+            3.04075,
+            2.8485,
+            2.88025,
+            4.464125,
+            4.263125
+          ],
+          "mergesort_int": [
+            31.569625,
+            31.74625,
+            31.164625,
+            49.147875,
+            49.246625
+          ],
+          "regex_nfa_match": [
+            17.44525,
+            17.2045,
+            17.206875,
+            26.0665,
+            26.6665
+          ],
+          "oo_shapes_polymorphic": [
+            0.82275,
+            0.7975,
+            0.809,
+            1.56975,
+            1.613
+          ],
+          "oo_entity_simulation": [
+            11.63825,
+            11.443375,
+            11.486125,
+            20.096,
+            20.477125
+          ],
+          "oo_expr_ast_eval": [
+            1.334375,
+            1.299875,
+            1.346625,
+            2.591875,
+            2.5705
+          ],
+          "oo_bank_ledger": [
+            0.46575,
+            0.46025,
+            0.452375,
+            0.9275,
+            0.93525
+          ],
+          "oo_ring_queue": [
+            3.180875,
+            3.179375,
+            3.112875,
+            6.262,
+            6.288625
+          ],
+          "oo_state_machine": [
+            0.210625,
+            0.210875,
+            0.205875,
+            0.4155,
+            0.428375
+          ],
+          "oo_bst_dynamic": [
+            0.39175,
+            0.38525,
+            0.374625,
+            0.6315,
+            0.63375
+          ],
+          "oo_lru_cache": [
+            0.589625,
+            0.5865,
+            0.5855,
+            1.184875,
+            1.18125
+          ],
+          "oo_particle_pool": [
+            1.358125,
+            1.37825,
+            1.351,
+            2.53525,
+            2.528
+          ],
+          "oo_dynamic_ast": [
+            1.1345,
+            1.161125,
+            1.12775,
+            2.2895,
+            2.264375
+          ],
+          "oo_scene_graph": [
+            2.8455,
+            2.8785,
+            2.89725,
+            5.514,
+            5.638875
+          ],
+          "oo_method_loop": [
+            1.687625,
+            1.715,
+            1.671625,
+            2.925,
+            2.913375
+          ],
+          "foreach_array_table": [
+            0.449875,
+            0.423,
+            0.43575,
+            0.687375,
+            0.69175
+          ],
+          "table_nested_index": [
+            0.145875,
+            0.151375,
+            0.123875,
+            0.217375,
+            0.2155
+          ],
+          "template_render": [
+            1.270125,
+            1.260875,
+            1.24375,
+            2.5395,
+            2.568375
+          ],
+          "closure_stateful_prng": [
+            0.166,
+            0.158625,
+            0.168125,
+            0.24175,
+            0.2465
+          ],
+          "closure_event_bus": [
+            0.168625,
+            0.165125,
+            0.149,
+            0.238875,
+            0.239125
+          ],
+          "array_higher_order": [
+            2.591125,
+            2.590125,
+            2.596625,
+            5.033625,
+            5.300125
+          ],
+          "grid_2d_life": [
+            8.42375,
+            8.43225,
+            8.468125,
+            11.9095,
+            11.937
+          ],
+          "array_sort_objects": [
+            4.87125,
+            4.941625,
+            4.87925,
+            9.10475,
+            9.081
+          ],
+          "recursive_descent_expr": [
+            2.9185,
+            2.913875,
+            2.92725,
+            5.25075,
+            5.364875
+          ],
+          "quicksort_recursive": [
+            3.14275,
+            3.15725,
+            3.15375,
+            6.1255,
+            5.87075
+          ],
+          "default_params_varargs": [
+            0.54125,
+            0.551,
+            0.54575,
+            1.0375,
+            1.036375
+          ],
+          "try_catch_hot_guard": [
+            0.274375,
+            0.27675,
+            0.2775,
+            0.401625,
+            0.408
+          ],
+          "generator_stream": [
+            1.0555,
+            1.044,
+            1.04975,
+            1.9425,
+            2.07575
+          ],
+          "delegate_proxy_props": [
+            0.84025,
+            0.851875,
+            0.852,
+            1.782875,
+            1.780375
+          ]
+        },
+        "candidate": {
+          "direct_call": [
+            0.006562,
+            0.006562,
+            0.006569,
+            0.006569,
+            0.006562
+          ],
+          "branch_call": [
+            0.004469,
+            0.004531,
+            0.004375,
+            0.004369,
+            0.004375
+          ],
+          "float_call": [
+            0.002181,
+            0.002181,
+            0.002188,
+            0.002194,
+            0.002188
+          ],
+          "numeric_loop": [
+            0.009819,
+            0.009675,
+            0.009669,
+            0.009681,
+            0.009681
+          ],
+          "vector": [
+            0.018875,
+            0.018875,
+            0.033,
+            0.033125,
+            0.03275
+          ],
+          "dynamic_member": [
+            0.012,
+            0.012125,
+            0.0225,
+            0.0215,
+            0.023
+          ],
+          "dynamic_key_get_set": [
+            0.00825,
+            0.0075,
+            0.012125,
+            0.012375,
+            0.012125
+          ],
+          "object_member_write_fallback": [
+            0.008875,
+            0.00875,
+            0.017125,
+            0.017,
+            0.017
+          ],
+          "array_append": [
+            0.007125,
+            0.007125,
+            0.00725,
+            0.00725,
+            0.00725
+          ],
+          "array_write": [
+            0.004375,
+            0.005,
+            0.011,
+            0.011125,
+            0.011
+          ],
+          "array_read": [
+            8.7e-05,
+            0.000112,
+            0.000194,
+            0.000219,
+            0.000194
+          ],
+          "array_float": [
+            0.000619,
+            0.000625,
+            0.000631,
+            0.000631,
+            0.00065
+          ],
+          "math_intrinsic": [
+            0.014125,
+            0.014,
+            0.014625,
+            0.014625,
+            0.014625
+          ],
+          "math_variable": [
+            0.03825,
+            0.038375,
+            0.05225,
+            0.052125,
+            0.052125
+          ],
+          "matrix": [
+            0.01075,
+            0.01075,
+            0.01675,
+            0.017,
+            0.016
+          ],
+          "mandelbrot": [
+            0.03775,
+            0.037875,
+            0.04525,
+            0.04725,
+            0.04525
+          ],
+          "nbody_step": [
+            0.132,
+            0.132125,
+            0.216875,
+            0.218375,
+            0.216625
+          ],
+          "sieve_primes": [
+            0.13,
+            0.13725,
+            0.262875,
+            0.266125,
+            0.265875
+          ],
+          "gcd_collatz": [
+            0.083125,
+            0.083375,
+            0.09075,
+            0.09925,
+            0.091
+          ],
+          "rk4_oscillator": [
+            0.0235,
+            0.023625,
+            0.034625,
+            0.03475,
+            0.034625
+          ],
+          "bitwise_crc32": [
+            0.041625,
+            0.042375,
+            0.057625,
+            0.056625,
+            0.05675
+          ],
+          "heapsort_small": [
+            1.055125,
+            1.02525,
+            1.429125,
+            1.430375,
+            1.432625
+          ],
+          "fsm_dispatch": [
+            0.070125,
+            0.06875,
+            0.136625,
+            0.136875,
+            0.1375
+          ],
+          "biquad_dsp": [
+            0.107875,
+            0.105625,
+            0.106125,
+            0.107625,
+            0.10625
+          ],
+          "recursive_tak": [
+            1.06775,
+            1.031875,
+            1.87525,
+            1.858875,
+            1.855125
+          ],
+          "fft_radix2": [
+            0.589875,
+            0.592,
+            0.824125,
+            0.82725,
+            0.828625
+          ],
+          "ray_sphere": [
+            0.0165,
+            0.0165,
+            0.0215,
+            0.02125,
+            0.021375
+          ],
+          "levenshtein_dp": [
+            0.469125,
+            0.473125,
+            0.907,
+            0.952375,
+            0.811125
+          ],
+          "closure_map_reduce": [
+            0.042625,
+            0.043625,
+            0.084375,
+            0.082375,
+            0.0825
+          ],
+          "string_hash_parse": [
+            0.02775,
+            0.030375,
+            0.0495,
+            0.050375,
+            0.049375
+          ],
+          "string_concat_build": [
+            0.078125,
+            0.08225,
+            0.148375,
+            0.141375,
+            0.133875
+          ],
+          "string_slice_search": [
+            0.08475,
+            0.087125,
+            0.139625,
+            0.141125,
+            0.141625
+          ],
+          "string_case_ascii": [
+            0.024125,
+            0.02425,
+            0.034375,
+            0.034875,
+            0.0355
+          ],
+          "string_split_join": [
+            0.060875,
+            0.062125,
+            0.097125,
+            0.094875,
+            0.0895
+          ],
+          "string_glob_match": [
+            0.274375,
+            0.287125,
+            0.5465,
+            0.545,
+            0.541625
+          ],
+          "string_rle_encode": [
+            0.169375,
+            0.167625,
+            0.256125,
+            0.2585,
+            0.250875
+          ],
+          "binary_search": [
+            0.166625,
+            0.16325,
+            0.29075,
+            0.292,
+            0.289875
+          ],
+          "hash_table_churn": [
+            0.061375,
+            0.063,
+            0.120125,
+            0.114125,
+            0.114
+          ],
+          "bfs_grid_path": [
+            0.421625,
+            0.422625,
+            0.76475,
+            0.760875,
+            0.882875
+          ],
+          "lu_solve_4x4": [
+            0.085625,
+            0.08475,
+            0.129875,
+            0.123375,
+            0.12375
+          ],
+          "shunting_yard_eval": [
+            0.14925,
+            0.173,
+            0.265125,
+            0.26725,
+            0.267875
+          ],
+          "json_mini_parse": [
+            0.17825,
+            0.186125,
+            0.344875,
+            0.349625,
+            0.3465
+          ],
+          "ini_config_parse": [
+            0.126875,
+            0.127125,
+            0.233375,
+            0.233875,
+            0.2335
+          ],
+          "bytecode_stack_vm": [
+            0.702,
+            0.7115,
+            1.33825,
+            1.2585,
+            1.28725
+          ],
+          "dijkstra_small": [
+            0.443125,
+            0.43325,
+            0.732875,
+            0.73075,
+            0.735625
+          ],
+          "knapsack_01_dp": [
+            1.084,
+            1.109375,
+            2.11525,
+            2.118875,
+            2.10925
+          ],
+          "lz77_compress": [
+            0.702,
+            0.730375,
+            1.262875,
+            1.26725,
+            1.2595
+          ],
+          "base64_roundtrip": [
+            0.0885,
+            0.089875,
+            0.18425,
+            0.175625,
+            0.17375
+          ],
+          "mergesort_int": [
+            2.71475,
+            2.79575,
+            4.119625,
+            4.135875,
+            4.138875
+          ],
+          "regex_nfa_match": [
+            0.583625,
+            0.6285,
+            1.141,
+            1.128875,
+            1.13525
+          ],
+          "oo_shapes_polymorphic": [
+            0.01575,
+            0.016125,
+            0.02725,
+            0.027625,
+            0.027125
+          ],
+          "oo_entity_simulation": [
+            0.154875,
+            0.15675,
+            0.30475,
+            0.286125,
+            0.306625
+          ],
+          "oo_expr_ast_eval": [
+            0.00175,
+            0.001625,
+            0.00325,
+            0.00325,
+            0.00325
+          ],
+          "oo_bank_ledger": [
+            0.04025,
+            0.039625,
+            0.075625,
+            0.07275,
+            0.074625
+          ],
+          "oo_ring_queue": [
+            0.086625,
+            0.089125,
+            0.162625,
+            0.15625,
+            0.152375
+          ],
+          "oo_state_machine": [
+            0.003,
+            0.003,
+            0.00525,
+            0.005,
+            0.005125
+          ],
+          "oo_bst_dynamic": [
+            0.0085,
+            0.008875,
+            0.014625,
+            0.014125,
+            0.014375
+          ],
+          "oo_lru_cache": [
+            0.0215,
+            0.022125,
+            0.035625,
+            0.0355,
+            0.16075
+          ],
+          "oo_particle_pool": [
+            0.0475,
+            0.04875,
+            0.055,
+            0.054875,
+            0.05475
+          ],
+          "oo_dynamic_ast": [
+            0.05075,
+            0.051125,
+            0.07875,
+            0.079625,
+            0.078625
+          ],
+          "oo_scene_graph": [
+            0.1015,
+            0.10625,
+            0.18075,
+            0.15975,
+            0.18025
+          ],
+          "oo_method_loop": [
+            0.251375,
+            0.25375,
+            0.494,
+            0.498625,
+            0.508
+          ],
+          "foreach_array_table": [
+            0.015625,
+            0.017,
+            0.024375,
+            0.024,
+            0.025125
+          ],
+          "table_nested_index": [
+            0.008625,
+            0.009,
+            0.0165,
+            0.017,
+            0.016625
+          ],
+          "template_render": [
+            0.247,
+            0.242625,
+            0.358625,
+            0.355125,
+            0.358375
+          ],
+          "closure_stateful_prng": [
+            0.001125,
+            0.001125,
+            0.001375,
+            0.0015,
+            0.0015
+          ],
+          "closure_event_bus": [
+            0.007125,
+            0.0065,
+            0.011375,
+            0.011375,
+            0.0115
+          ],
+          "array_higher_order": [
+            0.03425,
+            0.03325,
+            0.063375,
+            0.063,
+            0.064
+          ],
+          "grid_2d_life": [
+            0.353125,
+            0.3575,
+            0.638375,
+            0.65375,
+            0.663
+          ],
+          "array_sort_objects": [
+            0.303,
+            0.278125,
+            0.49525,
+            0.475375,
+            0.46225
+          ],
+          "recursive_descent_expr": [
+            0.06325,
+            0.065375,
+            0.126625,
+            0.1325,
+            0.124
+          ],
+          "quicksort_recursive": [
+            0.3535,
+            0.349875,
+            0.481625,
+            0.496625,
+            0.485
+          ],
+          "default_params_varargs": [
+            0.00325,
+            0.00275,
+            0.00525,
+            0.00525,
+            0.00525
+          ],
+          "try_catch_hot_guard": [
+            0.002875,
+            0.002875,
+            0.00575,
+            0.00475,
+            0.004875
+          ],
+          "generator_stream": [
+            0.005125,
+            0.005125,
+            0.010375,
+            0.0105,
+            0.01025
+          ],
+          "delegate_proxy_props": [
+            0.00125,
+            0.001375,
+            0.002375,
+            0.002375,
+            0.002375
+          ]
+        }
+      },
+      "raw": [
+        {
+          "run": 1,
+          "runtime": "baseline",
+          "stdout": "BENCH\tdirect_call\t160000\t0.008581\t906539\nBENCH\tbranch_call\t160000\t0.008256\t679960\nBENCH\tfloat_call\t160000\t0.002956\t5.0551181102362204\nBENCH\tnumeric_loop\t160000\t0.006319\t476967365\nBENCH\tvector\t8000\t0.122250\t0.031420930054158067\nBENCH\tdynamic_member\t8000\t0.812750\t468468\nBENCH\tdynamic_key_get_set\t8000\t0.060750\t1035873\nBENCH\tobject_member_write_fallback\t8000\t0.139250\t916932\nBENCH\tarray_append\t8000\t0.059125\t1089696\nBENCH\tarray_write\t8000\t0.022750\t300880\nBENCH\tarray_read\t160000\t0.002306\t400000\nBENCH\tarray_float\t160000\t0.003531\t320000\nBENCH\tmath_intrinsic\t8000\t0.047375\t120825.09441420523\nBENCH\tmath_variable\t8000\t0.086875\t15622.42768469596\nBENCH\tmatrix\t8000\t0.175750\t-0.4681957443995195\nBENCH\tmandelbrot\t8000\t2.195000\t88833\nBENCH\tnbody_step\t8000\t4.907000\t-90.657085367556448\nBENCH\tsieve_primes\t8000\t1.704125\t3122882\nBENCH\tgcd_collatz\t8000\t0.159375\t331309\nBENCH\trk4_oscillator\t8000\t1.581875\t-9.8170577759849671\nBENCH\tbitwise_crc32\t8000\t7.149250\t261382314\nBENCH\theapsort_small\t8000\t37.732750\t661412833\nBENCH\tfsm_dispatch\t8000\t8.451125\t1062971\nBENCH\tbiquad_dsp\t8000\t0.443625\t1322.3922802610984\nBENCH\trecursive_tak\t8000\t64.779500\t18666\nBENCH\tfft_radix2\t8000\t38.246375\t512000\nBENCH\tray_sphere\t8000\t1.635250\t604.09216626556247\nBENCH\tlevenshtein_dp\t8000\t9.131625\t74667\nBENCH\tclosure_map_reduce\t8000\t1.938875\t6719168\nBENCH\tstring_hash_parse\t8000\t1.124250\t383458000\nBENCH\tstring_concat_build\t8000\t1.695000\t1933000\nBENCH\tstring_slice_search\t8000\t2.721625\t8330000\nBENCH\tstring_case_ascii\t8000\t0.376250\t2660000\nBENCH\tstring_split_join\t8000\t0.740000\t2848000\nBENCH\tstring_glob_match\t8000\t10.449750\t28000\nBENCH\tstring_rle_encode\t8000\t3.473000\t2026000\nBENCH\tbinary_search\t8000\t11.995250\t554670\nBENCH\thash_table_churn\t8000\t1.636375\t128304000\nBENCH\tbfs_grid_path\t8000\t26.830250\t112000\nBENCH\tlu_solve_4x4\t8000\t1.560375\t44426.233536931089\nBENCH\tshunting_yard_eval\t8000\t9.354750\t294000\nBENCH\tjson_mini_parse\t8000\t18.687250\t869071312\nBENCH\tini_config_parse\t8000\t5.905375\t8724000\nBENCH\tbytecode_stack_vm\t8000\t54.178125\t9968000\nBENCH\tdijkstra_small\t8000\t12.227250\t1107500\nBENCH\tknapsack_01_dp\t8000\t19.147375\t1466000\nBENCH\tlz77_compress\t8000\t12.838000\t21050000\nBENCH\tbase64_roundtrip\t8000\t3.040750\t2861667\nBENCH\tmergesort_int\t8000\t31.569625\t210144566\nBENCH\tregex_nfa_match\t8000\t17.445250\t20000\nBENCH\too_shapes_polymorphic\t8000\t0.822750\t837.48890557446782\nBENCH\too_entity_simulation\t8000\t11.638250\t192.13534193116365\nBENCH\too_expr_ast_eval\t8000\t1.334375\t9676250\nBENCH\too_bank_ledger\t8000\t0.465750\t195567\nBENCH\too_ring_queue\t8000\t3.180875\t98312387\nBENCH\too_state_machine\t8000\t0.210625\t1010227509\nBENCH\too_bst_dynamic\t8000\t0.391750\t176520\nBENCH\too_lru_cache\t8000\t0.589625\t7123311\nBENCH\too_particle_pool\t8000\t1.358125\t136.17609922826011\nBENCH\too_dynamic_ast\t8000\t1.134500\t33752000\nBENCH\too_scene_graph\t8000\t2.845500\t41.625000000000291\nBENCH\too_method_loop\t8000\t1.687625\t123.08053999473307\nBENCH\tforeach_array_table\t8000\t0.449875\t145076024\nBENCH\ttable_nested_index\t8000\t0.145875\t4583120\nBENCH\ttemplate_render\t8000\t1.270125\t2623000\nBENCH\tclosure_stateful_prng\t8000\t0.166000\t12262351\nBENCH\tclosure_event_bus\t8000\t0.168625\t158446592\nBENCH\tarray_higher_order\t8000\t2.591125\t24507752\nBENCH\tgrid_2d_life\t8000\t8.423750\t100948\nBENCH\tarray_sort_objects\t8000\t4.871250\t6054781\nBENCH\trecursive_descent_expr\t8000\t2.918500\t626000\nBENCH\tquicksort_recursive\t8000\t3.142750\t65874560\nBENCH\tdefault_params_varargs\t8000\t0.541250\t203942304\nBENCH\ttry_catch_hot_guard\t8000\t0.274375\t9718417\nBENCH\tgenerator_stream\t8000\t1.055500\t57467520\nBENCH\tdelegate_proxy_props\t8000\t0.840250\t3023336\n",
+          "stderr": "",
+          "host_start": {
+            "utc": "2026-12-11T07:49:47.024041+00:00",
+            "load_average": [
+              3.15087890625,
+              3.11474609375,
+              3.1630859375
+            ],
+            "cpu_frequency": {
+              "scaling_governor": "powersave",
+              "scaling_cur_freq": "4390790",
+              "cpuinfo_max_freq": "4900000"
+            }
+          },
+          "host_end": {
+            "utc": "2026-12-11T07:50:10.569361+00:00",
+            "load_average": [
+              3.44189453125,
+              3.1875,
+              3.18701171875
+            ],
+            "cpu_frequency": {
+              "scaling_governor": "powersave",
+              "scaling_cur_freq": "4587280",
+              "cpuinfo_max_freq": "4900000"
+            }
+          }
+        },
+        {
+          "run": 1,
+          "runtime": "candidate",
+          "stdout": "BENCH\tdirect_call\t160000\t0.006562\t906539\nBENCH\tbranch_call\t160000\t0.004469\t679960\nBENCH\tfloat_call\t160000\t0.002181\t5.0551181102362204\nBENCH\tnumeric_loop\t160000\t0.009819\t476967365\nBENCH\tvector\t8000\t0.018875\t0.031420930054158067\nBENCH\tdynamic_member\t8000\t0.012000\t468468\nBENCH\tdynamic_key_get_set\t8000\t0.008250\t1035873\nBENCH\tobject_member_write_fallback\t8000\t0.008875\t916932\nBENCH\tarray_append\t8000\t0.007125\t1089696\nBENCH\tarray_write\t8000\t0.004375\t300880\nBENCH\tarray_read\t160000\t0.000087\t400000\nBENCH\tarray_float\t160000\t0.000619\t320000\nBENCH\tmath_intrinsic\t8000\t0.014125\t120825.09441420523\nBENCH\tmath_variable\t8000\t0.038250\t15622.42768469596\nBENCH\tmatrix\t8000\t0.010750\t-0.4681957443995195\nBENCH\tmandelbrot\t8000\t0.037750\t88833\nBENCH\tnbody_step\t8000\t0.132000\t-90.657085367556448\nBENCH\tsieve_primes\t8000\t0.130000\t3122882\nBENCH\tgcd_collatz\t8000\t0.083125\t331309\nBENCH\trk4_oscillator\t8000\t0.023500\t-9.8170577759849671\nBENCH\tbitwise_crc32\t8000\t0.041625\t261382314\nBENCH\theapsort_small\t8000\t1.055125\t661412833\nBENCH\tfsm_dispatch\t8000\t0.070125\t1062971\nBENCH\tbiquad_dsp\t8000\t0.107875\t1322.3922802610984\nBENCH\trecursive_tak\t8000\t1.067750\t18666\nBENCH\tfft_radix2\t8000\t0.589875\t512000\nBENCH\tray_sphere\t8000\t0.016500\t604.09216626556247\nBENCH\tlevenshtein_dp\t8000\t0.469125\t74667\nBENCH\tclosure_map_reduce\t8000\t0.042625\t6719168\nBENCH\tstring_hash_parse\t8000\t0.027750\t383458000\nBENCH\tstring_concat_build\t8000\t0.078125\t1933000\nBENCH\tstring_slice_search\t8000\t0.084750\t8330000\nBENCH\tstring_case_ascii\t8000\t0.024125\t2660000\nBENCH\tstring_split_join\t8000\t0.060875\t2848000\nBENCH\tstring_glob_match\t8000\t0.274375\t28000\nBENCH\tstring_rle_encode\t8000\t0.169375\t2026000\nBENCH\tbinary_search\t8000\t0.166625\t554670\nBENCH\thash_table_churn\t8000\t0.061375\t128304000\nBENCH\tbfs_grid_path\t8000\t0.421625\t112000\nBENCH\tlu_solve_4x4\t8000\t0.085625\t44426.233536931089\nBENCH\tshunting_yard_eval\t8000\t0.149250\t294000\nBENCH\tjson_mini_parse\t8000\t0.178250\t869071312\nBENCH\tini_config_parse\t8000\t0.126875\t8724000\nBENCH\tbytecode_stack_vm\t8000\t0.702000\t9968000\nBENCH\tdijkstra_small\t8000\t0.443125\t1107500\nBENCH\tknapsack_01_dp\t8000\t1.084000\t1466000\nBENCH\tlz77_compress\t8000\t0.702000\t21050000\nBENCH\tbase64_roundtrip\t8000\t0.088500\t2861667\nBENCH\tmergesort_int\t8000\t2.714750\t210144566\nBENCH\tregex_nfa_match\t8000\t0.583625\t20000\nBENCH\too_shapes_polymorphic\t8000\t0.015750\t837.48890557446782\nBENCH\too_entity_simulation\t8000\t0.154875\t192.13534193116365\nBENCH\too_expr_ast_eval\t8000\t0.001750\t9676250\nBENCH\too_bank_ledger\t8000\t0.040250\t195567\nBENCH\too_ring_queue\t8000\t0.086625\t98312387\nBENCH\too_state_machine\t8000\t0.003000\t1010227509\nBENCH\too_bst_dynamic\t8000\t0.008500\t176520\nBENCH\too_lru_cache\t8000\t0.021500\t7123311\nBENCH\too_particle_pool\t8000\t0.047500\t136.17609922826011\nBENCH\too_dynamic_ast\t8000\t0.050750\t33752000\nBENCH\too_scene_graph\t8000\t0.101500\t41.625000000000291\nBENCH\too_method_loop\t8000\t0.251375\t123.08053999473307\nBENCH\tforeach_array_table\t8000\t0.015625\t145076024\nBENCH\ttable_nested_index\t8000\t0.008625\t4583120\nBENCH\ttemplate_render\t8000\t0.247000\t2623000\nBENCH\tclosure_stateful_prng\t8000\t0.001125\t12262351\nBENCH\tclosure_event_bus\t8000\t0.007125\t158446592\nBENCH\tarray_higher_order\t8000\t0.034250\t24507752\nBENCH\tgrid_2d_life\t8000\t0.353125\t100948\nBENCH\tarray_sort_objects\t8000\t0.303000\t6054781\nBENCH\trecursive_descent_expr\t8000\t0.063250\t626000\nBENCH\tquicksort_recursive\t8000\t0.353500\t65874560\nBENCH\tdefault_params_varargs\t8000\t0.003250\t203942304\nBENCH\ttry_catch_hot_guard\t8000\t0.002875\t9718417\nBENCH\tgenerator_stream\t8000\t0.005125\t57467520\nBENCH\tdelegate_proxy_props\t8000\t0.001250\t3023336\n",
+          "stderr": "",
+          "host_start": {
+            "utc": "2026-12-11T07:50:10.569828+00:00",
+            "load_average": [
+              3.44189453125,
+              3.1875,
+              3.18701171875
+            ],
+            "cpu_frequency": {
+              "scaling_governor": "powersave",
+              "scaling_cur_freq": "4587280",
+              "cpuinfo_max_freq": "4900000"
+            }
+          },
+          "host_end": {
+            "utc": "2026-12-11T07:50:12.358386+00:00",
+            "load_average": [
+              3.44189453125,
+              3.1875,
+              3.18701171875
+            ],
+            "cpu_frequency": {
+              "scaling_governor": "powersave",
+              "scaling_cur_freq": "4569356",
+              "cpuinfo_max_freq": "4900000"
+            }
+          }
+        },
+        {
+          "run": 2,
+          "runtime": "candidate",
+          "stdout": "BENCH\tdirect_call\t160000\t0.006562\t906539\nBENCH\tbranch_call\t160000\t0.004531\t679960\nBENCH\tfloat_call\t160000\t0.002181\t5.0551181102362204\nBENCH\tnumeric_loop\t160000\t0.009675\t476967365\nBENCH\tvector\t8000\t0.018875\t0.031420930054158067\nBENCH\tdynamic_member\t8000\t0.012125\t468468\nBENCH\tdynamic_key_get_set\t8000\t0.007500\t1035873\nBENCH\tobject_member_write_fallback\t8000\t0.008750\t916932\nBENCH\tarray_append\t8000\t0.007125\t1089696\nBENCH\tarray_write\t8000\t0.005000\t300880\nBENCH\tarray_read\t160000\t0.000112\t400000\nBENCH\tarray_float\t160000\t0.000625\t320000\nBENCH\tmath_intrinsic\t8000\t0.014000\t120825.09441420523\nBENCH\tmath_variable\t8000\t0.038375\t15622.42768469596\nBENCH\tmatrix\t8000\t0.010750\t-0.4681957443995195\nBENCH\tmandelbrot\t8000\t0.037875\t88833\nBENCH\tnbody_step\t8000\t0.132125\t-90.657085367556448\nBENCH\tsieve_primes\t8000\t0.137250\t3122882\nBENCH\tgcd_collatz\t8000\t0.083375\t331309\nBENCH\trk4_oscillator\t8000\t0.023625\t-9.8170577759849671\nBENCH\tbitwise_crc32\t8000\t0.042375\t261382314\nBENCH\theapsort_small\t8000\t1.025250\t661412833\nBENCH\tfsm_dispatch\t8000\t0.068750\t1062971\nBENCH\tbiquad_dsp\t8000\t0.105625\t1322.3922802610984\nBENCH\trecursive_tak\t8000\t1.031875\t18666\nBENCH\tfft_radix2\t8000\t0.592000\t512000\nBENCH\tray_sphere\t8000\t0.016500\t604.09216626556247\nBENCH\tlevenshtein_dp\t8000\t0.473125\t74667\nBENCH\tclosure_map_reduce\t8000\t0.043625\t6719168\nBENCH\tstring_hash_parse\t8000\t0.030375\t383458000\nBENCH\tstring_concat_build\t8000\t0.082250\t1933000\nBENCH\tstring_slice_search\t8000\t0.087125\t8330000\nBENCH\tstring_case_ascii\t8000\t0.024250\t2660000\nBENCH\tstring_split_join\t8000\t0.062125\t2848000\nBENCH\tstring_glob_match\t8000\t0.287125\t28000\nBENCH\tstring_rle_encode\t8000\t0.167625\t2026000\nBENCH\tbinary_search\t8000\t0.163250\t554670\nBENCH\thash_table_churn\t8000\t0.063000\t128304000\nBENCH\tbfs_grid_path\t8000\t0.422625\t112000\nBENCH\tlu_solve_4x4\t8000\t0.084750\t44426.233536931089\nBENCH\tshunting_yard_eval\t8000\t0.173000\t294000\nBENCH\tjson_mini_parse\t8000\t0.186125\t869071312\nBENCH\tini_config_parse\t8000\t0.127125\t8724000\nBENCH\tbytecode_stack_vm\t8000\t0.711500\t9968000\nBENCH\tdijkstra_small\t8000\t0.433250\t1107500\nBENCH\tknapsack_01_dp\t8000\t1.109375\t1466000\nBENCH\tlz77_compress\t8000\t0.730375\t21050000\nBENCH\tbase64_roundtrip\t8000\t0.089875\t2861667\nBENCH\tmergesort_int\t8000\t2.795750\t210144566\nBENCH\tregex_nfa_match\t8000\t0.628500\t20000\nBENCH\too_shapes_polymorphic\t8000\t0.016125\t837.48890557446782\nBENCH\too_entity_simulation\t8000\t0.156750\t192.13534193116365\nBENCH\too_expr_ast_eval\t8000\t0.001625\t9676250\nBENCH\too_bank_ledger\t8000\t0.039625\t195567\nBENCH\too_ring_queue\t8000\t0.089125\t98312387\nBENCH\too_state_machine\t8000\t0.003000\t1010227509\nBENCH\too_bst_dynamic\t8000\t0.008875\t176520\nBENCH\too_lru_cache\t8000\t0.022125\t7123311\nBENCH\too_particle_pool\t8000\t0.048750\t136.17609922826011\nBENCH\too_dynamic_ast\t8000\t0.051125\t33752000\nBENCH\too_scene_graph\t8000\t0.106250\t41.625000000000291\nBENCH\too_method_loop\t8000\t0.253750\t123.08053999473307\nBENCH\tforeach_array_table\t8000\t0.017000\t145076024\nBENCH\ttable_nested_index\t8000\t0.009000\t4583120\nBENCH\ttemplate_render\t8000\t0.242625\t2623000\nBENCH\tclosure_stateful_prng\t8000\t0.001125\t12262351\nBENCH\tclosure_event_bus\t8000\t0.006500\t158446592\nBENCH\tarray_higher_order\t8000\t0.033250\t24507752\nBENCH\tgrid_2d_life\t8000\t0.357500\t100948\nBENCH\tarray_sort_objects\t8000\t0.278125\t6054781\nBENCH\trecursive_descent_expr\t8000\t0.065375\t626000\nBENCH\tquicksort_recursive\t8000\t0.349875\t65874560\nBENCH\tdefault_params_varargs\t8000\t0.002750\t203942304\nBENCH\ttry_catch_hot_guard\t8000\t0.002875\t9718417\nBENCH\tgenerator_stream\t8000\t0.005125\t57467520\nBENCH\tdelegate_proxy_props\t8000\t0.001375\t3023336\n",
+          "stderr": "",
+          "host_start": {
+            "utc": "2026-12-11T07:50:12.358870+00:00",
+            "load_average": [
+              3.44189453125,
+              3.1875,
+              3.18701171875
+            ],
+            "cpu_frequency": {
+              "scaling_governor": "powersave",
+              "scaling_cur_freq": "4569356",
+              "cpuinfo_max_freq": "4900000"
+            }
+          },
+          "host_end": {
+            "utc": "2026-12-11T07:50:14.135491+00:00",
+            "load_average": [
+              3.44189453125,
+              3.1875,
+              3.18701171875
+            ],
+            "cpu_frequency": {
+              "scaling_governor": "powersave",
+              "scaling_cur_freq": "4600046",
+              "cpuinfo_max_freq": "4900000"
+            }
+          }
+        },
+        {
+          "run": 2,
+          "runtime": "baseline",
+          "stdout": "BENCH\tdirect_call\t160000\t0.003744\t906539\nBENCH\tbranch_call\t160000\t0.003006\t679960\nBENCH\tfloat_call\t160000\t0.001525\t5.0551181102362204\nBENCH\tnumeric_loop\t160000\t0.005888\t476967365\nBENCH\tvector\t8000\t0.060625\t0.031420930054158067\nBENCH\tdynamic_member\t8000\t0.281750\t468468\nBENCH\tdynamic_key_get_set\t8000\t0.021750\t1035873\nBENCH\tobject_member_write_fallback\t8000\t0.040000\t916932\nBENCH\tarray_append\t8000\t0.027875\t1089696\nBENCH\tarray_write\t8000\t0.008000\t300880\nBENCH\tarray_read\t160000\t0.001025\t400000\nBENCH\tarray_float\t160000\t0.001756\t320000\nBENCH\tmath_intrinsic\t8000\t0.026000\t120825.09441420523\nBENCH\tmath_variable\t8000\t0.046000\t15622.42768469596\nBENCH\tmatrix\t8000\t0.062625\t-0.4681957443995195\nBENCH\tmandelbrot\t8000\t0.698250\t88833\nBENCH\tnbody_step\t8000\t1.619875\t-90.657085367556448\nBENCH\tsieve_primes\t8000\t0.685375\t3122882\nBENCH\tgcd_collatz\t8000\t0.115000\t331309\nBENCH\trk4_oscillator\t8000\t0.549500\t-9.8170577759849671\nBENCH\tbitwise_crc32\t8000\t3.238500\t261382314\nBENCH\theapsort_small\t8000\t13.734375\t661412833\nBENCH\tfsm_dispatch\t8000\t3.159250\t1062971\nBENCH\tbiquad_dsp\t8000\t0.272000\t1322.3922802610984\nBENCH\trecursive_tak\t8000\t22.595250\t18666\nBENCH\tfft_radix2\t8000\t17.620500\t512000\nBENCH\tray_sphere\t8000\t0.513000\t604.09216626556247\nBENCH\tlevenshtein_dp\t8000\t3.305250\t74667\nBENCH\tclosure_map_reduce\t8000\t0.722500\t6719168\nBENCH\tstring_hash_parse\t8000\t0.431750\t383458000\nBENCH\tstring_concat_build\t8000\t0.684125\t1933000\nBENCH\tstring_slice_search\t8000\t0.980500\t8330000\nBENCH\tstring_case_ascii\t8000\t0.146375\t2660000\nBENCH\tstring_split_join\t8000\t0.358875\t2848000\nBENCH\tstring_glob_match\t8000\t3.812000\t28000\nBENCH\tstring_rle_encode\t8000\t1.295250\t2026000\nBENCH\tbinary_search\t8000\t4.525125\t554670\nBENCH\thash_table_churn\t8000\t0.562250\t128304000\nBENCH\tbfs_grid_path\t8000\t10.306125\t112000\nBENCH\tlu_solve_4x4\t8000\t0.566250\t44426.233536931089\nBENCH\tshunting_yard_eval\t8000\t3.467875\t294000\nBENCH\tjson_mini_parse\t8000\t7.135750\t869071312\nBENCH\tini_config_parse\t8000\t2.162500\t8724000\nBENCH\tbytecode_stack_vm\t8000\t20.927500\t9968000\nBENCH\tdijkstra_small\t8000\t12.152750\t1107500\nBENCH\tknapsack_01_dp\t8000\t19.217625\t1466000\nBENCH\tlz77_compress\t8000\t12.937000\t21050000\nBENCH\tbase64_roundtrip\t8000\t2.848500\t2861667\nBENCH\tmergesort_int\t8000\t31.746250\t210144566\nBENCH\tregex_nfa_match\t8000\t17.204500\t20000\nBENCH\too_shapes_polymorphic\t8000\t0.797500\t837.48890557446782\nBENCH\too_entity_simulation\t8000\t11.443375\t192.13534193116365\nBENCH\too_expr_ast_eval\t8000\t1.299875\t9676250\nBENCH\too_bank_ledger\t8000\t0.460250\t195567\nBENCH\too_ring_queue\t8000\t3.179375\t98312387\nBENCH\too_state_machine\t8000\t0.210875\t1010227509\nBENCH\too_bst_dynamic\t8000\t0.385250\t176520\nBENCH\too_lru_cache\t8000\t0.586500\t7123311\nBENCH\too_particle_pool\t8000\t1.378250\t136.17609922826011\nBENCH\too_dynamic_ast\t8000\t1.161125\t33752000\nBENCH\too_scene_graph\t8000\t2.878500\t41.625000000000291\nBENCH\too_method_loop\t8000\t1.715000\t123.08053999473307\nBENCH\tforeach_array_table\t8000\t0.423000\t145076024\nBENCH\ttable_nested_index\t8000\t0.151375\t4583120\nBENCH\ttemplate_render\t8000\t1.260875\t2623000\nBENCH\tclosure_stateful_prng\t8000\t0.158625\t12262351\nBENCH\tclosure_event_bus\t8000\t0.165125\t158446592\nBENCH\tarray_higher_order\t8000\t2.590125\t24507752\nBENCH\tgrid_2d_life\t8000\t8.432250\t100948\nBENCH\tarray_sort_objects\t8000\t4.941625\t6054781\nBENCH\trecursive_descent_expr\t8000\t2.913875\t626000\nBENCH\tquicksort_recursive\t8000\t3.157250\t65874560\nBENCH\tdefault_params_varargs\t8000\t0.551000\t203942304\nBENCH\ttry_catch_hot_guard\t8000\t0.276750\t9718417\nBENCH\tgenerator_stream\t8000\t1.044000\t57467520\nBENCH\tdelegate_proxy_props\t8000\t0.851875\t3023336\n",
+          "stderr": "",
+          "host_start": {
+            "utc": "2026-12-11T07:50:14.135964+00:00",
+            "load_average": [
+              3.44189453125,
+              3.1875,
+              3.18701171875
+            ],
+            "cpu_frequency": {
+              "scaling_governor": "powersave",
+              "scaling_cur_freq": "4600046",
+              "cpuinfo_max_freq": "4900000"
+            }
+          },
+          "host_end": {
+            "utc": "2026-12-11T07:50:27.419985+00:00",
+            "load_average": [
+              3.56640625,
+              3.22802734375,
+              3.2001953125
+            ],
+            "cpu_frequency": {
+              "scaling_governor": "powersave",
+              "scaling_cur_freq": "4600000",
+              "cpuinfo_max_freq": "4900000"
+            }
+          }
+        },
+        {
+          "run": 3,
+          "runtime": "baseline",
+          "stdout": "BENCH\tdirect_call\t160000\t0.003744\t906539\nBENCH\tbranch_call\t160000\t0.003000\t679960\nBENCH\tfloat_call\t160000\t0.001531\t5.0551181102362204\nBENCH\tnumeric_loop\t160000\t0.005894\t476967365\nBENCH\tvector\t8000\t0.060500\t0.031420930054158067\nBENCH\tdynamic_member\t8000\t0.286750\t468468\nBENCH\tdynamic_key_get_set\t8000\t0.023125\t1035873\nBENCH\tobject_member_write_fallback\t8000\t0.040000\t916932\nBENCH\tarray_append\t8000\t0.027250\t1089696\nBENCH\tarray_write\t8000\t0.007500\t300880\nBENCH\tarray_read\t160000\t0.001100\t400000\nBENCH\tarray_float\t160000\t0.001756\t320000\nBENCH\tmath_intrinsic\t8000\t0.026000\t120825.09441420523\nBENCH\tmath_variable\t8000\t0.045875\t15622.42768469596\nBENCH\tmatrix\t8000\t0.064750\t-0.4681957443995195\nBENCH\tmandelbrot\t8000\t0.705375\t88833\nBENCH\tnbody_step\t8000\t1.624125\t-90.657085367556448\nBENCH\tsieve_primes\t8000\t0.686500\t3122882\nBENCH\tgcd_collatz\t8000\t0.116000\t331309\nBENCH\trk4_oscillator\t8000\t0.530875\t-9.8170577759849671\nBENCH\tbitwise_crc32\t8000\t3.304000\t261382314\nBENCH\theapsort_small\t8000\t13.365500\t661412833\nBENCH\tfsm_dispatch\t8000\t3.124000\t1062971\nBENCH\tbiquad_dsp\t8000\t0.266000\t1322.3922802610984\nBENCH\trecursive_tak\t8000\t21.914375\t18666\nBENCH\tfft_radix2\t8000\t17.467250\t512000\nBENCH\tray_sphere\t8000\t0.500625\t604.09216626556247\nBENCH\tlevenshtein_dp\t8000\t3.232500\t74667\nBENCH\tclosure_map_reduce\t8000\t0.712250\t6719168\nBENCH\tstring_hash_parse\t8000\t0.422250\t383458000\nBENCH\tstring_concat_build\t8000\t0.665250\t1933000\nBENCH\tstring_slice_search\t8000\t0.931750\t8330000\nBENCH\tstring_case_ascii\t8000\t0.142625\t2660000\nBENCH\tstring_split_join\t8000\t0.347125\t2848000\nBENCH\tstring_glob_match\t8000\t3.739875\t28000\nBENCH\tstring_rle_encode\t8000\t1.267750\t2026000\nBENCH\tbinary_search\t8000\t4.411500\t554670\nBENCH\thash_table_churn\t8000\t0.581625\t128304000\nBENCH\tbfs_grid_path\t8000\t9.935250\t112000\nBENCH\tlu_solve_4x4\t8000\t0.552375\t44426.233536931089\nBENCH\tshunting_yard_eval\t8000\t3.387000\t294000\nBENCH\tjson_mini_parse\t8000\t7.009875\t869071312\nBENCH\tini_config_parse\t8000\t2.108500\t8724000\nBENCH\tbytecode_stack_vm\t8000\t20.360875\t9968000\nBENCH\tdijkstra_small\t8000\t12.204625\t1107500\nBENCH\tknapsack_01_dp\t8000\t18.973375\t1466000\nBENCH\tlz77_compress\t8000\t12.662875\t21050000\nBENCH\tbase64_roundtrip\t8000\t2.880250\t2861667\nBENCH\tmergesort_int\t8000\t31.164625\t210144566\nBENCH\tregex_nfa_match\t8000\t17.206875\t20000\nBENCH\too_shapes_polymorphic\t8000\t0.809000\t837.48890557446782\nBENCH\too_entity_simulation\t8000\t11.486125\t192.13534193116365\nBENCH\too_expr_ast_eval\t8000\t1.346625\t9676250\nBENCH\too_bank_ledger\t8000\t0.452375\t195567\nBENCH\too_ring_queue\t8000\t3.112875\t98312387\nBENCH\too_state_machine\t8000\t0.205875\t1010227509\nBENCH\too_bst_dynamic\t8000\t0.374625\t176520\nBENCH\too_lru_cache\t8000\t0.585500\t7123311\nBENCH\too_particle_pool\t8000\t1.351000\t136.17609922826011\nBENCH\too_dynamic_ast\t8000\t1.127750\t33752000\nBENCH\too_scene_graph\t8000\t2.897250\t41.625000000000291\nBENCH\too_method_loop\t8000\t1.671625\t123.08053999473307\nBENCH\tforeach_array_table\t8000\t0.435750\t145076024\nBENCH\ttable_nested_index\t8000\t0.123875\t4583120\nBENCH\ttemplate_render\t8000\t1.243750\t2623000\nBENCH\tclosure_stateful_prng\t8000\t0.168125\t12262351\nBENCH\tclosure_event_bus\t8000\t0.149000\t158446592\nBENCH\tarray_higher_order\t8000\t2.596625\t24507752\nBENCH\tgrid_2d_life\t8000\t8.468125\t100948\nBENCH\tarray_sort_objects\t8000\t4.879250\t6054781\nBENCH\trecursive_descent_expr\t8000\t2.927250\t626000\nBENCH\tquicksort_recursive\t8000\t3.153750\t65874560\nBENCH\tdefault_params_varargs\t8000\t0.545750\t203942304\nBENCH\ttry_catch_hot_guard\t8000\t0.277500\t9718417\nBENCH\tgenerator_stream\t8000\t1.049750\t57467520\nBENCH\tdelegate_proxy_props\t8000\t0.852000\t3023336\n",
+          "stderr": "",
+          "host_start": {
+            "utc": "2026-12-11T07:50:27.420468+00:00",
+            "load_average": [
+              3.56640625,
+              3.22802734375,
+              3.2001953125
+            ],
+            "cpu_frequency": {
+              "scaling_governor": "powersave",
+              "scaling_cur_freq": "4600000",
+              "cpuinfo_max_freq": "4900000"
+            }
+          },
+          "host_end": {
+            "utc": "2026-12-11T07:50:40.566954+00:00",
+            "load_average": [
+              3.66357421875,
+              3.2666015625,
+              3.21337890625
+            ],
+            "cpu_frequency": {
+              "scaling_governor": "powersave",
+              "scaling_cur_freq": "4600000",
+              "cpuinfo_max_freq": "4900000"
+            }
+          }
+        },
+        {
+          "run": 3,
+          "runtime": "candidate",
+          "stdout": "BENCH\tdirect_call\t160000\t0.006569\t906539\nBENCH\tbranch_call\t160000\t0.004375\t679960\nBENCH\tfloat_call\t160000\t0.002188\t5.0551181102362204\nBENCH\tnumeric_loop\t160000\t0.009669\t476967365\nBENCH\tvector\t8000\t0.033000\t0.031420930054158067\nBENCH\tdynamic_member\t8000\t0.022500\t468468\nBENCH\tdynamic_key_get_set\t8000\t0.012125\t1035873\nBENCH\tobject_member_write_fallback\t8000\t0.017125\t916932\nBENCH\tarray_append\t8000\t0.007250\t1089696\nBENCH\tarray_write\t8000\t0.011000\t300880\nBENCH\tarray_read\t160000\t0.000194\t400000\nBENCH\tarray_float\t160000\t0.000631\t320000\nBENCH\tmath_intrinsic\t8000\t0.014625\t120825.09441420523\nBENCH\tmath_variable\t8000\t0.052250\t15622.42768469596\nBENCH\tmatrix\t8000\t0.016750\t-0.4681957443995195\nBENCH\tmandelbrot\t8000\t0.045250\t88833\nBENCH\tnbody_step\t8000\t0.216875\t-90.657085367556448\nBENCH\tsieve_primes\t8000\t0.262875\t3122882\nBENCH\tgcd_collatz\t8000\t0.090750\t331309\nBENCH\trk4_oscillator\t8000\t0.034625\t-9.8170577759849671\nBENCH\tbitwise_crc32\t8000\t0.057625\t261382314\nBENCH\theapsort_small\t8000\t1.429125\t661412833\nBENCH\tfsm_dispatch\t8000\t0.136625\t1062971\nBENCH\tbiquad_dsp\t8000\t0.106125\t1322.3922802610984\nBENCH\trecursive_tak\t8000\t1.875250\t18666\nBENCH\tfft_radix2\t8000\t0.824125\t512000\nBENCH\tray_sphere\t8000\t0.021500\t604.09216626556247\nBENCH\tlevenshtein_dp\t8000\t0.907000\t74667\nBENCH\tclosure_map_reduce\t8000\t0.084375\t6719168\nBENCH\tstring_hash_parse\t8000\t0.049500\t383458000\nBENCH\tstring_concat_build\t8000\t0.148375\t1933000\nBENCH\tstring_slice_search\t8000\t0.139625\t8330000\nBENCH\tstring_case_ascii\t8000\t0.034375\t2660000\nBENCH\tstring_split_join\t8000\t0.097125\t2848000\nBENCH\tstring_glob_match\t8000\t0.546500\t28000\nBENCH\tstring_rle_encode\t8000\t0.256125\t2026000\nBENCH\tbinary_search\t8000\t0.290750\t554670\nBENCH\thash_table_churn\t8000\t0.120125\t128304000\nBENCH\tbfs_grid_path\t8000\t0.764750\t112000\nBENCH\tlu_solve_4x4\t8000\t0.129875\t44426.233536931089\nBENCH\tshunting_yard_eval\t8000\t0.265125\t294000\nBENCH\tjson_mini_parse\t8000\t0.344875\t869071312\nBENCH\tini_config_parse\t8000\t0.233375\t8724000\nBENCH\tbytecode_stack_vm\t8000\t1.338250\t9968000\nBENCH\tdijkstra_small\t8000\t0.732875\t1107500\nBENCH\tknapsack_01_dp\t8000\t2.115250\t1466000\nBENCH\tlz77_compress\t8000\t1.262875\t21050000\nBENCH\tbase64_roundtrip\t8000\t0.184250\t2861667\nBENCH\tmergesort_int\t8000\t4.119625\t210144566\nBENCH\tregex_nfa_match\t8000\t1.141000\t20000\nBENCH\too_shapes_polymorphic\t8000\t0.027250\t837.48890557446782\nBENCH\too_entity_simulation\t8000\t0.304750\t192.13534193116365\nBENCH\too_expr_ast_eval\t8000\t0.003250\t9676250\nBENCH\too_bank_ledger\t8000\t0.075625\t195567\nBENCH\too_ring_queue\t8000\t0.162625\t98312387\nBENCH\too_state_machine\t8000\t0.005250\t1010227509\nBENCH\too_bst_dynamic\t8000\t0.014625\t176520\nBENCH\too_lru_cache\t8000\t0.035625\t7123311\nBENCH\too_particle_pool\t8000\t0.055000\t136.17609922826011\nBENCH\too_dynamic_ast\t8000\t0.078750\t33752000\nBENCH\too_scene_graph\t8000\t0.180750\t41.625000000000291\nBENCH\too_method_loop\t8000\t0.494000\t123.08053999473307\nBENCH\tforeach_array_table\t8000\t0.024375\t145076024\nBENCH\ttable_nested_index\t8000\t0.016500\t4583120\nBENCH\ttemplate_render\t8000\t0.358625\t2623000\nBENCH\tclosure_stateful_prng\t8000\t0.001375\t12262351\nBENCH\tclosure_event_bus\t8000\t0.011375\t158446592\nBENCH\tarray_higher_order\t8000\t0.063375\t24507752\nBENCH\tgrid_2d_life\t8000\t0.638375\t100948\nBENCH\tarray_sort_objects\t8000\t0.495250\t6054781\nBENCH\trecursive_descent_expr\t8000\t0.126625\t626000\nBENCH\tquicksort_recursive\t8000\t0.481625\t65874560\nBENCH\tdefault_params_varargs\t8000\t0.005250\t203942304\nBENCH\ttry_catch_hot_guard\t8000\t0.005750\t9718417\nBENCH\tgenerator_stream\t8000\t0.010375\t57467520\nBENCH\tdelegate_proxy_props\t8000\t0.002375\t3023336\n",
+          "stderr": "",
+          "host_start": {
+            "utc": "2026-12-11T07:50:40.567399+00:00",
+            "load_average": [
+              3.66357421875,
+              3.2666015625,
+              3.21337890625
+            ],
+            "cpu_frequency": {
+              "scaling_governor": "powersave",
+              "scaling_cur_freq": "4575547",
+              "cpuinfo_max_freq": "4900000"
+            }
+          },
+          "host_end": {
+            "utc": "2026-12-11T07:50:44.136689+00:00",
+            "load_average": [
+              3.66357421875,
+              3.2666015625,
+              3.21337890625
+            ],
+            "cpu_frequency": {
+              "scaling_governor": "powersave",
+              "scaling_cur_freq": "4600000",
+              "cpuinfo_max_freq": "4900000"
+            }
+          }
+        },
+        {
+          "run": 4,
+          "runtime": "candidate",
+          "stdout": "BENCH\tdirect_call\t160000\t0.006569\t906539\nBENCH\tbranch_call\t160000\t0.004369\t679960\nBENCH\tfloat_call\t160000\t0.002194\t5.0551181102362204\nBENCH\tnumeric_loop\t160000\t0.009681\t476967365\nBENCH\tvector\t8000\t0.033125\t0.031420930054158067\nBENCH\tdynamic_member\t8000\t0.021500\t468468\nBENCH\tdynamic_key_get_set\t8000\t0.012375\t1035873\nBENCH\tobject_member_write_fallback\t8000\t0.017000\t916932\nBENCH\tarray_append\t8000\t0.007250\t1089696\nBENCH\tarray_write\t8000\t0.011125\t300880\nBENCH\tarray_read\t160000\t0.000219\t400000\nBENCH\tarray_float\t160000\t0.000631\t320000\nBENCH\tmath_intrinsic\t8000\t0.014625\t120825.09441420523\nBENCH\tmath_variable\t8000\t0.052125\t15622.42768469596\nBENCH\tmatrix\t8000\t0.017000\t-0.4681957443995195\nBENCH\tmandelbrot\t8000\t0.047250\t88833\nBENCH\tnbody_step\t8000\t0.218375\t-90.657085367556448\nBENCH\tsieve_primes\t8000\t0.266125\t3122882\nBENCH\tgcd_collatz\t8000\t0.099250\t331309\nBENCH\trk4_oscillator\t8000\t0.034750\t-9.8170577759849671\nBENCH\tbitwise_crc32\t8000\t0.056625\t261382314\nBENCH\theapsort_small\t8000\t1.430375\t661412833\nBENCH\tfsm_dispatch\t8000\t0.136875\t1062971\nBENCH\tbiquad_dsp\t8000\t0.107625\t1322.3922802610984\nBENCH\trecursive_tak\t8000\t1.858875\t18666\nBENCH\tfft_radix2\t8000\t0.827250\t512000\nBENCH\tray_sphere\t8000\t0.021250\t604.09216626556247\nBENCH\tlevenshtein_dp\t8000\t0.952375\t74667\nBENCH\tclosure_map_reduce\t8000\t0.082375\t6719168\nBENCH\tstring_hash_parse\t8000\t0.050375\t383458000\nBENCH\tstring_concat_build\t8000\t0.141375\t1933000\nBENCH\tstring_slice_search\t8000\t0.141125\t8330000\nBENCH\tstring_case_ascii\t8000\t0.034875\t2660000\nBENCH\tstring_split_join\t8000\t0.094875\t2848000\nBENCH\tstring_glob_match\t8000\t0.545000\t28000\nBENCH\tstring_rle_encode\t8000\t0.258500\t2026000\nBENCH\tbinary_search\t8000\t0.292000\t554670\nBENCH\thash_table_churn\t8000\t0.114125\t128304000\nBENCH\tbfs_grid_path\t8000\t0.760875\t112000\nBENCH\tlu_solve_4x4\t8000\t0.123375\t44426.233536931089\nBENCH\tshunting_yard_eval\t8000\t0.267250\t294000\nBENCH\tjson_mini_parse\t8000\t0.349625\t869071312\nBENCH\tini_config_parse\t8000\t0.233875\t8724000\nBENCH\tbytecode_stack_vm\t8000\t1.258500\t9968000\nBENCH\tdijkstra_small\t8000\t0.730750\t1107500\nBENCH\tknapsack_01_dp\t8000\t2.118875\t1466000\nBENCH\tlz77_compress\t8000\t1.267250\t21050000\nBENCH\tbase64_roundtrip\t8000\t0.175625\t2861667\nBENCH\tmergesort_int\t8000\t4.135875\t210144566\nBENCH\tregex_nfa_match\t8000\t1.128875\t20000\nBENCH\too_shapes_polymorphic\t8000\t0.027625\t837.48890557446782\nBENCH\too_entity_simulation\t8000\t0.286125\t192.13534193116365\nBENCH\too_expr_ast_eval\t8000\t0.003250\t9676250\nBENCH\too_bank_ledger\t8000\t0.072750\t195567\nBENCH\too_ring_queue\t8000\t0.156250\t98312387\nBENCH\too_state_machine\t8000\t0.005000\t1010227509\nBENCH\too_bst_dynamic\t8000\t0.014125\t176520\nBENCH\too_lru_cache\t8000\t0.035500\t7123311\nBENCH\too_particle_pool\t8000\t0.054875\t136.17609922826011\nBENCH\too_dynamic_ast\t8000\t0.079625\t33752000\nBENCH\too_scene_graph\t8000\t0.159750\t41.625000000000291\nBENCH\too_method_loop\t8000\t0.498625\t123.08053999473307\nBENCH\tforeach_array_table\t8000\t0.024000\t145076024\nBENCH\ttable_nested_index\t8000\t0.017000\t4583120\nBENCH\ttemplate_render\t8000\t0.355125\t2623000\nBENCH\tclosure_stateful_prng\t8000\t0.001500\t12262351\nBENCH\tclosure_event_bus\t8000\t0.011375\t158446592\nBENCH\tarray_higher_order\t8000\t0.063000\t24507752\nBENCH\tgrid_2d_life\t8000\t0.653750\t100948\nBENCH\tarray_sort_objects\t8000\t0.475375\t6054781\nBENCH\trecursive_descent_expr\t8000\t0.132500\t626000\nBENCH\tquicksort_recursive\t8000\t0.496625\t65874560\nBENCH\tdefault_params_varargs\t8000\t0.005250\t203942304\nBENCH\ttry_catch_hot_guard\t8000\t0.004750\t9718417\nBENCH\tgenerator_stream\t8000\t0.010500\t57467520\nBENCH\tdelegate_proxy_props\t8000\t0.002375\t3023336\n",
+          "stderr": "",
+          "host_start": {
+            "utc": "2026-12-11T07:50:44.137150+00:00",
+            "load_average": [
+              3.66357421875,
+              3.2666015625,
+              3.21337890625
+            ],
+            "cpu_frequency": {
+              "scaling_governor": "powersave",
+              "scaling_cur_freq": "4600000",
+              "cpuinfo_max_freq": "4900000"
+            }
+          },
+          "host_end": {
+            "utc": "2026-12-11T07:50:47.598513+00:00",
+            "load_average": [
+              3.69091796875,
+              3.27880859375,
+              3.2177734375
+            ],
+            "cpu_frequency": {
+              "scaling_governor": "powersave",
+              "scaling_cur_freq": "4599954",
+              "cpuinfo_max_freq": "4900000"
+            }
+          }
+        },
+        {
+          "run": 4,
+          "runtime": "baseline",
+          "stdout": "BENCH\tdirect_call\t160000\t0.006488\t906539\nBENCH\tbranch_call\t160000\t0.006687\t679960\nBENCH\tfloat_call\t160000\t0.002619\t5.0551181102362204\nBENCH\tnumeric_loop\t160000\t0.005913\t476967365\nBENCH\tvector\t8000\t0.105125\t0.031420930054158067\nBENCH\tdynamic_member\t8000\t0.568625\t468468\nBENCH\tdynamic_key_get_set\t8000\t0.040750\t1035873\nBENCH\tobject_member_write_fallback\t8000\t0.075500\t916932\nBENCH\tarray_append\t8000\t0.045000\t1089696\nBENCH\tarray_write\t8000\t0.014500\t300880\nBENCH\tarray_read\t160000\t0.002194\t400000\nBENCH\tarray_float\t160000\t0.002638\t320000\nBENCH\tmath_intrinsic\t8000\t0.031250\t120825.09441420523\nBENCH\tmath_variable\t8000\t0.060250\t15622.42768469596\nBENCH\tmatrix\t8000\t0.125000\t-0.4681957443995195\nBENCH\tmandelbrot\t8000\t1.113625\t88833\nBENCH\tnbody_step\t8000\t3.113625\t-90.657085367556448\nBENCH\tsieve_primes\t8000\t1.319000\t3122882\nBENCH\tgcd_collatz\t8000\t0.176375\t331309\nBENCH\trk4_oscillator\t8000\t1.022000\t-9.8170577759849671\nBENCH\tbitwise_crc32\t8000\t4.649125\t261382314\nBENCH\theapsort_small\t8000\t20.514875\t661412833\nBENCH\tfsm_dispatch\t8000\t4.314625\t1062971\nBENCH\tbiquad_dsp\t8000\t0.411500\t1322.3922802610984\nBENCH\trecursive_tak\t8000\t42.696875\t18666\nBENCH\tfft_radix2\t8000\t29.681500\t512000\nBENCH\tray_sphere\t8000\t0.832000\t604.09216626556247\nBENCH\tlevenshtein_dp\t8000\t5.977875\t74667\nBENCH\tclosure_map_reduce\t8000\t1.156625\t6719168\nBENCH\tstring_hash_parse\t8000\t0.614125\t383458000\nBENCH\tstring_concat_build\t8000\t1.089875\t1933000\nBENCH\tstring_slice_search\t8000\t1.716250\t8330000\nBENCH\tstring_case_ascii\t8000\t0.244375\t2660000\nBENCH\tstring_split_join\t8000\t0.653125\t2848000\nBENCH\tstring_glob_match\t8000\t5.298000\t28000\nBENCH\tstring_rle_encode\t8000\t2.263500\t2026000\nBENCH\tbinary_search\t8000\t6.358000\t554670\nBENCH\thash_table_churn\t8000\t0.936750\t128304000\nBENCH\tbfs_grid_path\t8000\t15.002000\t112000\nBENCH\tlu_solve_4x4\t8000\t1.070125\t44426.233536931089\nBENCH\tshunting_yard_eval\t8000\t4.991875\t294000\nBENCH\tjson_mini_parse\t8000\t12.003375\t869071312\nBENCH\tini_config_parse\t8000\t3.648500\t8724000\nBENCH\tbytecode_stack_vm\t8000\t31.798250\t9968000\nBENCH\tdijkstra_small\t8000\t17.394625\t1107500\nBENCH\tknapsack_01_dp\t8000\t31.049125\t1466000\nBENCH\tlz77_compress\t8000\t17.272750\t21050000\nBENCH\tbase64_roundtrip\t8000\t4.464125\t2861667\nBENCH\tmergesort_int\t8000\t49.147875\t210144566\nBENCH\tregex_nfa_match\t8000\t26.066500\t20000\nBENCH\too_shapes_polymorphic\t8000\t1.569750\t837.48890557446782\nBENCH\too_entity_simulation\t8000\t20.096000\t192.13534193116365\nBENCH\too_expr_ast_eval\t8000\t2.591875\t9676250\nBENCH\too_bank_ledger\t8000\t0.927500\t195567\nBENCH\too_ring_queue\t8000\t6.262000\t98312387\nBENCH\too_state_machine\t8000\t0.415500\t1010227509\nBENCH\too_bst_dynamic\t8000\t0.631500\t176520\nBENCH\too_lru_cache\t8000\t1.184875\t7123311\nBENCH\too_particle_pool\t8000\t2.535250\t136.17609922826011\nBENCH\too_dynamic_ast\t8000\t2.289500\t33752000\nBENCH\too_scene_graph\t8000\t5.514000\t41.625000000000291\nBENCH\too_method_loop\t8000\t2.925000\t123.08053999473307\nBENCH\tforeach_array_table\t8000\t0.687375\t145076024\nBENCH\ttable_nested_index\t8000\t0.217375\t4583120\nBENCH\ttemplate_render\t8000\t2.539500\t2623000\nBENCH\tclosure_stateful_prng\t8000\t0.241750\t12262351\nBENCH\tclosure_event_bus\t8000\t0.238875\t158446592\nBENCH\tarray_higher_order\t8000\t5.033625\t24507752\nBENCH\tgrid_2d_life\t8000\t11.909500\t100948\nBENCH\tarray_sort_objects\t8000\t9.104750\t6054781\nBENCH\trecursive_descent_expr\t8000\t5.250750\t626000\nBENCH\tquicksort_recursive\t8000\t6.125500\t65874560\nBENCH\tdefault_params_varargs\t8000\t1.037500\t203942304\nBENCH\ttry_catch_hot_guard\t8000\t0.401625\t9718417\nBENCH\tgenerator_stream\t8000\t1.942500\t57467520\nBENCH\tdelegate_proxy_props\t8000\t1.782875\t3023336\n",
+          "stderr": "",
+          "host_start": {
+            "utc": "2026-12-11T07:50:47.598951+00:00",
+            "load_average": [
+              3.69091796875,
+              3.27880859375,
+              3.2177734375
+            ],
+            "cpu_frequency": {
+              "scaling_governor": "powersave",
+              "scaling_cur_freq": "4599954",
+              "cpuinfo_max_freq": "4900000"
+            }
+          },
+          "host_end": {
+            "utc": "2026-12-11T07:51:09.177119+00:00",
+            "load_average": [
+              3.841796875,
+              3.34228515625,
+              3.24072265625
+            ],
+            "cpu_frequency": {
+              "scaling_governor": "powersave",
+              "scaling_cur_freq": "4599954",
+              "cpuinfo_max_freq": "4900000"
+            }
+          }
+        },
+        {
+          "run": 5,
+          "runtime": "baseline",
+          "stdout": "BENCH\tdirect_call\t160000\t0.006600\t906539\nBENCH\tbranch_call\t160000\t0.006088\t679960\nBENCH\tfloat_call\t160000\t0.002619\t5.0551181102362204\nBENCH\tnumeric_loop\t160000\t0.005913\t476967365\nBENCH\tvector\t8000\t0.100500\t0.031420930054158067\nBENCH\tdynamic_member\t8000\t0.577625\t468468\nBENCH\tdynamic_key_get_set\t8000\t0.042000\t1035873\nBENCH\tobject_member_write_fallback\t8000\t0.077125\t916932\nBENCH\tarray_append\t8000\t0.045000\t1089696\nBENCH\tarray_write\t8000\t0.014500\t300880\nBENCH\tarray_read\t160000\t0.002194\t400000\nBENCH\tarray_float\t160000\t0.002188\t320000\nBENCH\tmath_intrinsic\t8000\t0.031250\t120825.09441420523\nBENCH\tmath_variable\t8000\t0.060625\t15622.42768469596\nBENCH\tmatrix\t8000\t0.121000\t-0.4681957443995195\nBENCH\tmandelbrot\t8000\t1.115750\t88833\nBENCH\tnbody_step\t8000\t3.100250\t-90.657085367556448\nBENCH\tsieve_primes\t8000\t1.306625\t3122882\nBENCH\tgcd_collatz\t8000\t0.171125\t331309\nBENCH\trk4_oscillator\t8000\t1.014750\t-9.8170577759849671\nBENCH\tbitwise_crc32\t8000\t4.515250\t261382314\nBENCH\theapsort_small\t8000\t20.481750\t661412833\nBENCH\tfsm_dispatch\t8000\t4.172500\t1062971\nBENCH\tbiquad_dsp\t8000\t0.320000\t1322.3922802610984\nBENCH\trecursive_tak\t8000\t42.596500\t18666\nBENCH\tfft_radix2\t8000\t29.805000\t512000\nBENCH\tray_sphere\t8000\t0.831750\t604.09216626556247\nBENCH\tlevenshtein_dp\t8000\t6.045000\t74667\nBENCH\tclosure_map_reduce\t8000\t1.183125\t6719168\nBENCH\tstring_hash_parse\t8000\t0.614250\t383458000\nBENCH\tstring_concat_build\t8000\t1.102000\t1933000\nBENCH\tstring_slice_search\t8000\t1.701500\t8330000\nBENCH\tstring_case_ascii\t8000\t0.247750\t2660000\nBENCH\tstring_split_join\t8000\t0.654625\t2848000\nBENCH\tstring_glob_match\t8000\t5.434250\t28000\nBENCH\tstring_rle_encode\t8000\t2.290250\t2026000\nBENCH\tbinary_search\t8000\t6.455375\t554670\nBENCH\thash_table_churn\t8000\t0.946500\t128304000\nBENCH\tbfs_grid_path\t8000\t14.898875\t112000\nBENCH\tlu_solve_4x4\t8000\t1.093125\t44426.233536931089\nBENCH\tshunting_yard_eval\t8000\t5.107500\t294000\nBENCH\tjson_mini_parse\t8000\t12.142875\t869071312\nBENCH\tini_config_parse\t8000\t3.552250\t8724000\nBENCH\tbytecode_stack_vm\t8000\t30.850875\t9968000\nBENCH\tdijkstra_small\t8000\t17.543875\t1107500\nBENCH\tknapsack_01_dp\t8000\t31.459500\t1466000\nBENCH\tlz77_compress\t8000\t17.280125\t21050000\nBENCH\tbase64_roundtrip\t8000\t4.263125\t2861667\nBENCH\tmergesort_int\t8000\t49.246625\t210144566\nBENCH\tregex_nfa_match\t8000\t26.666500\t20000\nBENCH\too_shapes_polymorphic\t8000\t1.613000\t837.48890557446782\nBENCH\too_entity_simulation\t8000\t20.477125\t192.13534193116365\nBENCH\too_expr_ast_eval\t8000\t2.570500\t9676250\nBENCH\too_bank_ledger\t8000\t0.935250\t195567\nBENCH\too_ring_queue\t8000\t6.288625\t98312387\nBENCH\too_state_machine\t8000\t0.428375\t1010227509\nBENCH\too_bst_dynamic\t8000\t0.633750\t176520\nBENCH\too_lru_cache\t8000\t1.181250\t7123311\nBENCH\too_particle_pool\t8000\t2.528000\t136.17609922826011\nBENCH\too_dynamic_ast\t8000\t2.264375\t33752000\nBENCH\too_scene_graph\t8000\t5.638875\t41.625000000000291\nBENCH\too_method_loop\t8000\t2.913375\t123.08053999473307\nBENCH\tforeach_array_table\t8000\t0.691750\t145076024\nBENCH\ttable_nested_index\t8000\t0.215500\t4583120\nBENCH\ttemplate_render\t8000\t2.568375\t2623000\nBENCH\tclosure_stateful_prng\t8000\t0.246500\t12262351\nBENCH\tclosure_event_bus\t8000\t0.239125\t158446592\nBENCH\tarray_higher_order\t8000\t5.300125\t24507752\nBENCH\tgrid_2d_life\t8000\t11.937000\t100948\nBENCH\tarray_sort_objects\t8000\t9.081000\t6054781\nBENCH\trecursive_descent_expr\t8000\t5.364875\t626000\nBENCH\tquicksort_recursive\t8000\t5.870750\t65874560\nBENCH\tdefault_params_varargs\t8000\t1.036375\t203942304\nBENCH\ttry_catch_hot_guard\t8000\t0.408000\t9718417\nBENCH\tgenerator_stream\t8000\t2.075750\t57467520\nBENCH\tdelegate_proxy_props\t8000\t1.780375\t3023336\n",
+          "stderr": "",
+          "host_start": {
+            "utc": "2026-12-11T07:51:09.177435+00:00",
+            "load_average": [
+              3.841796875,
+              3.34228515625,
+              3.24072265625
+            ],
+            "cpu_frequency": {
+              "scaling_governor": "powersave",
+              "scaling_cur_freq": "4600046",
+              "cpuinfo_max_freq": "4900000"
+            }
+          },
+          "host_end": {
+            "utc": "2026-12-11T07:51:30.800236+00:00",
+            "load_average": [
+              3.9765625,
+              3.41259765625,
+              3.26806640625
+            ],
+            "cpu_frequency": {
+              "scaling_governor": "powersave",
+              "scaling_cur_freq": "4580581",
+              "cpuinfo_max_freq": "4900000"
+            }
+          }
+        },
+        {
+          "run": 5,
+          "runtime": "candidate",
+          "stdout": "BENCH\tdirect_call\t160000\t0.006562\t906539\nBENCH\tbranch_call\t160000\t0.004375\t679960\nBENCH\tfloat_call\t160000\t0.002188\t5.0551181102362204\nBENCH\tnumeric_loop\t160000\t0.009681\t476967365\nBENCH\tvector\t8000\t0.032750\t0.031420930054158067\nBENCH\tdynamic_member\t8000\t0.023000\t468468\nBENCH\tdynamic_key_get_set\t8000\t0.012125\t1035873\nBENCH\tobject_member_write_fallback\t8000\t0.017000\t916932\nBENCH\tarray_append\t8000\t0.007250\t1089696\nBENCH\tarray_write\t8000\t0.011000\t300880\nBENCH\tarray_read\t160000\t0.000194\t400000\nBENCH\tarray_float\t160000\t0.000650\t320000\nBENCH\tmath_intrinsic\t8000\t0.014625\t120825.09441420523\nBENCH\tmath_variable\t8000\t0.052125\t15622.42768469596\nBENCH\tmatrix\t8000\t0.016000\t-0.4681957443995195\nBENCH\tmandelbrot\t8000\t0.045250\t88833\nBENCH\tnbody_step\t8000\t0.216625\t-90.657085367556448\nBENCH\tsieve_primes\t8000\t0.265875\t3122882\nBENCH\tgcd_collatz\t8000\t0.091000\t331309\nBENCH\trk4_oscillator\t8000\t0.034625\t-9.8170577759849671\nBENCH\tbitwise_crc32\t8000\t0.056750\t261382314\nBENCH\theapsort_small\t8000\t1.432625\t661412833\nBENCH\tfsm_dispatch\t8000\t0.137500\t1062971\nBENCH\tbiquad_dsp\t8000\t0.106250\t1322.3922802610984\nBENCH\trecursive_tak\t8000\t1.855125\t18666\nBENCH\tfft_radix2\t8000\t0.828625\t512000\nBENCH\tray_sphere\t8000\t0.021375\t604.09216626556247\nBENCH\tlevenshtein_dp\t8000\t0.811125\t74667\nBENCH\tclosure_map_reduce\t8000\t0.082500\t6719168\nBENCH\tstring_hash_parse\t8000\t0.049375\t383458000\nBENCH\tstring_concat_build\t8000\t0.133875\t1933000\nBENCH\tstring_slice_search\t8000\t0.141625\t8330000\nBENCH\tstring_case_ascii\t8000\t0.035500\t2660000\nBENCH\tstring_split_join\t8000\t0.089500\t2848000\nBENCH\tstring_glob_match\t8000\t0.541625\t28000\nBENCH\tstring_rle_encode\t8000\t0.250875\t2026000\nBENCH\tbinary_search\t8000\t0.289875\t554670\nBENCH\thash_table_churn\t8000\t0.114000\t128304000\nBENCH\tbfs_grid_path\t8000\t0.882875\t112000\nBENCH\tlu_solve_4x4\t8000\t0.123750\t44426.233536931089\nBENCH\tshunting_yard_eval\t8000\t0.267875\t294000\nBENCH\tjson_mini_parse\t8000\t0.346500\t869071312\nBENCH\tini_config_parse\t8000\t0.233500\t8724000\nBENCH\tbytecode_stack_vm\t8000\t1.287250\t9968000\nBENCH\tdijkstra_small\t8000\t0.735625\t1107500\nBENCH\tknapsack_01_dp\t8000\t2.109250\t1466000\nBENCH\tlz77_compress\t8000\t1.259500\t21050000\nBENCH\tbase64_roundtrip\t8000\t0.173750\t2861667\nBENCH\tmergesort_int\t8000\t4.138875\t210144566\nBENCH\tregex_nfa_match\t8000\t1.135250\t20000\nBENCH\too_shapes_polymorphic\t8000\t0.027125\t837.48890557446782\nBENCH\too_entity_simulation\t8000\t0.306625\t192.13534193116365\nBENCH\too_expr_ast_eval\t8000\t0.003250\t9676250\nBENCH\too_bank_ledger\t8000\t0.074625\t195567\nBENCH\too_ring_queue\t8000\t0.152375\t98312387\nBENCH\too_state_machine\t8000\t0.005125\t1010227509\nBENCH\too_bst_dynamic\t8000\t0.014375\t176520\nBENCH\too_lru_cache\t8000\t0.160750\t7123311\nBENCH\too_particle_pool\t8000\t0.054750\t136.17609922826011\nBENCH\too_dynamic_ast\t8000\t0.078625\t33752000\nBENCH\too_scene_graph\t8000\t0.180250\t41.625000000000291\nBENCH\too_method_loop\t8000\t0.508000\t123.08053999473307\nBENCH\tforeach_array_table\t8000\t0.025125\t145076024\nBENCH\ttable_nested_index\t8000\t0.016625\t4583120\nBENCH\ttemplate_render\t8000\t0.358375\t2623000\nBENCH\tclosure_stateful_prng\t8000\t0.001500\t12262351\nBENCH\tclosure_event_bus\t8000\t0.011500\t158446592\nBENCH\tarray_higher_order\t8000\t0.064000\t24507752\nBENCH\tgrid_2d_life\t8000\t0.663000\t100948\nBENCH\tarray_sort_objects\t8000\t0.462250\t6054781\nBENCH\trecursive_descent_expr\t8000\t0.124000\t626000\nBENCH\tquicksort_recursive\t8000\t0.485000\t65874560\nBENCH\tdefault_params_varargs\t8000\t0.005250\t203942304\nBENCH\ttry_catch_hot_guard\t8000\t0.004875\t9718417\nBENCH\tgenerator_stream\t8000\t0.010250\t57467520\nBENCH\tdelegate_proxy_props\t8000\t0.002375\t3023336\n",
+          "stderr": "",
+          "host_start": {
+            "utc": "2026-12-11T07:51:30.800546+00:00",
+            "load_average": [
+              3.9765625,
+              3.41259765625,
+              3.26806640625
+            ],
+            "cpu_frequency": {
+              "scaling_governor": "powersave",
+              "scaling_cur_freq": "4496514",
+              "cpuinfo_max_freq": "4900000"
+            }
+          },
+          "host_end": {
+            "utc": "2026-12-11T07:51:34.323853+00:00",
+            "load_average": [
+              3.9765625,
+              3.41259765625,
+              3.26806640625
+            ],
+            "cpu_frequency": {
+              "scaling_governor": "powersave",
+              "scaling_cur_freq": "4587995",
+              "cpuinfo_max_freq": "4900000"
+            }
+          }
+        }
+      ]
+    },
+    "1000": {
+      "summary": {
+        "llvm_lower": 70,
+        "x64_lower": 6,
+        "equal": 0,
+        "geometric_mean": 12.59251255292964,
+        "median": 17.19832849982327,
+        "llvm_over_10pct": 69,
+        "x64_over_10pct": 5
+      },
+      "binaries": {
+        "baseline": "/tmp/sqgi-x64-study.cUK7bP/x64/sqgi",
+        "candidate": "/tmp/sqgi-jit-fixes.bE0i6e/rel/sqgi"
+      },
+      "binary_sha256": {
+        "baseline": "1e29fdcde5dbd3bbcc830e6e5f0e7b5710676061fef16da85de43bae8d804109",
+        "candidate": "c3ee527ad6842a270ca3769791809c8bc587d421f8a118e5de0b8ab5861a428e"
+      },
+      "script_sha256": "0b8949b38f7e0ca28acdd75aeeb397fadf7559a4f6e92b5274317f20fce64723",
+      "runs": 5,
+      "iterations": 8000,
+      "warmups": 5,
+      "threshold": 1000,
+      "jit": 1,
+      "cpu": 8,
+      "comparisons": {
+        "direct_call": {
+          "baseline_us": 0.007038,
+          "candidate_us": 0.006562,
+          "speedup": 1.072538860103627
+        },
+        "branch_call": {
+          "baseline_us": 0.00735,
+          "candidate_us": 0.004469,
+          "speedup": 1.6446632356231818
+        },
+        "float_call": {
+          "baseline_us": 0.003438,
+          "candidate_us": 0.002194,
+          "speedup": 1.5670009115770283
+        },
+        "numeric_loop": {
+          "baseline_us": 0.006,
+          "candidate_us": 0.009687,
+          "speedup": 0.6193868070610097
+        },
+        "vector": {
+          "baseline_us": 8.353875,
+          "candidate_us": 2.834375,
+          "speedup": 2.947342888643881
+        },
+        "dynamic_member": {
+          "baseline_us": 0.71875,
+          "candidate_us": 0.24575,
+          "speedup": 2.9247202441505595
+        },
+        "dynamic_key_get_set": {
+          "baseline_us": 0.0465,
+          "candidate_us": 0.05,
+          "speedup": 0.9299999999999999
+        },
+        "object_member_write_fallback": {
+          "baseline_us": 0.114875,
+          "candidate_us": 0.136625,
+          "speedup": 0.8408051235132663
+        },
+        "array_append": {
+          "baseline_us": 0.063,
+          "candidate_us": 0.008375,
+          "speedup": 7.522388059701492
+        },
+        "array_write": {
+          "baseline_us": 0.021875,
+          "candidate_us": 0.016375,
+          "speedup": 1.3358778625954197
+        },
+        "array_read": {
+          "baseline_us": 0.002887,
+          "candidate_us": 0.009431,
+          "speedup": 0.30611812109002223
+        },
+        "array_float": {
+          "baseline_us": 0.002606,
+          "candidate_us": 0.012069,
+          "speedup": 0.2159250973568647
+        },
+        "math_intrinsic": {
+          "baseline_us": 0.04725,
+          "candidate_us": 0.014875,
+          "speedup": 3.1764705882352944
+        },
+        "math_variable": {
+          "baseline_us": 0.085625,
+          "candidate_us": 0.039375,
+          "speedup": 2.174603174603175
+        },
+        "matrix": {
+          "baseline_us": 0.188625,
+          "candidate_us": 0.521125,
+          "speedup": 0.3619573039098105
+        },
+        "mandelbrot": {
+          "baseline_us": 2.078125,
+          "candidate_us": 0.038,
+          "speedup": 54.6875
+        },
+        "nbody_step": {
+          "baseline_us": 4.917375,
+          "candidate_us": 0.134,
+          "speedup": 36.696828358208954
+        },
+        "sieve_primes": {
+          "baseline_us": 3.07475,
+          "candidate_us": 0.132375,
+          "speedup": 23.227573182247404
+        },
+        "gcd_collatz": {
+          "baseline_us": 0.127625,
+          "candidate_us": 0.08675,
+          "speedup": 1.4711815561959654
+        },
+        "rk4_oscillator": {
+          "baseline_us": 0.55825,
+          "candidate_us": 0.3605,
+          "speedup": 1.5485436893203886
+        },
+        "bitwise_crc32": {
+          "baseline_us": 3.288375,
+          "candidate_us": 0.0425,
+          "speedup": 77.3735294117647
+        },
+        "heapsort_small": {
+          "baseline_us": 13.764125,
+          "candidate_us": 1.03125,
+          "speedup": 13.347030303030303
+        },
+        "fsm_dispatch": {
+          "baseline_us": 3.166,
+          "candidate_us": 0.068875,
+          "speedup": 45.96733212341197
+        },
+        "biquad_dsp": {
+          "baseline_us": 0.267375,
+          "candidate_us": 0.10825,
+          "speedup": 2.469976905311778
+        },
+        "recursive_tak": {
+          "baseline_us": 22.42425,
+          "candidate_us": 1.056,
+          "speedup": 21.235085227272727
+        },
+        "fft_radix2": {
+          "baseline_us": 17.69225,
+          "candidate_us": 0.5965,
+          "speedup": 29.660100586756077
+        },
+        "ray_sphere": {
+          "baseline_us": 0.501875,
+          "candidate_us": 0.01725,
+          "speedup": 29.09420289855072
+        },
+        "levenshtein_dp": {
+          "baseline_us": 16.236875,
+          "candidate_us": 0.47825,
+          "speedup": 33.95060115002614
+        },
+        "closure_map_reduce": {
+          "baseline_us": 0.706,
+          "candidate_us": 0.04375,
+          "speedup": 16.13714285714286
+        },
+        "string_hash_parse": {
+          "baseline_us": 0.427125,
+          "candidate_us": 0.02875,
+          "speedup": 14.856521739130434
+        },
+        "string_concat_build": {
+          "baseline_us": 0.672,
+          "candidate_us": 0.086,
+          "speedup": 7.8139534883720945
+        },
+        "string_slice_search": {
+          "baseline_us": 0.957375,
+          "candidate_us": 0.08625,
+          "speedup": 11.100000000000001
+        },
+        "string_case_ascii": {
+          "baseline_us": 0.1435,
+          "candidate_us": 0.02525,
+          "speedup": 5.683168316831682
+        },
+        "string_split_join": {
+          "baseline_us": 0.362375,
+          "candidate_us": 0.064125,
+          "speedup": 5.651072124756335
+        },
+        "string_glob_match": {
+          "baseline_us": 3.817375,
+          "candidate_us": 0.28475,
+          "speedup": 13.406057945566287
+        },
+        "string_rle_encode": {
+          "baseline_us": 1.299,
+          "candidate_us": 0.171875,
+          "speedup": 7.557818181818181
+        },
+        "binary_search": {
+          "baseline_us": 4.543,
+          "candidate_us": 0.16375,
+          "speedup": 27.74351145038168
+        },
+        "hash_table_churn": {
+          "baseline_us": 0.57825,
+          "candidate_us": 0.06325,
+          "speedup": 9.142292490118578
+        },
+        "bfs_grid_path": {
+          "baseline_us": 10.14975,
+          "candidate_us": 0.45075,
+          "speedup": 22.51747088186356
+        },
+        "lu_solve_4x4": {
+          "baseline_us": 2.435,
+          "candidate_us": 0.08475,
+          "speedup": 28.731563421828906
+        },
+        "shunting_yard_eval": {
+          "baseline_us": 3.455,
+          "candidate_us": 0.186125,
+          "speedup": 18.562793821356614
+        },
+        "json_mini_parse": {
+          "baseline_us": 7.191125,
+          "candidate_us": 0.182625,
+          "speedup": 39.37645448323067
+        },
+        "ini_config_parse": {
+          "baseline_us": 2.189375,
+          "candidate_us": 0.131625,
+          "speedup": 16.63342830009497
+        },
+        "bytecode_stack_vm": {
+          "baseline_us": 20.380625,
+          "candidate_us": 0.705875,
+          "speedup": 28.872852842217103
+        },
+        "dijkstra_small": {
+          "baseline_us": 11.354,
+          "candidate_us": 0.416625,
+          "speedup": 27.252325232523248
+        },
+        "knapsack_01_dp": {
+          "baseline_us": 16.35475,
+          "candidate_us": 1.09075,
+          "speedup": 14.994040797616316
+        },
+        "lz77_compress": {
+          "baseline_us": 13.0695,
+          "candidate_us": 0.7,
+          "speedup": 18.670714285714286
+        },
+        "base64_roundtrip": {
+          "baseline_us": 2.916,
+          "candidate_us": 0.0905,
+          "speedup": 32.22099447513812
+        },
+        "mergesort_int": {
+          "baseline_us": 31.17725,
+          "candidate_us": 2.785875,
+          "speedup": 11.191187687889801
+        },
+        "regex_nfa_match": {
+          "baseline_us": 17.251625,
+          "candidate_us": 0.606125,
+          "speedup": 28.462157145803257
+        },
+        "oo_shapes_polymorphic": {
+          "baseline_us": 0.82525,
+          "candidate_us": 0.015875,
+          "speedup": 51.98425196850394
+        },
+        "oo_entity_simulation": {
+          "baseline_us": 11.4425,
+          "candidate_us": 0.199375,
+          "speedup": 57.39184952978057
+        },
+        "oo_expr_ast_eval": {
+          "baseline_us": 1.272,
+          "candidate_us": 0.001875,
+          "speedup": 678.4000000000001
+        },
+        "oo_bank_ledger": {
+          "baseline_us": 0.457625,
+          "candidate_us": 0.0405,
+          "speedup": 11.299382716049383
+        },
+        "oo_ring_queue": {
+          "baseline_us": 3.101375,
+          "candidate_us": 0.09,
+          "speedup": 34.459722222222226
+        },
+        "oo_state_machine": {
+          "baseline_us": 0.211125,
+          "candidate_us": 0.003125,
+          "speedup": 67.56
+        },
+        "oo_bst_dynamic": {
+          "baseline_us": 0.3795,
+          "candidate_us": 0.010125,
+          "speedup": 37.48148148148148
+        },
+        "oo_lru_cache": {
+          "baseline_us": 0.587625,
+          "candidate_us": 0.02225,
+          "speedup": 26.41011235955056
+        },
+        "oo_particle_pool": {
+          "baseline_us": 1.364,
+          "candidate_us": 0.047875,
+          "speedup": 28.490861618798956
+        },
+        "oo_dynamic_ast": {
+          "baseline_us": 1.17175,
+          "candidate_us": 0.581125,
+          "speedup": 2.0163476016347603
+        },
+        "oo_scene_graph": {
+          "baseline_us": 2.834625,
+          "candidate_us": 0.918125,
+          "speedup": 3.0874063989108236
+        },
+        "oo_method_loop": {
+          "baseline_us": 1.690375,
+          "candidate_us": 0.24825,
+          "speedup": 6.809164149043303
+        },
+        "foreach_array_table": {
+          "baseline_us": 0.4435,
+          "candidate_us": 0.01775,
+          "speedup": 24.985915492957748
+        },
+        "table_nested_index": {
+          "baseline_us": 0.155125,
+          "candidate_us": 0.0105,
+          "speedup": 14.773809523809524
+        },
+        "template_render": {
+          "baseline_us": 1.204875,
+          "candidate_us": 0.2425,
+          "speedup": 4.968556701030928
+        },
+        "closure_stateful_prng": {
+          "baseline_us": 0.162875,
+          "candidate_us": 0.0015,
+          "speedup": 108.58333333333333
+        },
+        "closure_event_bus": {
+          "baseline_us": 0.16325,
+          "candidate_us": 0.007125,
+          "speedup": 22.912280701754387
+        },
+        "array_higher_order": {
+          "baseline_us": 2.66375,
+          "candidate_us": 0.035,
+          "speedup": 76.10714285714285
+        },
+        "grid_2d_life": {
+          "baseline_us": 8.51875,
+          "candidate_us": 0.35325,
+          "speedup": 24.115357395612175
+        },
+        "array_sort_objects": {
+          "baseline_us": 4.9515,
+          "candidate_us": 0.27875,
+          "speedup": 17.763228699551572
+        },
+        "recursive_descent_expr": {
+          "baseline_us": 2.94225,
+          "candidate_us": 0.07225,
+          "speedup": 40.72318339100347
+        },
+        "quicksort_recursive": {
+          "baseline_us": 3.91225,
+          "candidate_us": 0.351,
+          "speedup": 11.146011396011396
+        },
+        "default_params_varargs": {
+          "baseline_us": 0.55375,
+          "candidate_us": 0.003,
+          "speedup": 184.58333333333331
+        },
+        "try_catch_hot_guard": {
+          "baseline_us": 0.28525,
+          "candidate_us": 0.003,
+          "speedup": 95.08333333333333
+        },
+        "generator_stream": {
+          "baseline_us": 1.0685,
+          "candidate_us": 0.00575,
+          "speedup": 185.82608695652175
+        },
+        "delegate_proxy_props": {
+          "baseline_us": 0.879,
+          "candidate_us": 0.001375,
+          "speedup": 639.2727272727274
+        }
+      },
+      "samples": {
+        "baseline": {
+          "direct_call": [
+            0.008537,
+            0.007038,
+            0.008769,
+            0.00375,
+            0.003762
+          ],
+          "branch_call": [
+            0.00735,
+            0.008106,
+            0.008081,
+            0.003456,
+            0.003006
+          ],
+          "float_call": [
+            0.003438,
+            0.003481,
+            0.00345,
+            0.003431,
+            0.003425
+          ],
+          "numeric_loop": [
+            0.007481,
+            0.006,
+            0.006587,
+            0.005894,
+            0.005888
+          ],
+          "vector": [
+            8.353875,
+            8.511875,
+            8.460875,
+            3.55975,
+            3.541625
+          ],
+          "dynamic_member": [
+            0.71875,
+            0.800125,
+            0.819375,
+            0.277,
+            0.280625
+          ],
+          "dynamic_key_get_set": [
+            0.064375,
+            0.0465,
+            0.064375,
+            0.021625,
+            0.021875
+          ],
+          "object_member_write_fallback": [
+            0.130625,
+            0.126375,
+            0.114875,
+            0.0415,
+            0.040875
+          ],
+          "array_append": [
+            0.08775,
+            0.063,
+            0.0865,
+            0.03,
+            0.028875
+          ],
+          "array_write": [
+            0.022125,
+            0.0235,
+            0.021875,
+            0.007375,
+            0.007375
+          ],
+          "array_read": [
+            0.003431,
+            0.002887,
+            0.003237,
+            0.001031,
+            0.001025
+          ],
+          "array_float": [
+            0.002606,
+            0.003581,
+            0.00355,
+            0.00175,
+            0.001756
+          ],
+          "math_intrinsic": [
+            0.04725,
+            0.047625,
+            0.04725,
+            0.02625,
+            0.026125
+          ],
+          "math_variable": [
+            0.085625,
+            0.086125,
+            0.086,
+            0.046125,
+            0.046375
+          ],
+          "matrix": [
+            0.188625,
+            0.19125,
+            0.217375,
+            0.06275,
+            0.062375
+          ],
+          "mandelbrot": [
+            2.26025,
+            2.2605,
+            2.078125,
+            0.727375,
+            0.726625
+          ],
+          "nbody_step": [
+            4.917375,
+            5.05475,
+            4.992,
+            1.638125,
+            1.71675
+          ],
+          "sieve_primes": [
+            7.255875,
+            7.4325,
+            2.970625,
+            3.07475,
+            2.97025
+          ],
+          "gcd_collatz": [
+            0.19925,
+            0.198375,
+            0.127625,
+            0.126125,
+            0.114375
+          ],
+          "rk4_oscillator": [
+            1.658,
+            1.55925,
+            0.54575,
+            0.55825,
+            0.5455
+          ],
+          "bitwise_crc32": [
+            7.340375,
+            8.151375,
+            3.15225,
+            3.288375,
+            3.2465
+          ],
+          "heapsort_small": [
+            38.94525,
+            40.186375,
+            13.55775,
+            13.764125,
+            13.51675
+          ],
+          "fsm_dispatch": [
+            8.363375,
+            8.91875,
+            3.100875,
+            3.166,
+            3.133125
+          ],
+          "biquad_dsp": [
+            0.41825,
+            0.444,
+            0.267375,
+            0.2665,
+            0.266
+          ],
+          "recursive_tak": [
+            65.500125,
+            65.132375,
+            22.047875,
+            22.42425,
+            22.2225
+          ],
+          "fft_radix2": [
+            38.16775,
+            37.368,
+            17.52825,
+            17.69225,
+            17.544375
+          ],
+          "ray_sphere": [
+            1.38275,
+            1.4965,
+            0.496875,
+            0.501875,
+            0.5005
+          ],
+          "levenshtein_dp": [
+            45.202875,
+            45.992625,
+            16.117,
+            16.236875,
+            16.133375
+          ],
+          "closure_map_reduce": [
+            1.91575,
+            1.7765,
+            0.706,
+            0.700375,
+            0.7035
+          ],
+          "string_hash_parse": [
+            1.1295,
+            1.2115,
+            0.425375,
+            0.427125,
+            0.426
+          ],
+          "string_concat_build": [
+            1.726375,
+            1.4105,
+            0.665125,
+            0.672,
+            0.66225
+          ],
+          "string_slice_search": [
+            2.79,
+            2.564875,
+            0.957375,
+            0.952375,
+            0.946125
+          ],
+          "string_case_ascii": [
+            0.43775,
+            0.2935,
+            0.1285,
+            0.135875,
+            0.1435
+          ],
+          "string_split_join": [
+            0.822125,
+            0.774625,
+            0.344625,
+            0.362375,
+            0.355
+          ],
+          "string_glob_match": [
+            10.299125,
+            10.34475,
+            3.701875,
+            3.817375,
+            3.6755
+          ],
+          "string_rle_encode": [
+            3.5835,
+            3.375125,
+            1.2905,
+            1.299,
+            1.27975
+          ],
+          "binary_search": [
+            12.46475,
+            11.88825,
+            4.425875,
+            4.543,
+            4.485375
+          ],
+          "hash_table_churn": [
+            1.66025,
+            1.53525,
+            0.564375,
+            0.568125,
+            0.57825
+          ],
+          "bfs_grid_path": [
+            26.915875,
+            26.58125,
+            9.954875,
+            10.14975,
+            9.954
+          ],
+          "lu_solve_4x4": [
+            6.844875,
+            6.850875,
+            2.377,
+            2.40675,
+            2.435
+          ],
+          "shunting_yard_eval": [
+            9.325125,
+            9.50775,
+            3.400375,
+            3.455,
+            3.384375
+          ],
+          "json_mini_parse": [
+            18.767875,
+            19.314875,
+            7.07775,
+            7.191125,
+            7.065875
+          ],
+          "ini_config_parse": [
+            5.986875,
+            5.88375,
+            2.1175,
+            2.189375,
+            2.14
+          ],
+          "bytecode_stack_vm": [
+            56.041125,
+            53.893625,
+            20.220125,
+            20.380625,
+            20.179875
+          ],
+          "dijkstra_small": [
+            30.36325,
+            29.704375,
+            11.354,
+            11.3435,
+            11.311625
+          ],
+          "knapsack_01_dp": [
+            36.47475,
+            36.64875,
+            16.35475,
+            15.7055,
+            16.241625
+          ],
+          "lz77_compress": [
+            37.667625,
+            37.79,
+            12.74625,
+            13.0695,
+            12.975375
+          ],
+          "base64_roundtrip": [
+            8.59075,
+            8.56075,
+            2.81775,
+            2.901375,
+            2.916
+          ],
+          "mergesort_int": [
+            80.5025,
+            80.8045,
+            30.623625,
+            31.17725,
+            30.67275
+          ],
+          "regex_nfa_match": [
+            45.793125,
+            45.78725,
+            17.251625,
+            17.247875,
+            17.197625
+          ],
+          "oo_shapes_polymorphic": [
+            2.161625,
+            2.155125,
+            0.82525,
+            0.80775,
+            0.79625
+          ],
+          "oo_entity_simulation": [
+            22.2515,
+            21.762,
+            11.41575,
+            11.41075,
+            11.4425
+          ],
+          "oo_expr_ast_eval": [
+            2.820625,
+            2.891375,
+            1.272,
+            1.270375,
+            1.266625
+          ],
+          "oo_bank_ledger": [
+            1.17625,
+            1.236625,
+            0.457125,
+            0.457625,
+            0.450875
+          ],
+          "oo_ring_queue": [
+            8.238,
+            8.144875,
+            3.09775,
+            3.101375,
+            3.0985
+          ],
+          "oo_state_machine": [
+            0.52275,
+            0.5805,
+            0.206375,
+            0.208375,
+            0.211125
+          ],
+          "oo_bst_dynamic": [
+            1.007625,
+            1.034625,
+            0.370125,
+            0.374875,
+            0.3795
+          ],
+          "oo_lru_cache": [
+            1.546,
+            1.627,
+            0.587625,
+            0.584,
+            0.586
+          ],
+          "oo_particle_pool": [
+            4.125125,
+            4.097125,
+            1.36025,
+            1.364,
+            1.35475
+          ],
+          "oo_dynamic_ast": [
+            2.619375,
+            2.472,
+            1.17175,
+            1.12525,
+            1.136125
+          ],
+          "oo_scene_graph": [
+            7.790875,
+            7.615625,
+            2.834625,
+            2.798875,
+            2.82425
+          ],
+          "oo_method_loop": [
+            5.181625,
+            5.033875,
+            1.690375,
+            1.68075,
+            1.68325
+          ],
+          "foreach_array_table": [
+            1.150375,
+            1.187375,
+            0.4435,
+            0.428625,
+            0.43475
+          ],
+          "table_nested_index": [
+            0.32825,
+            0.336375,
+            0.147,
+            0.155125,
+            0.151375
+          ],
+          "template_render": [
+            3.444375,
+            3.36125,
+            1.19,
+            1.204875,
+            1.183125
+          ],
+          "closure_stateful_prng": [
+            0.429375,
+            0.507375,
+            0.151125,
+            0.14775,
+            0.162875
+          ],
+          "closure_event_bus": [
+            0.422875,
+            0.40375,
+            0.16325,
+            0.141625,
+            0.148375
+          ],
+          "array_higher_order": [
+            6.40425,
+            5.90725,
+            2.595875,
+            2.618625,
+            2.66375
+          ],
+          "grid_2d_life": [
+            24.653125,
+            24.96175,
+            8.417,
+            8.478125,
+            8.51875
+          ],
+          "array_sort_objects": [
+            10.601625,
+            10.519875,
+            4.886,
+            4.929875,
+            4.9515
+          ],
+          "recursive_descent_expr": [
+            8.35025,
+            8.291875,
+            2.925125,
+            2.94225,
+            2.921125
+          ],
+          "quicksort_recursive": [
+            9.706,
+            10.0905,
+            3.895125,
+            3.91225,
+            3.885
+          ],
+          "default_params_varargs": [
+            1.60375,
+            1.5905,
+            0.55375,
+            0.550625,
+            0.546375
+          ],
+          "try_catch_hot_guard": [
+            0.764875,
+            0.716375,
+            0.280125,
+            0.27725,
+            0.28525
+          ],
+          "generator_stream": [
+            2.97125,
+            2.968625,
+            1.0685,
+            1.03525,
+            1.051625
+          ],
+          "delegate_proxy_props": [
+            2.290375,
+            2.252875,
+            0.8705,
+            0.879,
+            0.867125
+          ]
+        },
+        "candidate": {
+          "direct_call": [
+            0.008531,
+            0.008363,
+            0.006556,
+            0.006556,
+            0.006562
+          ],
+          "branch_call": [
+            0.005437,
+            0.004444,
+            0.004513,
+            0.004469,
+            0.004463
+          ],
+          "float_call": [
+            0.002294,
+            0.00225,
+            0.002194,
+            0.002188,
+            0.002194
+          ],
+          "numeric_loop": [
+            0.009625,
+            0.009644,
+            0.009687,
+            0.0097,
+            0.009906
+          ],
+          "vector": [
+            6.144,
+            6.114375,
+            2.824875,
+            2.8185,
+            2.834375
+          ],
+          "dynamic_member": [
+            0.722375,
+            0.753625,
+            0.24425,
+            0.24575,
+            0.240125
+          ],
+          "dynamic_key_get_set": [
+            0.1765,
+            0.16775,
+            0.05,
+            0.04975,
+            0.049625
+          ],
+          "object_member_write_fallback": [
+            0.35525,
+            0.33025,
+            0.13575,
+            0.135875,
+            0.136625
+          ],
+          "array_append": [
+            0.012375,
+            0.01175,
+            0.007625,
+            0.00825,
+            0.008375
+          ],
+          "array_write": [
+            0.057625,
+            0.05675,
+            0.016,
+            0.016375,
+            0.01575
+          ],
+          "array_read": [
+            0.031206,
+            0.030431,
+            0.009431,
+            0.009187,
+            0.009338
+          ],
+          "array_float": [
+            0.039869,
+            0.0376,
+            0.012013,
+            0.012069,
+            0.01205
+          ],
+          "math_intrinsic": [
+            0.023375,
+            0.023,
+            0.014875,
+            0.01425,
+            0.014875
+          ],
+          "math_variable": [
+            0.08025,
+            0.080125,
+            0.039125,
+            0.038375,
+            0.039375
+          ],
+          "matrix": [
+            1.749375,
+            1.505,
+            0.51975,
+            0.521125,
+            0.5135
+          ],
+          "mandelbrot": [
+            0.050875,
+            0.05125,
+            0.038,
+            0.03775,
+            0.038
+          ],
+          "nbody_step": [
+            0.274125,
+            0.27525,
+            0.132625,
+            0.1325,
+            0.134
+          ],
+          "sieve_primes": [
+            0.382875,
+            0.390875,
+            0.129875,
+            0.132375,
+            0.130375
+          ],
+          "gcd_collatz": [
+            0.102125,
+            0.105,
+            0.083375,
+            0.083625,
+            0.08675
+          ],
+          "rk4_oscillator": [
+            1.076625,
+            1.052875,
+            0.344875,
+            0.334,
+            0.3605
+          ],
+          "bitwise_crc32": [
+            0.090375,
+            0.096125,
+            0.042,
+            0.04175,
+            0.0425
+          ],
+          "heapsort_small": [
+            1.829,
+            1.80625,
+            1.01875,
+            1.03125,
+            1.030125
+          ],
+          "fsm_dispatch": [
+            0.17875,
+            0.180125,
+            0.068875,
+            0.068875,
+            0.068625
+          ],
+          "biquad_dsp": [
+            0.11575,
+            0.115625,
+            0.1065,
+            0.105875,
+            0.10825
+          ],
+          "recursive_tak": [
+            2.006125,
+            1.9855,
+            1.056,
+            1.023375,
+            1.049875
+          ],
+          "fft_radix2": [
+            1.1775,
+            1.23625,
+            0.595625,
+            0.588625,
+            0.5965
+          ],
+          "ray_sphere": [
+            0.032,
+            0.031875,
+            0.01675,
+            0.016875,
+            0.01725
+          ],
+          "levenshtein_dp": [
+            1.51225,
+            1.609625,
+            0.46575,
+            0.464875,
+            0.47825
+          ],
+          "closure_map_reduce": [
+            0.125625,
+            0.124625,
+            0.042,
+            0.040875,
+            0.04375
+          ],
+          "string_hash_parse": [
+            0.064875,
+            0.0655,
+            0.028625,
+            0.02825,
+            0.02875
+          ],
+          "string_concat_build": [
+            0.138375,
+            0.127125,
+            0.086,
+            0.081625,
+            0.084625
+          ],
+          "string_slice_search": [
+            0.207875,
+            0.206125,
+            0.0835,
+            0.083375,
+            0.08625
+          ],
+          "string_case_ascii": [
+            0.048,
+            0.049,
+            0.024,
+            0.0245,
+            0.02525
+          ],
+          "string_split_join": [
+            0.102125,
+            0.097125,
+            0.063125,
+            0.064125,
+            0.0625
+          ],
+          "string_glob_match": [
+            0.611875,
+            0.633125,
+            0.2795,
+            0.27625,
+            0.28475
+          ],
+          "string_rle_encode": [
+            0.307,
+            0.316875,
+            0.166625,
+            0.166,
+            0.171875
+          ],
+          "binary_search": [
+            0.39475,
+            0.39675,
+            0.16375,
+            0.156875,
+            0.163
+          ],
+          "hash_table_churn": [
+            0.169,
+            0.156125,
+            0.06275,
+            0.06175,
+            0.06325
+          ],
+          "bfs_grid_path": [
+            1.134875,
+            1.106,
+            0.418,
+            0.45075,
+            0.414875
+          ],
+          "lu_solve_4x4": [
+            0.216625,
+            0.220375,
+            0.083125,
+            0.08425,
+            0.08475
+          ],
+          "shunting_yard_eval": [
+            0.326125,
+            0.366,
+            0.186125,
+            0.145625,
+            0.143125
+          ],
+          "json_mini_parse": [
+            0.44175,
+            0.412375,
+            0.182625,
+            0.177625,
+            0.175
+          ],
+          "ini_config_parse": [
+            0.3695,
+            0.355125,
+            0.12375,
+            0.131625,
+            0.126
+          ],
+          "bytecode_stack_vm": [
+            2.1555,
+            2.07375,
+            0.698375,
+            0.702125,
+            0.705875
+          ],
+          "dijkstra_small": [
+            1.253125,
+            1.216875,
+            0.416125,
+            0.414875,
+            0.416625
+          ],
+          "knapsack_01_dp": [
+            3.18375,
+            3.203125,
+            1.08925,
+            1.09075,
+            1.08525
+          ],
+          "lz77_compress": [
+            1.646875,
+            1.802875,
+            0.689625,
+            0.69475,
+            0.7
+          ],
+          "base64_roundtrip": [
+            0.311375,
+            0.306,
+            0.089,
+            0.08775,
+            0.0905
+          ],
+          "mergesort_int": [
+            5.23875,
+            5.273875,
+            2.73225,
+            2.785875,
+            2.73725
+          ],
+          "regex_nfa_match": [
+            1.35625,
+            1.39125,
+            0.581375,
+            0.589625,
+            0.606125
+          ],
+          "oo_shapes_polymorphic": [
+            0.0425,
+            0.044125,
+            0.015875,
+            0.015875,
+            0.015875
+          ],
+          "oo_entity_simulation": [
+            0.415625,
+            0.38825,
+            0.199375,
+            0.155875,
+            0.157125
+          ],
+          "oo_expr_ast_eval": [
+            0.005375,
+            0.00525,
+            0.00175,
+            0.001875,
+            0.001875
+          ],
+          "oo_bank_ledger": [
+            0.134625,
+            0.13575,
+            0.04025,
+            0.039875,
+            0.0405
+          ],
+          "oo_ring_queue": [
+            0.272375,
+            0.272375,
+            0.0885,
+            0.0855,
+            0.09
+          ],
+          "oo_state_machine": [
+            0.008,
+            0.007875,
+            0.003,
+            0.003125,
+            0.003125
+          ],
+          "oo_bst_dynamic": [
+            0.022,
+            0.022375,
+            0.008875,
+            0.010125,
+            0.00875
+          ],
+          "oo_lru_cache": [
+            0.0645,
+            0.05025,
+            0.02175,
+            0.021625,
+            0.02225
+          ],
+          "oo_particle_pool": [
+            0.067875,
+            0.067625,
+            0.047875,
+            0.047875,
+            0.04775
+          ],
+          "oo_dynamic_ast": [
+            1.550625,
+            1.411375,
+            0.581125,
+            0.578125,
+            0.577375
+          ],
+          "oo_scene_graph": [
+            2.416125,
+            2.261875,
+            0.91175,
+            0.918125,
+            0.910875
+          ],
+          "oo_method_loop": [
+            0.744625,
+            0.79525,
+            0.24825,
+            0.241875,
+            0.2385
+          ],
+          "foreach_array_table": [
+            0.035,
+            0.035,
+            0.01775,
+            0.015875,
+            0.016375
+          ],
+          "table_nested_index": [
+            0.019,
+            0.027125,
+            0.00925,
+            0.0105,
+            0.009
+          ],
+          "template_render": [
+            0.4205,
+            0.414625,
+            0.23925,
+            0.23775,
+            0.2425
+          ],
+          "closure_stateful_prng": [
+            0.00275,
+            0.00275,
+            0.001375,
+            0.001375,
+            0.0015
+          ],
+          "closure_event_bus": [
+            0.017375,
+            0.01725,
+            0.007125,
+            0.007,
+            0.00675
+          ],
+          "array_higher_order": [
+            0.09475,
+            0.094,
+            0.035,
+            0.033625,
+            0.034875
+          ],
+          "grid_2d_life": [
+            1.11475,
+            1.1275,
+            0.35175,
+            0.353125,
+            0.35325
+          ],
+          "array_sort_objects": [
+            0.69875,
+            0.698625,
+            0.276625,
+            0.27875,
+            0.2765
+          ],
+          "recursive_descent_expr": [
+            0.17975,
+            0.15225,
+            0.07225,
+            0.068875,
+            0.063375
+          ],
+          "quicksort_recursive": [
+            0.565125,
+            0.551625,
+            0.351,
+            0.35025,
+            0.350625
+          ],
+          "default_params_varargs": [
+            0.009375,
+            0.009875,
+            0.003,
+            0.002875,
+            0.003
+          ],
+          "try_catch_hot_guard": [
+            0.00925,
+            0.009,
+            0.002875,
+            0.002875,
+            0.003
+          ],
+          "generator_stream": [
+            0.011,
+            0.015625,
+            0.00575,
+            0.005375,
+            0.00525
+          ],
+          "delegate_proxy_props": [
+            0.0035,
+            0.003625,
+            0.001375,
+            0.001375,
+            0.001375
+          ]
+        }
+      },
+      "raw": [
+        {
+          "run": 1,
+          "runtime": "baseline",
+          "stdout": "BENCH\tdirect_call\t160000\t0.008537\t906539\nBENCH\tbranch_call\t160000\t0.007350\t679960\nBENCH\tfloat_call\t160000\t0.003438\t5.0551181102362204\nBENCH\tnumeric_loop\t160000\t0.007481\t476967365\nBENCH\tvector\t8000\t8.353875\t0.031420930054158067\nBENCH\tdynamic_member\t8000\t0.718750\t468468\nBENCH\tdynamic_key_get_set\t8000\t0.064375\t1035873\nBENCH\tobject_member_write_fallback\t8000\t0.130625\t916932\nBENCH\tarray_append\t8000\t0.087750\t1089696\nBENCH\tarray_write\t8000\t0.022125\t300880\nBENCH\tarray_read\t160000\t0.003431\t400000\nBENCH\tarray_float\t160000\t0.002606\t320000\nBENCH\tmath_intrinsic\t8000\t0.047250\t120825.09441420523\nBENCH\tmath_variable\t8000\t0.085625\t15622.42768469596\nBENCH\tmatrix\t8000\t0.188625\t-0.4681957443995195\nBENCH\tmandelbrot\t8000\t2.260250\t88833\nBENCH\tnbody_step\t8000\t4.917375\t-90.657085367556448\nBENCH\tsieve_primes\t8000\t7.255875\t3122882\nBENCH\tgcd_collatz\t8000\t0.199250\t331309\nBENCH\trk4_oscillator\t8000\t1.658000\t-9.8170577759849671\nBENCH\tbitwise_crc32\t8000\t7.340375\t261382314\nBENCH\theapsort_small\t8000\t38.945250\t661412833\nBENCH\tfsm_dispatch\t8000\t8.363375\t1062971\nBENCH\tbiquad_dsp\t8000\t0.418250\t1322.3922802610984\nBENCH\trecursive_tak\t8000\t65.500125\t18666\nBENCH\tfft_radix2\t8000\t38.167750\t512000\nBENCH\tray_sphere\t8000\t1.382750\t604.09216626556247\nBENCH\tlevenshtein_dp\t8000\t45.202875\t74667\nBENCH\tclosure_map_reduce\t8000\t1.915750\t6719168\nBENCH\tstring_hash_parse\t8000\t1.129500\t383458000\nBENCH\tstring_concat_build\t8000\t1.726375\t1933000\nBENCH\tstring_slice_search\t8000\t2.790000\t8330000\nBENCH\tstring_case_ascii\t8000\t0.437750\t2660000\nBENCH\tstring_split_join\t8000\t0.822125\t2848000\nBENCH\tstring_glob_match\t8000\t10.299125\t28000\nBENCH\tstring_rle_encode\t8000\t3.583500\t2026000\nBENCH\tbinary_search\t8000\t12.464750\t554670\nBENCH\thash_table_churn\t8000\t1.660250\t128304000\nBENCH\tbfs_grid_path\t8000\t26.915875\t112000\nBENCH\tlu_solve_4x4\t8000\t6.844875\t44426.233536931089\nBENCH\tshunting_yard_eval\t8000\t9.325125\t294000\nBENCH\tjson_mini_parse\t8000\t18.767875\t869071312\nBENCH\tini_config_parse\t8000\t5.986875\t8724000\nBENCH\tbytecode_stack_vm\t8000\t56.041125\t9968000\nBENCH\tdijkstra_small\t8000\t30.363250\t1107500\nBENCH\tknapsack_01_dp\t8000\t36.474750\t1466000\nBENCH\tlz77_compress\t8000\t37.667625\t21050000\nBENCH\tbase64_roundtrip\t8000\t8.590750\t2861667\nBENCH\tmergesort_int\t8000\t80.502500\t210144566\nBENCH\tregex_nfa_match\t8000\t45.793125\t20000\nBENCH\too_shapes_polymorphic\t8000\t2.161625\t837.48890557446782\nBENCH\too_entity_simulation\t8000\t22.251500\t192.13534193116365\nBENCH\too_expr_ast_eval\t8000\t2.820625\t9676250\nBENCH\too_bank_ledger\t8000\t1.176250\t195567\nBENCH\too_ring_queue\t8000\t8.238000\t98312387\nBENCH\too_state_machine\t8000\t0.522750\t1010227509\nBENCH\too_bst_dynamic\t8000\t1.007625\t176520\nBENCH\too_lru_cache\t8000\t1.546000\t7123311\nBENCH\too_particle_pool\t8000\t4.125125\t136.17609922826011\nBENCH\too_dynamic_ast\t8000\t2.619375\t33752000\nBENCH\too_scene_graph\t8000\t7.790875\t41.625000000000291\nBENCH\too_method_loop\t8000\t5.181625\t123.08053999473307\nBENCH\tforeach_array_table\t8000\t1.150375\t145076024\nBENCH\ttable_nested_index\t8000\t0.328250\t4583120\nBENCH\ttemplate_render\t8000\t3.444375\t2623000\nBENCH\tclosure_stateful_prng\t8000\t0.429375\t12262351\nBENCH\tclosure_event_bus\t8000\t0.422875\t158446592\nBENCH\tarray_higher_order\t8000\t6.404250\t24507752\nBENCH\tgrid_2d_life\t8000\t24.653125\t100948\nBENCH\tarray_sort_objects\t8000\t10.601625\t6054781\nBENCH\trecursive_descent_expr\t8000\t8.350250\t626000\nBENCH\tquicksort_recursive\t8000\t9.706000\t65874560\nBENCH\tdefault_params_varargs\t8000\t1.603750\t203942304\nBENCH\ttry_catch_hot_guard\t8000\t0.764875\t9718417\nBENCH\tgenerator_stream\t8000\t2.971250\t57467520\nBENCH\tdelegate_proxy_props\t8000\t2.290375\t3023336\n",
+          "stderr": "",
+          "host_start": {
+            "utc": "2026-12-11T07:52:08.248227+00:00",
+            "load_average": [
+              3.654296875,
+              3.39697265625,
+              3.2685546875
+            ],
+            "cpu_frequency": {
+              "scaling_governor": "powersave",
+              "scaling_cur_freq": "800000",
+              "cpuinfo_max_freq": "4900000"
+            }
+          },
+          "host_end": {
+            "utc": "2026-12-11T07:52:45.412372+00:00",
+            "load_average": [
+              3.96240234375,
+              3.498046875,
+              3.30712890625
+            ],
+            "cpu_frequency": {
+              "scaling_governor": "powersave",
+              "scaling_cur_freq": "4524201",
+              "cpuinfo_max_freq": "4900000"
+            }
+          }
+        },
+        {
+          "run": 1,
+          "runtime": "candidate",
+          "stdout": "BENCH\tdirect_call\t160000\t0.008531\t906539\nBENCH\tbranch_call\t160000\t0.005437\t679960\nBENCH\tfloat_call\t160000\t0.002294\t5.0551181102362204\nBENCH\tnumeric_loop\t160000\t0.009625\t476967365\nBENCH\tvector\t8000\t6.144000\t0.031420930054158067\nBENCH\tdynamic_member\t8000\t0.722375\t468468\nBENCH\tdynamic_key_get_set\t8000\t0.176500\t1035873\nBENCH\tobject_member_write_fallback\t8000\t0.355250\t916932\nBENCH\tarray_append\t8000\t0.012375\t1089696\nBENCH\tarray_write\t8000\t0.057625\t300880\nBENCH\tarray_read\t160000\t0.031206\t400000\nBENCH\tarray_float\t160000\t0.039869\t320000\nBENCH\tmath_intrinsic\t8000\t0.023375\t120825.09441420523\nBENCH\tmath_variable\t8000\t0.080250\t15622.42768469596\nBENCH\tmatrix\t8000\t1.749375\t-0.4681957443995195\nBENCH\tmandelbrot\t8000\t0.050875\t88833\nBENCH\tnbody_step\t8000\t0.274125\t-90.657085367556448\nBENCH\tsieve_primes\t8000\t0.382875\t3122882\nBENCH\tgcd_collatz\t8000\t0.102125\t331309\nBENCH\trk4_oscillator\t8000\t1.076625\t-9.8170577759849671\nBENCH\tbitwise_crc32\t8000\t0.090375\t261382314\nBENCH\theapsort_small\t8000\t1.829000\t661412833\nBENCH\tfsm_dispatch\t8000\t0.178750\t1062971\nBENCH\tbiquad_dsp\t8000\t0.115750\t1322.3922802610984\nBENCH\trecursive_tak\t8000\t2.006125\t18666\nBENCH\tfft_radix2\t8000\t1.177500\t512000\nBENCH\tray_sphere\t8000\t0.032000\t604.09216626556247\nBENCH\tlevenshtein_dp\t8000\t1.512250\t74667\nBENCH\tclosure_map_reduce\t8000\t0.125625\t6719168\nBENCH\tstring_hash_parse\t8000\t0.064875\t383458000\nBENCH\tstring_concat_build\t8000\t0.138375\t1933000\nBENCH\tstring_slice_search\t8000\t0.207875\t8330000\nBENCH\tstring_case_ascii\t8000\t0.048000\t2660000\nBENCH\tstring_split_join\t8000\t0.102125\t2848000\nBENCH\tstring_glob_match\t8000\t0.611875\t28000\nBENCH\tstring_rle_encode\t8000\t0.307000\t2026000\nBENCH\tbinary_search\t8000\t0.394750\t554670\nBENCH\thash_table_churn\t8000\t0.169000\t128304000\nBENCH\tbfs_grid_path\t8000\t1.134875\t112000\nBENCH\tlu_solve_4x4\t8000\t0.216625\t44426.233536931089\nBENCH\tshunting_yard_eval\t8000\t0.326125\t294000\nBENCH\tjson_mini_parse\t8000\t0.441750\t869071312\nBENCH\tini_config_parse\t8000\t0.369500\t8724000\nBENCH\tbytecode_stack_vm\t8000\t2.155500\t9968000\nBENCH\tdijkstra_small\t8000\t1.253125\t1107500\nBENCH\tknapsack_01_dp\t8000\t3.183750\t1466000\nBENCH\tlz77_compress\t8000\t1.646875\t21050000\nBENCH\tbase64_roundtrip\t8000\t0.311375\t2861667\nBENCH\tmergesort_int\t8000\t5.238750\t210144566\nBENCH\tregex_nfa_match\t8000\t1.356250\t20000\nBENCH\too_shapes_polymorphic\t8000\t0.042500\t837.48890557446782\nBENCH\too_entity_simulation\t8000\t0.415625\t192.13534193116365\nBENCH\too_expr_ast_eval\t8000\t0.005375\t9676250\nBENCH\too_bank_ledger\t8000\t0.134625\t195567\nBENCH\too_ring_queue\t8000\t0.272375\t98312387\nBENCH\too_state_machine\t8000\t0.008000\t1010227509\nBENCH\too_bst_dynamic\t8000\t0.022000\t176520\nBENCH\too_lru_cache\t8000\t0.064500\t7123311\nBENCH\too_particle_pool\t8000\t0.067875\t136.17609922826011\nBENCH\too_dynamic_ast\t8000\t1.550625\t33752000\nBENCH\too_scene_graph\t8000\t2.416125\t41.625000000000291\nBENCH\too_method_loop\t8000\t0.744625\t123.08053999473307\nBENCH\tforeach_array_table\t8000\t0.035000\t145076024\nBENCH\ttable_nested_index\t8000\t0.019000\t4583120\nBENCH\ttemplate_render\t8000\t0.420500\t2623000\nBENCH\tclosure_stateful_prng\t8000\t0.002750\t12262351\nBENCH\tclosure_event_bus\t8000\t0.017375\t158446592\nBENCH\tarray_higher_order\t8000\t0.094750\t24507752\nBENCH\tgrid_2d_life\t8000\t1.114750\t100948\nBENCH\tarray_sort_objects\t8000\t0.698750\t6054781\nBENCH\trecursive_descent_expr\t8000\t0.179750\t626000\nBENCH\tquicksort_recursive\t8000\t0.565125\t65874560\nBENCH\tdefault_params_varargs\t8000\t0.009375\t203942304\nBENCH\ttry_catch_hot_guard\t8000\t0.009250\t9718417\nBENCH\tgenerator_stream\t8000\t0.011000\t57467520\nBENCH\tdelegate_proxy_props\t8000\t0.003500\t3023336\n",
+          "stderr": "",
+          "host_start": {
+            "utc": "2026-12-11T07:52:45.412663+00:00",
+            "load_average": [
+              3.96240234375,
+              3.498046875,
+              3.30712890625
+            ],
+            "cpu_frequency": {
+              "scaling_governor": "powersave",
+              "scaling_cur_freq": "4524201",
+              "cpuinfo_max_freq": "4900000"
+            }
+          },
+          "host_end": {
+            "utc": "2026-12-11T07:52:54.323997+00:00",
+            "load_average": [
+              4.048828125,
+              3.53173828125,
+              3.3203125
+            ],
+            "cpu_frequency": {
+              "scaling_governor": "powersave",
+              "scaling_cur_freq": "4600000",
+              "cpuinfo_max_freq": "4900000"
+            }
+          }
+        },
+        {
+          "run": 2,
+          "runtime": "candidate",
+          "stdout": "BENCH\tdirect_call\t160000\t0.008363\t906539\nBENCH\tbranch_call\t160000\t0.004444\t679960\nBENCH\tfloat_call\t160000\t0.002250\t5.0551181102362204\nBENCH\tnumeric_loop\t160000\t0.009644\t476967365\nBENCH\tvector\t8000\t6.114375\t0.031420930054158067\nBENCH\tdynamic_member\t8000\t0.753625\t468468\nBENCH\tdynamic_key_get_set\t8000\t0.167750\t1035873\nBENCH\tobject_member_write_fallback\t8000\t0.330250\t916932\nBENCH\tarray_append\t8000\t0.011750\t1089696\nBENCH\tarray_write\t8000\t0.056750\t300880\nBENCH\tarray_read\t160000\t0.030431\t400000\nBENCH\tarray_float\t160000\t0.037600\t320000\nBENCH\tmath_intrinsic\t8000\t0.023000\t120825.09441420523\nBENCH\tmath_variable\t8000\t0.080125\t15622.42768469596\nBENCH\tmatrix\t8000\t1.505000\t-0.4681957443995195\nBENCH\tmandelbrot\t8000\t0.051250\t88833\nBENCH\tnbody_step\t8000\t0.275250\t-90.657085367556448\nBENCH\tsieve_primes\t8000\t0.390875\t3122882\nBENCH\tgcd_collatz\t8000\t0.105000\t331309\nBENCH\trk4_oscillator\t8000\t1.052875\t-9.8170577759849671\nBENCH\tbitwise_crc32\t8000\t0.096125\t261382314\nBENCH\theapsort_small\t8000\t1.806250\t661412833\nBENCH\tfsm_dispatch\t8000\t0.180125\t1062971\nBENCH\tbiquad_dsp\t8000\t0.115625\t1322.3922802610984\nBENCH\trecursive_tak\t8000\t1.985500\t18666\nBENCH\tfft_radix2\t8000\t1.236250\t512000\nBENCH\tray_sphere\t8000\t0.031875\t604.09216626556247\nBENCH\tlevenshtein_dp\t8000\t1.609625\t74667\nBENCH\tclosure_map_reduce\t8000\t0.124625\t6719168\nBENCH\tstring_hash_parse\t8000\t0.065500\t383458000\nBENCH\tstring_concat_build\t8000\t0.127125\t1933000\nBENCH\tstring_slice_search\t8000\t0.206125\t8330000\nBENCH\tstring_case_ascii\t8000\t0.049000\t2660000\nBENCH\tstring_split_join\t8000\t0.097125\t2848000\nBENCH\tstring_glob_match\t8000\t0.633125\t28000\nBENCH\tstring_rle_encode\t8000\t0.316875\t2026000\nBENCH\tbinary_search\t8000\t0.396750\t554670\nBENCH\thash_table_churn\t8000\t0.156125\t128304000\nBENCH\tbfs_grid_path\t8000\t1.106000\t112000\nBENCH\tlu_solve_4x4\t8000\t0.220375\t44426.233536931089\nBENCH\tshunting_yard_eval\t8000\t0.366000\t294000\nBENCH\tjson_mini_parse\t8000\t0.412375\t869071312\nBENCH\tini_config_parse\t8000\t0.355125\t8724000\nBENCH\tbytecode_stack_vm\t8000\t2.073750\t9968000\nBENCH\tdijkstra_small\t8000\t1.216875\t1107500\nBENCH\tknapsack_01_dp\t8000\t3.203125\t1466000\nBENCH\tlz77_compress\t8000\t1.802875\t21050000\nBENCH\tbase64_roundtrip\t8000\t0.306000\t2861667\nBENCH\tmergesort_int\t8000\t5.273875\t210144566\nBENCH\tregex_nfa_match\t8000\t1.391250\t20000\nBENCH\too_shapes_polymorphic\t8000\t0.044125\t837.48890557446782\nBENCH\too_entity_simulation\t8000\t0.388250\t192.13534193116365\nBENCH\too_expr_ast_eval\t8000\t0.005250\t9676250\nBENCH\too_bank_ledger\t8000\t0.135750\t195567\nBENCH\too_ring_queue\t8000\t0.272375\t98312387\nBENCH\too_state_machine\t8000\t0.007875\t1010227509\nBENCH\too_bst_dynamic\t8000\t0.022375\t176520\nBENCH\too_lru_cache\t8000\t0.050250\t7123311\nBENCH\too_particle_pool\t8000\t0.067625\t136.17609922826011\nBENCH\too_dynamic_ast\t8000\t1.411375\t33752000\nBENCH\too_scene_graph\t8000\t2.261875\t41.625000000000291\nBENCH\too_method_loop\t8000\t0.795250\t123.08053999473307\nBENCH\tforeach_array_table\t8000\t0.035000\t145076024\nBENCH\ttable_nested_index\t8000\t0.027125\t4583120\nBENCH\ttemplate_render\t8000\t0.414625\t2623000\nBENCH\tclosure_stateful_prng\t8000\t0.002750\t12262351\nBENCH\tclosure_event_bus\t8000\t0.017250\t158446592\nBENCH\tarray_higher_order\t8000\t0.094000\t24507752\nBENCH\tgrid_2d_life\t8000\t1.127500\t100948\nBENCH\tarray_sort_objects\t8000\t0.698625\t6054781\nBENCH\trecursive_descent_expr\t8000\t0.152250\t626000\nBENCH\tquicksort_recursive\t8000\t0.551625\t65874560\nBENCH\tdefault_params_varargs\t8000\t0.009875\t203942304\nBENCH\ttry_catch_hot_guard\t8000\t0.009000\t9718417\nBENCH\tgenerator_stream\t8000\t0.015625\t57467520\nBENCH\tdelegate_proxy_props\t8000\t0.003625\t3023336\n",
+          "stderr": "",
+          "host_start": {
+            "utc": "2026-12-11T07:52:54.324295+00:00",
+            "load_average": [
+              4.048828125,
+              3.53173828125,
+              3.3203125
+            ],
+            "cpu_frequency": {
+              "scaling_governor": "powersave",
+              "scaling_cur_freq": "4600000",
+              "cpuinfo_max_freq": "4900000"
+            }
+          },
+          "host_end": {
+            "utc": "2026-12-11T07:53:03.225258+00:00",
+            "load_average": [
+              4.04052734375,
+              3.54736328125,
+              3.328125
+            ],
+            "cpu_frequency": {
+              "scaling_governor": "powersave",
+              "scaling_cur_freq": "4547168",
+              "cpuinfo_max_freq": "4900000"
+            }
+          }
+        },
+        {
+          "run": 2,
+          "runtime": "baseline",
+          "stdout": "BENCH\tdirect_call\t160000\t0.007038\t906539\nBENCH\tbranch_call\t160000\t0.008106\t679960\nBENCH\tfloat_call\t160000\t0.003481\t5.0551181102362204\nBENCH\tnumeric_loop\t160000\t0.006000\t476967365\nBENCH\tvector\t8000\t8.511875\t0.031420930054158067\nBENCH\tdynamic_member\t8000\t0.800125\t468468\nBENCH\tdynamic_key_get_set\t8000\t0.046500\t1035873\nBENCH\tobject_member_write_fallback\t8000\t0.126375\t916932\nBENCH\tarray_append\t8000\t0.063000\t1089696\nBENCH\tarray_write\t8000\t0.023500\t300880\nBENCH\tarray_read\t160000\t0.002887\t400000\nBENCH\tarray_float\t160000\t0.003581\t320000\nBENCH\tmath_intrinsic\t8000\t0.047625\t120825.09441420523\nBENCH\tmath_variable\t8000\t0.086125\t15622.42768469596\nBENCH\tmatrix\t8000\t0.191250\t-0.4681957443995195\nBENCH\tmandelbrot\t8000\t2.260500\t88833\nBENCH\tnbody_step\t8000\t5.054750\t-90.657085367556448\nBENCH\tsieve_primes\t8000\t7.432500\t3122882\nBENCH\tgcd_collatz\t8000\t0.198375\t331309\nBENCH\trk4_oscillator\t8000\t1.559250\t-9.8170577759849671\nBENCH\tbitwise_crc32\t8000\t8.151375\t261382314\nBENCH\theapsort_small\t8000\t40.186375\t661412833\nBENCH\tfsm_dispatch\t8000\t8.918750\t1062971\nBENCH\tbiquad_dsp\t8000\t0.444000\t1322.3922802610984\nBENCH\trecursive_tak\t8000\t65.132375\t18666\nBENCH\tfft_radix2\t8000\t37.368000\t512000\nBENCH\tray_sphere\t8000\t1.496500\t604.09216626556247\nBENCH\tlevenshtein_dp\t8000\t45.992625\t74667\nBENCH\tclosure_map_reduce\t8000\t1.776500\t6719168\nBENCH\tstring_hash_parse\t8000\t1.211500\t383458000\nBENCH\tstring_concat_build\t8000\t1.410500\t1933000\nBENCH\tstring_slice_search\t8000\t2.564875\t8330000\nBENCH\tstring_case_ascii\t8000\t0.293500\t2660000\nBENCH\tstring_split_join\t8000\t0.774625\t2848000\nBENCH\tstring_glob_match\t8000\t10.344750\t28000\nBENCH\tstring_rle_encode\t8000\t3.375125\t2026000\nBENCH\tbinary_search\t8000\t11.888250\t554670\nBENCH\thash_table_churn\t8000\t1.535250\t128304000\nBENCH\tbfs_grid_path\t8000\t26.581250\t112000\nBENCH\tlu_solve_4x4\t8000\t6.850875\t44426.233536931089\nBENCH\tshunting_yard_eval\t8000\t9.507750\t294000\nBENCH\tjson_mini_parse\t8000\t19.314875\t869071312\nBENCH\tini_config_parse\t8000\t5.883750\t8724000\nBENCH\tbytecode_stack_vm\t8000\t53.893625\t9968000\nBENCH\tdijkstra_small\t8000\t29.704375\t1107500\nBENCH\tknapsack_01_dp\t8000\t36.648750\t1466000\nBENCH\tlz77_compress\t8000\t37.790000\t21050000\nBENCH\tbase64_roundtrip\t8000\t8.560750\t2861667\nBENCH\tmergesort_int\t8000\t80.804500\t210144566\nBENCH\tregex_nfa_match\t8000\t45.787250\t20000\nBENCH\too_shapes_polymorphic\t8000\t2.155125\t837.48890557446782\nBENCH\too_entity_simulation\t8000\t21.762000\t192.13534193116365\nBENCH\too_expr_ast_eval\t8000\t2.891375\t9676250\nBENCH\too_bank_ledger\t8000\t1.236625\t195567\nBENCH\too_ring_queue\t8000\t8.144875\t98312387\nBENCH\too_state_machine\t8000\t0.580500\t1010227509\nBENCH\too_bst_dynamic\t8000\t1.034625\t176520\nBENCH\too_lru_cache\t8000\t1.627000\t7123311\nBENCH\too_particle_pool\t8000\t4.097125\t136.17609922826011\nBENCH\too_dynamic_ast\t8000\t2.472000\t33752000\nBENCH\too_scene_graph\t8000\t7.615625\t41.625000000000291\nBENCH\too_method_loop\t8000\t5.033875\t123.08053999473307\nBENCH\tforeach_array_table\t8000\t1.187375\t145076024\nBENCH\ttable_nested_index\t8000\t0.336375\t4583120\nBENCH\ttemplate_render\t8000\t3.361250\t2623000\nBENCH\tclosure_stateful_prng\t8000\t0.507375\t12262351\nBENCH\tclosure_event_bus\t8000\t0.403750\t158446592\nBENCH\tarray_higher_order\t8000\t5.907250\t24507752\nBENCH\tgrid_2d_life\t8000\t24.961750\t100948\nBENCH\tarray_sort_objects\t8000\t10.519875\t6054781\nBENCH\trecursive_descent_expr\t8000\t8.291875\t626000\nBENCH\tquicksort_recursive\t8000\t10.090500\t65874560\nBENCH\tdefault_params_varargs\t8000\t1.590500\t203942304\nBENCH\ttry_catch_hot_guard\t8000\t0.716375\t9718417\nBENCH\tgenerator_stream\t8000\t2.968625\t57467520\nBENCH\tdelegate_proxy_props\t8000\t2.252875\t3023336\n",
+          "stderr": "",
+          "host_start": {
+            "utc": "2026-12-11T07:53:03.225536+00:00",
+            "load_average": [
+              4.04052734375,
+              3.54736328125,
+              3.328125
+            ],
+            "cpu_frequency": {
+              "scaling_governor": "powersave",
+              "scaling_cur_freq": "4547168",
+              "cpuinfo_max_freq": "4900000"
+            }
+          },
+          "host_end": {
+            "utc": "2026-12-11T07:53:40.291455+00:00",
+            "load_average": [
+              4.18994140625,
+              3.6455078125,
+              3.37060546875
+            ],
+            "cpu_frequency": {
+              "scaling_governor": "powersave",
+              "scaling_cur_freq": "4599953",
+              "cpuinfo_max_freq": "4900000"
+            }
+          }
+        },
+        {
+          "run": 3,
+          "runtime": "baseline",
+          "stdout": "BENCH\tdirect_call\t160000\t0.008769\t906539\nBENCH\tbranch_call\t160000\t0.008081\t679960\nBENCH\tfloat_call\t160000\t0.003450\t5.0551181102362204\nBENCH\tnumeric_loop\t160000\t0.006587\t476967365\nBENCH\tvector\t8000\t8.460875\t0.031420930054158067\nBENCH\tdynamic_member\t8000\t0.819375\t468468\nBENCH\tdynamic_key_get_set\t8000\t0.064375\t1035873\nBENCH\tobject_member_write_fallback\t8000\t0.114875\t916932\nBENCH\tarray_append\t8000\t0.086500\t1089696\nBENCH\tarray_write\t8000\t0.021875\t300880\nBENCH\tarray_read\t160000\t0.003237\t400000\nBENCH\tarray_float\t160000\t0.003550\t320000\nBENCH\tmath_intrinsic\t8000\t0.047250\t120825.09441420523\nBENCH\tmath_variable\t8000\t0.086000\t15622.42768469596\nBENCH\tmatrix\t8000\t0.217375\t-0.4681957443995195\nBENCH\tmandelbrot\t8000\t2.078125\t88833\nBENCH\tnbody_step\t8000\t4.992000\t-90.657085367556448\nBENCH\tsieve_primes\t8000\t2.970625\t3122882\nBENCH\tgcd_collatz\t8000\t0.127625\t331309\nBENCH\trk4_oscillator\t8000\t0.545750\t-9.8170577759849671\nBENCH\tbitwise_crc32\t8000\t3.152250\t261382314\nBENCH\theapsort_small\t8000\t13.557750\t661412833\nBENCH\tfsm_dispatch\t8000\t3.100875\t1062971\nBENCH\tbiquad_dsp\t8000\t0.267375\t1322.3922802610984\nBENCH\trecursive_tak\t8000\t22.047875\t18666\nBENCH\tfft_radix2\t8000\t17.528250\t512000\nBENCH\tray_sphere\t8000\t0.496875\t604.09216626556247\nBENCH\tlevenshtein_dp\t8000\t16.117000\t74667\nBENCH\tclosure_map_reduce\t8000\t0.706000\t6719168\nBENCH\tstring_hash_parse\t8000\t0.425375\t383458000\nBENCH\tstring_concat_build\t8000\t0.665125\t1933000\nBENCH\tstring_slice_search\t8000\t0.957375\t8330000\nBENCH\tstring_case_ascii\t8000\t0.128500\t2660000\nBENCH\tstring_split_join\t8000\t0.344625\t2848000\nBENCH\tstring_glob_match\t8000\t3.701875\t28000\nBENCH\tstring_rle_encode\t8000\t1.290500\t2026000\nBENCH\tbinary_search\t8000\t4.425875\t554670\nBENCH\thash_table_churn\t8000\t0.564375\t128304000\nBENCH\tbfs_grid_path\t8000\t9.954875\t112000\nBENCH\tlu_solve_4x4\t8000\t2.377000\t44426.233536931089\nBENCH\tshunting_yard_eval\t8000\t3.400375\t294000\nBENCH\tjson_mini_parse\t8000\t7.077750\t869071312\nBENCH\tini_config_parse\t8000\t2.117500\t8724000\nBENCH\tbytecode_stack_vm\t8000\t20.220125\t9968000\nBENCH\tdijkstra_small\t8000\t11.354000\t1107500\nBENCH\tknapsack_01_dp\t8000\t16.354750\t1466000\nBENCH\tlz77_compress\t8000\t12.746250\t21050000\nBENCH\tbase64_roundtrip\t8000\t2.817750\t2861667\nBENCH\tmergesort_int\t8000\t30.623625\t210144566\nBENCH\tregex_nfa_match\t8000\t17.251625\t20000\nBENCH\too_shapes_polymorphic\t8000\t0.825250\t837.48890557446782\nBENCH\too_entity_simulation\t8000\t11.415750\t192.13534193116365\nBENCH\too_expr_ast_eval\t8000\t1.272000\t9676250\nBENCH\too_bank_ledger\t8000\t0.457125\t195567\nBENCH\too_ring_queue\t8000\t3.097750\t98312387\nBENCH\too_state_machine\t8000\t0.206375\t1010227509\nBENCH\too_bst_dynamic\t8000\t0.370125\t176520\nBENCH\too_lru_cache\t8000\t0.587625\t7123311\nBENCH\too_particle_pool\t8000\t1.360250\t136.17609922826011\nBENCH\too_dynamic_ast\t8000\t1.171750\t33752000\nBENCH\too_scene_graph\t8000\t2.834625\t41.625000000000291\nBENCH\too_method_loop\t8000\t1.690375\t123.08053999473307\nBENCH\tforeach_array_table\t8000\t0.443500\t145076024\nBENCH\ttable_nested_index\t8000\t0.147000\t4583120\nBENCH\ttemplate_render\t8000\t1.190000\t2623000\nBENCH\tclosure_stateful_prng\t8000\t0.151125\t12262351\nBENCH\tclosure_event_bus\t8000\t0.163250\t158446592\nBENCH\tarray_higher_order\t8000\t2.595875\t24507752\nBENCH\tgrid_2d_life\t8000\t8.417000\t100948\nBENCH\tarray_sort_objects\t8000\t4.886000\t6054781\nBENCH\trecursive_descent_expr\t8000\t2.925125\t626000\nBENCH\tquicksort_recursive\t8000\t3.895125\t65874560\nBENCH\tdefault_params_varargs\t8000\t0.553750\t203942304\nBENCH\ttry_catch_hot_guard\t8000\t0.280125\t9718417\nBENCH\tgenerator_stream\t8000\t1.068500\t57467520\nBENCH\tdelegate_proxy_props\t8000\t0.870500\t3023336\n",
+          "stderr": "",
+          "host_start": {
+            "utc": "2026-12-11T07:53:40.291731+00:00",
+            "load_average": [
+              4.18994140625,
+              3.6455078125,
+              3.37060546875
+            ],
+            "cpu_frequency": {
+              "scaling_governor": "powersave",
+              "scaling_cur_freq": "4599953",
+              "cpuinfo_max_freq": "4900000"
+            }
+          },
+          "host_end": {
+            "utc": "2026-12-11T07:53:55.145668+00:00",
+            "load_average": [
+              4.2275390625,
+              3.68017578125,
+              3.38623046875
+            ],
+            "cpu_frequency": {
+              "scaling_governor": "powersave",
+              "scaling_cur_freq": "4600000",
+              "cpuinfo_max_freq": "4900000"
+            }
+          }
+        },
+        {
+          "run": 3,
+          "runtime": "candidate",
+          "stdout": "BENCH\tdirect_call\t160000\t0.006556\t906539\nBENCH\tbranch_call\t160000\t0.004513\t679960\nBENCH\tfloat_call\t160000\t0.002194\t5.0551181102362204\nBENCH\tnumeric_loop\t160000\t0.009687\t476967365\nBENCH\tvector\t8000\t2.824875\t0.031420930054158067\nBENCH\tdynamic_member\t8000\t0.244250\t468468\nBENCH\tdynamic_key_get_set\t8000\t0.050000\t1035873\nBENCH\tobject_member_write_fallback\t8000\t0.135750\t916932\nBENCH\tarray_append\t8000\t0.007625\t1089696\nBENCH\tarray_write\t8000\t0.016000\t300880\nBENCH\tarray_read\t160000\t0.009431\t400000\nBENCH\tarray_float\t160000\t0.012013\t320000\nBENCH\tmath_intrinsic\t8000\t0.014875\t120825.09441420523\nBENCH\tmath_variable\t8000\t0.039125\t15622.42768469596\nBENCH\tmatrix\t8000\t0.519750\t-0.4681957443995195\nBENCH\tmandelbrot\t8000\t0.038000\t88833\nBENCH\tnbody_step\t8000\t0.132625\t-90.657085367556448\nBENCH\tsieve_primes\t8000\t0.129875\t3122882\nBENCH\tgcd_collatz\t8000\t0.083375\t331309\nBENCH\trk4_oscillator\t8000\t0.344875\t-9.8170577759849671\nBENCH\tbitwise_crc32\t8000\t0.042000\t261382314\nBENCH\theapsort_small\t8000\t1.018750\t661412833\nBENCH\tfsm_dispatch\t8000\t0.068875\t1062971\nBENCH\tbiquad_dsp\t8000\t0.106500\t1322.3922802610984\nBENCH\trecursive_tak\t8000\t1.056000\t18666\nBENCH\tfft_radix2\t8000\t0.595625\t512000\nBENCH\tray_sphere\t8000\t0.016750\t604.09216626556247\nBENCH\tlevenshtein_dp\t8000\t0.465750\t74667\nBENCH\tclosure_map_reduce\t8000\t0.042000\t6719168\nBENCH\tstring_hash_parse\t8000\t0.028625\t383458000\nBENCH\tstring_concat_build\t8000\t0.086000\t1933000\nBENCH\tstring_slice_search\t8000\t0.083500\t8330000\nBENCH\tstring_case_ascii\t8000\t0.024000\t2660000\nBENCH\tstring_split_join\t8000\t0.063125\t2848000\nBENCH\tstring_glob_match\t8000\t0.279500\t28000\nBENCH\tstring_rle_encode\t8000\t0.166625\t2026000\nBENCH\tbinary_search\t8000\t0.163750\t554670\nBENCH\thash_table_churn\t8000\t0.062750\t128304000\nBENCH\tbfs_grid_path\t8000\t0.418000\t112000\nBENCH\tlu_solve_4x4\t8000\t0.083125\t44426.233536931089\nBENCH\tshunting_yard_eval\t8000\t0.186125\t294000\nBENCH\tjson_mini_parse\t8000\t0.182625\t869071312\nBENCH\tini_config_parse\t8000\t0.123750\t8724000\nBENCH\tbytecode_stack_vm\t8000\t0.698375\t9968000\nBENCH\tdijkstra_small\t8000\t0.416125\t1107500\nBENCH\tknapsack_01_dp\t8000\t1.089250\t1466000\nBENCH\tlz77_compress\t8000\t0.689625\t21050000\nBENCH\tbase64_roundtrip\t8000\t0.089000\t2861667\nBENCH\tmergesort_int\t8000\t2.732250\t210144566\nBENCH\tregex_nfa_match\t8000\t0.581375\t20000\nBENCH\too_shapes_polymorphic\t8000\t0.015875\t837.48890557446782\nBENCH\too_entity_simulation\t8000\t0.199375\t192.13534193116365\nBENCH\too_expr_ast_eval\t8000\t0.001750\t9676250\nBENCH\too_bank_ledger\t8000\t0.040250\t195567\nBENCH\too_ring_queue\t8000\t0.088500\t98312387\nBENCH\too_state_machine\t8000\t0.003000\t1010227509\nBENCH\too_bst_dynamic\t8000\t0.008875\t176520\nBENCH\too_lru_cache\t8000\t0.021750\t7123311\nBENCH\too_particle_pool\t8000\t0.047875\t136.17609922826011\nBENCH\too_dynamic_ast\t8000\t0.581125\t33752000\nBENCH\too_scene_graph\t8000\t0.911750\t41.625000000000291\nBENCH\too_method_loop\t8000\t0.248250\t123.08053999473307\nBENCH\tforeach_array_table\t8000\t0.017750\t145076024\nBENCH\ttable_nested_index\t8000\t0.009250\t4583120\nBENCH\ttemplate_render\t8000\t0.239250\t2623000\nBENCH\tclosure_stateful_prng\t8000\t0.001375\t12262351\nBENCH\tclosure_event_bus\t8000\t0.007125\t158446592\nBENCH\tarray_higher_order\t8000\t0.035000\t24507752\nBENCH\tgrid_2d_life\t8000\t0.351750\t100948\nBENCH\tarray_sort_objects\t8000\t0.276625\t6054781\nBENCH\trecursive_descent_expr\t8000\t0.072250\t626000\nBENCH\tquicksort_recursive\t8000\t0.351000\t65874560\nBENCH\tdefault_params_varargs\t8000\t0.003000\t203942304\nBENCH\ttry_catch_hot_guard\t8000\t0.002875\t9718417\nBENCH\tgenerator_stream\t8000\t0.005750\t57467520\nBENCH\tdelegate_proxy_props\t8000\t0.001375\t3023336\n",
+          "stderr": "",
+          "host_start": {
+            "utc": "2026-12-11T07:53:55.145932+00:00",
+            "load_average": [
+              4.2275390625,
+              3.68017578125,
+              3.38623046875
+            ],
+            "cpu_frequency": {
+              "scaling_governor": "powersave",
+              "scaling_cur_freq": "4600000",
+              "cpuinfo_max_freq": "4900000"
+            }
+          },
+          "host_end": {
+            "utc": "2026-12-11T07:53:58.964618+00:00",
+            "load_average": [
+              4.208984375,
+              3.685546875,
+              3.3896484375
+            ],
+            "cpu_frequency": {
+              "scaling_governor": "powersave",
+              "scaling_cur_freq": "4543559",
+              "cpuinfo_max_freq": "4900000"
+            }
+          }
+        },
+        {
+          "run": 4,
+          "runtime": "candidate",
+          "stdout": "BENCH\tdirect_call\t160000\t0.006556\t906539\nBENCH\tbranch_call\t160000\t0.004469\t679960\nBENCH\tfloat_call\t160000\t0.002188\t5.0551181102362204\nBENCH\tnumeric_loop\t160000\t0.009700\t476967365\nBENCH\tvector\t8000\t2.818500\t0.031420930054158067\nBENCH\tdynamic_member\t8000\t0.245750\t468468\nBENCH\tdynamic_key_get_set\t8000\t0.049750\t1035873\nBENCH\tobject_member_write_fallback\t8000\t0.135875\t916932\nBENCH\tarray_append\t8000\t0.008250\t1089696\nBENCH\tarray_write\t8000\t0.016375\t300880\nBENCH\tarray_read\t160000\t0.009187\t400000\nBENCH\tarray_float\t160000\t0.012069\t320000\nBENCH\tmath_intrinsic\t8000\t0.014250\t120825.09441420523\nBENCH\tmath_variable\t8000\t0.038375\t15622.42768469596\nBENCH\tmatrix\t8000\t0.521125\t-0.4681957443995195\nBENCH\tmandelbrot\t8000\t0.037750\t88833\nBENCH\tnbody_step\t8000\t0.132500\t-90.657085367556448\nBENCH\tsieve_primes\t8000\t0.132375\t3122882\nBENCH\tgcd_collatz\t8000\t0.083625\t331309\nBENCH\trk4_oscillator\t8000\t0.334000\t-9.8170577759849671\nBENCH\tbitwise_crc32\t8000\t0.041750\t261382314\nBENCH\theapsort_small\t8000\t1.031250\t661412833\nBENCH\tfsm_dispatch\t8000\t0.068875\t1062971\nBENCH\tbiquad_dsp\t8000\t0.105875\t1322.3922802610984\nBENCH\trecursive_tak\t8000\t1.023375\t18666\nBENCH\tfft_radix2\t8000\t0.588625\t512000\nBENCH\tray_sphere\t8000\t0.016875\t604.09216626556247\nBENCH\tlevenshtein_dp\t8000\t0.464875\t74667\nBENCH\tclosure_map_reduce\t8000\t0.040875\t6719168\nBENCH\tstring_hash_parse\t8000\t0.028250\t383458000\nBENCH\tstring_concat_build\t8000\t0.081625\t1933000\nBENCH\tstring_slice_search\t8000\t0.083375\t8330000\nBENCH\tstring_case_ascii\t8000\t0.024500\t2660000\nBENCH\tstring_split_join\t8000\t0.064125\t2848000\nBENCH\tstring_glob_match\t8000\t0.276250\t28000\nBENCH\tstring_rle_encode\t8000\t0.166000\t2026000\nBENCH\tbinary_search\t8000\t0.156875\t554670\nBENCH\thash_table_churn\t8000\t0.061750\t128304000\nBENCH\tbfs_grid_path\t8000\t0.450750\t112000\nBENCH\tlu_solve_4x4\t8000\t0.084250\t44426.233536931089\nBENCH\tshunting_yard_eval\t8000\t0.145625\t294000\nBENCH\tjson_mini_parse\t8000\t0.177625\t869071312\nBENCH\tini_config_parse\t8000\t0.131625\t8724000\nBENCH\tbytecode_stack_vm\t8000\t0.702125\t9968000\nBENCH\tdijkstra_small\t8000\t0.414875\t1107500\nBENCH\tknapsack_01_dp\t8000\t1.090750\t1466000\nBENCH\tlz77_compress\t8000\t0.694750\t21050000\nBENCH\tbase64_roundtrip\t8000\t0.087750\t2861667\nBENCH\tmergesort_int\t8000\t2.785875\t210144566\nBENCH\tregex_nfa_match\t8000\t0.589625\t20000\nBENCH\too_shapes_polymorphic\t8000\t0.015875\t837.48890557446782\nBENCH\too_entity_simulation\t8000\t0.155875\t192.13534193116365\nBENCH\too_expr_ast_eval\t8000\t0.001875\t9676250\nBENCH\too_bank_ledger\t8000\t0.039875\t195567\nBENCH\too_ring_queue\t8000\t0.085500\t98312387\nBENCH\too_state_machine\t8000\t0.003125\t1010227509\nBENCH\too_bst_dynamic\t8000\t0.010125\t176520\nBENCH\too_lru_cache\t8000\t0.021625\t7123311\nBENCH\too_particle_pool\t8000\t0.047875\t136.17609922826011\nBENCH\too_dynamic_ast\t8000\t0.578125\t33752000\nBENCH\too_scene_graph\t8000\t0.918125\t41.625000000000291\nBENCH\too_method_loop\t8000\t0.241875\t123.08053999473307\nBENCH\tforeach_array_table\t8000\t0.015875\t145076024\nBENCH\ttable_nested_index\t8000\t0.010500\t4583120\nBENCH\ttemplate_render\t8000\t0.237750\t2623000\nBENCH\tclosure_stateful_prng\t8000\t0.001375\t12262351\nBENCH\tclosure_event_bus\t8000\t0.007000\t158446592\nBENCH\tarray_higher_order\t8000\t0.033625\t24507752\nBENCH\tgrid_2d_life\t8000\t0.353125\t100948\nBENCH\tarray_sort_objects\t8000\t0.278750\t6054781\nBENCH\trecursive_descent_expr\t8000\t0.068875\t626000\nBENCH\tquicksort_recursive\t8000\t0.350250\t65874560\nBENCH\tdefault_params_varargs\t8000\t0.002875\t203942304\nBENCH\ttry_catch_hot_guard\t8000\t0.002875\t9718417\nBENCH\tgenerator_stream\t8000\t0.005375\t57467520\nBENCH\tdelegate_proxy_props\t8000\t0.001375\t3023336\n",
+          "stderr": "",
+          "host_start": {
+            "utc": "2026-12-11T07:53:58.964904+00:00",
+            "load_average": [
+              4.208984375,
+              3.685546875,
+              3.3896484375
+            ],
+            "cpu_frequency": {
+              "scaling_governor": "powersave",
+              "scaling_cur_freq": "4543559",
+              "cpuinfo_max_freq": "4900000"
+            }
+          },
+          "host_end": {
+            "utc": "2026-12-11T07:54:02.779456+00:00",
+            "load_average": [
+              4.19189453125,
+              3.69091796875,
+              3.39306640625
+            ],
+            "cpu_frequency": {
+              "scaling_governor": "powersave",
+              "scaling_cur_freq": "4526383",
+              "cpuinfo_max_freq": "4900000"
+            }
+          }
+        },
+        {
+          "run": 4,
+          "runtime": "baseline",
+          "stdout": "BENCH\tdirect_call\t160000\t0.003750\t906539\nBENCH\tbranch_call\t160000\t0.003456\t679960\nBENCH\tfloat_call\t160000\t0.003431\t5.0551181102362204\nBENCH\tnumeric_loop\t160000\t0.005894\t476967365\nBENCH\tvector\t8000\t3.559750\t0.031420930054158067\nBENCH\tdynamic_member\t8000\t0.277000\t468468\nBENCH\tdynamic_key_get_set\t8000\t0.021625\t1035873\nBENCH\tobject_member_write_fallback\t8000\t0.041500\t916932\nBENCH\tarray_append\t8000\t0.030000\t1089696\nBENCH\tarray_write\t8000\t0.007375\t300880\nBENCH\tarray_read\t160000\t0.001031\t400000\nBENCH\tarray_float\t160000\t0.001750\t320000\nBENCH\tmath_intrinsic\t8000\t0.026250\t120825.09441420523\nBENCH\tmath_variable\t8000\t0.046125\t15622.42768469596\nBENCH\tmatrix\t8000\t0.062750\t-0.4681957443995195\nBENCH\tmandelbrot\t8000\t0.727375\t88833\nBENCH\tnbody_step\t8000\t1.638125\t-90.657085367556448\nBENCH\tsieve_primes\t8000\t3.074750\t3122882\nBENCH\tgcd_collatz\t8000\t0.126125\t331309\nBENCH\trk4_oscillator\t8000\t0.558250\t-9.8170577759849671\nBENCH\tbitwise_crc32\t8000\t3.288375\t261382314\nBENCH\theapsort_small\t8000\t13.764125\t661412833\nBENCH\tfsm_dispatch\t8000\t3.166000\t1062971\nBENCH\tbiquad_dsp\t8000\t0.266500\t1322.3922802610984\nBENCH\trecursive_tak\t8000\t22.424250\t18666\nBENCH\tfft_radix2\t8000\t17.692250\t512000\nBENCH\tray_sphere\t8000\t0.501875\t604.09216626556247\nBENCH\tlevenshtein_dp\t8000\t16.236875\t74667\nBENCH\tclosure_map_reduce\t8000\t0.700375\t6719168\nBENCH\tstring_hash_parse\t8000\t0.427125\t383458000\nBENCH\tstring_concat_build\t8000\t0.672000\t1933000\nBENCH\tstring_slice_search\t8000\t0.952375\t8330000\nBENCH\tstring_case_ascii\t8000\t0.135875\t2660000\nBENCH\tstring_split_join\t8000\t0.362375\t2848000\nBENCH\tstring_glob_match\t8000\t3.817375\t28000\nBENCH\tstring_rle_encode\t8000\t1.299000\t2026000\nBENCH\tbinary_search\t8000\t4.543000\t554670\nBENCH\thash_table_churn\t8000\t0.568125\t128304000\nBENCH\tbfs_grid_path\t8000\t10.149750\t112000\nBENCH\tlu_solve_4x4\t8000\t2.406750\t44426.233536931089\nBENCH\tshunting_yard_eval\t8000\t3.455000\t294000\nBENCH\tjson_mini_parse\t8000\t7.191125\t869071312\nBENCH\tini_config_parse\t8000\t2.189375\t8724000\nBENCH\tbytecode_stack_vm\t8000\t20.380625\t9968000\nBENCH\tdijkstra_small\t8000\t11.343500\t1107500\nBENCH\tknapsack_01_dp\t8000\t15.705500\t1466000\nBENCH\tlz77_compress\t8000\t13.069500\t21050000\nBENCH\tbase64_roundtrip\t8000\t2.901375\t2861667\nBENCH\tmergesort_int\t8000\t31.177250\t210144566\nBENCH\tregex_nfa_match\t8000\t17.247875\t20000\nBENCH\too_shapes_polymorphic\t8000\t0.807750\t837.48890557446782\nBENCH\too_entity_simulation\t8000\t11.410750\t192.13534193116365\nBENCH\too_expr_ast_eval\t8000\t1.270375\t9676250\nBENCH\too_bank_ledger\t8000\t0.457625\t195567\nBENCH\too_ring_queue\t8000\t3.101375\t98312387\nBENCH\too_state_machine\t8000\t0.208375\t1010227509\nBENCH\too_bst_dynamic\t8000\t0.374875\t176520\nBENCH\too_lru_cache\t8000\t0.584000\t7123311\nBENCH\too_particle_pool\t8000\t1.364000\t136.17609922826011\nBENCH\too_dynamic_ast\t8000\t1.125250\t33752000\nBENCH\too_scene_graph\t8000\t2.798875\t41.625000000000291\nBENCH\too_method_loop\t8000\t1.680750\t123.08053999473307\nBENCH\tforeach_array_table\t8000\t0.428625\t145076024\nBENCH\ttable_nested_index\t8000\t0.155125\t4583120\nBENCH\ttemplate_render\t8000\t1.204875\t2623000\nBENCH\tclosure_stateful_prng\t8000\t0.147750\t12262351\nBENCH\tclosure_event_bus\t8000\t0.141625\t158446592\nBENCH\tarray_higher_order\t8000\t2.618625\t24507752\nBENCH\tgrid_2d_life\t8000\t8.478125\t100948\nBENCH\tarray_sort_objects\t8000\t4.929875\t6054781\nBENCH\trecursive_descent_expr\t8000\t2.942250\t626000\nBENCH\tquicksort_recursive\t8000\t3.912250\t65874560\nBENCH\tdefault_params_varargs\t8000\t0.550625\t203942304\nBENCH\ttry_catch_hot_guard\t8000\t0.277250\t9718417\nBENCH\tgenerator_stream\t8000\t1.035250\t57467520\nBENCH\tdelegate_proxy_props\t8000\t0.879000\t3023336\n",
+          "stderr": "",
+          "host_start": {
+            "utc": "2026-12-11T07:54:02.779721+00:00",
+            "load_average": [
+              4.19189453125,
+              3.69091796875,
+              3.39306640625
+            ],
+            "cpu_frequency": {
+              "scaling_governor": "powersave",
+              "scaling_cur_freq": "4526383",
+              "cpuinfo_max_freq": "4900000"
+            }
+          },
+          "host_end": {
+            "utc": "2026-12-11T07:54:16.950405+00:00",
+            "load_average": [
+              4.14892578125,
+              3.70703125,
+              3.4033203125
+            ],
+            "cpu_frequency": {
+              "scaling_governor": "powersave",
+              "scaling_cur_freq": "4597796",
+              "cpuinfo_max_freq": "4900000"
+            }
+          }
+        },
+        {
+          "run": 5,
+          "runtime": "baseline",
+          "stdout": "BENCH\tdirect_call\t160000\t0.003762\t906539\nBENCH\tbranch_call\t160000\t0.003006\t679960\nBENCH\tfloat_call\t160000\t0.003425\t5.0551181102362204\nBENCH\tnumeric_loop\t160000\t0.005888\t476967365\nBENCH\tvector\t8000\t3.541625\t0.031420930054158067\nBENCH\tdynamic_member\t8000\t0.280625\t468468\nBENCH\tdynamic_key_get_set\t8000\t0.021875\t1035873\nBENCH\tobject_member_write_fallback\t8000\t0.040875\t916932\nBENCH\tarray_append\t8000\t0.028875\t1089696\nBENCH\tarray_write\t8000\t0.007375\t300880\nBENCH\tarray_read\t160000\t0.001025\t400000\nBENCH\tarray_float\t160000\t0.001756\t320000\nBENCH\tmath_intrinsic\t8000\t0.026125\t120825.09441420523\nBENCH\tmath_variable\t8000\t0.046375\t15622.42768469596\nBENCH\tmatrix\t8000\t0.062375\t-0.4681957443995195\nBENCH\tmandelbrot\t8000\t0.726625\t88833\nBENCH\tnbody_step\t8000\t1.716750\t-90.657085367556448\nBENCH\tsieve_primes\t8000\t2.970250\t3122882\nBENCH\tgcd_collatz\t8000\t0.114375\t331309\nBENCH\trk4_oscillator\t8000\t0.545500\t-9.8170577759849671\nBENCH\tbitwise_crc32\t8000\t3.246500\t261382314\nBENCH\theapsort_small\t8000\t13.516750\t661412833\nBENCH\tfsm_dispatch\t8000\t3.133125\t1062971\nBENCH\tbiquad_dsp\t8000\t0.266000\t1322.3922802610984\nBENCH\trecursive_tak\t8000\t22.222500\t18666\nBENCH\tfft_radix2\t8000\t17.544375\t512000\nBENCH\tray_sphere\t8000\t0.500500\t604.09216626556247\nBENCH\tlevenshtein_dp\t8000\t16.133375\t74667\nBENCH\tclosure_map_reduce\t8000\t0.703500\t6719168\nBENCH\tstring_hash_parse\t8000\t0.426000\t383458000\nBENCH\tstring_concat_build\t8000\t0.662250\t1933000\nBENCH\tstring_slice_search\t8000\t0.946125\t8330000\nBENCH\tstring_case_ascii\t8000\t0.143500\t2660000\nBENCH\tstring_split_join\t8000\t0.355000\t2848000\nBENCH\tstring_glob_match\t8000\t3.675500\t28000\nBENCH\tstring_rle_encode\t8000\t1.279750\t2026000\nBENCH\tbinary_search\t8000\t4.485375\t554670\nBENCH\thash_table_churn\t8000\t0.578250\t128304000\nBENCH\tbfs_grid_path\t8000\t9.954000\t112000\nBENCH\tlu_solve_4x4\t8000\t2.435000\t44426.233536931089\nBENCH\tshunting_yard_eval\t8000\t3.384375\t294000\nBENCH\tjson_mini_parse\t8000\t7.065875\t869071312\nBENCH\tini_config_parse\t8000\t2.140000\t8724000\nBENCH\tbytecode_stack_vm\t8000\t20.179875\t9968000\nBENCH\tdijkstra_small\t8000\t11.311625\t1107500\nBENCH\tknapsack_01_dp\t8000\t16.241625\t1466000\nBENCH\tlz77_compress\t8000\t12.975375\t21050000\nBENCH\tbase64_roundtrip\t8000\t2.916000\t2861667\nBENCH\tmergesort_int\t8000\t30.672750\t210144566\nBENCH\tregex_nfa_match\t8000\t17.197625\t20000\nBENCH\too_shapes_polymorphic\t8000\t0.796250\t837.48890557446782\nBENCH\too_entity_simulation\t8000\t11.442500\t192.13534193116365\nBENCH\too_expr_ast_eval\t8000\t1.266625\t9676250\nBENCH\too_bank_ledger\t8000\t0.450875\t195567\nBENCH\too_ring_queue\t8000\t3.098500\t98312387\nBENCH\too_state_machine\t8000\t0.211125\t1010227509\nBENCH\too_bst_dynamic\t8000\t0.379500\t176520\nBENCH\too_lru_cache\t8000\t0.586000\t7123311\nBENCH\too_particle_pool\t8000\t1.354750\t136.17609922826011\nBENCH\too_dynamic_ast\t8000\t1.136125\t33752000\nBENCH\too_scene_graph\t8000\t2.824250\t41.625000000000291\nBENCH\too_method_loop\t8000\t1.683250\t123.08053999473307\nBENCH\tforeach_array_table\t8000\t0.434750\t145076024\nBENCH\ttable_nested_index\t8000\t0.151375\t4583120\nBENCH\ttemplate_render\t8000\t1.183125\t2623000\nBENCH\tclosure_stateful_prng\t8000\t0.162875\t12262351\nBENCH\tclosure_event_bus\t8000\t0.148375\t158446592\nBENCH\tarray_higher_order\t8000\t2.663750\t24507752\nBENCH\tgrid_2d_life\t8000\t8.518750\t100948\nBENCH\tarray_sort_objects\t8000\t4.951500\t6054781\nBENCH\trecursive_descent_expr\t8000\t2.921125\t626000\nBENCH\tquicksort_recursive\t8000\t3.885000\t65874560\nBENCH\tdefault_params_varargs\t8000\t0.546375\t203942304\nBENCH\ttry_catch_hot_guard\t8000\t0.285250\t9718417\nBENCH\tgenerator_stream\t8000\t1.051625\t57467520\nBENCH\tdelegate_proxy_props\t8000\t0.867125\t3023336\n",
+          "stderr": "",
+          "host_start": {
+            "utc": "2026-12-11T07:54:16.950691+00:00",
+            "load_average": [
+              4.14892578125,
+              3.70703125,
+              3.4033203125
+            ],
+            "cpu_frequency": {
+              "scaling_governor": "powersave",
+              "scaling_cur_freq": "4597796",
+              "cpuinfo_max_freq": "4900000"
+            }
+          },
+          "host_end": {
+            "utc": "2026-12-11T07:54:31.054254+00:00",
+            "load_average": [
+              4.115234375,
+              3.7216796875,
+              3.41357421875
+            ],
+            "cpu_frequency": {
+              "scaling_governor": "powersave",
+              "scaling_cur_freq": "4600000",
+              "cpuinfo_max_freq": "4900000"
+            }
+          }
+        },
+        {
+          "run": 5,
+          "runtime": "candidate",
+          "stdout": "BENCH\tdirect_call\t160000\t0.006562\t906539\nBENCH\tbranch_call\t160000\t0.004463\t679960\nBENCH\tfloat_call\t160000\t0.002194\t5.0551181102362204\nBENCH\tnumeric_loop\t160000\t0.009906\t476967365\nBENCH\tvector\t8000\t2.834375\t0.031420930054158067\nBENCH\tdynamic_member\t8000\t0.240125\t468468\nBENCH\tdynamic_key_get_set\t8000\t0.049625\t1035873\nBENCH\tobject_member_write_fallback\t8000\t0.136625\t916932\nBENCH\tarray_append\t8000\t0.008375\t1089696\nBENCH\tarray_write\t8000\t0.015750\t300880\nBENCH\tarray_read\t160000\t0.009338\t400000\nBENCH\tarray_float\t160000\t0.012050\t320000\nBENCH\tmath_intrinsic\t8000\t0.014875\t120825.09441420523\nBENCH\tmath_variable\t8000\t0.039375\t15622.42768469596\nBENCH\tmatrix\t8000\t0.513500\t-0.4681957443995195\nBENCH\tmandelbrot\t8000\t0.038000\t88833\nBENCH\tnbody_step\t8000\t0.134000\t-90.657085367556448\nBENCH\tsieve_primes\t8000\t0.130375\t3122882\nBENCH\tgcd_collatz\t8000\t0.086750\t331309\nBENCH\trk4_oscillator\t8000\t0.360500\t-9.8170577759849671\nBENCH\tbitwise_crc32\t8000\t0.042500\t261382314\nBENCH\theapsort_small\t8000\t1.030125\t661412833\nBENCH\tfsm_dispatch\t8000\t0.068625\t1062971\nBENCH\tbiquad_dsp\t8000\t0.108250\t1322.3922802610984\nBENCH\trecursive_tak\t8000\t1.049875\t18666\nBENCH\tfft_radix2\t8000\t0.596500\t512000\nBENCH\tray_sphere\t8000\t0.017250\t604.09216626556247\nBENCH\tlevenshtein_dp\t8000\t0.478250\t74667\nBENCH\tclosure_map_reduce\t8000\t0.043750\t6719168\nBENCH\tstring_hash_parse\t8000\t0.028750\t383458000\nBENCH\tstring_concat_build\t8000\t0.084625\t1933000\nBENCH\tstring_slice_search\t8000\t0.086250\t8330000\nBENCH\tstring_case_ascii\t8000\t0.025250\t2660000\nBENCH\tstring_split_join\t8000\t0.062500\t2848000\nBENCH\tstring_glob_match\t8000\t0.284750\t28000\nBENCH\tstring_rle_encode\t8000\t0.171875\t2026000\nBENCH\tbinary_search\t8000\t0.163000\t554670\nBENCH\thash_table_churn\t8000\t0.063250\t128304000\nBENCH\tbfs_grid_path\t8000\t0.414875\t112000\nBENCH\tlu_solve_4x4\t8000\t0.084750\t44426.233536931089\nBENCH\tshunting_yard_eval\t8000\t0.143125\t294000\nBENCH\tjson_mini_parse\t8000\t0.175000\t869071312\nBENCH\tini_config_parse\t8000\t0.126000\t8724000\nBENCH\tbytecode_stack_vm\t8000\t0.705875\t9968000\nBENCH\tdijkstra_small\t8000\t0.416625\t1107500\nBENCH\tknapsack_01_dp\t8000\t1.085250\t1466000\nBENCH\tlz77_compress\t8000\t0.700000\t21050000\nBENCH\tbase64_roundtrip\t8000\t0.090500\t2861667\nBENCH\tmergesort_int\t8000\t2.737250\t210144566\nBENCH\tregex_nfa_match\t8000\t0.606125\t20000\nBENCH\too_shapes_polymorphic\t8000\t0.015875\t837.48890557446782\nBENCH\too_entity_simulation\t8000\t0.157125\t192.13534193116365\nBENCH\too_expr_ast_eval\t8000\t0.001875\t9676250\nBENCH\too_bank_ledger\t8000\t0.040500\t195567\nBENCH\too_ring_queue\t8000\t0.090000\t98312387\nBENCH\too_state_machine\t8000\t0.003125\t1010227509\nBENCH\too_bst_dynamic\t8000\t0.008750\t176520\nBENCH\too_lru_cache\t8000\t0.022250\t7123311\nBENCH\too_particle_pool\t8000\t0.047750\t136.17609922826011\nBENCH\too_dynamic_ast\t8000\t0.577375\t33752000\nBENCH\too_scene_graph\t8000\t0.910875\t41.625000000000291\nBENCH\too_method_loop\t8000\t0.238500\t123.08053999473307\nBENCH\tforeach_array_table\t8000\t0.016375\t145076024\nBENCH\ttable_nested_index\t8000\t0.009000\t4583120\nBENCH\ttemplate_render\t8000\t0.242500\t2623000\nBENCH\tclosure_stateful_prng\t8000\t0.001500\t12262351\nBENCH\tclosure_event_bus\t8000\t0.006750\t158446592\nBENCH\tarray_higher_order\t8000\t0.034875\t24507752\nBENCH\tgrid_2d_life\t8000\t0.353250\t100948\nBENCH\tarray_sort_objects\t8000\t0.276500\t6054781\nBENCH\trecursive_descent_expr\t8000\t0.063375\t626000\nBENCH\tquicksort_recursive\t8000\t0.350625\t65874560\nBENCH\tdefault_params_varargs\t8000\t0.003000\t203942304\nBENCH\ttry_catch_hot_guard\t8000\t0.003000\t9718417\nBENCH\tgenerator_stream\t8000\t0.005250\t57467520\nBENCH\tdelegate_proxy_props\t8000\t0.001375\t3023336\n",
+          "stderr": "",
+          "host_start": {
+            "utc": "2026-12-11T07:54:31.054528+00:00",
+            "load_average": [
+              4.115234375,
+              3.7216796875,
+              3.41357421875
+            ],
+            "cpu_frequency": {
+              "scaling_governor": "powersave",
+              "scaling_cur_freq": "4600000",
+              "cpuinfo_max_freq": "4900000"
+            }
+          },
+          "host_end": {
+            "utc": "2026-12-11T07:54:34.887950+00:00",
+            "load_average": [
+              4.115234375,
+              3.7216796875,
+              3.41357421875
+            ],
+            "cpu_frequency": {
+              "scaling_governor": "powersave",
+              "scaling_cur_freq": "4599953",
+              "cpuinfo_max_freq": "4900000"
+            }
+          }
+        }
+      ]
+    }
+  },
+  "direct_native_probe": {
+    "llvm": {
+      "samples": {
+        "numeric": [
+          {
+            "compile_us": 4915.718,
+            "first_native_us": 394.154,
+            "warm_ns_per_iteration": 9.72,
+            "release_us": 4.563
+          },
+          {
+            "compile_us": 4946.346,
+            "first_native_us": 385.75,
+            "warm_ns_per_iteration": 9.66,
+            "release_us": 3.665
+          },
+          {
+            "compile_us": 2317.629,
+            "first_native_us": 390.512,
+            "warm_ns_per_iteration": 9.71,
+            "release_us": 3.138
+          },
+          {
+            "compile_us": 2382.438,
+            "first_native_us": 395.436,
+            "warm_ns_per_iteration": 9.897,
+            "release_us": 3.301
+          },
+          {
+            "compile_us": 2373.334,
+            "first_native_us": 396.146,
+            "warm_ns_per_iteration": 9.897,
+            "release_us": 3.242
+          }
+        ],
+        "calls": [
+          {
+            "compile_us": 5703.118,
+            "first_native_us": 200.71,
+            "warm_ns_per_iteration": 5.053,
+            "release_us": 3.982
+          },
+          {
+            "compile_us": 4768.889,
+            "first_native_us": 200.762,
+            "warm_ns_per_iteration": 5.027,
+            "release_us": 3.919
+          },
+          {
+            "compile_us": 2813.323,
+            "first_native_us": 201.278,
+            "warm_ns_per_iteration": 5.049,
+            "release_us": 3.269
+          },
+          {
+            "compile_us": 2806.252,
+            "first_native_us": 200.664,
+            "warm_ns_per_iteration": 5.019,
+            "release_us": 3.363
+          },
+          {
+            "compile_us": 2817.299,
+            "first_native_us": 204.697,
+            "warm_ns_per_iteration": 5.043,
+            "release_us": 3.452
+          }
+        ],
+        "branches": [
+          {
+            "compile_us": 4728.456,
+            "first_native_us": 87.459,
+            "warm_ns_per_iteration": 2.185,
+            "release_us": 3.608
+          },
+          {
+            "compile_us": 4723.971,
+            "first_native_us": 87.491,
+            "warm_ns_per_iteration": 2.184,
+            "release_us": 3.754
+          },
+          {
+            "compile_us": 3081.289,
+            "first_native_us": 89.379,
+            "warm_ns_per_iteration": 2.232,
+            "release_us": 3.113
+          },
+          {
+            "compile_us": 3091.549,
+            "first_native_us": 89.373,
+            "warm_ns_per_iteration": 2.232,
+            "release_us": 3.086
+          },
+          {
+            "compile_us": 3018.297,
+            "first_native_us": 87.417,
+            "warm_ns_per_iteration": 2.185,
+            "release_us": 2.903
+          }
+        ],
+        "floats": [
+          {
+            "compile_us": 3427.826,
+            "first_native_us": 87.671,
+            "warm_ns_per_iteration": 2.188,
+            "release_us": 3.43
+          },
+          {
+            "compile_us": 3429.488,
+            "first_native_us": 87.716,
+            "warm_ns_per_iteration": 2.188,
+            "release_us": 3.365
+          },
+          {
+            "compile_us": 2595.726,
+            "first_native_us": 89.411,
+            "warm_ns_per_iteration": 2.232,
+            "release_us": 2.997
+          },
+          {
+            "compile_us": 2540.492,
+            "first_native_us": 87.779,
+            "warm_ns_per_iteration": 2.188,
+            "release_us": 2.952
+          },
+          {
+            "compile_us": 2554.809,
+            "first_native_us": 87.537,
+            "warm_ns_per_iteration": 2.188,
+            "release_us": 2.957
+          }
+        ],
+        "array_read": [
+          {
+            "compile_us": 3545.293,
+            "first_native_us": 8.777,
+            "warm_ns_per_iteration": 0.204,
+            "release_us": 3.286
+          },
+          {
+            "compile_us": 3563.841,
+            "first_native_us": 8.914,
+            "warm_ns_per_iteration": 0.212,
+            "release_us": 3.195
+          },
+          {
+            "compile_us": 2631.173,
+            "first_native_us": 3.84,
+            "warm_ns_per_iteration": 0.088,
+            "release_us": 2.741
+          },
+          {
+            "compile_us": 2633.219,
+            "first_native_us": 4.566,
+            "warm_ns_per_iteration": 0.11,
+            "release_us": 2.8
+          },
+          {
+            "compile_us": 2639.951,
+            "first_native_us": 4.555,
+            "warm_ns_per_iteration": 0.109,
+            "release_us": 2.73
+          }
+        ],
+        "array_float": [
+          {
+            "compile_us": 3440.255,
+            "first_native_us": 25.253,
+            "warm_ns_per_iteration": 0.63,
+            "release_us": 3.234
+          },
+          {
+            "compile_us": 3443.497,
+            "first_native_us": 25.289,
+            "warm_ns_per_iteration": 0.63,
+            "release_us": 3.244
+          },
+          {
+            "compile_us": 2609.344,
+            "first_native_us": 24.875,
+            "warm_ns_per_iteration": 0.625,
+            "release_us": 2.744
+          },
+          {
+            "compile_us": 2581.299,
+            "first_native_us": 24.955,
+            "warm_ns_per_iteration": 0.623,
+            "release_us": 2.676
+          },
+          {
+            "compile_us": 2597.626,
+            "first_native_us": 24.948,
+            "warm_ns_per_iteration": 0.624,
+            "release_us": 2.668
+          }
+        ],
+        "array_write": [
+          {
+            "compile_us": 7950.916,
+            "first_native_us": 188.576,
+            "warm_ns_per_iteration": 4.922,
+            "release_us": 3.798
+          },
+          {
+            "compile_us": 7109.107,
+            "first_native_us": 190.153,
+            "warm_ns_per_iteration": 4.701,
+            "release_us": 3.741
+          },
+          {
+            "compile_us": 2789.88,
+            "first_native_us": 87.504,
+            "warm_ns_per_iteration": 2.471,
+            "release_us": 3.108
+          },
+          {
+            "compile_us": 2820.48,
+            "first_native_us": 90.793,
+            "warm_ns_per_iteration": 2.519,
+            "release_us": 3.225
+          },
+          {
+            "compile_us": 2778.746,
+            "first_native_us": 87.464,
+            "warm_ns_per_iteration": 2.473,
+            "release_us": 3.239
+          }
+        ]
+      },
+      "declined": []
+    },
+    "x64": {
+      "samples": {
+        "numeric": [
+          {
+            "compile_us": 17.954,
+            "first_native_us": 266.644,
+            "warm_ns_per_iteration": 5.906,
+            "release_us": 1.226
+          },
+          {
+            "compile_us": 11.72,
+            "first_native_us": 259.694,
+            "warm_ns_per_iteration": 5.945,
+            "release_us": 0.857
+          },
+          {
+            "compile_us": 11.76,
+            "first_native_us": 268.557,
+            "warm_ns_per_iteration": 6.022,
+            "release_us": 0.891
+          },
+          {
+            "compile_us": 12.379,
+            "first_native_us": 263.536,
+            "warm_ns_per_iteration": 6.023,
+            "release_us": 1.022
+          },
+          {
+            "compile_us": 11.194,
+            "first_native_us": 259.048,
+            "warm_ns_per_iteration": 5.893,
+            "release_us": 0.85
+          }
+        ],
+        "calls": [
+          {
+            "compile_us": 20.761,
+            "first_native_us": 207.076,
+            "warm_ns_per_iteration": 4.622,
+            "release_us": 1.637
+          },
+          {
+            "compile_us": 12.677,
+            "first_native_us": 164.934,
+            "warm_ns_per_iteration": 3.494,
+            "release_us": 0.843
+          },
+          {
+            "compile_us": 13.377,
+            "first_native_us": 166.955,
+            "warm_ns_per_iteration": 3.57,
+            "release_us": 0.946
+          },
+          {
+            "compile_us": 13.489,
+            "first_native_us": 174.224,
+            "warm_ns_per_iteration": 3.57,
+            "release_us": 0.835
+          },
+          {
+            "compile_us": 12.871,
+            "first_native_us": 161.376,
+            "warm_ns_per_iteration": 3.492,
+            "release_us": 0.854
+          }
+        ],
+        "branches": [
+          {
+            "compile_us": 22.398,
+            "first_native_us": 201.744,
+            "warm_ns_per_iteration": 4.383,
+            "release_us": 1.307
+          },
+          {
+            "compile_us": 11.618,
+            "first_native_us": 94.212,
+            "warm_ns_per_iteration": 2.19,
+            "release_us": 0.789
+          },
+          {
+            "compile_us": 14.19,
+            "first_native_us": 110.065,
+            "warm_ns_per_iteration": 2.245,
+            "release_us": 0.923
+          },
+          {
+            "compile_us": 14.072,
+            "first_native_us": 107.761,
+            "warm_ns_per_iteration": 2.243,
+            "release_us": 0.806
+          },
+          {
+            "compile_us": 13.506,
+            "first_native_us": 94.496,
+            "warm_ns_per_iteration": 2.212,
+            "release_us": 0.877
+          }
+        ],
+        "floats": [
+          {
+            "compile_us": 14.975,
+            "first_native_us": 105.0,
+            "warm_ns_per_iteration": 2.62,
+            "release_us": 1.256
+          },
+          {
+            "compile_us": 8.911,
+            "first_native_us": 61.72,
+            "warm_ns_per_iteration": 1.528,
+            "release_us": 0.776
+          },
+          {
+            "compile_us": 9.138,
+            "first_native_us": 63.117,
+            "warm_ns_per_iteration": 1.562,
+            "release_us": 0.809
+          },
+          {
+            "compile_us": 8.964,
+            "first_native_us": 63.101,
+            "warm_ns_per_iteration": 1.562,
+            "release_us": 0.845
+          },
+          {
+            "compile_us": 9.556,
+            "first_native_us": 63.084,
+            "warm_ns_per_iteration": 1.561,
+            "release_us": 1.062
+          }
+        ],
+        "array_read": [
+          {
+            "compile_us": 13.553,
+            "first_native_us": 105.188,
+            "warm_ns_per_iteration": 2.62,
+            "release_us": 1.292
+          },
+          {
+            "compile_us": 7.77,
+            "first_native_us": 49.133,
+            "warm_ns_per_iteration": 1.201,
+            "release_us": 0.746
+          },
+          {
+            "compile_us": 7.826,
+            "first_native_us": 50.365,
+            "warm_ns_per_iteration": 1.228,
+            "release_us": 0.796
+          },
+          {
+            "compile_us": 7.821,
+            "first_native_us": 50.257,
+            "warm_ns_per_iteration": 1.228,
+            "release_us": 0.755
+          },
+          {
+            "compile_us": 8.075,
+            "first_native_us": 50.369,
+            "warm_ns_per_iteration": 1.228,
+            "release_us": 0.82
+          }
+        ],
+        "array_write": [
+          {
+            "compile_us": 23.274,
+            "first_native_us": 511.437,
+            "warm_ns_per_iteration": 12.932,
+            "release_us": 1.35
+          },
+          {
+            "compile_us": 14.002,
+            "first_native_us": 264.803,
+            "warm_ns_per_iteration": 6.681,
+            "release_us": 0.888
+          },
+          {
+            "compile_us": 14.216,
+            "first_native_us": 269.043,
+            "warm_ns_per_iteration": 6.801,
+            "release_us": 0.839
+          },
+          {
+            "compile_us": 14.18,
+            "first_native_us": 269.348,
+            "warm_ns_per_iteration": 6.836,
+            "release_us": 0.849
+          },
+          {
+            "compile_us": 15.91,
+            "first_native_us": 269.15,
+            "warm_ns_per_iteration": 6.826,
+            "release_us": 1.268
+          }
+        ]
+      },
+      "declined": [
+        "array_float: unsupported instruction or operand combination"
+      ]
+    }
+  },
+  "write_log_us_per_invocation": {
+    "llvm": {
+      "distinct_1000": [
+        12.5,
+        12.4,
+        6.7,
+        6.7,
+        7.0
+      ],
+      "distinct_8000": [
+        98.5,
+        98.0,
+        51.8,
+        53.4,
+        51.4
+      ],
+      "distinct_16000": [
+        196.7,
+        196.9,
+        114.6,
+        103.9,
+        102.0
+      ],
+      "repeated_1000": [
+        13.1,
+        12.9,
+        7.1,
+        7.6,
+        7.5
+      ],
+      "repeated_8000": [
+        100.9,
+        101.1,
+        56.9,
+        55.1,
+        52.0
+      ],
+      "repeated_16000": [
+        201.3,
+        197.8,
+        106.6,
+        110.1,
+        108.1
+      ]
+    },
+    "x64": {
+      "distinct_1000": [
+        37.1,
+        21.0,
+        21.1,
+        21.0,
+        21.5
+      ],
+      "distinct_8000": [
+        314.8,
+        190.9,
+        185.3,
+        184.0,
+        182.0
+      ],
+      "distinct_16000": [
+        1053.4,
+        684.0,
+        674.5,
+        668.0,
+        677.8
+      ],
+      "repeated_1000": [
+        14.7,
+        9.0,
+        8.6,
+        8.8,
+        8.9
+      ],
+      "repeated_8000": [
+        88.6,
+        47.8,
+        50.5,
+        47.7,
+        50.2
+      ],
+      "repeated_16000": [
+        176.8,
+        96.8,
+        96.2,
+        104.8,
+        95.5
+      ]
+    }
+  },
+  "case_source_sha256": {
+    "direct_call": "dfbee5931b46a4c7871d0911083b8f727cc89d61611ec650236680cf98556634",
+    "branch_call": "0497e530c3e54eff52fc93d4f4e477a19695f9cbaa60ee61ad9c1ca3a02cb169",
+    "float_call": "53eb20798bf369b587a7f960e505c4a64777719f9a22f0306763dfadabf1aa6f",
+    "numeric_loop": "5f3d7cea2ab86d4f67d71e2cb3dc3a0d0d3e043ab0c1dca9a8b9c0505331f83b",
+    "vector": "27ea543dc4a38c08adf8352553447f7dcff11940c96db4b7b2ee604b02750fda",
+    "dynamic_member": "f1fc5a99ee5728a4d169590e6635baa36597caf2069e62e1db60a1933a85a936",
+    "dynamic_key_get_set": "92fca1f10a5bd450a8d5018f61c11300d9912af2005e2f68d57b16f460bee2cd",
+    "object_member_write_fallback": "28b1a7278150c932151cae8d81d86f61f38bd238306c0665aacea78eda1282ff",
+    "array_append": "efcb3c0637246f387bc0ce4a0c3f98ee0c07150279aa710cf5df0023a1a08410",
+    "array_write": "d8a0f1f798338645630dd776dd03af9384fdf2621fcfc2a1039ca34fc96aab66",
+    "array_read": "8d22236fb8aacfda3b7a974e23d4311a2d56120e36da3a3deb485e7710bd41f0",
+    "array_float": "ed6992d0a34ba18192499b623f0f2b25773afd8287dab42bf532beafd11762c0",
+    "math_intrinsic": "5c631a563239b6be29af2c7b10c2d233ee7c74eb5a74cfeafa427da983ae017c",
+    "math_variable": "47bb8d0f996fbfd99c031017aab15db5a763a7138ecf991677d166a067687641",
+    "matrix": "a7b466d6720524f3a68224bb4728f1f5b304cbbf9169c9583fe431d804653d74",
+    "mandelbrot": "ae3c046c472d29a8f9546b8939e5fa833c347a853e06f5548071cee1551391c3",
+    "nbody_step": "07852bfbf4158e4a9ee74bcf68ee2403cb863f3f8f56b3e5944f674b66c64910",
+    "sieve_primes": "d670316d039989e6a53c69de7d3f56865126e2685e5de058b16942de9116d220",
+    "gcd_collatz": "b404da9c500396912dd594adc385c1eef99f7e07cb5129328eb8b94eb1f1a654",
+    "rk4_oscillator": "2b8023954202a98e084d8238ddb65f6565f6c12fa71a7374dfef51c7f6525279",
+    "bitwise_crc32": "46df0df24fed98fcf8d0c6b38ca98e5d061eb038763cdc3a798ecd5d40e2a4a1",
+    "heapsort_small": "ea3635aa4412defb37ad4d594caf44b50f198299a0d181be65d15eaf9040175a",
+    "fsm_dispatch": "fbc0209dc2eda5d071fdf20d4527ac0723be5fe83599f30976cf7bbdaffbf120",
+    "biquad_dsp": "9ba960393a5e11cc09d18798c082915ae9ff9b8241a9eb125212c1c2cc249eda",
+    "recursive_tak": "b7e0578a2f484dd9aa6532d37938d6a1a16d497dbf4f373c1163cd2531675bee",
+    "fft_radix2": "dd3fd521a91e71c69914aa2d67d1f060ece816038cd03d245ca8b1a270afca34",
+    "ray_sphere": "6704c5a2dc8d5efa0c9ab7dda3c005e3008eb9af2352a684695d9a490e6843b2",
+    "levenshtein_dp": "196b1a7778851bd19e22586714aa1e8e22b626349629f5e30a133675e1f02e21",
+    "closure_map_reduce": "8f9de466e4923b1a29c2c01015b1e20a39068151325fb61d12e40c1261952a5f",
+    "string_hash_parse": "7c003d932a88405efb17734ecd85d52123c7951438a7bf1e5b7e6c119eecb959",
+    "string_concat_build": "abc9826be67e30403dd99652db7301a81fde1366166ecd348d96f08e16b940f5",
+    "string_slice_search": "029be20ef6e93a265c977d5391810e0b45b70a81d71dc9af883014211e21e9ab",
+    "string_case_ascii": "8fc29ac386ab981e031e9fdeb6d27f37699b016b8eb984efcfad447d3241aa57",
+    "string_split_join": "a4397cd51aaa59015dcc4dce40be592253bf699858edffaf0ae43f379158bb7f",
+    "string_glob_match": "5cfc20baa072ac9cd97ed2ead010b5f93ae6be8f53b551fa239d76ea72f69506",
+    "string_rle_encode": "d7f0eb8645c0291dfe35f8513a6d29967e5d8d0eaf2ca683f2c15e4d4d279dd2",
+    "binary_search": "18db52cb48b6662a75420a09cd204ee8a7cf6b7ea1e9a3d53e3f4221ba5b1f71",
+    "hash_table_churn": "6dcada365247a85380e238af380c320c9963c5e2620d591673220a0090c6596b",
+    "bfs_grid_path": "d4f60a1be24d6a9e0d764fa99654071bccc875584422ae5d75da994c3b6f1209",
+    "lu_solve_4x4": "d06d2c173ea7118d523bd1d521a3eb03d0c8a50a198a83fcb8a8066bd4a9eccb",
+    "shunting_yard_eval": "76b7ef7a8883cc55dc1f8c84fef732a45fb644de4aa60c85f7417f5950c853da",
+    "json_mini_parse": "35e460196e24d54c53a575d454604381bb905d5a2f49bcf4d6a24bcc920052ac",
+    "ini_config_parse": "7c3e771a1da954143e4e2bf9097d8b3e01d71605753a85e2e29d8d742320b822",
+    "bytecode_stack_vm": "e2440a89eb5f83b1e7f6ca55e209c6a0e692e0cf86383fa074d2c608fcd5e1b8",
+    "dijkstra_small": "0324c7645dfb333e4e0d4e0e4d8c1445db22047a8d9fa7f58781ac58efa86d12",
+    "knapsack_01_dp": "aab7a5d11e10b167023017450d91957538a181524e6fc413e6801dfba2d83439",
+    "lz77_compress": "da859f00f86f44501ab920ebb4a41b4d409cb0c901e2a32c4cf2fe4535fa586d",
+    "base64_roundtrip": "4c823057f559196557c7595244e3d9f65376dda218c85f9982fc7ec34d82dc99",
+    "mergesort_int": "67337d5869b12da093e6cd46d39307451737402e9b3f6683d0807898e52ff1df",
+    "regex_nfa_match": "8a894230f104861bf9e82df07f9a4177757df41f04da7082fe036e2ab730f52b",
+    "oo_shapes_polymorphic": "7197584c63533b35de18c676ee6998393b60ccdcbcecd4620c4993f07fc638e1",
+    "oo_entity_simulation": "7fa038e59b236dca02cf11a340daede314e86631d0b9ca9d143d745053ef9f3e",
+    "oo_expr_ast_eval": "8cee34f521c953f1609726618bee7576a38cb15da3bc33adad8b28c19cd4db7a",
+    "oo_bank_ledger": "b23f29e7692845a6e79aa73415f9f72e202f41e360933f292dff02ca6528df1b",
+    "oo_ring_queue": "d0fae29514111ec826a5abcac2665641f80c7b7d15877a1f8f74d1d40b54e61b",
+    "oo_state_machine": "b7839711b7440da0c47296f814b1ff53cdcca185c78b05fbb078b423971c915a",
+    "oo_bst_dynamic": "7e0a338ed7864edb2287cb478d469da263a643fd555dd4e7173a6b9b1c493c4a",
+    "oo_lru_cache": "ed8b5751134d82b588292ff30725f53ddc7050678c0d80e9bba979caddc7e3ab",
+    "oo_particle_pool": "7448932c2351310a2b3a8b01ab0cb74f0b9c10170febc7bdf010592d8c030017",
+    "oo_dynamic_ast": "26ee3cfc696ed3ac9df6b6aee11e895a66b10a6b58f06b450acc44478f596fe4",
+    "oo_scene_graph": "f34e1374013d405ddae7b9aae134bd6b3b0e014dc3a8f38636a2351bc040d66f",
+    "oo_method_loop": "fc4e5aa241fdc76bd19135b7a00e6d3cd7aac2a6aed4413ebcff8ccec3494c92",
+    "foreach_array_table": "7fc5ca9d35e1694d310116d49467a8edab5fe16c6c03bdb132286c82c312a86a",
+    "table_nested_index": "a503ed3a7f58ed33586400fa3ed0e296406d501b53ed0070f7e6e0d3baf9e7b7",
+    "template_render": "f8b4e8f08708a4d97e76e9ad94dccc0092db50a750532b064c427095dc57edfc",
+    "closure_stateful_prng": "8f783201e1900ffe0f23536ee2a16c63ff04bfc11420ad50b9e978a110d55152",
+    "closure_event_bus": "6c75b2fd37ae10b827867f6a3ddf77a4d2c3e7fd4dab8655663fc0108ce1aa0e",
+    "array_higher_order": "94ab62830307bd57fd75f7a1c18d453257390cd979f1a14d99a20749edf5b00a",
+    "grid_2d_life": "5b71c857ee7f6ebca756dd0428cb0aba084ac04d63234202cf2fc73880b3a264",
+    "array_sort_objects": "90c3832b1ef468f3b4858f5e90c5effdc8762c5e099f84639deebce59dfd5dac",
+    "recursive_descent_expr": "e21cb5ffa75c024649573ed078d40e90984dbbf7961d1ba65d530e981b8f5467",
+    "quicksort_recursive": "8dc29a9a5c9101a8f644cd0ef7982150a43ffb4e0bcde0df093570fd13cefe02",
+    "default_params_varargs": "e35362403e9c60e1055e8e83b66ff03709cff23800686e227f56041e023c6bd5",
+    "try_catch_hot_guard": "dbdd43b9fd636a30403d96d92cafba30f035f58e6c83e43ece21dc9d7d836827",
+    "generator_stream": "19f706d6b2817163c6f94ebd6e2a57926a1113b2d5b6bdcce71744e5b207a94b",
+    "delegate_proxy_props": "bc440d0e124453c091ca3008f0300e6013c4e52e3817b07354dc889948d0cf9b"
+  }
+}

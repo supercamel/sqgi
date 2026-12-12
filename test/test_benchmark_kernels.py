@@ -1,0 +1,172 @@
+"""Check kernel selection and cross-language results outside the manifest fixtures."""
+import argparse
+import math
+import os
+from pathlib import Path
+import subprocess
+import sys
+import unittest
+
+ROOT = Path(__file__).resolve().parents[1]
+SQGI = os.environ.get('SQGI_BIN')
+sys.path.insert(0, str(ROOT / 'tools'))
+from benchmark_kernels import CASES, FLOAT_KERNELS, persistent_cases, select_kernels, summarize_ratios
+from run_sqgi_node_benchmarks import parse
+
+
+class BenchmarkKernels(unittest.TestCase):
+    def selection(self, group, name=None):
+        args = argparse.Namespace(kernel_set=group, case=name)
+        return select_kernels(argparse.ArgumentParser(), args)
+
+    def test_manifest(self):
+        core = self.selection('core')
+        extended = self.selection('extended')
+        all_cases = self.selection('all')
+        self.assertEqual(len(core), 76)
+        classic = self.selection('classic')
+        steps = self.selection('steps')
+        records = self.selection('records')
+        indexed = self.selection('indexed')
+        trees = self.selection('trees')
+        graphs = self.selection('graphs')
+        pools = self.selection('pools')
+        keys = self.selection('keys')
+        cycles = self.selection('cycles')
+        self.assertEqual(len(classic), 92)
+        self.assertEqual(list(classic), list(core) + list(extended))
+        self.assertEqual(len(all_cases), len(CASES))
+        self.assertEqual(list(self.selection('prior')), list(classic) + list(steps))
+        self.assertEqual(list(self.selection('records104')), list(classic) + list(steps) + list(records))
+        self.assertEqual(list(self.selection('indexed106')), list(self.selection('records104')) + list(indexed))
+        self.assertEqual(list(self.selection('trees108')), list(self.selection('indexed106')) + list(trees))
+        self.assertEqual(list(self.selection('graphs110')), list(self.selection('trees108')) + list(graphs))
+        self.assertEqual(list(self.selection('pools112')), list(self.selection('graphs110')) + list(pools))
+        self.assertEqual(list(self.selection('keys114')), list(self.selection('pools112')) + list(keys))
+        self.assertEqual(list(all_cases), list(self.selection('keys114')) + list(cycles))
+        methods = [c['trace_method'] for c in steps.values() if c['trace_method'] is not None]
+        self.assertEqual(len(set(methods)), len(methods))
+        self.assertEqual(list(self.selection('steps', 'brush_history')), ['brush_history'])
+        for name in all_cases:
+            for ext in ('nut', 'js', 'py', 'hpp'):
+                path = ROOT / 'benchmarks/cases' / name / f'{name}.{ext}'
+                self.assertTrue(path.is_file(), str(path))
+
+    def test_equal_weight(self):
+        cases = {'a': {}, 'b': {}, 'c': {'group': 'extended'}}
+        summary = summarize_ratios(cases, {'a': 0.25, 'b': 1, 'c': 4})
+        self.assertAlmostEqual(summary['all']['geometric_mean'], 1)
+        self.assertAlmostEqual(summary['core']['geometric_mean'], 0.5)
+        self.assertEqual(summary['all']['wins'], 1)
+        self.assertEqual(summary['all']['ties'], 1)
+        self.assertEqual(summary['extended']['median'], 4)
+
+    def test_extended(self):
+        self.compare('extended')
+
+    def test_steps(self):
+        self.compare('steps')
+
+    def test_persistent(self):
+        self.compare('persistent')
+
+    def test_records(self):
+        self.compare('records')
+
+    def test_indexed(self):
+        self.compare('indexed')
+
+    def test_trees(self):
+        self.compare('trees')
+
+    def test_graphs(self):
+        self.compare('graphs')
+
+    def test_pools(self):
+        self.compare('pools')
+
+    def test_keys(self):
+        self.compare('keys')
+
+    def test_cycles(self):
+        self.compare('cycles')
+
+    def compare(self, group):
+        if not SQGI:
+            self.skipTest('run through CTest or set SQGI_BIN to exercise the VM')
+        # Cross the JIT threshold, ring wraps, graph resets and a full pointer cycle.
+        n = 4099
+        if group == 'persistent':
+            cases = persistent_cases()
+            floats = {k for k, c in cases.items() if c['is_float']}
+            python_script = 'benchmarks/persistent/harnesses/python_persistent_runner.py'
+            sqgi_script = 'benchmarks/persistent/harnesses/sqgi_persistent_runner.nut'
+            flags = []
+        else:
+            cases = self.selection(group)
+            floats = FLOAT_KERNELS
+            python_script = 'benchmarks/harnesses/python_runner.py'
+            sqgi_script = 'test/test_jit_perf_correctness.nut'
+            flags = [f'--kernel-set={group}']
+        python = [sys.executable, python_script, str(n), '0', *flags]
+        sqgi = [SQGI, sqgi_script, '--bench', f'--iterations={n}', '--warmups=1', *flags]
+        output = subprocess.check_output(python, cwd=ROOT, text=True)
+        reference = parse(output, len(cases), floats)
+        self.assertEqual(list(reference), list(cases))
+        modes = [('0', '0'), ('1', '0')]
+        if os.environ.get('SQGI_TEST_JIT_BACKEND') == 'x64':
+            modes.append(('1', '1'))
+        for jit, trace in modes:
+            env = dict(os.environ, SQGI_JIT=jit, SQGI_JIT_THRESHOLD='1000', SQGI_JIT_TRACE=trace)
+            result = subprocess.run(sqgi, cwd=ROOT, env=env, text=True, capture_output=True)
+            output = result.stdout + result.stderr
+            self.assertEqual(result.returncode, 0, output[-2000:])
+            rows = parse(result.stdout, len(cases), floats)
+            self.assertEqual(list(rows), list(cases))
+            for name, row in rows.items():
+                with self.subTest(jit=jit, trace=trace, kernel=name):
+                    if trace == '1' and (group in ('records', 'indexed', 'trees', 'graphs', 'pools') or
+                                         (group == 'persistent' and name != 'persist_scene_graph')):
+                        if group == 'persistent':
+                            loop = 'run_persist_float_loop' if name in floats else 'run_persist_int_loop'
+                        else:
+                            loop = cases[name]['native_loop']
+                        graph = group in ('graphs', 'pools') or name in (
+                            'persist_bst_ops', 'persist_lru_cache', 'persist_ecs_particles')
+                        compiler = 'graph' if graph else 'record'
+                        self.assertIn(f'{compiler} loop {loop} ', output)
+                        self.assertIn(f"executed native loop in proto '{loop}'", output)
+                        if group == 'persistent':
+                            self.assertIn(f'executed {compiler} callback {name}_step', output)
+                    if trace == '1' and name in ('persist_ecs_particles', 'persist_scene_graph'):
+                        self.assertIn(f'trace built {name}_step/', output)
+                        self.assertIn(f"executed native proto '{name}_step' by direct call", output)
+                    if trace == '1' and (group == 'keys' or name == 'word_freq_index'):
+                        # A compiled scan alone still leaves table operations in the VM.
+                        self.assertIn(f"executed native proto '{name}_kernel'", output)
+                    if trace == '1' and group == 'cycles':
+                        loop = cases[name]['native_loop']
+                        self.assertIn(f"executed native loop in proto '{loop}'", output)
+                    if trace == '1' and group == 'steps':
+                        # Verify the enclosing loop as well as each eligible
+                        # direct method trace during the initial warmup.
+                        self.assertIn(f"executed native proto '{name}_kernel'", output)
+                        method = cases[name]['trace_method']
+                        if method is not None:
+                            self.assertIn(f'trace built {method}/', output)
+                            self.assertIn(f"executed native proto '{method}' by direct call", output)
+                    self.assertEqual(row['iterations'], n * cases[name]['scale'])
+                    self.assertEqual(row['iterations'], reference[name]['iterations'])
+                    actual = row['checksum']
+                    expected = reference[name]['checksum']
+                    if name in floats:
+                        self.assertTrue(math.isclose(actual, expected, rel_tol=1e-10, abs_tol=1e-10),
+                                        (actual, expected))
+                    else:
+                        self.assertEqual(actual, expected)
+
+
+if __name__ == '__main__':
+    if len(sys.argv) > 1 and not sys.argv[1].startswith('-'):
+        SQGI = str(Path(sys.argv.pop(1)).resolve())
+    unittest.main()

@@ -66,9 +66,10 @@ enum SQMemberCacheKind {
 
 struct SQMemberCache {
     SQMemberCache() : _kind(SQ_MEMBER_CACHE_EMPTY), _index(-1) {}
+    void SetOwner(SQClass *klass);
     void Clear()
     {
-        _owner.Null();
+        SetOwner(NULL);
         _kind = SQ_MEMBER_CACHE_EMPTY;
         _index = -1;
     }

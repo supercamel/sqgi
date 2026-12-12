@@ -37,4 +37,35 @@ c.cancel()
 
 check(fired == 1, "handler connected from async thread must fire, fired=" + fired)
 
+// A detail signal also passes a parameter to the script. Disconnect
+// inside the handler and keep using its captured data after collection.
+async function watch_id(app, state) {
+    local marker = {start = 17}
+    state.marker <- marker.weakref()
+    local function id_changed(pspec) {
+        app.disconnect(state.id)
+        collectgarbage()
+        local total = marker.start
+        for (local i = 0; i < 128; ++i) total += i
+        state.result = total
+        state.name = pspec.name
+        state.calls = state.calls + 1
+    }
+    state.id <- app.connect("notify::application-id", id_changed)
+}
+function check_detail_signal() {
+    local app = Gio.Application.new("org.sqgi.jit.first", 0)
+    local state = {calls = 0, result = 0, name = null}
+    watch_id(app, state)
+    collectgarbage()
+    check(state.marker != null, "registration lost the captured object")
+    app.set_application_id("org.sqgi.jit.second")
+    collectgarbage()
+    app.set_application_id("org.sqgi.jit.third")
+    check(state.calls == 1 && state.result == 8145, "wrong signal count or result")
+    check(state.name == "application-id" || state.name == "application_id", "wrong property name")
+    check(state.marker == null, "disconnected signal retained its capture")
+}
+check_detail_signal()
+
 print("test_signal_async_connect.nut passed\n")

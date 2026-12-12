@@ -390,6 +390,11 @@ static SQRESULT math_leaf(SQUserPointer context, const void *arguments,
     return SQ_OK;
 }
 
+bool sq_stdmath_leaf_matches(SQLEAFFUNCTION leaf, SQUserPointer context, const SQNativeMathSpec *spec)
+{
+    return leaf == math_leaf && context == spec;
+}
+
 #define _DECL_FUNC(name,nparams,tycheck) {_SC(#name),math_##name,nparams,tycheck}
 static const SQRegFunction mathlib_funcs[] = {
     _DECL_FUNC(sqrt,2,_SC(".n")),

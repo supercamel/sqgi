@@ -12,7 +12,9 @@ import shutil
 import statistics
 import subprocess
 import sys
-from run_sqgi_node_benchmarks import FLOAT_KERNELS, parse, positive
+from benchmark_kernels import (FLOAT_KERNELS, MANIFEST, PERSISTENT_MANIFEST, add_kernel_set,
+                               persistent_cases, select_kernels, summarize_ratios)
+from run_sqgi_node_benchmarks import parse, positive
 
 
 def cache_settings(binary):
@@ -52,6 +54,7 @@ def main():
     parser.add_argument('--sqgi-pgo', type=Path, help='also show a separately trained SQGI build')
     parser.add_argument('--sqgi-baseline', type=Path, help='also compare an earlier build with matching options')
     parser.add_argument('--suite', choices=['kernels', 'persistent', 'applications', 'roots'], default='kernels')
+    parser.add_argument('--case', help='run a single kernel from benchmarks/manifest.json')
     parser.add_argument('--seed', type=positive, default=17, help='input seed for the applications suite')
     parser.add_argument('--node', default=shutil.which('node') or 'node')
     parser.add_argument('--gjs', default=shutil.which('gjs') or 'gjs')
@@ -67,7 +70,10 @@ def main():
                         help='enable JIT or measure the interpreter in all SQGI builds')
     parser.add_argument('--cpu', type=int)
     parser.add_argument('--output', type=Path, required=True)
+    add_kernel_set(parser)
     args = parser.parse_args()
+    cases = select_kernels(parser, args)
+    expected_cases = cases
     if args.cpp and args.suite != 'kernels':
         parser.error('--cpp currently supports only --suite kernels')
     binaries = {'sqgi': args.sqgi.resolve()}
@@ -81,14 +87,15 @@ def main():
         sq_script = root / 'benchmarks/harnesses/sqgi_runner.nut'
         js_path = root / 'benchmarks/harnesses/js_runner.js'
         py_path = root / 'benchmarks/harnesses/python_runner.py'
-        expected_count = 76
+        expected_count = len(cases)
         float_kernels = FLOAT_KERNELS
     elif args.suite == 'persistent':
         sq_script = root / 'benchmarks/persistent/harnesses/sqgi_persistent_runner.nut'
         js_path = root / 'benchmarks/persistent/harnesses/js_persistent_runner.js'
         py_path = root / 'benchmarks/persistent/harnesses/python_persistent_runner.py'
-        expected_count = 8
-        float_kernels = {'persist_scene_graph', 'persist_ecs_particles'}
+        expected_cases = persistent_cases()
+        expected_count = len(expected_cases)
+        float_kernels = {k for k, c in expected_cases.items() if c['is_float']}
     else:
         sq_name, port_name, expected_count, float_kernels = {
             'applications': ('bench_application_workloads.nut', 'application_workloads', 8, {'filter_stream'}),
@@ -139,7 +146,24 @@ def main():
             representation='typed fixed fields/arrays; unordered_map string keys; growing vector')
         envs['cpp'] = os.environ.copy()
         commands['cpp'] = [str(binary), str(args.iterations), str(args.warmups)]
-        sources.append(root / 'benchmarks/harnesses/cpp_runner.cpp')
+        sources.extend([root / 'benchmarks/harnesses/cpp_runner.cpp',
+                        root / 'tools/generate_benchmark_registry.py', root / 'tools/benchmark_kernels.py'])
+    if cases:
+        for command in commands.values():
+            command.append(f'--kernel-set={args.kernel_set}')
+            if args.case:
+                command.append(f'--case={args.case}')
+    if expected_cases:
+        manifest = MANIFEST if cases else PERSISTENT_MANIFEST
+        sources.extend([manifest, root / 'benchmarks/harnesses/load_cases.nut'])
+        for name, case in expected_cases.items():
+            for ext in ('nut', 'js', 'py', 'hpp'):
+                if ext != 'hpp' or args.cpp:
+                    sources.append(manifest.parent / 'cases' / name / f'{name}.{ext}')
+            if 'shared_model' in case:
+                model = case['shared_model']
+                for ext in ('nut', 'js'):
+                    sources.append(MANIFEST.parent / 'cases' / model / f'{model}.{ext}')
     names = list(commands)
     prefix = ['taskset', '-c', str(args.cpu)] if args.cpu is not None else []
     metadata = dict(runtimes=runtime_metadata, platform=platform.platform(), runs=args.runs,
@@ -150,6 +174,10 @@ def main():
                     source_hashes={str(p.relative_to(root)): hashlib.sha256(p.read_bytes()).hexdigest()
                                    for p in sources},
                     order='rotating runtime order, one fresh process per runtime per round')
+    if cases:
+        metadata['kernel_set'] = args.kernel_set
+        if args.case:
+            metadata['case'] = args.case
     if args.cpu is not None:
         cpufreq = Path(f'/sys/devices/system/cpu/cpu{args.cpu}/cpufreq')
         metadata['cpu_frequency'] = {key: (cpufreq / key).read_text().strip()
@@ -165,6 +193,9 @@ def main():
     reference_proc = subprocess.run(prefix + reference_command, cwd=root,
         env=dict(envs['sqgi'], SQGI_JIT='0'), text=True, capture_output=True, check=True, timeout=300)
     reference = parse(reference_proc.stdout, expected_count, float_kernels)
+    if expected_cases and (reference.keys() != expected_cases.keys() or any(
+            reference[k]['iterations'] != args.iterations * c['scale'] for k, c in expected_cases.items())):
+        raise ValueError('interpreter results differ from the manifest selection')
     raw.append(dict(runtime='interpreter_reference', command=reference_command,
                     stdout=reference_proc.stdout, stderr=reference_proc.stderr))
     for run in range(args.runs):
@@ -198,10 +229,19 @@ def main():
     print('kernel\t' + '\t'.join(names))
     for kernel, row in medians.items():
         print(kernel + '\t' + '\t'.join(f'{row[name]:.9f}' for name in names))
+    summary = {}
+    if cases:
+        for name in names:
+            if name == 'sqgi':
+                continue
+            summary[name] = summarize_ratios(cases, {k: row[name] for k, row in ratios.items()})
+            for group, row in summary[name].items():
+                print(f"{group}: SQGI/{name} geometric mean {row['geometric_mean']:.3f}x, "
+                      f"SQGI wins {row['wins']}/{row['count']}, ties {row['ties']}")
     metadata['finished_utc'] = datetime.now(timezone.utc).isoformat()
     metadata['load_average_end'] = os.getloadavg() if hasattr(os, 'getloadavg') else None
     args.output.write_text(json.dumps(dict(metadata=metadata, completed_rounds=args.runs, medians=medians,
-        sqgi_over_other_time=ratios, spread=spread, samples=samples, raw=raw), indent=2) + '\n')
+        sqgi_over_other_time=ratios, summary=summary, spread=spread, samples=samples, raw=raw), indent=2) + '\n')
     return 0
 
 

@@ -1,10 +1,10 @@
 # Typed kernels
 
 `sqgi.kernel` compiles a small, explicitly typed Squirrel-aligned language into
-native code for numerical work. Use it for calculations that benefit from
-keeping data in typed arrays and running a complete loop in one call from
-Squirrel. Compilation runs inside the application and reports syntax or type
-errors before the module can be used.
+native code for numerical work and byte-oriented parsing. Run an entire loop
+over typed arrays or the bytes of a Squirrel string in one call. Compilation
+runs inside the application and reports syntax or type errors before the
+module can be used.
 
 ## Build and run
 
@@ -22,8 +22,12 @@ build/sqgi demo/kernels/geometry.nut
 For LLVM outside the normal search paths, set `LLVM_ROOT`, or set
 `SQGI_LLVM_INCLUDE_DIR` and `SQGI_LLVM_LIBRARY` explicitly.
 
-To build without LLVM, select `-DSQGI_KERNEL_BACKEND=NATIVE` and
-`-DSQGI_BYTECODE_JIT_BACKEND=AUTO`. The NATIVE kernel backend supports x86-64
+LLVM is the default bytecode JIT. The handwritten x86-64 and AArch64 bytecode
+backends selected by `-DSQGI_BYTECODE_JIT_BACKEND=AUTO` are deprecated. Existing
+builds can migrate by setting `-DSQGI_BYTECODE_JIT_BACKEND=LLVM`.
+
+For an LLVM-free build with interpreted bytecode, select `-DSQ_ENABLE_JIT=OFF`
+and `-DSQGI_KERNEL_BACKEND=NATIVE`. The NATIVE kernel backend supports x86-64
 and has smaller compilation limits. `sqgi.kernel.backend` reports `"llvm"` or
 `"native"`; `sqgi.kernel.available` reports whether kernels can run on the host.
 If SQGI was built with `SQGI_ENABLE_KERNELS=OFF`, the `sqgi.kernel` table is absent.
@@ -87,6 +91,41 @@ lifetime.
 The [geometry example](https://github.com/supercamel/sqgi/blob/master/demo/kernels/geometry.sqk) also demonstrates
 helper functions and reduction over struct fields.
 
+## Parsing Squirrel strings
+
+Declare a read-only `u8[]` parameter and pass a Squirrel string directly.
+This example finds the first colon and returns its byte offset, or `-1` if
+the string has no colon.
+
+```squirrel
+local parser = sqgi.kernel.compile(@"
+    export function separator(text: u8[]): i64 {
+        for (local i = 0; i < text.len(); i++) {
+            if (text[i] == 58) { return i }
+        }
+        return -1
+    }
+")
+assert(parser.separator("key:value") == 3)
+assert(parser.separator("") == -1)
+```
+
+- `text.len()` counts bytes, including embedded zeroes. UTF-8 characters can
+  occupy several bytes. Each indexed read produces an `i64` in `0..255`.
+  The usual bounds checks apply and the terminating zero is outside the buffer.
+- `u8[]` accepts any string length, including zero. Use `u8[N]` to require
+  exactly `N` bytes. Helpers and methods accept both forms. The optional
+  `in` modifier makes read-only access explicit.
+- Synchronous calls borrow the string without copying. Each async byte
+  argument is copied once into worker-owned storage before dispatch. The
+  worker can finish even if the caller releases its string.
+- Only Squirrel strings supply byte buffers. Kernels cannot write to them,
+  declare `inout` byte parameters or use `u8` for scalar values, return types,
+  fields or local storage. Use an `i64[]` output array for parsed numbers.
+
+Run `build/sqgi demo/kernels/parse_ipv4.nut` for a
+[complete IPv4 parser](https://github.com/supercamel/sqgi/blob/master/demo/kernels/parse_ipv4.sqk).
+
 ## Splitting modules with `import`
 
 Kernel modules loaded from files can split shared types, constants, and helpers
@@ -130,7 +169,8 @@ for backward compatibility.
   runtime-sized arrays (`a: T[]`), struct references (`s: StructName`, in
   helpers), and class references (`c: ClassName`). Borrowed parameters default
   to read-only (`in`); prefix with `inout` for mutable access (explicit `in` is
-  also accepted). Arrays expose `a.len()`.
+  also accepted). Arrays expose `a.len()`. [Byte buffers](#parsing-squirrel-strings)
+  are always read-only.
 - **Locals**: `local x = expr` (type inferred from initializer) or
   `local x: Type = expr`; zero-initialized local classes (`local c: Counter`)
   and fixed-size scalar/struct arrays (`local buf: f64[16]`); nested lexical
@@ -165,9 +205,9 @@ Full-width signed values can enter through arguments; the minimum `i64` decimal
 literal is not yet supported because unary minus follows positive-literal range
 checking.
 
-Not implemented: other numeric widths, casts, bitwise operators,
+Not implemented: other scalar widths, casts, bitwise operators,
 nested structs, struct values, runtime-sized local/multidimensional
-arrays, `break`, `continue`, forward calls, tables, inheritance, strings,
+arrays, `break`, `continue`, forward calls, tables, inheritance, managed string operations,
 non-math intrinsics, pointers, managed heap allocation inside kernels,
 callbacks, foreign calls, threads or GPU execution.
 These produce compilation errors rather than interpreter fallback.
@@ -181,7 +221,7 @@ values are distinct: pass `2.0` to an `f64` parameter. Buffers must originate fr
 the same compiled module and match the declared type. Fixed array parameters
 require an exact extent; runtime-sized parameters accept any allocated length.
 
-No implicit copies occur on a kernel call. Per-element `set`/`get` conversion is
+Module arrays pass by reference. Per-element `set`/`get` conversion is
 explicit and can be expensive: retain typed arrays between calls. There are no
 views, bulk transfers or foreign-buffer adapters yet.
 

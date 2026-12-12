@@ -14,14 +14,15 @@ LLVM needs development headers and its shared library; see the
 uses the dependency-free x64 emitter instead. No MSYS2 shell is required on
 Windows: run the built `sqgi.exe` from the repository root in PowerShell.
 
-Each `.nut` script loads its matching `.sqk`, allocates typed buffers, runs native
-code, and checks the result against a Squirrel calculation. The numerical `.sqk` files are also loaded by the C++ differential tests and
+Each `.nut` script loads its matching `.sqk`, runs native code and checks the
+result. The numerical `.sqk` files are also loaded by the C++ differential tests and
 the [benchmark suite](../benchmarks/kernels/README.md). Typed objects have
 dedicated language/integration tests and a separate benchmark.
 
 | Demo | What it exercises | Capacity/layout |
 | --- | --- | --- |
 | `compiled_workflow.nut` | Whole single-object simulation, native local objects and scratch arrays | One oscillator and four local doubles |
+| `parse_ipv4.nut` | Validate dotted decimal octets and pack an IPv4 address into an integer | Read-only `u8[]` borrowed from a Squirrel string |
 | `typed_objects.nut` | Persistent controller class, scalar methods and compiled method chains | Runtime-sized arrays, including empty arrays |
 | `geometry.nut` | Struct transforms, processing 600 vertices in batches | 256 `Vec3` per batch |
 | `reductions.nut` | Sum, dot product, prefix sums, empty input | 1,024 doubles |

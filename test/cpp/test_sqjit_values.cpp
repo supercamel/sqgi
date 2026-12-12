@@ -55,7 +55,8 @@ int main()
             "function ne(x) { return x != 1 }\n"
             "function moved(x) { local b=x==1; local c=b; return c }\n"
             "function marker(x) { return x }\n"
-            "function region(n) { marker(0); local b=false; for(local i=0;i<n;i++) b=i==3; return marker(b) }\n"
+            // Keep the frame in the VM even when marker calls can be inlined.
+            "function region(n) { local kind=typeof n; marker(0); local b=false; for(local i=0;i<n;i++) b=i==3; return marker(b) }\n"
             "function stores(a,t,x) { a[0]=x==1; t.value=x!=1; return a[0] }\n"
             "function arithmetic(x) { return (x==1)+2 }\n"
             "function arithmetic_float(x) { return (x==1)+2.0 }\n"

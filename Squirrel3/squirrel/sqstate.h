@@ -140,6 +140,7 @@ public:
     bool _debuginfo;
     bool _notifyallexceptions;
     SQUnsignedInteger _jit_class_epoch;
+    SQUnsignedInteger _jit_member_epoch;
     SQUserPointer _foreignptr;
     SQRELEASEHOOK _releasehook;
 private:

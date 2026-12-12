@@ -2416,10 +2416,10 @@ static int generated_constant_division()
             if(enabled) {
                 SQFunctionProto *p=_closure(named(v,_SC("private_loop_constant")))->_function;
                 SQJitObservation route={};
-                CHECK(p->_jit && p->_jit->_loop_code.Entry() && sqjit_observe_proto(p,route) && route.loop.successes>0,
+                CHECK(p->_jit && p->_jit->_first_loop.code.Entry() && sqjit_observe_proto(p,route) && route.loop.successes>0,
                     "constant arithmetic executes the separate private loop artifact");
-                if(p->_jit && p->_jit->_loop_code.Entry()) {
-                    const SQJitCode &code=p->_jit->_loop_code;
+                if(p->_jit && p->_jit->_first_loop.code.Entry()) {
+                    const SQJitCode &code=p->_jit->_first_loop.code;
                     bool hardware=false,high=false;
                     for(SQInteger offset=0;offset<code.MappedSize();offset+=4) {
                         uint32_t word;memcpy(&word,(const unsigned char *)code.Entry()+offset,4);

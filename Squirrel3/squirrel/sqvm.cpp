@@ -19,7 +19,12 @@
 #ifdef SQ_ENABLE_JIT
 #include "jit/sqjit.h"
 #include "jit/sqjit_feedback.h"
+#if SQJIT_HAS_X64_NATIVE
+// The handwritten compiler specializes from the live frame at compilation.
+#define SQ_JIT_FB_CUR() static_cast<SQJitFeedback *>(nullptr)
+#else
 #define SQ_JIT_FB_CUR() ((jit_enabled && ci && sq_type(ci->_closure) == OT_CLOSURE && _closure(ci->_closure)->_function->_jit && _closure(ci->_closure)->_function->_jit->_feedback && _closure(ci->_closure)->_function->_jit->_feedback->active) ? _closure(ci->_closure)->_function->_jit->_feedback : (SQJitFeedback *)NULL)
+#endif
 #define SQ_JIT_FB_IP() ((SQInteger)((ci->_ip - 1) - _closure(ci->_closure)->_function->_instructions))
 #define SQ_JIT_FB_ARITH(a, b) do { if(SQJitFeedback *fb = SQ_JIT_FB_CUR()) sqjit_feedback_record_arith(fb, SQ_JIT_FB_IP(), (a), (b)); } while(0)
 #else
@@ -48,25 +53,32 @@ static inline SQMemberCache *sq_vm_member_cache_for(SQFunctionProto *func, SQInt
     return func->MemberCacheAt(ip);
 }
 
-bool SQVM::BW_OP(SQUnsignedInteger op,SQObjectPtr &trg,const SQObjectPtr &o1,const SQObjectPtr &o2)
+static inline bool sq_vm_integer_bitwise(SQUnsignedInteger op, SQInteger left, SQInteger right, SQObjectPtr &out)
 {
-    SQInteger res;
-    if((sq_type(o1)| sq_type(o2)) == OT_INTEGER)
-    {
-        SQInteger i1 = _integer(o1), i2 = _integer(o2);
-        switch(op) {
-            case BW_AND:    res = i1 & i2; break;
-            case BW_OR:     res = i1 | i2; break;
-            case BW_XOR:    res = i1 ^ i2; break;
-            case BW_SHIFTL: res = i1 << i2; break;
-            case BW_SHIFTR: res = i1 >> i2; break;
-            case BW_USHIFTR:res = (SQInteger)(*((SQUnsignedInteger*)&i1) >> i2); break;
-            default: { Raise_Error(_SC("internal vm error bitwise op failed")); return false; }
-        }
+    const SQUnsignedInteger shift = (SQUnsignedInteger)right & (std::numeric_limits<SQUnsignedInteger>::digits - 1);
+    SQInteger result;
+    switch(op) {
+        case BW_AND: result = left & right; break;
+        case BW_OR: result = left | right; break;
+        case BW_XOR: result = left ^ right; break;
+        case BW_SHIFTL: result = (SQInteger)((SQUnsignedInteger)left << shift); break;
+        case BW_SHIFTR: result = left >> shift; break;
+        case BW_USHIFTR: result = (SQInteger)((SQUnsignedInteger)left >> shift); break;
+        default: return false;
     }
-    else { Raise_Error(_SC("bitwise op between '%s' and '%s'"),GetTypeName(o1),GetTypeName(o2)); return false;}
-    trg = res;
+    out = result;
     return true;
+}
+
+bool SQVM::BW_OP(SQUnsignedInteger op, SQObjectPtr &trg, const SQObjectPtr &o1, const SQObjectPtr &o2)
+{
+    if((sq_type(o1) | sq_type(o2)) == OT_INTEGER) {
+        if(sq_vm_integer_bitwise(op, _integer(o1), _integer(o2), trg)) return true;
+        Raise_Error(_SC("internal vm error bitwise op failed"));
+    } else {
+        Raise_Error(_SC("bitwise op between '%s' and '%s'"), GetTypeName(o1), GetTypeName(o2));
+    }
+    return false;
 }
 
 #define _ARITH_(op,trg,o1,o2) \
@@ -886,6 +898,9 @@ bool SQVM::Execute(SQObjectPtr &closure, SQInteger nargs, SQInteger stackbase,SQ
     CallInfo *prevci = ci;
 #ifdef SQ_ENABLE_JIT
     const bool jit_enabled = sqjit_runtime_enabled(this);
+#if SQJIT_HAS_X64_NATIVE
+    const bool force_osr = jit_enabled && sqjit_hot_threshold(this) <= 1;
+#endif
 #endif
 #ifdef SQ_VM_THREADED
     const SQInstruction *instruction = NULL;
@@ -1018,10 +1033,9 @@ exception_restore:
                             SQFunctionProto *jitproto = jitclosure->_function;
                             if(jitproto && jitproto->_jit && jitproto->_jit->_entry) {
                                 SQObjectPtr jitres;
-                                if(sqjit_try_execute_closure(this, jitclosure,
-                                    &_stack._vals[_stackbase + arg2], arg3, jitres)) {
+                                if(sqjit_try_execute_vm_call(this, jitclosure, _stackbase + arg2, arg3, jitres)) {
                                     if(sarg0 != -1) {
-                                        TARGET = jitres;
+                                        _Swap(TARGET, jitres);
                                     }
                                     SQ_VM_NEXT(_OP_CALL);
                                 }
@@ -1231,6 +1245,12 @@ exception_restore:
                                 stkbase = _stackbase+arg2;
                                 _stack._vals[stkbase] = inst;
                                 _GUARD(StartCall(_closure(clo), -1, arg3, stkbase, false));
+#if defined(SQ_ENABLE_JIT) && SQJIT_HAS_X64_NATIVE
+                                // StartCall has installed the receiver and expanded defaults.
+                                // A generator has already left the frame at this point.
+                                if(jit_enabled && !_closure(clo)->_function->_bgenerator && !_debughook)
+                                    sqjit_try_initializer(this, _closure(clo)->_function, outres);
+#endif
                                 break;
                             case OT_NATIVECLOSURE:
                                 bool dummy;
@@ -1501,6 +1521,7 @@ exception_restore:
             SQ_VM_CASE(_OP_MUL) { SQ_JIT_FB_ARITH(STK(arg2), STK(arg1)); _ARITH_(*,TARGET,STK(arg2),STK(arg1)); } SQ_VM_NEXT(_OP_MUL);
             SQ_VM_CASE(_OP_DIV) { SQ_JIT_FB_ARITH(STK(arg2), STK(arg1)); _ARITH_NOZERO(/,TARGET,STK(arg2),STK(arg1),_SC("division by zero")); } SQ_VM_NEXT(_OP_DIV);
             SQ_VM_CASE(_OP_MOD)
+                SQ_JIT_FB_ARITH(STK(arg2), STK(arg1));
                 if((sq_type(STK(arg2)) | sq_type(STK(arg1))) == OT_INTEGER) {
                     SQInteger divisor = _integer(STK(arg1));
                     if(divisor == 0) { Raise_Error(_SC("modulo by zero")); SQ_THROW(); }
@@ -1511,22 +1532,12 @@ exception_restore:
                 else { _GUARD(ARITH_OP('%',TARGET,STK(arg2),STK(arg1))); }
                 SQ_VM_NEXT(_OP_MOD);
             SQ_VM_CASE(_OP_BITW) {
-                const SQObjectPtr &o1 = STK(arg2), &o2 = STK(arg1);
-                if((sq_type(o1) | sq_type(o2)) == OT_INTEGER) {
-                    SQInteger i1 = _integer(o1), i2 = _integer(o2), res;
-                    switch(arg3) {
-                        case BW_AND:    res = i1 & i2; break;
-                        case BW_OR:     res = i1 | i2; break;
-                        case BW_XOR:    res = i1 ^ i2; break;
-                        case BW_SHIFTL: res = i1 << i2; break;
-                        case BW_SHIFTR: res = i1 >> i2; break;
-                        case BW_USHIFTR:res = (SQInteger)((SQUnsignedInteger)i1 >> i2); break;
-                        default: _GUARD(BW_OP(arg3, TARGET, o1, o2)); SQ_VM_NEXT(_OP_BITW);
-                    }
-                    TARGET = res;
+                const SQObjectPtr &left = STK(arg2), &right = STK(arg1);
+                if((sq_type(left) | sq_type(right)) == OT_INTEGER &&
+                    sq_vm_integer_bitwise(arg3, _integer(left), _integer(right), TARGET)) {
                     SQ_VM_NEXT(_OP_BITW);
                 }
-                _GUARD(BW_OP(arg3, TARGET, o1, o2));
+                _GUARD(BW_OP(arg3, TARGET, left, right));
             } SQ_VM_NEXT(_OP_BITW);
             SQ_VM_CASE(_OP_RETURN)
 #ifdef SQ_ENABLE_JIT
@@ -1571,10 +1582,11 @@ exception_restore:
                     SQInteger jit_ip = (SQInteger)((ci->_ip - jitfunc->_instructions) - 1);
                     SQJitProto *jit = jitfunc->_jit;
                     bool jit_error = false;
-                    if((!jit || (jit->_loop_code.Entry() && jit->_loop_header_ip == jit_ip) ||
-                        (!jit->_loop_code.Entry() && (jit->_loop_fail_count == 0 ||
-                            jit->_loop_header_ip != jit_ip))) &&
-                        (!jit || !jit->RejectedLoop(jit_ip)) &&
+                    if((!jit || jit->MayEnterLoop(jit_ip)) &&
+#if SQJIT_HAS_X64_NATIVE
+                        (!jit || force_osr || !SQJitProto::HasHeader(jit->_short_counted_headers, jit_ip) ||
+                            !SQJitProto::ShortIntegerRange(STK(arg2), STK(arg0))) &&
+#endif
                         sqjit_try_execute_current_loop(this, jit_ip, &jit_error)) {
                         SQ_VM_NEXT(_OP_JCMP);
                     }
@@ -1612,10 +1624,7 @@ exception_restore:
                     SQInteger jit_ip = (SQInteger)((ci->_ip - jitfunc->_instructions) - 1);
                     SQJitProto *jit = jitfunc->_jit;
                     bool jit_error = false;
-                    if((!jit || (jit->_loop_code.Entry() && jit->_loop_header_ip == jit_ip) ||
-                        (!jit->_loop_code.Entry() && (jit->_loop_fail_count == 0 ||
-                            jit->_loop_header_ip != jit_ip))) &&
-                        (!jit || !jit->RejectedLoop(jit_ip)) &&
+                    if((!jit || jit->MayEnterLoop(jit_ip)) &&
                         sqjit_try_execute_current_loop(this, jit_ip, &jit_error)) {
                         SQ_VM_NEXT(_OP_JZ);
                     }

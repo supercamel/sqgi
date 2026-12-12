@@ -1,0 +1,25 @@
+// Parse four decimal octets into an unsigned 32-bit value held in an i64.
+// Return -1 for malformed input, including octets with leading zeroes.
+export function parse_ipv4(text: u8[]): i64 {
+    local address = 0
+    local octet = 0
+    local digits = 0
+    local dots = 0
+    for (local i = 0; i < text.len(); i++) {
+        local byte = text[i]
+        if (byte == 46) { // '.'
+            if (digits == 0 || dots == 3) { return -1 }
+            address = address * 256 + octet
+            dots++
+            digits = 0
+            octet = 0
+        } else {
+            if (byte < 48 || byte > 57 || (digits > 0 && octet == 0)) { return -1 }
+            octet = octet * 10 + (byte - 48)
+            if (octet > 255) { return -1 }
+            digits++
+        }
+    }
+    if (dots != 3 || digits == 0) { return -1 }
+    return address * 256 + octet
+}

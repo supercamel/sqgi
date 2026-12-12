@@ -149,9 +149,10 @@ Value literal_value(SQFunctionProto *prototype, SQInteger index)
     return Value::scalar();
 }
 
-bool is_nut_import(const std::string &name)
+bool has_module_suffix(const std::string &name, const std::string &suffix)
 {
-    return name.size() >= 4 && name.compare(name.size() - 4, 4, ".nut") == 0;
+    return name.size() >= suffix.size() &&
+           name.compare(name.size() - suffix.size(), suffix.size(), suffix) == 0;
 }
 
 Value export_value(Value value, const std::string &member_name = std::string(),
@@ -406,10 +407,12 @@ private:
             if (arguments.empty() || arguments[0].kind != ValueKind::String)
                 return Value::unknown();
             const std::string &name = arguments[0].text;
-            if (is_nut_import(name)) {
+            const bool kernel = has_module_suffix(name, ".sqk");
+            if (kernel || has_module_suffix(name, ".nut")) {
                 if (!collecting_diagnostics_) {
                     ImportReference reference;
                     reference.name = name;
+                    reference.kernel = kernel;
                     reference.line = line;
                     reference.column = column_for(line, name);
                     result_.imports.push_back(std::move(reference));

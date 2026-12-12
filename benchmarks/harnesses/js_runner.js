@@ -42,10 +42,14 @@ const benchRoot = findBenchRoot();
 const manifest = JSON.parse(readText(`${benchRoot}/manifest.json`));
 const onlyCaseArg = args.find((a) => a.startsWith('--case='));
 const onlyCase = onlyCaseArg ? onlyCaseArg.slice('--case='.length) : '';
+const setArg = args.find((a) => a.startsWith('--kernel-set='));
+const kernelSet = setArg ? setArg.slice('--kernel-set='.length) : 'all';
 const positional = args.filter((a) => !a.startsWith('--'));
 
-const selected = manifest.cases.filter((c) => !onlyCase || c.name === onlyCase);
-if (selected.length === 0) throw new Error(`unknown benchmark case: ${onlyCase}`);
+const groups = Object.prototype.hasOwnProperty.call(manifest.sets, kernelSet) ? manifest.sets[kernelSet] : [kernelSet];
+const selected = manifest.cases.filter((c) =>
+  (kernelSet === 'all' || groups.includes(c.group || 'core')) && (!onlyCase || c.name === onlyCase));
+if (selected.length === 0) throw new Error(`no matching benchmark in ${kernelSet}: ${onlyCase}`);
 
 for (const c of selected) {
   loadGlobalScript(`${benchRoot}/cases/${c.name}/${c.name}.js`);

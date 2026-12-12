@@ -35,4 +35,43 @@ function exercise(){
  return first
 }
 for(local i=0;i<2000;i++){local fn=exercise();check(fn()==43,"Capture lost after its defining frame returned")}
+
+// Binding checks happen when a closure is created, even if its body never
+// refers to this. Inlining a factory must preserve that exception.
+function bind_direct(env) {
+    local cb=function[env](x) { return x+3 }
+    return cb(1)
+}
+function bind_factory(env) {
+    return function[env](x) { return x+env }
+}
+function bind_nested(env) {
+    local cb=bind_factory(env)
+    return cb(1)
+}
+function bind_chain(n) {
+    local make=function(b) { return function[b](x) { return x+b } }
+    local stages=[make(1),make(3)]
+    foreach(f in stages) n=f(n)
+    return n
+}
+function bind_sum(n) {
+    local a=[1,2,3]
+    local add=function[n](prev,x) { return prev+x }
+    return a.reduce(add,0)
+}
+function bound_read(env) {
+    local cb=function[env]() { return this.value }
+    return cb()
+}
+for(local i=0;i<8;i++) {
+    foreach(fn in [bind_direct,bind_nested,bind_chain,bind_sum]) {
+        local caught=false
+        try { fn(i) } catch(e) {
+            caught=typeof e=="string" && e.find("cannot bind")!=null
+        }
+        check(caught,"Invalid closure environment was accepted")
+    }
+    check(bind_direct({})==4 && bound_read({value=i})==i,"Valid bound environment lost")
+}
 print("PASS escaped closures across catch, nested rethrow, mutable outer scope and frame return\n")

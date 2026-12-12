@@ -29,6 +29,7 @@
 #include "sqjit_feedback.h"
 #include "sqjit_intrinsics.h"
 #include "sqjit_llvm_general.h"
+#include "sqjit_llvm_compare.h"
 #include "sqjit_ir.h"
 #include "llvm_jit.h"
 
@@ -77,7 +78,30 @@ static double gen_math_atan2(double y, double x) { return std::atan2(y, x); }
 static double gen_math_pow(double x, double y) { return std::pow(x, y); }
 static double gen_math_hypot(double x, double y) { return std::hypot(x, y); }
 
+// A script can suspend through a call to a native function or another
+// script. Ordinary leaves (including field-only constructors) can use
+// out-of-line native calls on any VM. Metamethods cannot suspend.
+bool sqjit_llvm_may_suspend(const SQFunctionProto *p) {
+    if(!p || p->_bgenerator) return true;
+    for(SQInteger ip = 0; ip < p->_ninstructions; ++ip) {
+        switch(p->_instructions[ip].op) {
+            case _OP_CALL: case _OP_TAILCALL: case _OP_RESUME: case _OP_YIELD: return true;
+            default: break;
+        }
+    }
+    return false;
+}
+
 namespace {
+
+static SQInteger gen_needs_vm_call(const SQObjectPtr *fn) {
+    SQObjectPtr ctor;
+    if(sq_type(*fn) == OT_CLASS) {
+        if(!_class(*fn)->GetConstructor(ctor)) return 0;
+        fn = &ctor;
+    }
+    return sq_type(*fn) == OT_CLOSURE && sqjit_llvm_may_suspend(_closure(*fn)->_function);
+}
 
 static void checked(LLVMErrorRef e) {
     if(e) {
@@ -86,14 +110,6 @@ static void checked(LLVMErrorRef e) {
         if(msg) LLVMDisposeMessage(msg);
         throw std::runtime_error(s);
     }
-}
-
-static void ensure_llvm_target() {
-    static std::once_flag once;
-    std::call_once(once, []() {
-        LLVMInitializeNativeTarget();
-        LLVMInitializeNativeAsmPrinter();
-    });
 }
 
 struct GenArtifact {
@@ -109,20 +125,6 @@ struct GenArtifact {
         if(shared_jit && rt) shared_jit->remove_rt(rt);
     }
     static void release(void *p) { delete static_cast<GenArtifact *>(p); }
-};
-
-struct GenIR {
-    LLVMOrcThreadSafeContextRef thread = LLVMOrcCreateNewThreadSafeContext();
-    LLVMContextRef c = LLVMOrcThreadSafeContextGetContext(thread);
-    LLVMModuleRef module = LLVMModuleCreateWithNameInContext("squirrel_general", c);
-    LLVMBuilderRef b = LLVMCreateBuilderInContext(c);
-    LLVMBuilderRef alloca_b = LLVMCreateBuilderInContext(c);
-    ~GenIR() {
-        LLVMDisposeBuilder(alloca_b);
-        LLVMDisposeBuilder(b);
-        if(module) LLVMDisposeModule(module);
-        LLVMOrcDisposeThreadSafeContext(thread);
-    }
 };
 
 // ---------------- Runtime Helpers (called on slow/cold paths) ----------------
@@ -430,34 +432,12 @@ static SQInteger gen_clone(SQVM *vm, SQClosure *cur_clo, SQInteger stackbase, SQ
     return 1;
 }
 
+// A loop backedge can leave a boxed reference in a virtual register's physical slot.
+static void gen_store_instance(SQObjectPtr *dst, SQInstance *instance) {
+    *dst = instance;
+}
+
 static SQInstance *gen_alloc_inst(SQClass *cls) {
-    if(cls->_instance_freelist && cls->_all_scalar_defaults) {
-        SQInstance *inst = cls->_instance_freelist;
-        cls->_instance_freelist = (SQInstance *)inst->_userpointer;
-        cls->_instance_freelist_count--;
-        inst->_uiRef = 0;
-        inst->_weakref = NULL;
-        inst->_class = cls;
-        cls->_uiRef++;
-        inst->_delegate = cls->_members;
-        inst->_userpointer = NULL;
-        inst->_hook = NULL;
-        SQUnsignedInteger nvalues = cls->_defaultvalues.size();
-        const SQClassMember *defs = &cls->_defaultvalues[0];
-        for(SQUnsignedInteger n = 0; n < nvalues; n++) {
-            inst->_values[n]._type = defs[n].val._type;
-            inst->_values[n]._unVal = defs[n].val._unVal;
-        }
-#ifndef NO_GARBAGE_COLLECTOR
-        SQSharedState *ss = cls->_sharedstate;
-        inst->_sharedstate = ss;
-        inst->_next = ss->_gc_chain;
-        inst->_prev = NULL;
-        if(ss->_gc_chain) ss->_gc_chain->_prev = inst;
-        ss->_gc_chain = inst;
-#endif
-        return inst;
-    }
     return cls->CreateInstance();
 }
 
@@ -878,7 +858,9 @@ static SQInteger gen_call_general(SQVM *vm, SQClosure *cur_clo, SQInteger stackb
             vm->_suspended = SQTrue;
             vm->_suspended_target = target;
             vm->_suspended_root = vm->ci->_root;
-            vm->_suspended_traps = vm->ci->_etraps;
+            // A handler in the caller also handles a throw on wakeup.
+            // Suspend() only permits the outer Execute activation here.
+            vm->_suspended_traps = vm->_etraps.size();
             if(extra_out) *extra_out = res;
             return 2;
         }
@@ -1039,6 +1021,7 @@ static bool proto_opcodes_supported(SQFunctionProto *p, bool allow_closure_op) {
             return false;
         }
         if(!allow_closure_op && (op == _OP_CLOSURE || op == _OP_CLOSE)) return false;
+        if(op == _OP_CLOSURE && ins._arg2 != 255 && ins._arg2 >= p->_stacksize) return false;
         if(op == _OP_JMP || op == _OP_JZ || op == _OP_JCMP || op == _OP_AND || op == _OP_OR) {
             SQInteger t = ip + 1 + ins._arg1;
             if(t < 0 || t >= N) return false;
@@ -2147,7 +2130,7 @@ static bool build_proto_plan(
 // ---------------- Recursive LLVM Emitter (Root + Speculative Inlining) ----------------
 
 struct GenEmitter {
-    GenIR &ir;
+    sqgi_llvm::ModuleBuilder &ir;
     LLVMContextRef c;
     LLVMBuilderRef b;
     LLVMBuilderRef ab; // positioned at start of entry_bb for allocas!
@@ -2371,18 +2354,14 @@ struct GenEmitter {
             for(SQInteger r = 0; r < (SQInteger)cur->vinst.size(); ++r) {
                 if(cur->vinst[r] == vi) {
                     auto sp = raw_slot_ptr(cur->slot_offset + r);
-                    LLVMBuildStore(b, LLVMConstInt(tag_ty, OT_INSTANCE, false), slot_type_ptr(sp));
-                    LLVMBuildStore(b, inst_p, slot_val_ptr(sp));
+                    helper_call((uintptr_t)&gen_store_instance, void_ty, {sp, inst_p});
                     mark_dirty(*cur, r, true);
                     cur->vinst[r] = nullptr;
                     nrefs++;
                 }
             }
         }
-        if(nrefs > 0) {
-            auto ref_p = byte_gep(inst_p, (SQInteger)offsetof(SQRefCounted, _uiRef), "virp");
-            LLVMBuildStore(b, integer(nrefs), ref_p);
-        } else {
+        if(nrefs == 0) {
             helper_call((uintptr_t)&gen_release_ref, void_ty, {inst_p});
         }
     }
@@ -2425,21 +2404,14 @@ struct GenEmitter {
         }
         for(VInst *vi : uniq) {
             auto inst_p = emit_alloc_and_fill_vinst(vi);
-            SQInteger nrefs = 0;
             child = nullptr;
             for(FrameState *cur = &F; cur != nullptr; child = cur, cur = cur->parent) {
                 for(SQInteger r = 0; r < (SQInteger)cur->vinst.size(); ++r) {
                     if(cur->vinst[r] == vi && vinst_slot_live_at_deopt(cur, child, leaf_ip, r)) {
                         auto sp = raw_slot_ptr(cur->slot_offset + r);
-                        LLVMBuildStore(b, LLVMConstInt(tag_ty, OT_INSTANCE, false), slot_type_ptr(sp));
-                        LLVMBuildStore(b, inst_p, slot_val_ptr(sp));
-                        nrefs++;
+                        helper_call((uintptr_t)&gen_store_instance, void_ty, {sp, inst_p});
                     }
                 }
-            }
-            if(nrefs > 0) {
-                auto ref_p = byte_gep(inst_p, (SQInteger)offsetof(SQRefCounted, _uiRef), "cvirp");
-                LLVMBuildStore(b, integer(nrefs), ref_p);
             }
         }
     }
@@ -2653,6 +2625,32 @@ struct GenEmitter {
         auto next = LLVMAppendBasicBlockInContext(c, fn, "ok");
         LLVMBuildCondBr(b, cond, next, get_deopt_site(F, ip));
         LLVMPositionBuilderAtEnd(b, next);
+    }
+
+    // Squirrel calls in a coroutine must leave a resumable caller. An
+    // out-of-line JIT call adds native depth and may enter a second Execute
+    // activation. Let the VM push the callee instead. The callee can still
+    // enter native code from its own frame and suspend there.
+    void guard_script_call(FrameState &F, SQInteger ip, SQFunctionProto *target) {
+        if(!sqjit_llvm_may_suspend(target)) return;
+        auto root = ptr_const((uintptr_t)_thread(ss->_root_vm));
+        guard_deopt(F, LLVMBuildICmp(b, LLVMIntEQ, vm_p, root, "rootvm"), ip);
+    }
+
+    void guard_dynamic_call(FrameState &F, SQInteger ip, LLVMValueRef callee, LLVMValueRef tag) {
+        auto check = LLVMAppendBasicBlockInContext(c, fn, "coroutine_call");
+        auto proceed = LLVMAppendBasicBlockInContext(c, fn, "dispatch");
+        auto script = LLVMBuildOr(b,
+            LLVMBuildICmp(b, LLVMIntEQ, tag, LLVMConstInt(tag_ty, OT_CLOSURE, false), "closure"),
+            LLVMBuildICmp(b, LLVMIntEQ, tag, LLVMConstInt(tag_ty, OT_CLASS, false), "class"), "script");
+        auto root = ptr_const((uintptr_t)_thread(ss->_root_vm));
+        auto child = LLVMBuildICmp(b, LLVMIntNE, vm_p, root, "childvm");
+        LLVMBuildCondBr(b, LLVMBuildAnd(b, script, child, "check_call"), check, proceed);
+        LLVMPositionBuilderAtEnd(b, check);
+        auto needs_vm = helper_call((uintptr_t)&gen_needs_vm_call, word, {callee});
+        LLVMBuildCondBr(b, LLVMBuildICmp(b, LLVMIntNE, needs_vm, integer(0), "may_suspend"),
+                        get_deopt_site(F, ip), proceed);
+        LLVMPositionBuilderAtEnd(b, proceed);
     }
 
     // Emit cold deoptimization sequence (handles both depth 0 AND nested inlined frames!).
@@ -3663,9 +3661,7 @@ struct GenEmitter {
             if((lr == FT_FLOAT || lr == FT_INT) && (rr == FT_FLOAT || rr == FT_INT) && cmp_op != CMP_3W) {
                 auto fl = (lr == FT_FLOAT) ? LLVMBuildBitCast(b, load_u(lhs_reg), real, "fl") : LLVMBuildSIToFP(b, load_u(lhs_reg), real, "cl");
                 auto fr = (rr == FT_FLOAT) ? LLVMBuildBitCast(b, load_u(rhs_reg), real, "fr") : LLVMBuildSIToFP(b, load_u(rhs_reg), real, "cr");
-                LLVMRealPredicate pred = cmp_op == CMP_L ? LLVMRealOLT : cmp_op == CMP_LE ? LLVMRealOLE :
-                                         cmp_op == CMP_G ? LLVMRealOGT : LLVMRealOGE;
-                return LLVMBuildFCmp(b, pred, fl, fr, "fcmp");
+                return sqjit_llvm_float_order(b, word, cmp_op, fl, fr, lr == rr);
             }
             if(cmp_op != CMP_3W) {
                 // Fast inline int/float comparison on boxed slots!
@@ -4533,7 +4529,7 @@ struct GenEmitter {
                 else if(i._arg3 == BW_OR) res = LLVMBuildOr(b, lv, rv, "bor");
                 else if(i._arg3 == BW_XOR) res = LLVMBuildXor(b, lv, rv, "bxor");
                 else {
-                    guard_deopt(F, LLVMBuildICmp(b, LLVMIntULT, rv, integer(64), "shr"), ip);
+                    rv = LLVMBuildAnd(b, rv, integer(63), "shift_count");
                     if(i._arg3 == BW_SHIFTL) res = LLVMBuildShl(b, lv, rv, "shl");
                     else if(i._arg3 == BW_SHIFTR) res = LLVMBuildAShr(b, lv, rv, "ashr");
                     else res = LLVMBuildLShr(b, lv, rv, "lshr");
@@ -4724,7 +4720,7 @@ struct GenEmitter {
                 FlowType sf = F.plan.in_ft[ip][i._arg0];
                 LLVMValueRef truthy;
                 if(sf == FT_INT || sf == FT_BOOL) truthy = LLVMBuildICmp(b, LLVMIntNE, load_u(i._arg0), integer(0), "tn");
-                else if(sf == FT_FLOAT) truthy = LLVMBuildFCmp(b, LLVMRealONE, LLVMBuildBitCast(b, load_u(i._arg0), real, "fv"), LLVMConstReal(real, 0.0), "ft");
+                else if(sf == FT_FLOAT) truthy = LLVMBuildFCmp(b, LLVMRealUNE, LLVMBuildBitCast(b, load_u(i._arg0), real, "fv"), LLVMConstReal(real, 0.0), "ft");
                 else if(F.vinst[i._arg0]) truthy = LLVMConstInt(LLVMInt1TypeInContext(c), 1, false);
                 else {
                     // Inline fast check for OT_NULL / OT_BOOL / OT_INTEGER / OT_INSTANCE!
@@ -4755,7 +4751,7 @@ struct GenEmitter {
                 FlowType sf = F.plan.in_ft[ip][i._arg2];
                 LLVMValueRef truthy;
                 if(sf == FT_INT || sf == FT_BOOL) truthy = LLVMBuildICmp(b, LLVMIntNE, load_u(i._arg2), integer(0), "tn");
-                else if(sf == FT_FLOAT) truthy = LLVMBuildFCmp(b, LLVMRealONE, LLVMBuildBitCast(b, load_u(i._arg2), real, "fv"), LLVMConstReal(real, 0.0), "ft");
+                else if(sf == FT_FLOAT) truthy = LLVMBuildFCmp(b, LLVMRealUNE, LLVMBuildBitCast(b, load_u(i._arg2), real, "fv"), LLVMConstReal(real, 0.0), "ft");
                 else if(F.vinst[i._arg2]) truthy = LLVMConstInt(LLVMInt1TypeInContext(c), 1, false);
                 else truthy = LLVMBuildICmp(b, LLVMIntNE, helper_call((uintptr_t)&gen_is_truthy, word, {slot_ptr(F, i._arg2)}), integer(0), "bt");
                 auto is_short = (i.op == _OP_AND) ? LLVMBuildNot(b, truthy, "sc") : truthy;
@@ -5130,7 +5126,7 @@ struct GenEmitter {
             }
             case _OP_NEWOBJ:
                 if(i._arg3 == NOT_CLASS) {
-                    if(i._arg1 != 255) materialize_slot(F, i._arg1, F.plan.in_ft[ip][i._arg1]);
+                    if(i._arg1 != -1) materialize_slot(F, i._arg1, F.plan.in_ft[ip][i._arg1]);
                     if(i._arg2 != 255) materialize_slot(F, i._arg2, F.plan.in_ft[ip][i._arg2]);
                 }
                 check_err(helper_call((uintptr_t)&gen_newobj, word,
@@ -5148,6 +5144,7 @@ struct GenEmitter {
                 break;
             case _OP_CLOSURE: {
                 SQFunctionProto *sub = _funcproto(p->_functions[i._arg1]);
+                if(i._arg2 != 255) materialize_slot(F, i._arg2, F.plan.in_ft[ip][i._arg2]);
                 for(SQInteger d = 0; d < sub->_ndefaultparams; ++d) {
                     SQInteger dreg = sub->_defaultparams[d];
                     materialize_slot(F, dreg, F.plan.in_ft[ip][dreg]);
@@ -5534,11 +5531,7 @@ struct GenEmitter {
                         case CallSiteSpec::MO_MAX_F:
                             ires = LLVMBuildSelect(b, LLVMBuildICmp(b, LLVMIntSGT, i0, i1, "imax"), i0, i1, "maxv");
                             break;
-                        case CallSiteSpec::MO_CLAMP_F: {
-                            auto hi = LLVMBuildSelect(b, LLVMBuildICmp(b, LLVMIntSLT, i0, i1, "icl1"), i1, i0, "icllo");
-                            ires = LLVMBuildSelect(b, LLVMBuildICmp(b, LLVMIntSGT, hi, i2, "icl2"), i2, hi, "iclhi");
-                            break;
-                        }
+                        case CallSiteSpec::MO_CLAMP_F: ires = sqjit_llvm_clamp(b, i0, i1, i2, true); break;
                         default: break;
                         }
                         finish_math_res(OT_INTEGER, ires);
@@ -5613,13 +5606,9 @@ struct GenEmitter {
                         case CallSiteSpec::MO_ATAN2:   res = call_d2((uintptr_t)&gen_math_atan2, a0, a1); break;
                         case CallSiteSpec::MO_POW:     res = call_d2((uintptr_t)&gen_math_pow, a0, a1); break;
                         case CallSiteSpec::MO_HYPOT:   res = call_d2((uintptr_t)&gen_math_hypot, a0, a1); break;
-                        case CallSiteSpec::MO_MIN_F:   res = LLVMBuildSelect(b, LLVMBuildFCmp(b, LLVMRealOLT, a0, a1, "mlt"), a0, a1, "fmin"); break;
-                        case CallSiteSpec::MO_MAX_F:   res = LLVMBuildSelect(b, LLVMBuildFCmp(b, LLVMRealOGT, a0, a1, "mgt"), a0, a1, "fmax"); break;
-                        case CallSiteSpec::MO_CLAMP_F: {
-                            auto hi = LLVMBuildSelect(b, LLVMBuildFCmp(b, LLVMRealOLT, a0, a1, "cl1"), a1, a0, "cllo");
-                            res = LLVMBuildSelect(b, LLVMBuildFCmp(b, LLVMRealOGT, hi, a2, "cl2"), a2, hi, "clhi");
-                            break;
-                        }
+                        case CallSiteSpec::MO_MIN_F:   res = sqjit_llvm_extreme(b, true, a0, a1); break;
+                        case CallSiteSpec::MO_MAX_F:   res = sqjit_llvm_extreme(b, false, a0, a1); break;
+                        case CallSiteSpec::MO_CLAMP_F: res = sqjit_llvm_clamp(b, a0, a1, a2, false); break;
                         case CallSiteSpec::MO_LERP:
                             res = LLVMBuildFAdd(b, a0, LLVMBuildFMul(b, LLVMBuildFSub(b, a1, a0, "ld"), a2, "lm"), "lr");
                             break;
@@ -5672,6 +5661,7 @@ struct GenEmitter {
                         break;
                     }
                     // Non-inlined constructor fallback: allocate inst_p, place into arg2 and run emit_fast_direct_call.
+                    guard_script_call(F, deopt_ip, cfp);
                     auto inst_p = helper_call((uintptr_t)&gen_alloc_inst, pointer, {ptr_const((uintptr_t)cls)});
                     bool need_result = (i.op == _OP_TAILCALL) || (i._arg0 != 255);
                     clear_vinst(F, i._arg2);
@@ -5762,6 +5752,7 @@ struct GenEmitter {
                         break;
                     }
                     // Not inlined -> inline fast direct call!
+                    guard_script_call(F, ip, cs.target_proto);
                     for(SQInteger a = 0; a < i._arg3; ++a) {
                         materialize_slot(F, i._arg2 + a, F.plan.in_ft[ip][i._arg2 + a]);
                         mark_dirty(F, i._arg2 + a);
@@ -5889,6 +5880,7 @@ struct GenEmitter {
                             LLVMBuildBr(b, get_deopt_site(F, m_deopt_ip));
                         } else {
                             // Non-inlined method target (e.g. recursive update_world or Add/Sub/Mul::eval) -> INLINE FAST DIRECT CALL!
+                            guard_script_call(F, m_deopt_ip, tclo->_function);
                             clear_vinst(F, i._arg2);
                             mark_dirty(F, i._arg2, true);
                             copy_slot_fast(slot_ptr(F, i._arg2), rsp);
@@ -5989,6 +5981,7 @@ struct GenEmitter {
                 SQInteger next_ip = ip + 1 < N ? ip + 1 : ip;
                 auto fsp = slot_ptr(F, i._arg1);
                 auto ft = LLVMBuildLoad2(b, tag_ty, slot_type_ptr(fsp), "cft");
+                guard_dynamic_call(F, ip, fsp, ft);
                 auto clo_bb = LLVMAppendBasicBlockInContext(c, fn, "gc_clo");
                 auto oth_bb = LLVMAppendBasicBlockInContext(c, fn, "gc_oth");
                 auto gdone_bb = LLVMAppendBasicBlockInContext(c, fn, "gc_done");
@@ -6329,7 +6322,6 @@ static bool compile_general_impl(SQFunctionProto *p, SQObjectPtr *entry_stack, S
     if(!build_proto_plan(p, entry_stack, closure, nullptr, tracked_classes, tracked_protos, root.plan))
         return false;
 
-    ensure_llvm_target();
     std::unique_ptr<GenArtifact> artifact(new GenArtifact);
 
     LLVMErrorRef jit_err = LLVMErrorSuccess;
@@ -6337,7 +6329,7 @@ static bool compile_general_impl(SQFunctionProto *p, SQObjectPtr *entry_stack, S
     checked(jit_err);
     LLVMOrcLLJITRef jit = artifact->shared_jit->jit;
 
-    GenIR ir;
+    sqgi_llvm::ModuleBuilder ir("squirrel_general");
     LLVMContextRef c = ir.c;
     LLVMBuilderRef b = ir.b;
     auto word = LLVMInt64TypeInContext(c);
@@ -6348,10 +6340,8 @@ static bool compile_general_impl(SQFunctionProto *p, SQObjectPtr *entry_stack, S
     auto void_ty = LLVMVoidTypeInContext(c);
     auto tag_ty = LLVMIntTypeInContext(c, (unsigned)(sizeof(SQObjectType) * 8));
 
-    static uint64_t sym_counter = 0;
-    uint64_t sid = ++sym_counter;
-    std::string direct_name = "sqjit_gen_dir_" + std::to_string(sid);
-    std::string wrap_name = "sqjit_gen_wrap_" + std::to_string(sid);
+    std::string direct_name = artifact->shared_jit->unique_symbol("sqjit_gen_dir");
+    std::string wrap_name = direct_name + "_wrap";
 
     LLVMTypeRef dir_params[] = {pointer, pointer, word, pointer};
     auto dir_fn_ty = LLVMFunctionType(word, dir_params, 4, false);
@@ -6478,8 +6468,7 @@ static bool compile_general_impl(SQFunctionProto *p, SQObjectPtr *entry_stack, S
     if(err) LLVMDisposeMessage(err);
 
     checked(artifact->shared_jit->run_o1_passes(ir.module));
-    auto tsm = LLVMOrcCreateNewThreadSafeModule(ir.module, ir.thread);
-    ir.module = nullptr;
+    auto tsm = ir.take_module();
 
     LLVMOrcExecutorAddress wrap_addr = 0, dir_addr = 0;
     {
@@ -6492,7 +6481,7 @@ static bool compile_general_impl(SQFunctionProto *p, SQObjectPtr *entry_stack, S
 
     native->_code.SetExternal((void *)(uintptr_t)wrap_addr, artifact.release(), GenArtifact::release);
     native->_direct_entry = (void *)(uintptr_t)dir_addr;
-    native->_is_general_tier = true;
+    native->_general_tier = SQ_JIT_GENERAL_DIRECT;
     native->_requires_vm_frame = true;
     native->_stack_live_slots = p->_stacksize;
     native->_stack_storage_slots = p->_stacksize;

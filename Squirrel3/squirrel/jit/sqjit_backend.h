@@ -28,6 +28,8 @@ typedef SQInteger (*SQJitNativeObjectFn)(SQObjectPtr *, SQObjectPtr *, SQClosure
 typedef SQInteger (*SQJitNativeLoopFn)(SQObjectPtr *, SQInteger *, SQClosure *);
 typedef SQInteger (*SQJitDirectFn)(struct SQVM *, SQClosure *, SQInteger, SQObjectPtr *);
 
+enum SQJitGeneralTier : unsigned char { SQ_JIT_GENERAL_NONE, SQ_JIT_GENERAL_DIRECT, SQ_JIT_GENERAL_SSA };
+
 enum SQJitNativeKind {
     SQ_JIT_NATIVE_RAW_CODE = 0,
     SQ_JIT_NATIVE_FIELD_ACCESSOR,
@@ -110,6 +112,17 @@ struct SQJitNative {
     ~SQJitNative();
     SQJitObjectPlan *_object_plan;
     bool _scalarized;
+#if SQJIT_HAS_X64_NATIVE
+    // A method trace borrows the caller's argument area. It cannot run
+    // after StartCall has already installed a new VM frame.
+    bool _method_trace = false;
+    // The scalar wrapper supplies a second private output for caught errors.
+    bool _caught_output = false;
+    // Frame-only entries can publish their real RETURN operand. This keeps
+    // slot zero intact when it is also the caller's constructor receiver.
+    static constexpr SQInteger PRIVATE_RESULT = -2;
+    SQInteger _frame_return = PRIVATE_RESULT; // -1 for a void return
+#endif
     // Side-exiting code requires the callee's real VM frame. Frameless native
     // calls must reject this artifact before executing any of its effects.
     bool _requires_vm_frame;
@@ -123,7 +136,7 @@ struct SQJitNative {
     SQInteger _stack_storage_slots;
     SQJitCode _code;
     void *_direct_entry; // Optional fast native-to-native entry (SQJitDirectFn)
-    bool _is_general_tier;
+    SQJitGeneralTier _general_tier;
     SQInteger _native_kind;
     SQInteger _base_slot;
     SQInteger _field_literal_index;
@@ -144,6 +157,11 @@ struct SQJitNative {
 
 SQJitCompileResult sqjit_backend_compile_proto(SQFunctionProto *proto, SQObjectPtr *entry_stack,
     SQClosure *closure, SQJitNative *native, bool allow_side_exits = false);
+#if SQJIT_HAS_X64_NATIVE
+bool sqjit_x64_try_trace(SQFunctionProto *proto, SQObjectPtr *stack, SQClosure *closure, SQJitNative *native, SQInteger live);
+bool sqjit_x64_try_arena(SQFunctionProto *proto, SQObjectPtr *stack, SQClosure *closure,
+    SQJitNative *native);
+#endif
 bool sqjit_backend_loop_find_region(SQFunctionProto *proto, SQInteger header_ip,
     SQInteger *start_ip, SQInteger *end_ip, SQInteger *exit_ip);
 SQJitCompileResult sqjit_backend_compile_loop(SQFunctionProto *proto, SQObjectPtr *entry_stack,

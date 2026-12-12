@@ -156,5 +156,29 @@ local entry_owner = "entry-owner-" + (19382).tostring()
 for (local pass = 0; pass < 3; pass++)
     if (changing_entry_temporaries(41, entry_owner) != 20) throw "[FAIL] changed temporary tags"
 
+// A default parameter keeps the handwritten backend on its loop-entry path.
+function count_condition_evaluations(limit = 0) {
+    local cursor = 0, total = 0
+    while (cursor++ < limit) total += cursor
+    return [cursor, total]
+}
+foreach (limit in [0, 1, 4, 8]) {
+    local result = count_condition_evaluations(limit)
+    if (result[0] != limit + 1 || result[1] != limit * (limit + 1) / 2)
+        throw "[FAIL] native loop entry evaluated the condition twice"
+}
+
+// A native backedge must resume a dynamic getter before any of its effects.
+function count_getter_entries(n = 0) {
+    local reads = 0, bodies = 0
+    local proxy = {}.setdelegate({ _get = function(key) { reads++; return bodies < n } })
+    while (proxy.more) bodies++
+    return [reads, bodies]
+}
+foreach (n in [0, 1, 4, 8]) {
+    local result = count_getter_entries(n)
+    if (result[0] != n + 1 || result[1] != n) throw "[FAIL] getter count after native side exit"
+}
+
 collectgarbage()
 print("test_jit_loop_regressions.nut passed\n")

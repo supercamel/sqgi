@@ -584,7 +584,15 @@ static void contextual_release_tests(SQVM *v, int &rc)
     SQJitContext &ctx = sqjit_context(v->_sharedstate);
     CHECK(!ctx.active_logs, "contextual predicate starts without a journal");
     SQObjectPtr value(SQTable::Create(v->_sharedstate,0));
-    CHECK(!SQJitWriteLog::CanReleaseInContext(ctx,value), "context rejects the last graph owner");
+    const bool saved_trace = ctx.trace;
+    for(bool trace : {false, true}) {
+        ctx.trace = trace;
+        CHECK(!SQJitWriteLog::CanReleaseInContext(ctx,value), "tracing preserves the last-owner decision");
+        SQJitWriteLog log(1, sq_vm_malloc, &ctx);
+        CHECK(log.RetainValue(value) && !log.CanRelease(value),
+            "a traced journal still excludes its own pin from the release decision");
+    }
+    ctx.trace = saved_trace;
 #ifndef NO_GARBAGE_COLLECTOR
     _refcounted(value)->_uiRef |= MARK_FLAG;
     CHECK(!SQJitWriteLog::CanReleaseInContext(ctx,value), "GC mark bit is not a surviving owner");
@@ -628,10 +636,85 @@ static void contextual_release_tests(SQVM *v, int &rc)
     CHECK(!ctx.active_logs, "contextual checks never register an empty child");
 }
 
+static void array_sweep_tests(SQVM *v, int &rc, SQInteger index)
+{
+    SQObjectPtr left(SQArray::Create(v->_sharedstate, 66)), right(SQArray::Create(v->_sharedstate, 66));
+    SQObjectPtr alias(left), weak;
+    _array(left)->_values[index] = SQInteger(10);
+    _array(right)->_values[index] = SQInteger(20);
+    SQJitWriteLog log;
+    for(int pass = 0; pass < 3; ++pass) {
+        for(const auto &row : {alias, right}) {
+            CHECK(log.RecordArray(row, index), "alternate two real arrays with the same element index");
+            _array(row)->_values[index] = SQInteger(30 + pass);
+        }
+    }
+    CHECK(log.Size() == 2, "repeated sweeps only need the two original values");
+    CHECK(log.RecordArraySize(right, 66), "resize closes the current undo interval");
+    _array(right)->Resize(67);
+    CHECK(log.RecordArray(left, index) && log.RecordArray(right, index) && log.Size() == 5,
+        "a resize starts new records even for an unchanged array and index");
+    _array(left)->_values[index] = SQInteger(77);
+    _array(right)->_values[index] = SQFloat(0.5);
+    {
+        SQObjectPtr owner(SQArray::Create(v->_sharedstate, 0));
+        weak = _array(owner)->GetWeakRef(OT_ARRAY);
+        _array(left)->_values[index] = owner;
+    }
+    CHECK(!log.RecordArray(alias, index) && log.Size() == 5 && sq_type(_weakref(weak)->_obj) == OT_ARRAY,
+        "a predicted slot holding the last observed owner still requires the release guard");
+    CHECK(!log.RecordArray(right, -1) && !log.RecordArray(right, 67), "range checks precede prediction");
+    log.Rollback();
+    CHECK(_array(right)->Size() == 66 && _integer(_array(left)->_values[index]) == 10 &&
+        _integer(_array(right)->_values[index]) == 20 && sq_type(_weakref(weak)->_obj) == OT_NULL,
+        "rollback across a resize restores separate identities, releases the displaced owner and restores the original size");
+#if SQJIT_HAS_X64_NATIVE
+    SQJitWriteLog bounded(1);
+    SQInteger handle = (SQInteger)(intptr_t)&bounded, ptr = (SQInteger)(intptr_t)_array(left);
+    SQFloat fractional = 2.5;
+    CHECK(sqjit_helper_array_ptr_set_integer_logged(&handle, ptr, index, 17) == SQ_JIT_NATIVE_RETURNED &&
+        sqjit_helper_array_set_float_logged(&handle, &alias, 0, index, &fractional) == SQ_JIT_NATIVE_RETURNED &&
+        _float(_array(left)->_values[index]) == fractional && bounded.Size() == 1,
+        "raw and boxed receivers share a saved destination across numeric types");
+    CHECK(sqjit_helper_array_ptr_set_float_logged(&handle, ptr, index, NULL) == SQ_JIT_NATIVE_GUARD_FAILED &&
+        sqjit_helper_array_set_integer_logged(&handle, &alias, 0, 65, 18) == SQ_JIT_NATIVE_GUARD_FAILED &&
+        sqjit_helper_array_ptr_set_integer_logged(&handle, ptr, -1, 19) == SQ_JIT_NATIVE_GUARD_FAILED &&
+        sq_type(_array(left)->_values[65]) == OT_NULL && _float(_array(left)->_values[index]) == fractional,
+        "an invalid input, exhausted log or bounds miss never publishes a store");
+    bounded.Rollback();
+    CHECK(sq_type(_array(left)->_values[index]) == OT_INTEGER && _integer(_array(left)->_values[index]) == 10,
+        "native integer and floating stores return to the original integer on rollback");
+#endif
+}
+
+static void small_array_eviction(SQVM *vm, int &rc)
+{
+    SQObjectPtr rows[] = {SQArray::Create(vm->_sharedstate, 64), SQArray::Create(vm->_sharedstate, 64),
+        SQArray::Create(vm->_sharedstate, 64)};
+    SQJitWriteLog log(6);
+    for(int pass = 0; pass < 2; ++pass) {
+        for(int index : {0, 63}) {
+            for(int n = 0; n < 3; ++n) {
+                CHECK(log.RecordArray(rows[n], index), "evicted identities can reuse their original snapshot");
+                _array(rows[n])->_values[index] = SQInteger(pass + n);
+            }
+        }
+    }
+    CHECK(log.Size() == 6 && !log.RecordArray(rows[1], 1) && !log.RecordArraySize(rows[1], 64),
+        "full journal refuses new cells and resize epochs");
+    CHECK(log.RecordArray(rows[0], 63) && log.RecordArray(rows[1], 63),
+        "a refused write leaves prior snapshots usable");
+    log.Rollback();
+    for(const auto &row : rows) for(int index : {0, 63})
+        CHECK(sq_type(_array(row)->_values[index]) == OT_NULL, "rollback restores each evicted identity separately");
+}
+
 int main()
 {
     int rc = 0;
     SQVM *v = sq_open(64);
+    for(int index : {0, 63, 64}) array_sweep_tests(v, rc, index);
+    small_array_eviction(v, rc);
     owner_index_tests(v, rc);
     release_barrier_tests(v, rc);
     contextual_release_tests(v, rc);
@@ -813,7 +896,8 @@ int main()
             }
             else {
                 CHECK(log.RecordArray(a, 72) && log.Size() == 9, "ordered writes defer hash allocation");
-                CHECK(!log.RecordArray(a, 64) && log.Size() == 9, "failed hash allocation leaves log intact");
+                CHECK(log.RecordArray(a, 64) && log.Size() == 9, "the predicted existing destination needs no allocation");
+                CHECK(!log.RecordArray(a, 66) && log.Size() == 9, "a different destination still exercises hash allocation failure");
             }
             log.Rollback();
             for(SQInteger n = 64; n < 73; ++n) CHECK(_integer(array->_values[n]) == n, "allocation failure is replayable");

@@ -2,6 +2,7 @@
 #include "sqstate.h"
 #include "sqjit_context.h"
 #include "sqjit_diagnostics.h"
+#include <limits>
 #include <stdlib.h>
 #include <string.h>
 
@@ -12,19 +13,26 @@ static bool truthy(const char *value, bool default_value = false)
 
 SQJitContext::SQJitContext()
     : enabled(truthy(getenv("SQGI_JIT"), true)), precise_exits(truthy(getenv("SQGI_JIT_PRECISE_EXITS"), true)),
-      trace(false), trace_stats(false),
+      trace(false), trace_stats(false), trace_compile(false),
       collect_stats(false), threshold(1000), proto_tick(0), loop_tick(0), active_vm(NULL), active_logs(NULL),
       llvm_jit_owner(NULL), llvm_jit_release(NULL), diagnostics(NULL)
 {
     const char *value = getenv("SQGI_JIT_TRACE");
     trace_stats = value && strcmp(value, "stats") == 0;
-    trace = truthy(value) && !trace_stats;
+    trace_compile = value && strcmp(value, "compile") == 0;
+    trace = truthy(value) && !trace_stats && !trace_compile;
     collect_stats = trace_stats;
     value = getenv("SQGI_JIT_THRESHOLD");
     if(value && *value) {
         SQInteger parsed = (SQInteger)strtoll(value, NULL, 10);
         if(parsed >= 0) threshold = parsed;
     }
+}
+
+SQInteger SQJitContext::ScaledThreshold(SQInteger scale) const
+{
+    const SQInteger limit = std::numeric_limits<SQInteger>::max();
+    return threshold > limit / scale ? limit : threshold * scale;
 }
 
 SQJitContext::~SQJitContext()

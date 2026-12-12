@@ -28,37 +28,76 @@ enum SQJitExecResult {
     SQ_JIT_EXEC_RESUMED = 4
 };
 
+struct SQJitProto;
+SQJitProto *sqjit_ensure_proto(SQFunctionProto *proto);
+
+// An installed mapping and its retry state belong to one bytecode header.
+struct SQJitLoopState {
+    SQJitCode code;
+#if SQJIT_HAS_X64_NATIVE
+    // Call targets can change between invocations of a higher-order loop.
+    SQInteger callback_slot = -1;
+    SQUnsignedInteger callback_hint = 0; // Scheduling only, never dereferenced.
+    std::vector<SQObjectPtr> rejected_callbacks;
+#endif
+    SQInteger header = -1, exit = -1;
+    SQInteger hot_count = 0, fail_count = 0, guard_fail_count = 0;
+    SQInteger backoff_until = 0, backoff_delay = 0;
+    bool trace_executed = false;
+    bool has_succeeded = false;
+};
+
 struct SQJitProto {
     SQJitProto();
     ~SQJitProto();
     SQJitProto(const SQJitProto &) = delete;
     SQJitProto &operator=(const SQJitProto &) = delete;
+#if SQJIT_HAS_X64_NATIVE
+    std::unique_ptr<SQJitCode> _checked_leaf;
+    std::vector<unsigned char> _short_counted_headers;
+    static bool ShortIntegerRange(const SQObject &counter, const SQObject &bound) {
+        if(sq_type(counter) != OT_INTEGER || sq_type(bound) != OT_INTEGER) return false;
+        const SQInteger lo = _integer(counter), hi = _integer(bound);
+        // Unsigned subtraction keeps the distance exact even across zero.
+        return lo >= hi || (SQUnsignedInteger)hi - (SQUnsignedInteger)lo < 8;
+    }
+#endif
     SQJitNative *_entry;
-    SQJitCode _loop_code;
+    SQJitLoopState _first_loop;
+#if SQJIT_HAS_X64_NATIVE
+    // Native entry may re-enter the VM. Growing this index must leave the
+    // active loop state and every installed mapping at their original address.
+    std::vector<std::unique_ptr<SQJitLoopState>> _other_loops;
+    SQJitLoopState *FindLoop(SQInteger header);
+    SQJitLoopState *AddLoop(SQInteger header);
+#endif
     // Once installed, both mappings live until the prototype dies. A nested
     // activation can keep executing either mapping while the other is compiled.
     SQJitCode _loop_alternate_code;
-    bool _loop_alternate_attempted, _loop_has_succeeded, _loop_prefer_alternate;
-    SQInteger _loop_header_ip;
-    SQInteger _loop_exit_ip;
-    SQInteger _loop_hot_count;
-    SQInteger _loop_fail_count;
-    SQInteger _loop_guard_fail_count;
-    SQInteger _loop_guard_backoff_until;
-    SQInteger _loop_guard_backoff_delay;
+    bool _loop_alternate_attempted, _loop_prefer_alternate;
     // Bytecode is immutable: rejected regions must not be rediscovered when
     // a branch-heavy function exceeds a small eviction cache. One bit per IP.
     std::vector<unsigned char> _loop_rejected;
-    bool _loop_trace_executed;
+    struct LoopRegion { SQInteger header, start, end, exit; };
+    std::vector<LoopRegion> _loop_regions;
+    bool MayEnterLoop(SQInteger header) const {
+#if !SQJIT_HAS_X64_NATIVE
+        if(_first_loop.code.Entry() && _first_loop.header != header) return false;
+        if(_first_loop.fail_count && _first_loop.header == header && !_first_loop.code.Entry()) return false;
+#endif
+        return !RejectedLoop(header);
+    }
     SQInteger _hot_count;
     SQInteger _fail_count;
     SQInteger _guard_fail_count;
     SQInteger _guard_backoff_until;
     SQInteger _guard_backoff_delay;
-    bool RejectedLoop(SQInteger header) const {
-        return header >= 0 && (SQUnsignedInteger)(header / 8) < _loop_rejected.size() &&
-            (_loop_rejected[(size_t)(header / 8)] & (1u << (header % 8))) != 0;
+    static bool HasHeader(const std::vector<unsigned char> &bits, SQInteger header) {
+        return header >= 0 && (SQUnsignedInteger)(header / 8) < bits.size() &&
+            (bits[(size_t)(header / 8)] & (1u << (header % 8))) != 0;
     }
+    static void MarkHeader(std::vector<unsigned char> &bits, SQInteger header);
+    bool RejectedLoop(SQInteger header) const { return HasHeader(_loop_rejected, header); }
     SQInteger _version;
     SQJitEligibility _eligibility;
     SQJitFeedback *_feedback;
@@ -69,10 +108,19 @@ struct SQJitProto {
     std::vector<SQJitNative *> _retired_entries;
 };
 
+#if SQJIT_HAS_X64_NATIVE
+void sqjit_try_initializer(SQVM *v, SQFunctionProto *proto, SQObjectPtr &outres);
+#endif
 bool sqjit_runtime_enabled(SQVM *v);
 SQInteger sqjit_hot_threshold(SQVM *v);
 void sqjit_on_function_enter(SQVM *v, SQFunctionProto *proto);
 bool sqjit_try_execute_closure(SQVM *v, SQClosure *closure, SQObjectPtr *stack, SQInteger nargs, SQObjectPtr &outres);
+// An argument array provides exactly nargs slots unless its owner supplies a
+// larger capacity. For VM storage the dispatcher checks the physical stack.
+bool sqjit_try_execute_closure(SQVM *v, SQClosure *closure, SQObjectPtr *stack,
+    SQInteger nargs, SQObjectPtr &outres, SQInteger raw_capacity);
+// CALL passes the absolute index of its receiver in the active VM stack.
+bool sqjit_try_execute_vm_call(SQVM *v, SQClosure *closure, SQInteger first, SQInteger nargs, SQObjectPtr &out);
 // A frameless call may borrow only live VM slots. Raw native callers retain
 // their existing caller-provided-storage contract and have no VM frame to pop.
 bool sqjit_native_call_fits_stack(SQVM *v, SQObjectPtr *stack, SQInteger slots, SQInteger live_slots = -1);

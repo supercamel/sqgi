@@ -174,8 +174,6 @@ bool sqjit_llvm_table_predicate_compile(SQFunctionProto *p,SQJitNative *native) 
     SQBytecodeAnalysis analysis;
     if(!native || !eligible(p,analysis))return false;
     static_assert(sizeof(SQFloat)==8 && sizeof(SQInteger)==8,"64-bit LLVM ABI required");
-    static std::once_flag initialized;
-    std::call_once(initialized,[]{if(LLVMInitializeNativeTarget() || LLVMInitializeNativeAsmPrinter())throw std::runtime_error("LLVM unavailable");});
     std::unique_ptr<Artifact> artifact(new Artifact);
     LLVMErrorRef jit_err=LLVMErrorSuccess;
     artifact->shared_jit=sqgi_llvm::get_or_create_shared_jit(sqjit_context(p->_sharedstate),&jit_err);

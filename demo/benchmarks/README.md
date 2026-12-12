@@ -49,11 +49,22 @@ For a warmed SQGI JIT versus Node.js comparison using the JIT regression kernels
 python3 tools/run_sqgi_node_benchmarks.py --sqgi build-jit-release/sqgi --runs 5 --cpu 0
 ```
 
-This runs 15 matching algorithms, gives each kernel five full warmups per process,
+This runs [116 matching algorithms](../../benchmarks/README.md), gives each kernel five full warmups per process,
 alternates runtime order, and checks integer results exactly and double results
 within a tight tolerance. It requires SQGI's int64/double configuration. Omit
 `--cpu` when Linux `taskset` is unavailable. `--output results.json` saves metadata,
-raw output and samples. Startup and GI boundary costs are outside this comparison.
+raw output and samples. Use `--kernel-set classic` for the original 76 and 16 extended kernels,
+`--kernel-set steps` for the ten stateful workloads, `--kernel-set records` for two indexed object loops,
+`--kernel-set indexed` for two [table update loops](../../benchmarks/README.md#indexed-tables),
+`--kernel-set trees` for two [nested method workloads](../../benchmarks/README.md#nested-method-calls),
+`--kernel-set graphs` for two [linked object workloads](../../benchmarks/README.md#linked-object-graphs),
+`--kernel-set pools` for two [floating-point workloads](../../benchmarks/README.md#floating-point-arrays-and-objects),
+`--kernel-set keys` for two [string table workloads](../../benchmarks/README.md#computed-string-keys),
+or `--kernel-set cycles` for two [periodic input workloads](../../benchmarks/README.md#periodic-inputs-and-conditional-returns).
+`--kernel-set prior`, `--kernel-set records104`, `--kernel-set indexed106`, `--kernel-set trees108`, `--kernel-set graphs110`, `--kernel-set pools112` and `--kernel-set keys114` repeat the earlier 102, 104, 106, 108, 110, 112 and 114 kernels respectively.
+Startup and GI boundary costs are outside this comparison.
+The [periodic input comparison](../../docs/internals/x86-64-jit-study.md#periodic-inputs-and-conditional-returns)
+reports the 116 kernels alongside the application and persistent-state suites.
 
 `accessor_calls.nut` is a standalone synthetic benchmark for constant-index
 field accessors, metamethod calls, and numeric `typeof` checks. It validates
@@ -91,7 +102,7 @@ table and arrays now use [LLVM object-graph elimination](../../devdocs/docs/llvm
 including reference swaps and string lengths. Shared transfers retain the boxed
 native loop path.
 
-For the same 15 kernels across SQGI, Node, GJS and pure Python:
+For the same kernels across SQGI, Node, GJS and pure Python:
 
 ```sh
 python3 tools/run_runtime_benchmarks.py \
@@ -118,14 +129,14 @@ loops, with a complete five-runtime comparison and raw measurements.
 The [LLVM shared-object loop report](../../devdocs/docs/llvm-boxed-loops.md) covers native
 reference-valued field updates and precise exits after committed writes.
 
-Node and GJS execute the **same** `node_jit_kernels.js` file. GJS uses ES module
+Node and GJS execute the same JavaScript cases via `benchmarks/harnesses/js_runner.js`. GJS uses ES module
 mode (`gjs -m`) by default: classic script bindings can materially change JIT
 optimization of calls and math. `--gjs-mode script` measures that mode explicitly.
 Python uses ordinary CPython objects, loops, lists and `math`, with fixed-field
 classes (`__slots__`), not NumPy/BLAS. Its direct-call kernel explicitly preserves
 SQGI/JavaScript's signed-remainder behavior for negative accumulators.
 
-Add an optimized C++ baseline for the same 15 computational workloads:
+Add an optimized C++ baseline for the same computational workloads:
 
 ```sh
 cmake --build build-jit-release --target sqgi_bench_cpp_kernels -j4
@@ -290,7 +301,7 @@ compilation was slower than the interpreter and old JIT in all 60 cases. Earlier
 pure-integer kernel and ordinary scalar-loop wins do not imply equivalent support
 for dynamic arrays/tables, ordinary Squirrel callees, math intrinsics or GI calls.
 
-The [RouteTastic application validation](../../docs/realworld-routetastic-benchmarks.md)
+The RouteTastic application validation
 compares actual board analysis/routing, cold and warm execution, geometry backends,
 and identical spatial trees across SQGI, Node, GJS and Python. It demonstrates
 large kernel gains but also ordinary-JIT coverage gaps and an import slowdown.

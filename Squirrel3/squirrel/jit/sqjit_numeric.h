@@ -4,6 +4,8 @@
 #include <vector>
 struct SQFunctionProto;
 struct SQClosure;
+// Positive kinds are SQNativeMathKind, zero is tofloat.
+constexpr SQInteger SQ_JIT_TO_INTEGER = -1;
 struct SQJitNumericBinding { SQObjectPtr key; SQInteger kind; };
 class SQJitNumericPlan {
 public:

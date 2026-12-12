@@ -15,20 +15,21 @@ public:
     typedef std::function<bool(SQInteger)> Ensure;
     typedef std::function<bool(SQJitNativeJcc)> Guard;
     SQJitX64Memory(SQFunctionProto *proto, SQObjectPtr *entry,
-        SQJitNativeCodeBuffer &buf, SQJitSlotState *slots,
+        SQJitNativeCodeBuffer &buf, std::vector<SQObjectPtr> &dependencies, SQJitSlotState *slots,
         const SQBytecodeAnalysis &analysis, SQInteger last, bool loop,
         Ensure ensure_int, Guard guard, const SQJitVirtualArrayPlan *virtual_arrays = NULL,
         SQInteger virtual_base = 0, Ensure ensure_float = Ensure(),
         const SQJitMemberPlan *members = NULL, SQInteger member_base = 0);
     bool ArrayGet(SQInteger ip, SQInteger dst, SQInteger base, SQInteger key,
         bool constant = false, SQInteger index = 0);
+    bool ArrayCompound(const SQInstruction &inst, SQInteger log);
     bool ArraySet(SQInteger dst, SQInteger base, SQInteger key, SQInteger value,
         SQInteger log, bool floating, bool constant = false, SQInteger index = 0);
     bool HoistArrayGuards(SQInteger first);
     bool HoistMembers();
     bool HasMember(SQInteger base, SQInteger literal) const;
     bool MemberSetLiteral(SQInteger dst, SQInteger base, SQInteger literal, SQInteger value, SQInteger log);
-    bool MemberGet(SQInteger dst, SQInteger base, SQInteger literal);
+    bool MemberGet(SQInteger dst, SQInteger base, SQInteger literal, bool integer_fallback = false);
     bool MemberSet(SQInteger dst, SQInteger base, SQInteger key, SQInteger value, SQInteger log);
     bool CopyObject(SQInteger dst, SQInteger src);
     bool VirtualNew(SQInteger ip);
@@ -37,9 +38,12 @@ public:
     bool TableSet(SQInteger target, SQInteger base, SQInteger key, SQInteger value,
         SQInteger write_log_slot);
 private:
+    bool EmitInstanceInteger(SQInteger dst, SQInteger source, SQClass *klass, SQInteger offset, SQInteger &done);
+    bool StringGet(SQInteger dst, SQInteger base, SQInteger key, bool constant, SQInteger index);
     SQFunctionProto *_proto;
     SQObjectPtr *_entry;
     SQJitNativeCodeBuffer &_buf;
+    std::vector<SQObjectPtr> &_dependencies;
     SQJitSlotState *_slots;
     const SQBytecodeAnalysis &_analysis;
     SQInteger _last;

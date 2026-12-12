@@ -18,4 +18,5 @@ struct SQNativeMathSpec {
 const SQNativeMathSpec *sq_native_math_spec(SQFUNCTION function);
 const SQNativeMathSpec *sq_native_math_spec(SQNativeMathKind kind);
 SQFUNCTION sq_native_number_tofloat();
+SQFUNCTION sq_native_number_tointeger();
 #endif

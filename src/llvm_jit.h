@@ -12,6 +12,28 @@
 #include <string>
 
 namespace sqgi_llvm {
+struct ModuleBuilder {
+    explicit ModuleBuilder(const char *name) : module(LLVMModuleCreateWithNameInContext(name, c)) {}
+    ModuleBuilder(const ModuleBuilder &) = delete;
+    ModuleBuilder &operator=(const ModuleBuilder &) = delete;
+    LLVMOrcThreadSafeContextRef thread = LLVMOrcCreateNewThreadSafeContext();
+    LLVMContextRef c = LLVMOrcThreadSafeContextGetContext(thread);
+    LLVMModuleRef module;
+    LLVMBuilderRef b = LLVMCreateBuilderInContext(c);
+    LLVMBuilderRef alloca_b = LLVMCreateBuilderInContext(c);
+    LLVMOrcThreadSafeModuleRef take_module() {
+        auto tsm = LLVMOrcCreateNewThreadSafeModule(module, thread);
+        module = nullptr;
+        return tsm;
+    }
+    ~ModuleBuilder() {
+        LLVMDisposeBuilder(alloca_b);
+        LLVMDisposeBuilder(b);
+        if(module) LLVMDisposeModule(module);
+        LLVMOrcDisposeThreadSafeContext(thread);
+    }
+};
+
 namespace detail {
 inline void runtime_sincos(double value, double *sine, double *cosine) {
     *sine = std::sin(value);
@@ -153,6 +175,13 @@ inline LLVMOrcObjectLayerRef object_layer(void *, LLVMOrcExecutionSessionRef ses
 
 namespace sqgi_llvm {
 inline LLVMErrorRef create_jit(LLVMOrcLLJITRef *jit, LLVMCodeGenOptLevel opt_level = LLVMCodeGenLevelDefault) {
+    // Target registration is shared by all bytecode tiers and typed kernels.
+    static const bool available = [] {
+        unsigned major, minor, patch;
+        LLVMGetVersion(&major, &minor, &patch);
+        return major == 18 && !LLVMInitializeNativeTarget() && !LLVMInitializeNativeAsmPrinter();
+    }();
+    if(!available) return LLVMCreateStringError("LLVM 18 native target unavailable");
 #if defined(_WIN32) && (defined(__x86_64__) || defined(_M_X64))
     auto builder = LLVMOrcCreateLLJITBuilder();
 #if defined(__MINGW32__)
@@ -260,18 +289,29 @@ inline LLVMErrorRef add_module(LLVMOrcLLJITRef jit, LLVMOrcThreadSafeModuleRef m
     return add_module_with_rt(jit, nullptr, module, nullptr);
 }
 
-inline LLVMErrorRef run_o1_passes(LLVMModuleRef module, LLVMTargetMachineRef machine = nullptr) {
+inline LLVMErrorRef run_passes(LLVMModuleRef module, const char *pipeline, LLVMTargetMachineRef machine) {
     auto options = LLVMCreatePassBuilderOptions();
-    auto err = LLVMRunPasses(module, "function(sroa,early-cse,simplifycfg)", machine, options);
+    auto execute = [&] { return LLVMRunPasses(module, pipeline, machine, options); };
+    // The first pass manager constructs process-wide LLVM timer state. Publish
+    // it before independent VMs enter the pass manager concurrently.
+    static std::once_flag first_pipeline;
+    LLVMErrorRef err = nullptr;
+    bool ran_first = false;
+    std::call_once(first_pipeline, [&] {
+        err = execute();
+        ran_first = true;
+    });
+    if (!ran_first) err = execute();
     LLVMDisposePassBuilderOptions(options);
     return err;
 }
 
+inline LLVMErrorRef run_o1_passes(LLVMModuleRef module, LLVMTargetMachineRef machine = nullptr) {
+    return run_passes(module, "function(sroa,early-cse,simplifycfg)", machine);
+}
+
 inline LLVMErrorRef run_o2_passes(LLVMModuleRef module, LLVMTargetMachineRef machine = nullptr) {
-    auto options = LLVMCreatePassBuilderOptions();
-    auto err = LLVMRunPasses(module, "default<O2>", machine, options);
-    LLVMDisposePassBuilderOptions(options);
-    return err;
+    return run_passes(module, "default<O2>", machine);
 }
 
 struct SharedJit {

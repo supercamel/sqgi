@@ -342,6 +342,26 @@ class SqgiPkg3Tests(unittest.TestCase):
         self.assertFalse(data["ok"])
         self.assertTrue(any("definitely-not-a-real-host-tool-xyz" in d["message"] for d in data["diagnostics"]))
 
+    def test_appimage_icon(self):
+        if not sys.platform.startswith("linux"):
+            self.skipTest("AppImage staging runs on Linux")
+        # Exercise the v3 engine without fetching any dependency packages.
+        resolver = json.dumps(str(ROOT / "tools/sqgipkg3_lib/resolve.nut"))
+        svg = self.root / "logo.svg"
+        svg.write_text('<svg xmlns="http://www.w3.org/2000/svg" width="80" height="40">'
+                       '<rect width="80" height="40" fill="blue"/></svg>')
+        for icon, expected_size in [("", (256, 256)), (str(svg), (256, 128))]:
+            with self.subTest(icon=icon):
+                appdir = pathlib.Path(tempfile.mkdtemp(dir=self.root))
+                script = (f'local engine = import({resolver}).create_engine()\n'
+                          f'engine.write_icon({json.dumps(str(appdir))}, "sample", {json.dumps(icon)})')
+                proc = subprocess.run([str(SQGI), "-e", script], capture_output=True, text=True)
+                self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+                data = (appdir / "sample.png").read_bytes()
+                self.assertEqual(data[:8], b"\x89PNG\r\n\x1a\n")
+                self.assertEqual(tuple(int.from_bytes(data[i:i+4], "big") for i in (16, 20)), expected_size)
+                self.assertTrue((appdir / "usr/share/icons/hicolor/scalable/apps/sample.svg").is_file())
+
     def test_check_with_assets(self):
         (self.root / "src").mkdir()
         (self.root / "src" / "main.nut").write_text('print("ok\\n")\n')

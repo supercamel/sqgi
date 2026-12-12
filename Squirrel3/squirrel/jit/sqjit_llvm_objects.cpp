@@ -421,8 +421,6 @@ bool compile(SQFunctionProto *p,SQInteger first,SQInteger last,SQInteger entry_i
     static_assert(sizeof(SQUnsignedInteger)==8 && sizeof(SQObjectValue)==8,"LLVM boxed ABI requires 64-bit words");
     SQBytecodeAnalysis analysis;
     if(!output || !eligible(p,first,last,loop,analysis) || entry_ip<first || entry_ip>last)return false;
-    static std::once_flag initialized;
-    std::call_once(initialized,[]{if(LLVMInitializeNativeTarget() || LLVMInitializeNativeAsmPrinter())throw std::runtime_error("LLVM unavailable");});
     std::unique_ptr<Artifact> artifact(new Artifact);
     LLVMErrorRef jit_err=LLVMErrorSuccess;
     artifact->shared_jit=sqgi_llvm::get_or_create_shared_jit(sqjit_context(p->_sharedstate),&jit_err);

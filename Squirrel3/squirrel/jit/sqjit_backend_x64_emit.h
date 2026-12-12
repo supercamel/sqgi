@@ -6,21 +6,40 @@
 #include "sqjit_platform.h"
 #include "sqjit_value.h"
 #include <vector>
+#include <memory>
 struct SQJitNativeCodeBuffer {
-    SQJitNativeCodeBuffer() : size(0), cache_floats(false) {
+    enum { INLINE_CAPACITY = 8192, MAX_CAPACITY = 65536 };
+    // XMM0/1 are scratch. The short encodings reach through XMM7,
+    // but Win64 requires callees to preserve XMM6/7.
+    enum { FLOAT_REGISTERS = SQJIT_ABI_WIN64 ? 4 : 6 };
+    SQJitNativeCodeBuffer() : size(0), cache_floats(false), capacity(INLINE_CAPACITY) {
         pinned_slots[0] = 1; pinned_slots[1] = 2; pinned_slots[2] = 3;
-        for(int i=0; i<4; ++i) float_slots[i] = -1;
+        for(auto &slot : float_slots) slot = -1;
     }
-    unsigned char bytes[8192];
+    unsigned char *Bytes() { return overflow ? overflow.get() : inline_bytes; }
+    bool Reserve(SQInteger width);
+    SQInteger Capacity() const { return capacity; }
     SQInteger size;
+    // Inlined private units reuse the caller's descending argument window.
+    // Floating cache names are physical slots so a caller value can remain
+    // cached while its argument is read through a different local number.
+    SQInteger local_base = 0;
     SQInteger pinned_slots[3];
-    // Volatile XMM2..5 cache; XMM0/1 are ABI scratch. Helpers and ordinary
+    // Call-free integer bodies may share registers across disjoint lifetimes.
+    std::vector<signed char> integer_registers;
+    // Volatile floating-point cache. Helpers and ordinary
     // control-flow edges use memory; SQJitX64FloatLoops owns retained loop edges.
-    SQInteger float_slots[4];
+    SQInteger float_slots[FLOAT_REGISTERS];
     // Copies may share a physical value. Overwriting one slot detaches that
     // name; the other aliases keep their original bits until reconciled.
-    std::vector<SQInteger> float_aliases[4];
+    std::vector<SQInteger> float_aliases[FLOAT_REGISTERS];
     bool cache_floats;
+private:
+    // Most scalar regions fit inline. Win64 helper-call staging makes some
+    // otherwise identical regions considerably larger than their SysV forms.
+    unsigned char inline_bytes[INLINE_CAPACITY];
+    std::unique_ptr<unsigned char[]> overflow;
+    SQInteger capacity;
 };
 
 static const SQInteger SQ_JIT_NATIVE_CLOSURE_SLOT = MAX_FUNC_STACKSIZE;
@@ -97,6 +116,7 @@ bool sqjit_native_emit_lea_rsi_mem(SQJitNativeCodeBuffer *buf, SQInteger src);
 bool sqjit_native_emit_lea_rdi_mem(SQJitNativeCodeBuffer *buf, SQInteger src);
 bool sqjit_native_emit_mov_rsi_r13(SQJitNativeCodeBuffer *buf);
 bool sqjit_native_emit_mov_rsi_i64(SQJitNativeCodeBuffer *buf, SQInteger value);
+bool sqjit_native_emit_mov_rsi_stack_value(SQJitNativeCodeBuffer *buf, SQInteger reg);
 bool sqjit_native_emit_mov_rsi_mem(SQJitNativeCodeBuffer *buf, SQInteger src);
 bool sqjit_native_emit_mov_rsi_local_mem(SQJitNativeCodeBuffer *buf, SQInteger src);
 bool sqjit_native_emit_mov_rdx_i64(SQJitNativeCodeBuffer *buf, SQInteger value);
@@ -110,17 +130,24 @@ bool sqjit_native_emit_lea_rdx_mem(SQJitNativeCodeBuffer *buf, SQInteger src);
 bool sqjit_native_emit_call_rax(SQJitNativeCodeBuffer *buf);
 bool sqjit_native_emit_test_rax_rax(SQJitNativeCodeBuffer *buf);
 bool sqjit_native_emit_mov_rsp_rbp(SQJitNativeCodeBuffer *buf);
+bool sqjit_native_emit_alloc_frame(SQJitNativeCodeBuffer *buf, SQInteger bytes);
 bool sqjit_native_emit_sub_rsp_i32(SQJitNativeCodeBuffer *buf, SQInteger value);
 bool sqjit_native_emit_mov_mem_rax(SQJitNativeCodeBuffer *buf, SQInteger dst);
 bool sqjit_native_emit_mov_rax_mem(SQJitNativeCodeBuffer *buf, SQInteger src);
+bool sqjit_native_emit_indexed_cell(SQJitNativeCodeBuffer *buf, SQInteger base, bool store);
 bool sqjit_native_sync_pinned_slot_from_local(SQJitNativeCodeBuffer *buf, SQInteger slot);
 bool sqjit_native_emit_cmp_stack_type_i32(SQJitNativeCodeBuffer *buf, SQInteger reg, SQInteger type);
 bool sqjit_native_emit_mov_rax_stack_value(SQJitNativeCodeBuffer *buf, SQInteger reg);
 bool sqjit_native_emit_mov_rcx_mem(SQJitNativeCodeBuffer *buf, SQInteger src);
+bool sqjit_native_emit_mov_mem_integer(SQJitNativeCodeBuffer *buf, SQInteger dst, SQInteger value);
+bool sqjit_native_emit_bitwise_rax(SQJitNativeCodeBuffer *buf, unsigned char op, SQInteger rhs,
+    const SQInteger *immediate);
+bool sqjit_native_emit_negation(SQJitNativeCodeBuffer *buf, SQInteger dst, SQInteger src, bool floating);
+bool sqjit_native_emit_not_rax(SQJitNativeCodeBuffer *buf);
 bool sqjit_native_emit_mov_mem_imm32(SQJitNativeCodeBuffer *buf, SQInteger dst, SQInteger value);
 bool sqjit_native_emit_mov_out_rax(SQJitNativeCodeBuffer *buf);
-bool sqjit_native_emit_mov_out_value_rax(SQJitNativeCodeBuffer *buf);
-bool sqjit_native_emit_mov_out_type_i32(SQJitNativeCodeBuffer *buf, SQInteger type);
+bool sqjit_native_emit_mov_out_value_rax(SQJitNativeCodeBuffer *buf, SQInteger offset = 0);
+bool sqjit_native_emit_mov_out_type_i32(SQJitNativeCodeBuffer *buf, SQInteger type, SQInteger offset = 0);
 bool sqjit_native_emit_store_out_integer_from_rax(SQJitNativeCodeBuffer *buf);
 bool sqjit_native_emit_mov_stack_type_i32(SQJitNativeCodeBuffer *buf, SQInteger reg, SQInteger type);
 bool sqjit_native_emit_mov_stack_value_rax(SQJitNativeCodeBuffer *buf, SQInteger reg);
@@ -148,13 +175,18 @@ bool sqjit_native_emit_cmp_rax_mem(SQJitNativeCodeBuffer *buf, SQInteger src);
 bool sqjit_native_emit_cmp_rax_i32(SQJitNativeCodeBuffer *buf, SQInteger value);
 bool sqjit_native_emit_cmp_rcx_i32(SQJitNativeCodeBuffer *buf, SQInteger value);
 bool sqjit_native_emit_setcc_rax(SQJitNativeCodeBuffer *buf, unsigned char setcc);
-bool sqjit_native_emit_add_mem_i32(SQJitNativeCodeBuffer *buf, SQInteger dst, SQInteger value);
+bool sqjit_native_emit_local_increment(SQJitNativeCodeBuffer *buf, const SQInstruction &inst,
+    SQInteger base, bool floating, SQInteger scratch);
 bool sqjit_native_emit_idiv_rcx(SQJitNativeCodeBuffer *buf);
 // Signed RAX / positive constant, truncated toward zero. Clobbers RCX/RDX/R8.
 bool sqjit_native_emit_divmod_constant(SQJitNativeCodeBuffer *buf, SQInteger divisor, bool remainder);
 bool sqjit_native_flush_float_cache(SQJitNativeCodeBuffer *buf, SQInteger slot = -1);
 bool sqjit_native_emit_mov_rax_rdx(SQJitNativeCodeBuffer *buf);
 bool sqjit_native_emit_mov_rax_arg3(SQJitNativeCodeBuffer *buf);
+// For edges that discard the private frame or maintain identical XMM
+// layouts on every incoming path. Ordinary branches still spill.
+bool sqjit_native_emit_jmp_keep_floats(SQJitNativeCodeBuffer *buf, SQInteger *patch_offset);
+bool sqjit_native_emit_jcc_keep_floats(SQJitNativeCodeBuffer *buf, SQJitNativeJcc jcc, SQInteger *patch_offset);
 bool sqjit_native_emit_jmp_placeholder(SQJitNativeCodeBuffer *buf, SQInteger *patch_offset);
 bool sqjit_native_emit_jcc_placeholder(SQJitNativeCodeBuffer *buf, SQJitNativeJcc jcc, SQInteger *patch_offset);
 bool sqjit_native_record_reloc(SQJitNativeReloc *relocs, SQInteger *nrelocs, SQInteger maxrelocs,
@@ -162,5 +194,6 @@ bool sqjit_native_record_reloc(SQJitNativeReloc *relocs, SQInteger *nrelocs, SQI
 SQInteger sqjit_signed_arg1(const SQInstruction &inst);
 SQInteger sqjit_signed_arg3(const SQInstruction &inst);
 bool sqjit_native_cmp_false_jcc(CmpOP op, SQJitNativeJcc *jcc);
-bool sqjit_native_float_cmp_false_jcc(CmpOP op, SQJitNativeJcc *jcc);
+bool sqjit_native_emit_float_compare(SQJitNativeCodeBuffer *buf, CmpOP op, SQInteger left,
+    SQInteger right, bool compare_identity, SQJitNativeJcc *on_false);
 #endif

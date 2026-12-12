@@ -766,6 +766,14 @@ SQRESULT sq_setnativeleaf(HSQUIRRELVM v,SQInteger idx,SQLEAFFUNCTION function,SQ
     return SQ_OK;
 }
 
+SQRESULT sq_getobjstringandsize(const HSQOBJECT *object,const SQChar **data,SQInteger *size)
+{
+    if(sq_type(*object) != OT_STRING) return SQ_ERROR;
+    *data = _stringval(*object);
+    *size = _string(*object)->_len;
+    return SQ_OK;
+}
+
 SQRESULT sq_getobjuserdata(const HSQOBJECT *object,SQUserPointer *data,SQUserPointer *tag)
 {
     if(sq_type(*object) != OT_USERDATA) return SQ_ERROR;

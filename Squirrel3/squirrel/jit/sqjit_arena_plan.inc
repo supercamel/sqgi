@@ -1,0 +1,1313 @@
+// Fixed-point analysis for both native arena emitters. Only scalar arguments
+// and a scalar result cross the VM boundary. Each unit represents one root,
+// constructor, method on a particular class, or statically bound function.
+// Included in the backend anonymous namespace alongside sqjit_arena_runtime.inc.
+template<class UnitCode>
+struct SQJitArenaPlan {
+    enum AKind : uint8_t {
+        AK_UNSET = 0,
+        AK_VOID,
+        AK_NULL,
+        AK_INT,
+        AK_FLOAT,
+        AK_BOOL,
+        AK_OBJ,        // mask = bitmask of klass_ids
+        AK_ARR,        // mask = bitmask of arr_site_ids
+        AK_TBL,        // mask = bitmask of tbl_site_ids
+        AK_ROOT,       // root table (stack[0])
+        AK_STR_LIT,    // immutable literal, str_lit is null after merging distinct strings
+        AK_VIEW,       // immutable bytes, not a canonical table key
+        AK_PARTS,      // read-only result of split
+        AK_FUNC_REF,   // ref_id = free_func_id
+        AK_PREP_CTOR,  // ref_id = klass_id
+        AK_PREP_METHOD,// mask = recv klass_mask, str_lit = method name
+        AK_PREP_ARR,   // ref_id: 0=append, 1=len, 2=sort, 3=pop
+        AK_PREP_NUM,   // ref_id: 0=tofloat, 1=tointeger
+        AK_PREP_FREE,  // ref_id = free_func_id
+        AK_BASE,       // ref_id = unit containing the base lookup
+        AK_PREP_BASE,  // ref_id = bound method, this remains the derived instance
+        AK_PREP_MATH,  // ref_id = checked SQNativeMathKind
+        AK_PREP_STRING_LEN,
+        AK_PREP_TEXT,
+        AK_PREP_TABLE_LEN,
+        AK_PREP_ARRAY_CTOR,
+        AK_ITER,       // private foreach cursor, only consumed by FOREACH
+        AK_MIXED,      // x64 private numeric payload with a separate null/int/float tag
+        AK_CONFLICT
+    };
+    enum TextMethod { TEXT_FIND, TEXT_SLICE, TEXT_LOWER, TEXT_UPPER, TEXT_INTEGER,
+                      TEXT_SPLIT, TEXT_JOIN, TEXT_ARRAY_JOIN };
+    static bool is_text(AKind k) { return k == AK_STR_LIT || k == AK_VIEW; }
+
+    struct AType {
+        AKind kind = AK_UNSET;
+        uint32_t mask = 0;
+        int32_t ref_id = -1;
+        SQString *str_lit = nullptr;
+        bool nullable = false;
+
+        bool operator==(const AType &o) const {
+            return kind == o.kind && mask == o.mask && ref_id == o.ref_id &&
+                   str_lit == o.str_lit && nullable == o.nullable;
+        }
+        bool operator!=(const AType &o) const { return !(*this == o); }
+    };
+
+    struct ClassInfo {
+        SQClass *cls = nullptr;
+        SQJitClassBinding binding;
+        std::vector<AType> field_types;
+        std::map<SQString *, SQInteger> field_map;
+        std::map<SQString *, SQInteger> method_unit; // method name -> unit_id
+        SQInteger ctor_unit = -1;
+    };
+
+    enum UnitKind { U_ROOT, U_CTOR, U_METHOD, U_FREE };
+    struct ArenaUnit : UnitCode {
+        UnitKind kind = U_ROOT;
+        SQFunctionProto *proto = nullptr;
+        SQClosure *closure = nullptr;
+        SQInteger owner_klass = -1;
+        SQString *method_name = nullptr;
+        // Static types need a tag only on edges into a live mixed slot.
+        std::map<SQInteger, std::vector<std::pair<SQInteger,AKind>>> promotions;
+        std::vector<AType> param_types;
+        AType ret_type;
+        std::map<SQString *, SQInteger> base_methods;
+        SQBytecodeAnalysis analysis;
+        std::vector<std::vector<AType>> state;
+        std::vector<SQInteger> arr_site_at; // per-ip arr site id or -1
+        std::vector<SQInteger> tbl_site_at; // per-ip tbl site id or -1
+    };
+
+    std::vector<ClassInfo> classes;
+    std::vector<ArenaUnit> units;
+
+    std::vector<AType> root_args, arr_elem_types, tbl_val_types;
+    // For a closed set of literal field names the x64 backend can use one
+    // fixed layout for all private tables. Zero in the header means absent,
+    // independently of the field value (which may itself be null).
+    struct RecordField {
+        SQInteger index = -1;
+        AType type;
+    };
+    std::map<SQString *, RecordField> record_fields;
+    std::vector<SQJitScalarBinding> func_bindings;
+    std::vector<SQJitNumericBinding> num_bindings;
+    std::map<SQClass *, SQJitClassBinding> base_bindings;
+    SQObjectPtr array_constructor;
+    SQObjectPtr split_key;
+    unsigned text_methods = 0;
+    bool text_storage = false;
+    bool computed_keys = false;
+    bool string_length = false, table_length = false;
+    SQInteger max_fields = 0;
+    SQInteger arr_del_flags = 0; // 1=append, 2=len, 4=sort, 8=pop
+    AKind root_ret = AK_UNSET;
+    bool uses_float = false;
+    bool mixed_values = false;
+    bool optional_fields = false;
+    static bool optional_number(const AType &t) { return t.kind == AK_FLOAT && t.nullable; }
+    bool Analyze(SQFunctionProto *p, SQObjectPtr *stack, SQClosure *closure,
+                 SQJitNative *native, SQJitCompileAttempt &attempt);
+};
+
+template<class UnitCode>
+bool SQJitArenaPlan<UnitCode>::Analyze(SQFunctionProto *p, SQObjectPtr *stack, SQClosure *closure,
+                                     SQJitNative *native, SQJitCompileAttempt &attempt)
+{
+    if(!p || !stack || !native || !closure || closure->_env || sq_type(stack[0]) != OT_TABLE) return false;
+    if(p->_bgenerator || p->_varparams || p->_ndefaultparams || p->_noutervalues) return false;
+    if(p->_ninstructions <= 0 || p->_ninstructions > 512 || p->_stacksize <= 0 || p->_stacksize > 128) return false;
+    if(p->_nparameters < 1 || p->_nparameters > 8 || p->_nparameters > p->_stacksize) return false;
+
+    // Do not install a specialization that already fails its root guard.
+    auto same_root = [&](SQClosure *fn) {
+        return fn->_root && sq_type(fn->_root->_obj) == OT_TABLE &&
+            _table(fn->_root->_obj) == _table(stack[0]);
+    };
+    if(UnitCode::extended && !same_root(closure)) return false;
+
+    // Avoid full analysis of ordinary scalar functions. The x64 emitter
+    // also handles private arrays and strings passed between helper units.
+    // Keep tagged values private to roots with ordinary indexed access
+    // and checked array constructors. No calls can observe this layout.
+    bool allow_mixed = UnitCode::extended;
+    bool saw_fill = false;
+    bool saw_class_ref = false, saw_container = false, saw_text = false;
+    for(SQInteger ip = 0; ip < p->_ninstructions; ++ip) {
+        const auto &i = p->_instructions[ip];
+        if(i.op == _OP_NEWOBJ || i.op == _OP_APPENDARRAY || i.op == _OP_PREPCALL ||
+           i.op == _OP_FOREACH || i.op == _OP_INC || i.op == _OP_PINC || i.op == _OP_COMPARITH ||
+           i.op == _OP_TAILCALL || (i.op == _OP_GETK && i._arg2 == 0)) allow_mixed = false;
+        if(UnitCode::extended && i.op == _OP_NEWOBJ && i._arg3 != NOT_CLASS) saw_container = true;
+        if(UnitCode::extended && i.op == _OP_PREPCALLK && i._arg2 != 0) saw_text = true;
+        if((i.op == _OP_PREPCALLK || i.op == _OP_GETK) && i._arg2 == 0 &&
+           i._arg1 >= 0 && i._arg1 < p->_nliterals && sq_type(p->_literals[i._arg1]) == OT_STRING) {
+            SQObjectPtr val;
+            if(!_table(stack[0])->GetRaw(p->_literals[i._arg1], val)) continue;
+            if(UnitCode::extended && sq_type(val) == OT_NATIVECLOSURE &&
+               sq_nativeclosure_is_base_array(_nativeclosure(val))) saw_fill = saw_container = true;
+            else allow_mixed = false;
+            if(sq_type(val) == OT_CLASS) {
+                saw_class_ref = true;
+                if(!UnitCode::extended) break;
+            }
+        }
+    }
+    if(!saw_class_ref && !saw_container && !saw_text) return false;
+
+    allow_mixed &= saw_fill && !saw_class_ref && !saw_text;
+    AKind table_keys[16] = {};
+    bool records = UnitCode::extended;
+    auto table_key = [&](const AType &table, AKind key, SQString *name = nullptr) {
+        // A computed key, iteration, deletion or delegate call through any
+        // alias requires ordinary tables throughout this compilation.
+        if(!name) records = false;
+        if(records) {
+            auto &field = record_fields[name];
+            if(field.index < 0) field.index = (SQInteger)record_fields.size()-1;
+            if(record_fields.size() > 32) records = false;
+        }
+        if(key != AK_INT && !(UnitCode::extended && key == AK_STR_LIT)) return false;
+        // A handle and an integer can have identical bits. Every access to
+        // any alias of a given allocation must use the same key type.
+        for(size_t site = 0; site < tbl_val_types.size(); ++site) {
+            if(!(table.mask & (1u << site))) continue;
+            if(table_keys[site] != AK_UNSET && table_keys[site] != key) return false;
+            table_keys[site] = key;
+        }
+        return true;
+    };
+
+    auto make_scalar = [](AKind k) -> AType { AType t; t.kind = k; return t; };
+    auto make_obj = [](uint32_t m, bool nul = false) -> AType { AType t; t.kind = AK_OBJ; t.mask = m; t.nullable = nul; return t; };
+    auto make_arr = [](uint32_t m, bool nul = false) -> AType { AType t; t.kind = AK_ARR; t.mask = m; t.nullable = nul; return t; };
+    auto make_tbl = [](uint32_t m, bool nul = false) -> AType { AType t; t.kind = AK_TBL; t.mask = m; t.nullable = nul; return t; };
+
+    const bool allow_optional = UnitCode::extended && saw_class_ref;
+    auto merge_type = [&](AType &dst, const AType &src) -> bool {
+        if(src.kind == AK_UNSET) return false;
+        if(dst.kind == AK_UNSET) { dst = src; return true; }
+        if(dst == src) return false;
+        if(dst.kind == AK_CONFLICT) return false;
+        if(UnitCode::extended && is_text(dst.kind) && is_text(src.kind) &&
+           (dst.kind == AK_VIEW || src.kind == AK_VIEW)) {
+            if(dst.kind == AK_VIEW) return false;
+            dst = make_scalar(AK_VIEW);
+            return true;
+        }
+        if(UnitCode::extended && dst.kind == AK_STR_LIT && src.kind == AK_STR_LIT) {
+            bool widened = dst.str_lit != nullptr;
+            dst.str_lit = nullptr;
+            return widened;
+        }
+        if(src.kind == AK_CONFLICT) { dst.kind = AK_CONFLICT; return true; }
+        auto number = [](AKind k) { return k == AK_INT || k == AK_FLOAT || k == AK_NULL || k == AK_MIXED; };
+        if(allow_mixed && number(dst.kind) && number(src.kind) && !dst.nullable && !src.nullable) {
+            if(dst.kind == AK_MIXED) return false;
+            dst = make_scalar(AK_MIXED);
+            return true;
+        }
+        if(allow_optional && (dst.kind == AK_FLOAT || src.kind == AK_FLOAT) &&
+           (dst.kind == AK_NULL || dst.kind == AK_FLOAT) && (src.kind == AK_NULL || src.kind == AK_FLOAT)) {
+            if(optional_number(dst)) return false;
+            dst = make_scalar(AK_FLOAT);
+            dst.nullable = true;
+            return true;
+        }
+        if(dst.kind == AK_NULL && (src.kind == AK_OBJ || src.kind == AK_ARR || src.kind == AK_TBL)) {
+            dst = src; dst.nullable = true; return true;
+        }
+        if(src.kind == AK_NULL && (dst.kind == AK_OBJ || dst.kind == AK_ARR || dst.kind == AK_TBL)) {
+            if(!dst.nullable) { dst.nullable = true; return true; }
+            return false;
+        }
+        if(dst.kind == AK_OBJ && src.kind == AK_OBJ) {
+            uint32_t nm = dst.mask | src.mask;
+            bool nn = dst.nullable || src.nullable;
+            if(nm != dst.mask || nn != dst.nullable) { dst.mask = nm; dst.nullable = nn; return true; }
+            return false;
+        }
+        if(dst.kind == AK_ARR && src.kind == AK_ARR) {
+            uint32_t nm = dst.mask | src.mask;
+            bool nn = dst.nullable || src.nullable;
+            if(nm != dst.mask || nn != dst.nullable) { dst.mask = nm; dst.nullable = nn; return true; }
+            return false;
+        }
+        if(dst.kind == AK_TBL && src.kind == AK_TBL) {
+            uint32_t nm = dst.mask | src.mask;
+            bool nn = dst.nullable || src.nullable;
+            if(nm != dst.mask || nn != dst.nullable) { dst.mask = nm; dst.nullable = nn; return true; }
+            return false;
+        }
+        if(dst.kind == AK_PREP_METHOD && src.kind == AK_PREP_METHOD && dst.str_lit == src.str_lit) {
+            uint32_t nm = dst.mask | src.mask;
+            if(nm != dst.mask) { dst.mask = nm; return true; }
+            return false;
+        }
+        dst.kind = AK_CONFLICT;
+        return true;
+    };
+
+    // Validate entry arguments are scalar.
+    root_args.resize(p->_nparameters);
+    root_args[0] = make_scalar(AK_ROOT);
+    for(SQInteger i = 1; i < p->_nparameters; ++i) {
+        auto t = sq_type(stack[i]);
+        if(t == OT_INTEGER) root_args[i] = make_scalar(AK_INT);
+        else if(UnitCode::extended && t == OT_STRING) root_args[i] = make_scalar(AK_VIEW);
+        else if(t == OT_FLOAT) { root_args[i] = make_scalar(AK_FLOAT); uses_float = true; }
+        else if(t == OT_BOOL) root_args[i] = make_scalar(AK_BOOL);
+        else return false;
+    }
+
+    classes.reserve(16);
+    units.reserve(48);
+    std::map<SQClosure *, SQInteger> free_func_map; // closure -> unit_id
+    arr_elem_types.reserve(32);
+    tbl_val_types.reserve(16);
+    bool retry_transient = false;
+
+    auto add_num_binding = [&](const SQObjectPtr &key, SQInteger kind) {
+        for(const auto &nb : num_bindings) {
+            if(nb.kind == kind && sq_type(nb.key) == sq_type(key) && _rawval(nb.key) == _rawval(key)) return;
+        }
+        SQJitNumericBinding nb; nb.kind = kind; nb.key = key;
+        num_bindings.push_back(nb);
+    };
+
+    auto init_unit = [&](UnitKind kind, SQFunctionProto *up, SQClosure *uclo, SQInteger owner_k, SQString *mname) -> SQInteger {
+        if(!up || up->_nparameters < 1 || up->_nparameters > up->_stacksize || up->_bgenerator || up->_varparams || up->_ndefaultparams || up->_noutervalues) return -1;
+        if(up->_ninstructions <= 0 || up->_ninstructions > 512 || up->_stacksize <= 0 || up->_stacksize > 128) return -1;
+        if(units.size() >= 48) return -1;
+        ArenaUnit u;
+        u.kind = kind;
+        u.proto = up;
+        u.closure = uclo;
+        u.owner_klass = owner_k;
+        u.method_name = mname;
+        u.param_types.resize(up->_nparameters);
+        if(!u.analysis.Build(up->_instructions, up->_ninstructions, up->_stacksize)) return -1;
+        u.state.resize(up->_ninstructions);
+        u.arr_site_at.assign(up->_ninstructions, -1);
+        u.tbl_site_at.assign(up->_ninstructions, -1);
+        for(SQInteger ip = 0; ip < up->_ninstructions; ++ip) {
+            const auto &i = up->_instructions[ip];
+            if((i.op == _OP_LOAD || i.op == _OP_DLOAD ||
+                ((i.op == _OP_EQ || i.op == _OP_NE) && i._arg3)) &&
+                (i._arg1 < 0 || i._arg1 >= up->_nliterals)) return -1;
+            if(u.analysis.facts[ip].writes.test(0)) return -1;
+            if((i.op == _OP_PREPCALL || i.op == _OP_PREPCALLK) && i._arg0 == i._arg3) return -1;
+            if(i.op == _OP_DLOAD && i._arg3 >= up->_nliterals) return -1;
+            if(i.op == _OP_APPENDARRAY && i._arg2 == AAT_LITERAL &&
+                (i._arg1 < 0 || i._arg1 >= up->_nliterals)) return -1;
+            if(i.op == _OP_CMP && i._arg3 == CMP_3W) return -1;
+            if((i.op == _OP_CALL || i.op == _OP_TAILCALL) && !i._arg3) return -1;
+            if(i.op == _OP_FOREACH) {
+                if(!UnitCode::extended || ip == 0 || ip + 2 >= up->_ninstructions) return -1;
+                const auto &init = up->_instructions[ip-1], &post = up->_instructions[ip+1];
+                if(init.op != _OP_LOADNULLS || init._arg0 != i._arg2 || init._arg1 != 3 ||
+                   post.op != _OP_POSTFOREACH || post._arg0 != i._arg0 || post._arg1 != i._arg1 ||
+                   post._arg2 != i._arg2 || (i._arg0 >= i._arg2 && i._arg0 <= i._arg2+2)) return -1;
+                auto exit = u.analysis.facts[ip].target;
+                if(exit < ip + 2 || exit >= up->_ninstructions) return -1;
+                // Exhaustion leaves the previous pair intact, including
+                // initial nulls. Never assign a scalar type to that exit.
+                for(int n = 0; n < 3; ++n)
+                    if(u.analysis.live_in[exit].test(i._arg2+n)) return -1;
+                for(const auto &f : u.analysis.facts) if(f.target == ip+1) return -1;
+            }
+            if(i.op == _OP_POSTFOREACH && (!ip || up->_instructions[ip-1].op != _OP_FOREACH)) return -1;
+            if(i.op == _OP_NEWOBJ && i._arg3 == NOT_ARRAY) {
+                if(arr_elem_types.size() >= 32) return -1;
+                u.arr_site_at[ip] = (SQInteger)arr_elem_types.size();
+                arr_elem_types.push_back(AType());
+            } else if(i.op == _OP_NEWOBJ && i._arg3 == NOT_TABLE) {
+                if(tbl_val_types.size() >= 16) return -1;
+                u.tbl_site_at[ip] = (SQInteger)tbl_val_types.size();
+                tbl_val_types.push_back(AType());
+            }
+        }
+        units.push_back(std::move(u));
+        return (SQInteger)units.size() - 1;
+    };
+
+    auto get_or_bind_class = [&](SQClass *c, const SQObjectPtr &key) -> SQInteger {
+        if(!c) return -1;
+        if(!c->_locked) { retry_transient = true; return -1; }
+        for(size_t k = 0; k < classes.size(); ++k) {
+            // A second root name could be rebound independently.
+            if(classes[k].cls == c)
+                return _rawval(classes[k].binding.key) == _rawval(key) ? (SQInteger)k : -1;
+        }
+        if(classes.size() >= 16) return -1;
+        ClassInfo ci;
+        ci.cls = c;
+        if(!arena_snapshot_class(c, key, ci.binding)) return -1;
+        ci.field_types.resize(ci.binding.fields.size());
+        for(size_t f = 0; f < ci.binding.fields.size(); ++f) {
+            ci.field_map[_string(ci.binding.fields[f])] = (SQInteger)f;
+            auto dt = sq_type(ci.binding.defaults[f]);
+            if(dt == OT_INTEGER) ci.field_types[f] = make_scalar(AK_INT);
+            else if(dt == OT_FLOAT) { ci.field_types[f] = make_scalar(AK_FLOAT); uses_float = true; }
+            else if(dt == OT_BOOL) ci.field_types[f] = make_scalar(AK_BOOL);
+            else ci.field_types[f] = make_scalar(AK_NULL);
+        }
+        SQInteger kid = (SQInteger)classes.size();
+        classes.push_back(std::move(ci));
+        if(c->_constructoridx >= 0) {
+            const auto &cv = c->_methods[c->_constructoridx].val;
+            if(sq_type(cv) != OT_CLOSURE || _closure(cv)->_env) return -1;
+            SQInteger uid = init_unit(U_CTOR, _closure(cv)->_function, _closure(cv), kid, nullptr);
+            if(uid < 0) return -1;
+            units[uid].param_types[0] = make_obj(1u << kid, false);
+            classes[kid].ctor_unit = uid;
+        }
+        return kid;
+    };
+
+    auto get_or_bind_method = [&](SQInteger kid, SQString *mname) -> SQInteger {
+        auto &ci = classes[kid];
+        auto it = ci.method_unit.find(mname);
+        if(it != ci.method_unit.end()) return it->second;
+        SQObjectPtr key(mname);
+        auto *slot = ci.cls->_members->GetRawSlot(key);
+        if(!slot || !_ismethod(*slot)) return -1;
+        SQInteger midx = _member_idx(*slot);
+        if(midx < 0 || midx >= (SQInteger)ci.cls->_methods.size()) return -1;
+        const auto &mv = ci.cls->_methods[midx].val;
+        if(sq_type(mv) != OT_CLOSURE || _closure(mv)->_env) return -1;
+        SQInteger uid = init_unit(U_METHOD, _closure(mv)->_function, _closure(mv), kid, mname);
+        if(uid < 0) return -1;
+        units[uid].param_types[0] = make_obj(1u << kid, false);
+        ci.method_unit[mname] = uid;
+        return uid;
+    };
+
+    // Bind a base method by lexical home class, while specializing its
+    // field reads and virtual calls for the actual receiver.
+    auto bind_base_method = [&](ArenaUnit &caller, const SQObjectPtr &key) -> SQInteger {
+        auto *base = caller.closure->_base;
+        auto found = caller.base_methods.find(_string(key));
+        if(found != caller.base_methods.end()) return found->second;
+        if(!base_bindings.count(base) && !arena_snapshot_class(base, SQObjectPtr(), base_bindings[base])) return -1;
+        auto *slot = base->_members->GetRawSlot(key);
+        if(!slot || !_ismethod(*slot) || _member_idx(*slot) >= (SQInteger)base->_methods.size()) return -1;
+        const auto &body = base->_methods[_member_idx(*slot)].val;
+        if(sq_type(body) != OT_CLOSURE || _closure(body)->_env) return -1;
+        SQInteger id = init_unit(U_METHOD, _closure(body)->_function, _closure(body), caller.owner_klass, _string(key));
+        if(id < 0) return -1;
+        units[id].param_types[0] = make_obj(1u << caller.owner_klass);
+        caller.base_methods[_string(key)] = id;
+        return id;
+    };
+
+    auto get_or_bind_free = [&](const SQObjectPtr &key, SQClosure *fc) -> SQInteger {
+        if(!fc || fc->_env || (UnitCode::extended && !same_root(fc))) return -1;
+        auto it = free_func_map.find(fc);
+        SQInteger uid;
+        if(it != free_func_map.end()) uid = it->second;
+        else {
+            uid = init_unit(U_FREE, fc->_function, fc, -1, nullptr);
+            if(uid < 0) return -1;
+            units[uid].param_types[0] = make_scalar(AK_ROOT);
+            free_func_map[fc] = uid;
+        }
+        // Share the body, but guard each distinct lookup key.
+        SQJitScalarBinding sb;
+        sb.key = key;
+        sb.target = SQObjectPtr(fc->GetWeakRef(OT_CLOSURE));
+        bool dup = false;
+        for(const auto &ex : func_bindings) {
+            if(sq_type(ex.key) == sq_type(key) && _rawval(ex.key) == _rawval(key)) { dup = true; break; }
+        }
+        if(!dup) func_bindings.push_back(sb);
+        return uid;
+    };
+
+    auto record_root_fallback = [&](SQInteger owner_k, SQClosure *mclo, const SQObjectPtr &key) -> bool {
+        if(owner_k < 0 || !mclo || !mclo->_root) return false;
+        SQClass *c = classes[owner_k].cls;
+        SQObjectPtr shadow;
+        if(sq_type(c->_metamethods[MT_GET]) != OT_NULL) return false;
+        if(_table(p->_sharedstate->_instance_default_delegate)->Get(key, shadow)) return false;
+        if(c->_members->GetRawSlot(key)) return false;
+        if(sq_type(mclo->_root->_obj) != sq_type(stack[0]) || _rawval(mclo->_root->_obj) != _rawval(stack[0])) return false;
+        auto &b = classes[owner_k].binding;
+        SQObjectPtr mwr(mclo->GetWeakRef(OT_CLOSURE));
+        for(size_t i = 0; i < b.root_keys.size(); ++i) {
+            if(sq_type(b.root_keys[i]) == sq_type(key) && _rawval(b.root_keys[i]) == _rawval(key) &&
+               _rawval(b.root_methods[i]) == _rawval(mwr)) return true;
+        }
+        b.root_keys.push_back(key);
+        b.root_methods.push_back(mwr);
+        return true;
+    };
+
+    // Initialize root unit (unit 0).
+    SQInteger root_uid = init_unit(U_ROOT, p, closure, -1, nullptr);
+    if(root_uid < 0) return false;
+    units[0].param_types = root_args;
+
+    // Global fixed-point type inference across all reachable units.
+    bool changed = true;
+    bool hard_fail = false;
+    auto table_store = [&](const AType &recv, const AType &key, const AType &value) {
+        // Views have the same key domain as literal strings. A write
+        // through any alias requires content-based lookup throughout.
+        if(key.kind == AK_VIEW) computed_keys = true;
+        if(!table_key(recv, key.kind == AK_VIEW ? AK_STR_LIT : key.kind, key.str_lit)) return false;
+        // Do not hide scratch-backed views or arrays from lifetime analysis.
+        if(value.kind != AK_INT && value.kind != AK_BOOL && value.kind != AK_NULL &&
+           value.kind != AK_TBL && value.kind != AK_OBJ) records = false;
+        if(records && merge_type(record_fields.at(key.str_lit).type, value)) changed = true;
+        for(size_t site = 0; site < tbl_val_types.size(); ++site)
+            if((recv.mask & (1u << site)) && merge_type(tbl_val_types[site], value)) changed = true;
+        return true;
+    };
+    auto table_load = [&](const AType &recv, SQString *key) {
+        AType result;
+        for(size_t site = 0; site < tbl_val_types.size(); ++site) {
+            if(!(recv.mask & (1u << site))) continue;
+            const auto &type = tbl_val_types[site];
+            // Keep the ordinary per-site result for homogeneous tables.
+            // Only the literal layout can safely read heterogeneous fields.
+            merge_type(result, records && type.kind == AK_CONFLICT ? record_fields.at(key).type : type);
+        }
+        return result;
+    };
+    for(unsigned iter = 0; changed && !hard_fail && iter < 64; ++iter) {
+        changed = false;
+        for(size_t uid = 0; uid < units.size() && !hard_fail; ++uid) {
+            auto &u = units[uid];
+            SQFunctionProto *up = u.proto;
+            if(allow_mixed || allow_optional) u.promotions.clear();
+            // Seed entry state from param_types.
+            if(u.state[0].empty()) {
+                u.state[0].resize(up->_stacksize);
+                changed = true;
+            }
+            for(SQInteger k = 0; k < up->_nparameters; ++k) {
+                if(merge_type(u.state[0][k], u.param_types[k])) changed = true;
+            }
+            for(SQInteger ip = 0; ip < up->_ninstructions && !hard_fail; ++ip) {
+                if(u.state[ip].empty()) continue;
+                const auto &i = up->_instructions[ip];
+                const auto &f = u.analysis.facts[ip];
+                if(f.target >= up->_ninstructions) { hard_fail = true; break; }
+                std::vector<AType> out = u.state[ip];
+                for(SQInteger r = 0; r < up->_stacksize; ++r) {
+                    if(f.writes.test(r)) out[r] = AType();
+                }
+
+                // A missing find result replays in the VM before any numeric
+                // use or copy. Values derived from a hit may legitimately be
+                // -1, so never propagate the null sentinel through those uses.
+                auto operand = [&](SQInteger slot) {
+                    auto t = u.state[ip][slot];
+                    if(t.kind == AK_INT) t.nullable = false;
+                    return t;
+                };
+                auto lit_type = [&](SQInteger lidx) -> AType {
+                    if(lidx < 0 || lidx >= up->_nliterals) return make_scalar(AK_CONFLICT);
+                    const auto &lv = up->_literals[lidx];
+                    auto t = sq_type(lv);
+                    if(t == OT_INTEGER) return make_scalar(AK_INT);
+                    if(t == OT_FLOAT) { uses_float = true; return make_scalar(AK_FLOAT); }
+                    if(t == OT_BOOL) return make_scalar(AK_BOOL);
+                    if(t == OT_NULL) return make_scalar(AK_NULL);
+                    if(t == OT_STRING) { AType a; a.kind = AK_STR_LIT; a.str_lit = _string(lv); return a; }
+                    return make_scalar(AK_CONFLICT);
+                };
+
+                switch(i.op) {
+                case _OP_LINE:
+                case _OP_JMP:
+                    break;
+                case _OP_LOADINT:
+                    out[i._arg0] = make_scalar(AK_INT);
+                    break;
+                case _OP_LOADBOOL:
+                    out[i._arg0] = make_scalar(AK_BOOL);
+                    break;
+                case _OP_LOADNULLS:
+                    for(SQInteger n = 0; n < i._arg1; ++n) out[i._arg0 + n] = make_scalar(AK_NULL);
+                    if(ip+1 < up->_ninstructions && up->_instructions[ip+1].op == _OP_FOREACH)
+                        out[i._arg0+2] = make_scalar(AK_ITER);
+                    break;
+                case _OP_FOREACH: {
+                    const auto &recv = u.state[ip][i._arg0];
+                    out[i._arg2+2] = make_scalar(AK_ITER);
+                    if(recv.kind == AK_UNSET) break;
+                    if(recv.kind != AK_ARR && recv.kind != AK_TBL) return false;
+                    bool table = recv.kind == AK_TBL;
+                    if(table && !table_key(recv, AK_STR_LIT)) return false;
+                    out[i._arg2] = make_scalar(table ? AK_STR_LIT : AK_INT);
+                    const auto &values = table ? tbl_val_types : arr_elem_types;
+                    for(size_t site = 0; site < values.size(); ++site)
+                        if(recv.mask & (1u << site)) merge_type(out[i._arg2+1], values[site]);
+                    break;
+                }
+                case _OP_POSTFOREACH:
+                    break;
+                case _OP_LOAD:
+                    out[i._arg0] = lit_type(i._arg1);
+                    break;
+                case _OP_DLOAD:
+                    out[i._arg0] = lit_type(i._arg1);
+                    out[i._arg2] = lit_type(i._arg3);
+                    break;
+                case _OP_MOVE:
+                    out[i._arg0] = operand(i._arg1);
+                    break;
+                case _OP_DMOVE:
+                    out[i._arg0] = operand(i._arg1);
+                    out[i._arg2] = (i._arg3 == i._arg0) ? out[i._arg0] : operand(i._arg3);
+                    break;
+                case _OP_INCL:
+                case _OP_PINCL: {
+                    auto t = operand(i._arg1);
+                    if(t.kind == AK_INT || t.kind == AK_UNSET) {
+                        out[i._arg1] = t;
+                        if(i.op == _OP_PINCL && i._arg0 != 255) out[i._arg0] = t;
+                    } else hard_fail = true;
+                    break;
+                }
+                case _OP_NEG: {
+                    auto t = operand(i._arg1);
+                    if(t.kind == AK_INT || t.kind == AK_FLOAT || t.kind == AK_UNSET) {
+                        if(t.kind == AK_FLOAT) uses_float = true;
+                        out[i._arg0] = t;
+                    } else hard_fail = true;
+                    break;
+                }
+                case _OP_ADD: case _OP_SUB: case _OP_MUL: case _OP_DIV: case _OP_MOD: {
+                    auto lt = u.state[ip][i._arg2], rt = u.state[ip][i._arg1];
+                    if(lt.kind == AK_UNSET || rt.kind == AK_UNSET) { out[i._arg0] = AType(); break; }
+                    if(UnitCode::extended && i.op == _OP_ADD && is_text(lt.kind) && is_text(rt.kind)) {
+                        text_storage = true;
+                        out[i._arg0] = make_scalar(AK_VIEW);
+                    } else if((lt.kind == AK_MIXED || rt.kind == AK_MIXED) &&
+                              (lt.kind == AK_MIXED || lt.kind == AK_INT || lt.kind == AK_FLOAT) &&
+                              (rt.kind == AK_MIXED || rt.kind == AK_INT || rt.kind == AK_FLOAT) &&
+                              (i.op == _OP_ADD || i.op == _OP_SUB || i.op == _OP_MUL)) {
+                        uses_float = true;
+                        out[i._arg0] = make_scalar(lt.kind == AK_FLOAT || rt.kind == AK_FLOAT ? AK_FLOAT : AK_MIXED);
+                    } else if(lt.kind == AK_INT && rt.kind == AK_INT) {
+                        out[i._arg0] = make_scalar(AK_INT);
+                    } else if((lt.kind == AK_FLOAT || lt.kind == AK_INT) &&
+                              (rt.kind == AK_FLOAT || rt.kind == AK_INT) && i.op != _OP_MOD) {
+                        uses_float = true;
+                        out[i._arg0] = make_scalar(AK_FLOAT);
+                    } else hard_fail = true;
+                    break;
+                }
+                case _OP_BITW: {
+                    auto lt = u.state[ip][i._arg2], rt = u.state[ip][i._arg1];
+                    if(lt.kind == AK_UNSET || rt.kind == AK_UNSET) { out[i._arg0] = AType(); break; }
+                    if(lt.kind == AK_INT && rt.kind == AK_INT) out[i._arg0] = make_scalar(AK_INT);
+                    else hard_fail = true;
+                    break;
+                }
+                case _OP_BWNOT: {
+                    auto t = operand(i._arg1);
+                    if(t.kind == AK_INT || t.kind == AK_UNSET) out[i._arg0] = t;
+                    else hard_fail = true;
+                    break;
+                }
+                case _OP_NOT:
+                    out[i._arg0] = make_scalar(AK_BOOL);
+                    break;
+                case _OP_EQ: case _OP_NE: {
+                    auto lt = u.state[ip][i._arg2];
+                    auto rt = i._arg3 ? lit_type(i._arg1) : u.state[ip][i._arg1];
+                    if(lt.kind == AK_FLOAT || rt.kind == AK_FLOAT) uses_float = true;
+                    out[i._arg0] = make_scalar(AK_BOOL);
+                    break;
+                }
+                case _OP_CMP: {
+                    auto lt = u.state[ip][i._arg2], rt = u.state[ip][i._arg1];
+                    if(lt.kind == AK_FLOAT || rt.kind == AK_FLOAT) uses_float = true;
+                    out[i._arg0] = make_scalar(AK_BOOL);
+                    break;
+                }
+                case _OP_JCMP: {
+                    auto lt = u.state[ip][i._arg2], rt = u.state[ip][i._arg0];
+                    if(lt.kind == AK_FLOAT || rt.kind == AK_FLOAT) uses_float = true;
+                    break;
+                }
+                case _OP_JZ: {
+                    auto t = u.state[ip][i._arg0];
+                    if(t.kind == AK_FLOAT) uses_float = true;
+                    break;
+                }
+                case _OP_AND: case _OP_OR:
+                    // Only the taken edge copies the selected value.
+                    out[i._arg0] = u.state[ip][i._arg0];
+                    break;
+                case _OP_APPENDARRAY: {
+                    auto recv = u.state[ip][i._arg0];
+                    if(!UnitCode::extended || recv.kind != AK_ARR || recv.nullable) { hard_fail = true; break; }
+                    AType value;
+                    switch(i._arg2) {
+                    case AAT_STACK: value = operand(i._arg1); break;
+                    case AAT_LITERAL: value = lit_type(i._arg1); break;
+                    case AAT_BOOL: value = make_scalar(AK_BOOL); break;
+                    case AAT_INT: value = make_scalar(AK_INT); break;
+                    default: hard_fail = true; break;
+                    }
+                    for(size_t s = 0; s < arr_elem_types.size(); ++s)
+                        if((recv.mask & (1u << s)) && merge_type(arr_elem_types[s], value)) changed = true;
+                    break;
+                }
+                case _OP_NEWOBJ: {
+                    if(i._arg3 == NOT_ARRAY) {
+                        SQInteger sid = u.arr_site_at[ip];
+                        out[i._arg0] = make_arr(1u << sid, false);
+                    } else if(i._arg3 == NOT_TABLE) {
+                        SQInteger sid = u.tbl_site_at[ip];
+                        out[i._arg0] = make_tbl(1u << sid, false);
+                    } else hard_fail = true;
+                    break;
+                }
+                case _OP_GETBASE:
+                    if(!UnitCode::extended || u.owner_klass < 0 || !u.closure->_base) return false;
+                    out[i._arg0] = make_scalar(AK_BASE);
+                    out[i._arg0].ref_id = (int32_t)uid;
+                    break;
+                case _OP_GETK: {
+                    auto recv = u.state[ip][i._arg2];
+                    if(recv.kind == AK_UNSET || recv.kind == AK_NULL) { out[i._arg0] = AType(); break; }
+                    if(i._arg1 < 0 || i._arg1 >= up->_nliterals) { hard_fail = true; break; }
+                    const auto &key = up->_literals[i._arg1];
+                    if(recv.kind == AK_BASE && sq_type(key) == OT_STRING) {
+                        if(recv.ref_id != (int32_t)uid) return false;
+                        auto id = bind_base_method(u, key);
+                        if(id < 0) return false;
+                        out[i._arg0] = make_scalar(AK_PREP_BASE);
+                        out[i._arg0].ref_id = (int32_t)id;
+                    } else if(recv.kind == AK_ROOT && sq_type(key) == OT_STRING) {
+                        SQObjectPtr val;
+                        if(!_table(stack[0])->GetRaw(key, val)) { hard_fail = true; break; }
+                        if(sq_type(val) == OT_CLOSURE) {
+                            SQInteger fid = get_or_bind_free(key, _closure(val));
+                            if(fid < 0) { hard_fail = true; break; }
+                            AType ft; ft.kind = AK_FUNC_REF; ft.ref_id = (int32_t)fid;
+                            out[i._arg0] = ft;
+                        } else { hard_fail = true; break; }
+                    } else if(recv.kind == AK_OBJ && sq_type(key) == OT_STRING) {
+                        SQString *ks = _string(key);
+                        AType ft;
+                        for(size_t k = 0; k < classes.size(); ++k) {
+                            if(!(recv.mask & (1u << k))) continue;
+                            auto it = classes[k].field_map.find(ks);
+                            if(it == classes[k].field_map.end()) { hard_fail = true; break; }
+                            merge_type(ft, classes[k].field_types[it->second]);
+                        }
+                        if(ft.kind == AK_FLOAT) uses_float = true;
+                        out[i._arg0] = ft;
+                    } else if(UnitCode::extended && is_text(recv.kind) && sq_type(key) == OT_INTEGER) {
+                        out[i._arg0] = make_scalar(AK_INT);
+                    } else if(recv.kind == AK_PARTS && sq_type(key) == OT_INTEGER) {
+                        out[i._arg0] = make_scalar(AK_VIEW);
+                    } else if(recv.kind == AK_ARR && sq_type(key) == OT_INTEGER) {
+                        AType et;
+                        for(size_t s = 0; s < arr_elem_types.size(); ++s) {
+                            if(recv.mask & (1u << s)) merge_type(et, arr_elem_types[s]);
+                        }
+                        out[i._arg0] = et;
+                    } else if(UnitCode::extended && recv.kind == AK_TBL && sq_type(key) == OT_STRING &&
+                              table_key(recv, AK_STR_LIT, _string(key))) {
+                        out[i._arg0] = table_load(recv, _string(key));
+                    } else hard_fail = true;
+                    break;
+                }
+                case _OP_GET: {
+                    auto recv = u.state[ip][i._arg1];
+                    auto idx = u.state[ip][i._arg2];
+                    if(recv.kind == AK_UNSET || recv.kind == AK_NULL || idx.kind == AK_UNSET) { out[i._arg0] = AType(); break; }
+                    if(recv.kind == AK_OBJ && idx.kind == AK_STR_LIT && idx.str_lit) {
+                        AType ft;
+                        for(size_t k = 0; k < classes.size(); ++k) {
+                            if(!(recv.mask & (1u << k))) continue;
+                            auto it = classes[k].field_map.find(idx.str_lit);
+                            if(it == classes[k].field_map.end()) { hard_fail = true; break; }
+                            merge_type(ft, classes[k].field_types[it->second]);
+                        }
+                        if(ft.kind == AK_FLOAT) uses_float = true;
+                        out[i._arg0] = ft;
+                    } else if(recv.kind == AK_ROOT && idx.kind == AK_STR_LIT && idx.str_lit) {
+                        SQObjectPtr key(idx.str_lit), val;
+                        if(!_table(stack[0])->GetRaw(key, val)) { hard_fail = true; break; }
+                        if(sq_type(val) == OT_CLOSURE) {
+                            SQInteger fid = get_or_bind_free(key, _closure(val));
+                            if(fid < 0) { hard_fail = true; break; }
+                            AType ft; ft.kind = AK_FUNC_REF; ft.ref_id = (int32_t)fid;
+                            out[i._arg0] = ft;
+                        } else { hard_fail = true; break; }
+                    } else if(UnitCode::extended && is_text(recv.kind) && idx.kind == AK_INT) {
+                        out[i._arg0] = make_scalar(AK_INT);
+                    } else if(recv.kind == AK_PARTS && idx.kind == AK_INT) {
+                        out[i._arg0] = make_scalar(AK_VIEW);
+                    } else if(recv.kind == AK_ARR && idx.kind == AK_INT) {
+                        AType et;
+                        for(size_t s = 0; s < arr_elem_types.size(); ++s) {
+                            if(recv.mask & (1u << s)) merge_type(et, arr_elem_types[s]);
+                        }
+                        out[i._arg0] = et;
+                    } else if(recv.kind == AK_TBL && table_key(recv, idx.kind == AK_VIEW ? AK_STR_LIT : idx.kind, idx.str_lit)) {
+                        out[i._arg0] = table_load(recv, idx.str_lit);
+                    } else hard_fail = true;
+                    break;
+                }
+                case _OP_INC: case _OP_PINC:
+                case _OP_COMPARITH: {
+                    const bool inc = i.op != _OP_COMPARITH;
+                    if(!UnitCode::extended || (!inc && i._arg3 != '+' && i._arg3 != '-' && i._arg3 != '*')) return false;
+                    auto array = u.state[ip][inc ? i._arg1 : (uint32_t)i._arg1 >> 16];
+                    auto key = u.state[ip][i._arg2];
+                    // Integer updates require every alias to have integer elements.
+                    // A float or handle at any possible site conflicts at convergence.
+                    auto rhs = inc ? make_scalar(AK_INT) : operand(i._arg1 & 0xffff);
+                    if(array.kind == AK_UNSET || key.kind == AK_UNSET || rhs.kind == AK_UNSET) break;
+                    if(rhs.kind != AK_FLOAT && rhs.kind != AK_INT) return false;
+                    if(!inc && array.kind == AK_OBJ && key.kind == AK_STR_LIT && key.str_lit) {
+                        // Every receiver must keep its numeric representation.
+                        // A later conflicting store also rejects the whole plan.
+                        for(size_t k = 0; k < classes.size(); ++k) {
+                            if(!(array.mask & (1u << k))) continue;
+                            const auto &ci = classes[k];
+                            auto it = ci.field_map.find(key.str_lit);
+                            if(it == ci.field_map.end() || ci.field_types[it->second].kind != rhs.kind ||
+                               optional_number(ci.field_types[it->second])) return false;
+                        }
+                        out[i._arg0] = rhs;
+                        break;
+                    }
+                    if(array.kind != AK_ARR || key.kind != AK_INT) return false;
+                    for(size_t s = 0; s < arr_elem_types.size(); ++s)
+                        if((array.mask & (1u << s)) && merge_type(arr_elem_types[s], rhs)) changed = true;
+                    out[i._arg0] = rhs;
+                    break;
+                }
+                case _OP_SET: {
+                    auto recv = u.state[ip][i._arg1];
+                    auto key = u.state[ip][i._arg2];
+                    auto val = operand(i._arg3);
+                    if(i._arg0 != 255) out[i._arg0] = val;
+                    if(recv.kind == AK_UNSET || recv.kind == AK_NULL || key.kind == AK_UNSET || val.kind == AK_UNSET) break;
+                    if(recv.kind == AK_OBJ && key.kind == AK_STR_LIT && key.str_lit) {
+                        for(size_t k = 0; k < classes.size(); ++k) {
+                            if(!(recv.mask & (1u << k))) continue;
+                            auto it = classes[k].field_map.find(key.str_lit);
+                            if(it == classes[k].field_map.end()) { hard_fail = true; break; }
+                            if(merge_type(classes[k].field_types[it->second], val)) changed = true;
+                        }
+                    } else if(recv.kind == AK_ARR && key.kind == AK_INT) {
+                        for(size_t s = 0; s < arr_elem_types.size(); ++s) {
+                            if(recv.mask & (1u << s)) {
+                                if(merge_type(arr_elem_types[s], val)) changed = true;
+                            }
+                        }
+                    } else if(recv.kind == AK_TBL) {
+                        if(!table_store(recv, key, val)) hard_fail = true;
+                    } else hard_fail = true;
+                    break;
+                }
+                case _OP_NEWSLOT: {
+                    auto recv = u.state[ip][i._arg1];
+                    auto key = u.state[ip][i._arg2];
+                    auto val = operand(i._arg3);
+                    if(i._arg0 != 255) out[i._arg0] = val;
+                    if(recv.kind == AK_UNSET || recv.kind == AK_NULL || key.kind == AK_UNSET || val.kind == AK_UNSET) break;
+                    if(recv.kind == AK_TBL) {
+                        if(!table_store(recv, key, val)) hard_fail = true;
+                    } else hard_fail = true;
+                    break;
+                }
+                case _OP_EXISTS: {
+                    auto recv = u.state[ip][i._arg1];
+                    auto key = u.state[ip][i._arg2];
+                    if(recv.kind != AK_UNSET && recv.kind != AK_NULL && recv.kind != AK_TBL) { hard_fail = true; break; }
+                    if(recv.kind == AK_TBL && key.kind != AK_UNSET &&
+                       !table_key(recv, key.kind == AK_VIEW ? AK_STR_LIT : key.kind, key.str_lit)) return false;
+                    out[i._arg0] = make_scalar(AK_BOOL);
+                    break;
+                }
+                case _OP_DELETE: {
+                    auto recv = u.state[ip][i._arg1];
+                    auto key = u.state[ip][i._arg2];
+                    if(recv.kind == AK_UNSET || recv.kind == AK_NULL || key.kind == AK_UNSET) { out[i._arg0] = AType(); break; }
+                    if(key.kind == AK_VIEW) computed_keys = true;
+                    if(recv.kind == AK_TBL && table_key(recv, key.kind == AK_VIEW ? AK_STR_LIT : key.kind)) {
+                        AType vt;
+                        for(size_t s = 0; s < tbl_val_types.size(); ++s) {
+                            if(recv.mask & (1u << s)) merge_type(vt, tbl_val_types[s]);
+                        }
+                        out[i._arg0] = vt;
+                    } else hard_fail = true;
+                    break;
+                }
+                case _OP_PREPCALL:
+                case _OP_PREPCALLK: {
+                    SQObjectPtr key;
+                    SQString *ks = nullptr;
+                    if(i.op == _OP_PREPCALLK) {
+                        if(i._arg1 < 0 || i._arg1 >= up->_nliterals || sq_type(up->_literals[i._arg1]) != OT_STRING) {
+                            hard_fail = true; break;
+                        }
+                        key = up->_literals[i._arg1];
+                        ks = _string(key);
+                    } else {
+                        auto kt = u.state[ip][i._arg1];
+                        if(kt.kind == AK_UNSET) { out[i._arg0] = AType(); out[i._arg3] = AType(); break; }
+                        if(kt.kind != AK_STR_LIT || !kt.str_lit) { hard_fail = true; break; }
+                        ks = kt.str_lit;
+                        key = SQObjectPtr(ks);
+                    }
+                    auto recv = u.state[ip][i._arg2];
+                    if(recv.kind == AK_UNSET || recv.kind == AK_NULL) { out[i._arg0] = AType(); out[i._arg3] = AType(); break; }
+                    auto prepare_root = [&](bool fallback) -> bool {
+                        // A fallback supplies the instance as this. Only a free
+                        // function that ignores it can use our root receiver model.
+                        SQObjectPtr val;
+                        if(!_table(stack[0])->GetRaw(key, val)) return false;
+                        if(UnitCode::extended && sq_type(val) == OT_NATIVECLOSURE && !_nativeclosure(val)->_env &&
+                           sq_nativeclosure_is_base_array(_nativeclosure(val))) {
+                            if(sq_type(array_constructor) != OT_NULL && _rawval(array_constructor) != _rawval(key)) {
+                                return false;
+                            }
+                            array_constructor = key;
+                            out[i._arg0] = make_scalar(AK_PREP_ARRAY_CTOR);
+                            out[i._arg3] = recv;
+                        } else if(UnitCode::extended && sq_type(val) == OT_NATIVECLOSURE && !_nativeclosure(val)->_env &&
+                                  _nativeclosure(val)->_function == sq_std_string_split_fn()) {
+                            if(sq_type(split_key) != OT_NULL && _rawval(split_key) != _rawval(key)) return false;
+                            split_key = key;
+                            out[i._arg0] = make_scalar(AK_PREP_TEXT);
+                            out[i._arg0].ref_id = TEXT_SPLIT;
+                            out[i._arg3] = recv;
+                        } else if(UnitCode::extended && sq_type(val) == OT_NATIVECLOSURE && !_nativeclosure(val)->_env) {
+                            const auto *spec = sqjit_math_spec(_nativeclosure(val));
+                            if(!spec || (!spec->unary && !spec->binary)) return false;
+                            add_num_binding(key, spec->kind);
+                            out[i._arg0] = make_scalar(AK_PREP_MATH);
+                            out[i._arg0].ref_id = spec->kind;
+                            out[i._arg3] = recv;
+                            uses_float = true;
+                        } else if(sq_type(val) == OT_CLASS) {
+                            SQInteger kid = get_or_bind_class(_class(val), key);
+                            if(kid < 0) return false;
+                            AType pt; pt.kind = AK_PREP_CTOR; pt.ref_id = (int32_t)kid;
+                            out[i._arg0] = pt; out[i._arg3] = make_scalar(AK_ROOT);
+                        } else if(sq_type(val) == OT_CLOSURE) {
+                            SQInteger fid = get_or_bind_free(key, _closure(val));
+                            if(fid < 0 || (fallback && units[fid].analysis.live_in[0].test(0))) return false;
+                            AType pt; pt.kind = AK_PREP_FREE; pt.ref_id = (int32_t)fid;
+                            out[i._arg0] = pt; out[i._arg3] = make_scalar(AK_ROOT);
+                        } else return false;
+                        return true;
+                    };
+                    if(recv.kind == AK_ROOT) {
+                        if(!prepare_root(false)) hard_fail = true;
+                    } else if(recv.kind == AK_OBJ) {
+                        bool all_have_method = true;
+                        for(size_t k = 0; k < classes.size(); ++k) {
+                            if(!(recv.mask & (1u << k))) continue;
+                            auto *slot = classes[k].cls->_members->GetRawSlot(key);
+                            if(!slot || !_ismethod(*slot)) { all_have_method = false; break; }
+                        }
+                        if(all_have_method) {
+                            for(size_t k = 0; k < classes.size(); ++k) {
+                                if(!(recv.mask & (1u << k))) continue;
+                                if(get_or_bind_method((SQInteger)k, ks) < 0) { hard_fail = true; break; }
+                            }
+                            if(hard_fail) break;
+                            AType pt; pt.kind = AK_PREP_METHOD; pt.mask = recv.mask; pt.str_lit = ks;
+                            out[i._arg0] = pt; out[i._arg3] = recv;
+                            // x64 guards the receiver at preparation, before
+                            // evaluating the arguments. Only success reaches CALL.
+                            if(UnitCode::extended) out[i._arg3].nullable = false;
+                        } else if(i._arg2 == 0 && u.owner_klass >= 0) {
+                            if(!record_root_fallback(u.owner_klass, u.closure, key) || !prepare_root(true)) hard_fail = true;
+                        } else { hard_fail = true; break; }
+                    } else if(UnitCode::extended && recv.kind == AK_TBL && !recv.nullable &&
+                              ks->_len == 3 && !memcmp(ks->_val, _SC("len"), 3*sizeof(SQChar))) {
+                        if(!table_key(recv, AK_STR_LIT)) return false;
+                        table_length = true;
+                        out[i._arg0] = make_scalar(AK_PREP_TABLE_LEN);
+                        out[i._arg3] = recv;
+                    } else if(UnitCode::extended && (is_text(recv.kind) || recv.kind == AK_PARTS)) {
+                        auto named = [&](const SQChar *name) {
+                            return ks->_len == (SQInteger)scstrlen(name) &&
+                                !memcmp(ks->_val, name, ks->_len * sizeof(SQChar));
+                        };
+                        if(named(_SC("len"))) {
+                            if(recv.kind == AK_PARTS) arr_del_flags |= 2;
+                            else string_length = true;
+                            out[i._arg0] = make_scalar(AK_PREP_STRING_LEN);
+                            out[i._arg0].ref_id = recv.kind == AK_PARTS;
+                        } else {
+                            AType pt = make_scalar(AK_PREP_TEXT);
+                            if(recv.kind == AK_PARTS) {
+                                if(!named(_SC("join"))) return false;
+                                pt.ref_id = TEXT_JOIN;
+                            } else if(named(_SC("find"))) pt.ref_id = TEXT_FIND;
+                            else if(named(_SC("slice"))) pt.ref_id = TEXT_SLICE;
+                            else if(named(_SC("tolower"))) pt.ref_id = TEXT_LOWER;
+                            else if(named(_SC("toupper"))) pt.ref_id = TEXT_UPPER;
+                            else return false;
+                            out[i._arg0] = pt;
+                        }
+                        out[i._arg3] = recv;
+                    } else if(UnitCode::extended && recv.kind == AK_INT &&
+                              ks->_len == 8 && !memcmp(ks->_val, _SC("tostring"), 8*sizeof(SQChar))) {
+                        out[i._arg0] = make_scalar(AK_PREP_TEXT);
+                        out[i._arg0].ref_id = TEXT_INTEGER;
+                        out[i._arg3] = recv;
+                    } else if(recv.kind == AK_ARR) {
+                        AType pt; pt.kind = AK_PREP_ARR;
+                        if(ks->_len == 6 && !memcmp(ks->_val, _SC("append"), 6)) { pt.ref_id = 0; arr_del_flags |= 1; }
+                        else if(ks->_len == 3 && !memcmp(ks->_val, _SC("len"), 3)) { pt.ref_id = 1; arr_del_flags |= 2; }
+                        else if(UnitCode::extended && ks->_len == 3 && !memcmp(ks->_val, _SC("pop"), 3)) { pt.ref_id = 3; arr_del_flags |= 8; }
+                        else if(UnitCode::extended && ks->_len == 4 && !memcmp(ks->_val, _SC("join"), 4)) {
+                            pt.kind = AK_PREP_TEXT;
+                            pt.ref_id = TEXT_ARRAY_JOIN;
+                        }
+                        else if(ks->_len == 4 && !memcmp(ks->_val, _SC("sort"), 4)) { pt.ref_id = 2; arr_del_flags |= 4; }
+                        else { hard_fail = true; break; }
+                        out[i._arg0] = pt; out[i._arg3] = recv;
+                    } else if(recv.kind == AK_INT || recv.kind == AK_FLOAT) {
+                        AType pt; pt.kind = AK_PREP_NUM;
+                        if(ks->_len == 7 && !memcmp(ks->_val, _SC("tofloat"), 7)) {
+                            pt.ref_id = 0; uses_float = true; add_num_binding(key, 0);
+                        } else if(ks->_len == 9 && !memcmp(ks->_val, _SC("tointeger"), 9)) {
+                            pt.ref_id = 1; add_num_binding(key, SQ_JIT_TO_INTEGER);
+                        } else { hard_fail = true; break; }
+                        out[i._arg0] = pt; out[i._arg3] = recv;
+                    } else hard_fail = true;
+                    break;
+                }
+                case _OP_CALL:
+                case _OP_TAILCALL: {
+                    auto fn_t = u.state[ip][i._arg1];
+                    if(fn_t.kind == AK_UNSET) {
+                        if(i.op == _OP_CALL && i._arg0 != 255) out[i._arg0] = AType();
+                        break;
+                    }
+                    AType res_t;
+                    if(fn_t.kind == AK_PREP_MATH) {
+                        const auto *spec = sq_native_math_spec((SQNativeMathKind)fn_t.ref_id);
+                        if(!spec || i._arg3 != spec->nargs+1) return false;
+                        for(SQInteger n = 1; n < i._arg3; ++n) {
+                            auto kind = u.state[ip][i._arg2+n].kind;
+                            if(kind != AK_UNSET && kind != AK_INT && kind != AK_FLOAT) return false;
+                        }
+                        res_t = make_scalar(AK_FLOAT);
+                    } else if(fn_t.kind == AK_PREP_TABLE_LEN) {
+                        auto self = u.state[ip][i._arg2];
+                        if(i._arg3 != 1 || self.kind != AK_TBL || self.nullable) return false;
+                        res_t = make_scalar(AK_INT);
+                    } else if(fn_t.kind == AK_PREP_STRING_LEN) {
+                        auto self = u.state[ip][i._arg2].kind;
+                        if(i._arg3 != 1 || (fn_t.ref_id ? self != AK_PARTS : !is_text(self))) return false;
+                        res_t = make_scalar(AK_INT);
+                    } else if(fn_t.kind == AK_PREP_TEXT) {
+                        const auto argc = i._arg3;
+                        auto arg = [&](int n) { return n < argc ? u.state[ip][i._arg2+n].kind : AK_UNSET; };
+                        res_t = make_scalar(AK_VIEW);
+                        switch(fn_t.ref_id) {
+                        case TEXT_FIND:
+                            if((argc != 2 && argc != 3) || !is_text(arg(0)) || !is_text(arg(1)) ||
+                               (argc == 3 && arg(2) != AK_INT)) return false;
+                            res_t = make_scalar(AK_INT);
+                            res_t.nullable = true;
+                            break;
+                        case TEXT_SLICE: case TEXT_LOWER: case TEXT_UPPER:
+                            if(!is_text(arg(0)) || argc > 3 || (argc > 1 && arg(1) != AK_INT) ||
+                               (argc > 2 && arg(2) != AK_INT)) return false;
+                            break;
+                        case TEXT_INTEGER:
+                            if(arg(0) != AK_INT || argc != 1) return false;
+                            break;
+                        case TEXT_SPLIT:
+                            if((argc != 3 && argc != 4) || !is_text(arg(1)) || !is_text(arg(2)) ||
+                               (argc == 4 && arg(3) != AK_BOOL)) return false;
+                            res_t = make_scalar(AK_PARTS);
+                            break;
+                        case TEXT_ARRAY_JOIN: {
+                            auto self = u.state[ip][i._arg2];
+                            if(self.kind != AK_ARR || argc > 2 || (argc == 2 && !is_text(arg(1)))) return false;
+                            // An unpopulated allocation site is an empty
+                            // array. Recheck every alias on each type pass.
+                            for(size_t site = 0; site < arr_elem_types.size(); ++site) {
+                                if(!(self.mask & (1u << site))) continue;
+                                const auto &elem = arr_elem_types[site];
+                                if(elem.kind != AK_UNSET && (!is_text(elem.kind) || elem.nullable)) return false;
+                            }
+                            break;
+                        }
+                        case TEXT_JOIN:
+                            if(arg(0) != AK_PARTS || argc > 2 || (argc == 2 && !is_text(arg(1)))) return false;
+                            break;
+                        default: return false;
+                        }
+                        text_methods |= 1u << fn_t.ref_id;
+                        if(fn_t.ref_id != TEXT_FIND) text_storage = true;
+                    } else if(fn_t.kind == AK_PREP_ARRAY_CTOR) {
+                        if(i._arg3 != 3) return false;
+                        auto count = u.state[ip][i._arg2+1].kind;
+                        auto fill = u.state[ip][i._arg2+2].kind;
+                        if(count == AK_UNSET || fill == AK_UNSET) break;
+                        if(count != AK_INT || ((fill < AK_NULL || fill > AK_TBL) && fill != AK_STR_LIT)) return false;
+                        auto &site = u.arr_site_at[ip];
+                        if(site < 0) {
+                            if(arr_elem_types.size() >= 32) { hard_fail = true; break; }
+                            site = (SQInteger)arr_elem_types.size();
+                            arr_elem_types.push_back(AType());
+                        }
+                        if(merge_type(arr_elem_types[site], operand(i._arg2+2))) changed = true;
+                        res_t = make_arr(1u << site);
+                    } else if(fn_t.kind == AK_PREP_CTOR) {
+                        SQInteger kid = fn_t.ref_id;
+                        SQInteger cuid = classes[kid].ctor_unit;
+                        if(cuid >= 0) {
+                            if(units[cuid].proto->_nparameters != i._arg3) { hard_fail = true; break; }
+                            for(SQInteger a = 1; a < i._arg3; ++a) {
+                                if(merge_type(units[cuid].param_types[a], operand(i._arg2 + a))) changed = true;
+                            }
+                        } else if(i._arg3 != 1) { hard_fail = true; break; }
+                        res_t = make_obj(1u << kid, false);
+                    } else if(fn_t.kind == AK_PREP_METHOD) {
+                        for(size_t k = 0; k < classes.size(); ++k) {
+                            if(!(fn_t.mask & (1u << k))) continue;
+                            auto it = classes[k].method_unit.find(fn_t.str_lit);
+                            if(it == classes[k].method_unit.end()) { hard_fail = true; break; }
+                            SQInteger muid = it->second;
+                            if(units[muid].proto->_nparameters != i._arg3) { hard_fail = true; break; }
+                            for(SQInteger a = 1; a < i._arg3; ++a) {
+                                if(merge_type(units[muid].param_types[a], operand(i._arg2 + a))) changed = true;
+                            }
+                            merge_type(res_t, units[muid].ret_type);
+                        }
+                    } else if(fn_t.kind == AK_PREP_FREE || fn_t.kind == AK_PREP_BASE) {
+                        SQInteger fuid = fn_t.ref_id;
+                        if(fn_t.kind == AK_PREP_BASE && u.state[ip][i._arg2] != units[fuid].param_types[0]) return false;
+                        if(units[fuid].proto->_nparameters != i._arg3) { hard_fail = true; break; }
+                        for(SQInteger a = 1; a < i._arg3; ++a) {
+                            if(merge_type(units[fuid].param_types[a], operand(i._arg2 + a))) changed = true;
+                        }
+                        res_t = units[fuid].ret_type;
+                    } else if(fn_t.kind == AK_PREP_ARR) {
+                        auto arr_t = u.state[ip][i._arg2];
+                        if(fn_t.ref_id == 0) { // append(val)
+                            if(i._arg3 != 2 || arr_t.kind != AK_ARR) { hard_fail = true; break; }
+                            auto vt = operand(i._arg2 + 1);
+                            for(size_t s = 0; s < arr_elem_types.size(); ++s) {
+                                if(arr_t.mask & (1u << s)) {
+                                    if(merge_type(arr_elem_types[s], vt)) changed = true;
+                                }
+                            }
+                            res_t = arr_t;
+                        } else if(fn_t.ref_id == 1) { // len()
+                            if(i._arg3 != 1 || arr_t.kind != AK_ARR) { hard_fail = true; break; }
+                            res_t = make_scalar(AK_INT);
+                        } else if(UnitCode::extended && fn_t.ref_id == 3) { // pop()
+                            if(i._arg3 != 1 || arr_t.kind != AK_ARR) return false;
+                            for(size_t site = 0; site < arr_elem_types.size(); ++site)
+                                if(arr_t.mask & (1u << site)) merge_type(res_t, arr_elem_types[site]);
+                        } else if(fn_t.ref_id == 2) { // sort(cmp)
+                            if(i._arg3 != 2 || arr_t.kind != AK_ARR) { hard_fail = true; break; }
+                            auto cmp_t = u.state[ip][i._arg2 + 1];
+                            if(cmp_t.kind == AK_UNSET) { res_t = arr_t; break; }
+                            if(cmp_t.kind != AK_FUNC_REF) { hard_fail = true; break; }
+                            SQInteger fuid = cmp_t.ref_id;
+                            if(units[fuid].proto->_nparameters != 3) { hard_fail = true; break; }
+                            AType et;
+                            for(size_t s = 0; s < arr_elem_types.size(); ++s) {
+                                if(arr_t.mask & (1u << s)) merge_type(et, arr_elem_types[s]);
+                            }
+                            if(merge_type(units[fuid].param_types[1], et)) changed = true;
+                            if(merge_type(units[fuid].param_types[2], et)) changed = true;
+                            res_t = arr_t;
+                        } else { hard_fail = true; break; }
+                    } else if(fn_t.kind == AK_PREP_NUM) {
+                        auto receiver = u.state[ip][i._arg2].kind;
+                        if(i._arg3 != 1 || (receiver != AK_INT && receiver != AK_FLOAT)) { hard_fail = true; break; }
+                        if(receiver == AK_FLOAT) uses_float = true;
+                        res_t = make_scalar(fn_t.ref_id == 0 ? AK_FLOAT : AK_INT);
+                    } else { hard_fail = true; break; }
+
+                    if(i.op == _OP_TAILCALL) {
+                        if(res_t.kind != AK_UNSET && merge_type(u.ret_type, res_t)) changed = true;
+                    } else if(i._arg0 != 255) {
+                        out[i._arg0] = (res_t.kind == AK_VOID) ? make_scalar(AK_NULL) : res_t;
+                    }
+                    break;
+                }
+                case _OP_RETURN: {
+                    if(i._arg0 == 255) {
+                        if(merge_type(u.ret_type, make_scalar(AK_VOID))) changed = true;
+                    } else {
+                        auto rt = operand(i._arg1);
+                        if(rt.kind != AK_UNSET && merge_type(u.ret_type, rt)) changed = true;
+                    }
+                    break;
+                }
+                default:
+                    hard_fail = true;
+                    break;
+                }
+                if(hard_fail) break;
+
+                auto prop = [&](SQInteger dest) {
+                    if(dest < 0 || dest >= up->_ninstructions) return;
+                    if(u.state[dest].empty()) {
+                        u.state[dest] = out;
+                        changed = true;
+                        return;
+                    }
+                    for(SQInteger r = 0; r < up->_stacksize; ++r) {
+                        if(merge_type(u.state[dest][r], out[r])) changed = true;
+                        const auto &merged = u.state[dest][r];
+                        if(((allow_mixed && merged.kind == AK_MIXED && out[r].kind != AK_MIXED) ||
+                            (optional_number(merged) && !optional_number(out[r]))) && u.analysis.live_in[dest].test(r))
+                            u.promotions[ip].emplace_back(r, out[r].kind);
+                    }
+                };
+                // Native delegates fall through a VM tail call to RETURN.
+                // Both arena emitters return the result directly, so require
+                // that exact continuation and follow only explicit jumps to it.
+                if(i.op == _OP_TAILCALL) {
+                    if(ip + 1 >= up->_ninstructions || i._arg0 == 255) return false;
+                    const auto &ret = up->_instructions[ip+1];
+                    if(ret.op != _OP_RETURN || ret._arg0 == 255 || ret._arg1 != i._arg0) return false;
+                } else if(f.fallthrough) prop(ip + 1);
+                if(i.op == _OP_AND || i.op == _OP_OR) out[i._arg0] = operand(i._arg2);
+                if(f.target >= 0) prop(f.target);
+            }
+        }
+    }
+    if(hard_fail || changed || (classes.empty() && !text_methods && !text_storage &&
+                               (!saw_container || (arr_elem_types.empty() && tbl_val_types.empty())))) {
+        if(retry_transient) attempt.MarkTransient();
+        return false;
+    }
+
+    // Validate converged types: root must return scalar; no conflicts; all sort comparators return AK_INT.
+    root_ret = units[0].ret_type.kind;
+    if(root_ret != AK_INT && root_ret != AK_FLOAT && root_ret != AK_BOOL) return false;
+    if(units[0].ret_type.nullable) return false;
+    if(root_ret == AK_FLOAT) uses_float = true;
+
+    for(const auto &ci : classes) {
+        if((SQInteger)ci.binding.fields.size() > max_fields) max_fields = (SQInteger)ci.binding.fields.size();
+        for(const auto &ft : ci.field_types) {
+            if(ft.kind == AK_CONFLICT) return false;
+            if(ft.kind == AK_FLOAT) uses_float = true;
+            if(optional_number(ft)) optional_fields = true;
+        }
+    }
+    for(const auto &et : arr_elem_types) {
+        if(et.kind == AK_CONFLICT || optional_number(et)) return false;
+        if(et.kind == AK_MIXED) mixed_values = true;
+        if(et.kind == AK_FLOAT) uses_float = true;
+    }
+    if(!records) record_fields.clear();
+    if(!record_fields.empty()) max_fields = std::max(max_fields, (SQInteger)record_fields.size());
+    for(const auto &vt : tbl_val_types) {
+        if((vt.kind == AK_CONFLICT && record_fields.empty()) || optional_number(vt)) return false;
+        if(vt.kind == AK_FLOAT) uses_float = true;
+    }
+    for(size_t uid = 0; uid < units.size(); ++uid) {
+        const auto &u = units[uid];
+        if(u.ret_type.kind == AK_CONFLICT || u.ret_type.kind == AK_UNSET) return false;
+        // No hidden dependencies on the previous occupant of a VM stack slot.
+        for(SQInteger r = u.proto->_nparameters; r < u.proto->_stacksize; ++r)
+            if(u.analysis.live_in[0].test(r)) return false;
+        if(u.kind == U_ROOT && u.ret_type.kind == AK_VOID) return false;
+        for(const auto &pt : u.param_types) if(pt.kind == AK_CONFLICT || optional_number(pt)) return false;
+        if(optional_number(u.ret_type)) return false;
+        if(allow_optional) for(const auto &edge : u.promotions) {
+            const auto &f = u.analysis.facts[edge.first];
+            for(const auto &def : edge.second)
+                if((def.second != AK_NULL && def.second != AK_FLOAT) ||
+                   (f.target >= 0 && f.writes.test(def.first))) return false;
+        }
+        for(SQInteger ip = 0; ip < u.proto->_ninstructions; ++ip) {
+            if(u.state[ip].empty()) continue;
+            const auto &i = u.proto->_instructions[ip];
+            for(SQInteger r = 0; r < u.proto->_stacksize; ++r) {
+                if(u.analysis.facts[ip].reads.test(r)) {
+                    auto rk = u.state[ip][r].kind;
+                    if(rk == AK_CONFLICT || rk == AK_UNSET) return false;
+                    if(optional_number(u.state[ip][r])) {
+                        // Optional payloads stay in locals and instance fields.
+                        // A callee or container must never see an untagged null.
+                        if(!optional_fields) return false;
+                        switch(i.op) {
+                        case _OP_SET:
+                            if(i._arg3 != r || u.state[ip][i._arg1].kind != AK_OBJ) return false;
+                            break;
+                        case _OP_EQ: case _OP_NE:
+                            if(u.state[ip][i._arg2].kind != AK_NULL &&
+                               !(i._arg3 ? sq_type(u.proto->_literals[i._arg1]) == OT_NULL :
+                                          u.state[ip][i._arg1].kind == AK_NULL)) return false;
+                            break;
+                        case _OP_MOVE: case _OP_DMOVE:
+                        case _OP_ADD: case _OP_SUB: case _OP_MUL: case _OP_DIV: break;
+                        default: return false;
+                        }
+                    }
+                    if(rk == AK_MIXED) {
+                        mixed_values = true;
+                        switch(i.op) {
+                        case _OP_MOVE: case _OP_DMOVE: case _OP_SET:
+                        case _OP_EQ: case _OP_NE:
+                        case _OP_ADD: case _OP_SUB: case _OP_MUL: break;
+                        default: return false;
+                        }
+                    }
+                    if((rk == AK_ITER) != (i.op == _OP_FOREACH && r == i._arg2 + 2)) return false;
+                }
+            }
+            if(i.op == _OP_COMPARITH) {
+                auto kind = u.state[ip][(uint32_t)i._arg1 >> 16].kind;
+                if(kind != AK_ARR && !(UnitCode::extended && kind == AK_OBJ)) return false;
+            }
+            if((i.op == _OP_GETK || i.op == _OP_PREPCALL || i.op == _OP_PREPCALLK) && u.state[ip][i._arg2].kind == AK_NULL)
+                return false;
+            if((i.op == _OP_GET || i.op == _OP_SET || i.op == _OP_NEWSLOT || i.op == _OP_EXISTS || i.op == _OP_DELETE) &&
+               u.state[ip][i._arg1].kind == AK_NULL)
+                return false;
+            if((i.op == _OP_CALL || i.op == _OP_TAILCALL) && u.state[ip][i._arg1].kind == AK_PREP_ARR &&
+               u.state[ip][i._arg1].ref_id == 2) {
+                SQInteger fuid = u.state[ip][i._arg2 + 1].ref_id;
+                if(fuid < 0 || units[fuid].ret_type.kind != AK_INT) return false;
+            }
+        }
+    }
+
+    if(mixed_values) {
+        if(!allow_mixed || units.size() != 1 || !classes.empty() || !tbl_val_types.empty() ||
+           text_storage || text_methods || arr_del_flags) return false;
+        auto &u = units.front();
+        for(const auto &edge : u.promotions) {
+            const auto &f = u.analysis.facts[edge.first];
+            for(const auto &def : edge.second) {
+                if(def.second == AK_UNSET || (f.target >= 0 && f.writes.test(def.first))) return false;
+            }
+        }
+        for(SQInteger ip=0; ip<p->_ninstructions; ++ip) {
+            if(u.state[ip].empty()) continue;
+            const auto &i = p->_instructions[ip];
+            if(i.op == _OP_CALL && u.state[ip][i._arg1].kind != AK_PREP_ARRAY_CTOR) return false;
+            if(i.op == _OP_GET || i.op == _OP_GETK || i.op == _OP_SET) {
+                const auto &a = u.state[ip][i.op == _OP_GETK ? i._arg2 : i._arg1];
+                if(a.kind != AK_ARR || a.nullable || !a.mask || (a.mask & (a.mask-1))) return false;
+            }
+        }
+    }
+    return true;
+}

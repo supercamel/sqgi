@@ -1,5 +1,8 @@
 #include "sqpcheader.h"
+#include "sqvm.h"
 #include "sqfuncproto.h"
+#include "sqtable.h"
+#include "sqclosure.h"
 #include "sqstring.h"
 #include "sqbytecode.h"
 #include "sqjit_leaf.h"
@@ -37,7 +40,8 @@ struct Branch { SQInteger at, target; };
 bool single(Mask m) { return m.refs? !m.values && !(m.refs&(m.refs-1)): m.values && !(m.values&(m.values-1)); }
 }
 
-bool SQJitLocalGraphPlan::Build(SQFunctionProto *p, const std::vector<SQInteger> &incoming, SQObjectPtr *entry) {
+bool SQJitLocalGraphPlan::Build(SQFunctionProto *p, const std::vector<SQInteger> &incoming, SQObjectPtr *entry,
+    bool indexed_cells) {
     lowered.Null(); temporary_writes.clear(); string_length=array_length=table_setdelegate=false;
     if(!p || p->_ninstructions<=0 || p->_ninstructions>4096 || p->_bgenerator ||
        p->_varparams || p->_noutervalues || p->_ndefaultparams || p->_stacksize<=0 ||
@@ -125,11 +129,15 @@ bool SQJitLocalGraphPlan::Build(SQFunctionProto *p, const std::vector<SQInteger>
     std::vector<Object> graph;
     std::vector<Shape> shape(p->_stacksize);
     std::vector<SQInteger> created(p->_ninstructions,-1), initialized(p->_ninstructions,-1), init_object(p->_ninstructions,-1);
-    bool nested=false, has_class_instance=false;
+    bool nested=false, has_class_instance=false, before_lookup=true;
     std::vector<SQInteger> prep_kind(p->_ninstructions,0); // 1=len, 2=setdelegate
     for(SQInteger ip=0;ip<p->_ninstructions;++ip){
         if(analysis.leaders[ip])shape.assign(p->_stacksize,Shape());
         const auto &i=p->_instructions[ip];auto old=shape;
+        // Delegate edges are shared by every point in the graph. Only a
+        // straight-line initializer before any lookup can establish one.
+        if((ip && analysis.leaders[ip]) || i.op==_OP_GET || i.op==_OP_GETK ||
+            i.op==_OP_SET || analysis.facts[ip].target>=0)before_lookup=false;
         for(SQInteger r=0;r<p->_stacksize;++r)if(analysis.facts[ip].writes.test(r))shape[r]={};
         if(i.op==_OP_NEWOBJ || i.op==SQJIT_OP_INSTANCE){
             if((i.op==_OP_NEWOBJ && i._arg3!=NOT_ARRAY && i._arg3!=NOT_TABLE) || i._arg1<0 || graph.size()==64)return false;
@@ -138,7 +146,7 @@ bool SQJitLocalGraphPlan::Build(SQFunctionProto *p, const std::vector<SQInteger>
             shape[i._arg0].object=created[ip];
         }else if(i.op==_OP_NEWSLOT || i.op==_OP_APPENDARRAY){
             SQInteger a=old[i.op==_OP_NEWSLOT?i._arg1:i._arg0].object;
-            if(a<0 || graph[a].keys.size()==32)return false;
+            if(a<0 || graph[a].keys.size()>=((indexed_cells && !graph[a].table)?128u:32u))return false;
             auto &g=graph[a];SQInteger key=g.keys.size();
             if(i.op==_OP_NEWSLOT){
                 auto lit=old[i._arg2].literal;
@@ -162,8 +170,13 @@ bool SQJitLocalGraphPlan::Build(SQFunctionProto *p, const std::vector<SQInteger>
             while(prep_at>=0 && !analysis.leaders[prep_at+1] && !analysis.facts[prep_at].writes.test(i._arg1))--prep_at;
             if(prep_at>=0 && prep_kind[prep_at]==2 && i._arg3==2){
                 SQInteger child=old[i._arg2].object, parent=old[i._arg2+1].object;
-                if(child<0 || parent<0 || child==parent || !graph[child].table || graph[child].klass>=0 ||
+                if(!before_lookup || child<0 || parent<0 || child==parent || !graph[child].table || graph[child].klass>=0 ||
                    !graph[parent].table || graph[parent].klass>=0 || graph[child].delegate>=0)return false;
+                const auto &prep=p->_instructions[prep_at];
+                const auto &keys=graph[child].keys;
+                if(std::find(keys.begin(),keys.end(),tokens[prep._arg1])!=keys.end())return false;
+                for(SQInteger at=prep_at+1;at<ip;++at)
+                    if(analysis.facts[at].writes.test(prep._arg3))return false;
                 // Prevent delegate cycles.
                 SQInteger walk=parent;
                 for(int depth=0;depth<8 && walk>=0;++depth){if(walk==child)return false;walk=graph[walk].delegate;}
@@ -234,6 +247,11 @@ bool SQJitLocalGraphPlan::Build(SQFunctionProto *p, const std::vector<SQInteger>
         }else switch(i.op){
         case SQJIT_OP_CLASS_IS:out[i._arg0]=integer_value;break;
         case _OP_LOADFLOAT:case SQJIT_OP_TOFLOAT:case SQJIT_OP_MATH:out[i._arg0]=float_value;break;
+        case _OP_NEG:out[i._arg0]=in[i._arg1]&scalar;break;
+        case _OP_INCL:case _OP_PINCL:
+            out[i._arg1]=in[i._arg1]&scalar;
+            if(i.op==_OP_PINCL && i._arg0!=255)out[i._arg0]=out[i._arg1];
+            break;
         case _OP_ADD:case _OP_SUB:case _OP_MUL:case _OP_DIV:case _OP_MOD:
             out[i._arg0]=(in[i._arg1]==float_value || in[i._arg2]==float_value)?float_value:
                 ((in[i._arg1]|in[i._arg2])&float_value)?scalar:integer_value;break;
@@ -391,7 +409,7 @@ bool SQJitLocalGraphPlan::Build(SQFunctionProto *p, const std::vector<SQInteger>
             if(!s[r] || (s[r]&uninitialized) || ((s[r]&~scalar) && !permitted.test(r)))return false;
         }
     }
-    if(!nested && !string_length && !string_index && !has_class_instance && !array_length)return false;
+    if(!indexed_cells && !nested && !string_length && !string_index && !has_class_instance && !array_length)return false;
     SQInteger index=slots++, owner=slots++, compare=slots++, constant=slots++;
     std::vector<SQInstruction> code;std::vector<Branch> branches;
     std::vector<SQInteger> offsets(p->_ninstructions);
@@ -472,6 +490,53 @@ bool SQJitLocalGraphPlan::Build(SQFunctionProto *p, const std::vector<SQInteger>
             if(i.op!=_OP_SET)temporary_writes.push_back(code.size());
             SQInteger receiver=i.op==_OP_GETK?i._arg2:i._arg1;Mask owners=s[receiver];
             Mask keys=i.op==_OP_GETK?literal_type(i._arg1):s[i._arg2];
+            if(indexed_cells && i.op!=_OP_GETK && !fixed[ip] && !(owners&~objects) &&
+               (owners&objects) && keys==integer_value && (i.op!=_OP_SET || s[i._arg3]==integer_value)) {
+                size_t a=0;
+                while(a<graph.size() && !(owners&object_bit(a)))++a;
+                if(a>=graph.size())return false;
+                const auto &g=graph[a];
+                bool packed=!g.table && g.keys.size()>=2;
+                SQInteger count=0;
+                for(size_t row=a;packed && row<graph.size();++row) {
+                    if(!(owners&object_bit(row)))continue;
+                    const auto &candidate=graph[row];
+                    packed=!candidate.table && candidate.keys.size()==g.keys.size() &&
+                        candidate.base==g.base+count && count==(SQInteger)((row-a)*g.keys.size());
+                    for(size_t e=0;packed && e<candidate.keys.size();++e)
+                        packed=s[candidate.base+e]==integer_value;
+                    count+=candidate.keys.size();
+                }
+                if(packed) {
+                    SQInteger key=i._arg2;
+                    if(!single(owners)) {
+                        // Consecutive handles correspond to adjacent rows.
+                        // Guard the column before flattening so negative or
+                        // oversized indices cannot alias a neighboring row.
+                        auto reject=[&](SQInteger bound,CmpOP op) {
+                            emit(_OP_LOADINT,constant,bound);
+                            SQInteger branch=code.size();
+                            emit(_OP_JCMP,constant,0,key,op);
+                            fail();
+                            patch(branch);
+                        };
+                        reject(0,CMP_L);
+                        reject(g.keys.size(),CMP_GE);
+                        emit(_OP_LOADINT,constant,64+a);
+                        emit(_OP_SUB,owner,constant,receiver);
+                        emit(_OP_LOADINT,constant,g.keys.size());
+                        emit(_OP_MUL,index,constant,owner);
+                        emit(_OP_ADD,index,key,index);
+                        key=index;
+                    }
+                    if(i.op==_OP_GET)emit(SQJIT_OP_CELL_GET,i._arg0,key,g.base,count);
+                    else {
+                        emit(SQJIT_OP_CELL_SET,i._arg3,key,g.base,count);
+                        if(i._arg0!=255)emit(_OP_MOVE,i._arg0,i._arg3);
+                    }
+                    continue;
+                }
+            }
             emit(_OP_MOVE,owner,receiver);
             if(i.op==_OP_GETK)load_literal(index,i._arg1);else emit(_OP_MOVE,index,i._arg2);
             std::vector<SQInteger> done;
@@ -558,3 +623,24 @@ bool SQJitLocalGraphPlan::Build(SQFunctionProto *p, const std::vector<SQInteger>
     return true;
 }
 SQFunctionProto *SQJitLocalGraphPlan::Lowered() const {return sq_type(lowered)==OT_FUNCPROTO?_funcproto(lowered):nullptr;}
+
+extern bool sq_nativeclosure_is_default_len(SQNativeClosure *);
+extern bool sq_nativeclosure_is_table_setdelegate(SQNativeClosure *);
+SQInteger sqjit_graph_lengths_match(SQSharedState *ss,SQInteger flags) {
+    if(flags&1){
+        const auto *slot=_table(ss->_string_default_delegate)->GetRawSlot(ss->_array_len_key);
+        if(!slot)return 0;
+        const SQObject &value=sq_type(*slot)==OT_WEAKREF?_weakref(*slot)->_obj:static_cast<const SQObject &>(*slot);
+        if(sq_type(value)!=OT_NATIVECLOSURE || !sq_nativeclosure_is_default_len(_nativeclosure(value)))return 0;
+    }
+    if((flags&2) && (sq_type(ss->_array_len_closure)!=OT_NATIVECLOSURE ||
+        !sq_nativeclosure_is_default_len(_nativeclosure(ss->_array_len_closure))))return 0;
+    if(flags&4){
+        SQObjectPtr val;
+        if(sq_type(ss->_table_default_delegate)!=OT_TABLE ||
+           !_table(ss->_table_default_delegate)->GetStr(_SC("setdelegate"),11,val) ||
+           sq_type(val)!=OT_NATIVECLOSURE || _nativeclosure(val)->_env ||
+           !sq_nativeclosure_is_table_setdelegate(_nativeclosure(val)))return 0;
+    }
+    return 1;
+}

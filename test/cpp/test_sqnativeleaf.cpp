@@ -35,6 +35,16 @@ static bool script(HSQUIRRELVM v,const char *source) {
 }
 int main() {
     HSQUIRRELVM v=sq_open(128);
+    HSQOBJECT text;
+    const SQChar *data=nullptr;
+    SQInteger size=0;
+    sq_pushstring(v,_SC("a\0b"),3);
+    sq_getstackobj(v,-1,&text);
+    CHECK(SQ_SUCCEEDED(sq_getobjstringandsize(&text,&data,&size)) && size==3 &&
+          data==sq_objtostring(&text) && data[1]==0 && data[2]=='b',"borrow exact string storage and length");
+    sq_poptop(v);
+    sq_resetobject(&text);
+    CHECK(SQ_FAILED(sq_getobjstringandsize(&text,&data,&size)),"reject non-string object");
     sq_pushroottable(v);sq_pushstring(v,"leaf",-1);
     auto context=static_cast<Context*>(sq_newuserdata(v,sizeof(Context)));context->offset=17;
     sq_setreleasehook(v,-1,release);sq_newclosure(v,regular,1);

@@ -9,6 +9,8 @@ struct SQClosure;
 struct SQObjectPtr;
 struct SQJitNative;
 
+bool sqjit_llvm_may_suspend(const SQFunctionProto *p);
+
 SQJitCompileResult sqjit_llvm_general_compile(SQFunctionProto *p, SQObjectPtr *entry_stack,
                                               SQClosure *closure, SQJitNative *native);
 

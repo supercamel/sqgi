@@ -70,6 +70,9 @@ bool SQClass::NewSlot(SQSharedState *ss,const SQObjectPtr &key,const SQObjectPtr
         return false; //the class already has an instance so cannot be modified
     if(_members->Get(key,temp) && _isfield(temp)) //overrides the default value
     {
+        // A static replacement can change a locked class's scalar default
+        // into an owner. Recycled instances must retain the new reference.
+        if(ISREFCOUNTED(sq_type(val))) _all_scalar_defaults = false;
         _defaultvalues[_member_idx(temp)].val = val;
         ss->_jit_class_epoch++;
         return true;
@@ -304,7 +307,7 @@ void SQInstance::Reinit(SQSharedState *ss, SQClass *theclass)
     _weakref = NULL;
     _class = theclass;
     SQUnsignedInteger nvalues = theclass->_defaultvalues.size();
-    const SQClassMember *defs = &theclass->_defaultvalues[0];
+    const SQClassMember *defs = theclass->_defaultvalues._vals;
     if(theclass->_all_scalar_defaults) {
         for(SQUnsignedInteger n = 0; n < nvalues; n++) {
             _values[n]._type = defs[n].val._type;

@@ -193,6 +193,8 @@ CheckResult ProjectChecker::check(const std::vector<std::string> &paths,
                                       "and SQGI_APP_SHARE");
                     continue;
                 }
+                // Kernel source has its own language and compiler.
+                if (reference.kernel) continue;
                 analyze_options.local_import_values[reference.name] =
                     visit(resolved, canonical, &reference);
             }

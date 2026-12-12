@@ -1,0 +1,59 @@
+name: LLVM bytecode JIT
+
+on: [push, pull_request, workflow_dispatch]
+
+permissions:
+  contents: read
+
+jobs:
+  jit:
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        build: [coverage, sanitizers, thread-sanitizer]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install runtime and test dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build libglib2.0-dev libgirepository1.0-dev \
+            libffi-dev libcairo2-dev llvm-18-dev
+      - name: Configure and build
+        shell: bash
+        run: |
+          targets=()
+          if [[ "${{ matrix.build }}" == coverage ]]; then
+            flags='--coverage -fprofile-update=atomic'
+            options=("-DCMAKE_C_FLAGS=$flags" "-DCMAKE_CXX_FLAGS=$flags")
+          elif [[ "${{ matrix.build }}" == thread-sanitizer ]]; then
+            flags='-fsanitize=thread -fno-omit-frame-pointer'
+            options=("-DCMAKE_C_FLAGS=$flags" "-DCMAKE_CXX_FLAGS=$flags" -DCMAKE_EXE_LINKER_FLAGS=-no-pie)
+            targets=(--target sqgi_test_llvm_jit_memory)
+          else
+            options=(-DSQGI_ENABLE_ASAN=ON)
+          fi
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Debug -DSQGI_BYTECODE_JIT_BACKEND=LLVM \
+            -DSQGI_BUILD_PACKAGER_GUI=OFF "${options[@]}"
+          cmake --build build --parallel 3 "${targets[@]}"
+      - name: Check concurrent first use of LLVM pass managers
+        if: matrix.build == 'thread-sanitizer'
+        env:
+          TSAN_OPTIONS: halt_on_error=1
+        run: setarch "$(uname -m)" -R ctest --test-dir build -R '^sqgi_test_llvm_concurrent_passes$' --no-tests=error --output-on-failure --repeat until-fail:5
+      - name: Run JIT tests
+        if: matrix.build != 'thread-sanitizer'
+        env:
+          UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1
+        run: ctest --test-dir build -L '^jit$' --no-tests=error --output-on-failure --parallel 2
+      - name: Measure coverage
+        if: matrix.build == 'coverage'
+        run: python3 tools/jit_coverage.py build --min-lines 87 --min-functions 91 --min-branches 56 | tee build/jit-coverage.txt
+        shell: bash
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: jit-${{ matrix.build }}
+          path: |
+            build/jit-coverage.txt
+            build/Testing/Temporary/LastTest.log

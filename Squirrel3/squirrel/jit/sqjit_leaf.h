@@ -23,7 +23,7 @@ public:
         std::vector<SQJitLeafValue> incoming;
         SQJitSlotKind result;
     };
-    static bool Eligible(SQFunctionProto *proto, bool scalar_loops = false);
+    static bool Eligible(SQFunctionProto *proto, bool scalar_loops = false, bool read_captures = false);
     bool Build(SQFunctionProto *proto, const std::vector<SQJitSlotKind> &arguments, bool scalar_loops = false,
                const std::vector<SQJitSlotKind> &outers = {});
     std::vector<Instruction> instructions;

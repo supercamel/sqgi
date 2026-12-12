@@ -1,18 +1,23 @@
 #include "sqpcheader.h"
 #include "sqvm.h"
 #include "sqarray.h"
+#include "sqstring.h"
 #include "sqfuncproto.h"
 #include "sqbytecode.h"
 #include "sqjit_backend_x64_memory.h"
+#include "sqjit_code.h"
+#include "sqjit_write_log.h"
+#include "sqmemberslot.h"
 #include "sqjit_backend_x64_helpers.h"
 #include <stddef.h>
+#include <initializer_list>
 
 SQJitX64Memory::SQJitX64Memory(SQFunctionProto *proto, SQObjectPtr *entry,
-    SQJitNativeCodeBuffer &buf, SQJitSlotState *slots,
+    SQJitNativeCodeBuffer &buf, std::vector<SQObjectPtr> &dependencies, SQJitSlotState *slots,
     const SQBytecodeAnalysis &analysis, SQInteger last, bool loop,
     Ensure ensure_int, Guard guard, const SQJitVirtualArrayPlan *virtual_arrays,
     SQInteger virtual_base, Ensure ensure_float, const SQJitMemberPlan *members, SQInteger member_base)
-    : _proto(proto), _entry(entry), _buf(buf), _slots(slots), _analysis(analysis),
+    : _proto(proto), _entry(entry), _buf(buf), _dependencies(dependencies), _slots(slots), _analysis(analysis),
       _last(last), _loop(loop), _ensure_int(ensure_int), _guard(guard), _observed_arrays{},
       _checked_array_types{}, _checked_array_lengths{}, _virtual_arrays(virtual_arrays),
       _virtual_base(virtual_base), _virtual_counts{}, _virtual_types{}, _ensure_float(ensure_float), _members(members), _member_base(member_base) {}
@@ -84,32 +89,55 @@ static SQInteger check_numeric_array(SQObjectPtr *stack, SQInteger slot,
 
 bool SQJitX64Memory::HoistArrayGuards(SQInteger first)
 {
-    SQSlotSet written;
+    SQSlotSet written, store_bases;
     bool has_loop = false;
+    // Optimized scalar operations and reads cannot call user code. Array SET
+    // and COMPARITH may write through a different name for the same array.
     for(SQInteger ip=first; ip<=_last; ++ip) {
         const SQBytecodeFacts &f = _analysis.facts[ip];
-        // No path can resize, replace, mutate or expose the guarded arrays.
-        // Also exclude callbacks/metamethods; supported arithmetic is guarded
-        // scalar arithmetic and never invokes them inside native code.
-        SQOpcode op = (SQOpcode)_proto->_instructions[ip].op;
-        if(!sqjit_native_scalar_opcode(op) && op != _OP_GET && op != _OP_GETK &&
+        const SQInstruction &i = _proto->_instructions[ip];
+        SQOpcode op = (SQOpcode)i.op;
+        if(_loop && op == _OP_SET) store_bases.set(i._arg1);
+        else if(_loop && op == _OP_COMPARITH) store_bases.set(((SQUnsignedInteger)i._arg1 >> 16) & 0xffff);
+        else if(!sqjit_native_scalar_opcode(op) && op != _OP_GET && op != _OP_GETK &&
             op != _OP_JMP && op != _OP_JZ && op != _OP_JCMP && op != _OP_RETURN) return true;
         has_loop |= f.target >= first && f.target <= ip;
         written |= f.writes;
     }
     if(!has_loop) return true; // Amortize the complete entry scan across a loop.
+    // Each store receiver must retain its entry identity for the entire region.
+    if((written & store_bases).any()) return true;
+    std::vector<SQInteger> writers;
+    for(SQInteger n = 0; n < _proto->_stacksize; ++n) {
+        if(!store_bases.test(n)) continue;
+        if(sq_type(_entry[n]) != OT_ARRAY) return true;
+        writers.push_back(n);
+    }
+    SQSlotSet examined = written | store_bases;
     for(SQInteger ip=first; ip<=_last; ++ip) {
         const SQInstruction &i = _proto->_instructions[ip];
-        if(i.op != _OP_GET || written.test(i._arg1) || _checked_array_types[i._arg1] ||
-            sq_type(_entry[i._arg1]) != OT_ARRAY) continue;
+        if(i.op != _OP_GET || examined.test(i._arg1)) continue;
+        examined.set(i._arg1);
+        if(sq_type(_entry[i._arg1]) != OT_ARRAY) continue;
         SQArray *array = _array(_entry[i._arg1]);
         SQInteger length = array->Size();
-        if(length <= 0 || length > 16) continue; // Bound entry cost and code specialization.
+        if(length <= 0 || length > (writers.empty() ? 16 : 64)) continue;
         SQObjectType type = sq_type(array->_values[0]);
         if(type != OT_INTEGER && type != OT_FLOAT) continue;
-        bool homogeneous = true;
-        for(SQInteger n=1; n<length; ++n) homogeneous &= sq_type(array->_values[n]) == type;
-        if(!homogeneous) continue;
+        bool eligible = true;
+        for(SQInteger writer : writers) eligible &= _array(_entry[writer]) != array;
+        for(SQInteger n = 1; eligible && n < length; ++n) eligible = sq_type(array->_values[n]) == type;
+        if(!eligible) continue;
+        // A write through another local may change the element tag. A later
+        // activation can alias these arrays even if compilation saw distinct ones.
+        if(!writers.empty() && !sqjit_native_emit_mov_rax_stack_value(&_buf, i._arg1)) return false;
+        for(SQInteger writer : writers) {
+            // cmp rax, [r13 + writer.value]
+            if(!sqjit_native_emit_u8(&_buf, 0x49) || !sqjit_native_emit_u8(&_buf, 0x3b) ||
+                !sqjit_native_emit_u8(&_buf, 0x85) ||
+                !sqjit_native_emit_i32(&_buf, sqjit_native_stack_value_disp(writer)) ||
+                !_guard(SQ_JIT_JCC_E)) return false;
+        }
         if(!sqjit_native_emit_mov_rdi_r13(&_buf) ||
             !sqjit_native_emit_mov_rsi_i64(&_buf, i._arg1) ||
             !sqjit_native_emit_mov_rdx_i64(&_buf, length) ||
@@ -161,12 +189,64 @@ bool SQJitX64Memory::BorrowedReadsSafe() const
     return true;
 }
 
+bool SQJitX64Memory::StringGet(SQInteger dst, SQInteger base, SQInteger key,
+    bool constant, SQInteger index)
+{
+    const SQJitSlotState source = _slots[base];
+    if(constant) {
+        if(!sqjit_native_emit_mov_rcx_imm64(&_buf, index)) return false;
+    }
+    else if(!_ensure_int(key) || !sqjit_native_emit_mov_rcx_mem(&_buf, key)) return false;
+    if(source.kind == SQ_JIT_SLOT_STACK_OBJECT) {
+        if(!sqjit_native_emit_cmp_stack_type_i32(&_buf, source.stack_object_reg, OT_STRING) ||
+            !_guard(SQ_JIT_JCC_NE) || !sqjit_native_emit_mov_rax_stack_value(&_buf, source.stack_object_reg))
+            return false;
+    }
+    else if(!sqjit_native_emit_mov_rax_mem(&_buf, base)) return false;
+    auto bytes = [&](std::initializer_list<unsigned char> code) {
+        for(unsigned char b : code) if(!sqjit_native_emit_u8(&_buf, b)) return false;
+        return true;
+    };
+    // rdx = string length. Negative indices count back from the end.
+    if(!bytes({0x48, 0x8b, 0x90}) || !sqjit_native_emit_i32(&_buf, offsetof(SQString, _len))) return false;
+    if(!constant || index < 0) {
+        if(!constant && !bytes({0x48, 0x85, 0xc9, 0x79, 0x03})) return false; // test rcx,rcx; jns after add
+        if(!bytes({0x48, 0x01, 0xd1})) return false; // add rcx,rdx
+    }
+    if(!bytes({0x48, 0x39, 0xd1}) || !_guard(SQ_JIT_JCC_AE)) return false; // cmp rcx,rdx (unsigned)
+    // SQVM::Get converts the addressed SQChar to unsigned char on every build.
+    static_assert(sizeof(SQChar) == 1 || sizeof(SQChar) == 2 || sizeof(SQChar) == 4, "SQChar width");
+    const unsigned char sib = sizeof(SQChar) == 1 ? 0x08 : sizeof(SQChar) == 2 ? 0x48 : 0x88;
+    if(!bytes({0x0f, 0xb6, 0x84, sib}) || !sqjit_native_emit_i32(&_buf, offsetof(SQString, _val)) ||
+        !sqjit_native_emit_mov_mem_rax(&_buf, dst)) return false; // movzx eax,byte [rax+rcx*width+_val]
+    _slots[dst].MarkScalar(SQ_JIT_SLOT_INT, _loop);
+    _slots[dst].entry_loaded = _loop;
+    _observed_arrays[dst] = NULL;
+    return true;
+}
+
+// Encode [rax + displacement], optionally indexed by rcx with the given SIB
+// scale bits. RAX is the array or its element storage throughout ArrayGet.
+static bool array_operand(SQJitNativeCodeBuffer &buf, unsigned reg, int scale, SQInteger displacement)
+{
+    unsigned mod = 0;
+    if(displacement != 0) mod = displacement >= -128 && displacement <= 127 ? 1 : 2;
+    if(!sqjit_native_emit_u8(&buf, (mod << 6) | (reg << 3) | (scale >= 0 ? 4 : 0))) return false;
+    if(scale >= 0 && !sqjit_native_emit_u8(&buf, (scale << 6) | 0x08)) return false;
+    if(mod == 1) return sqjit_native_emit_u8(&buf, (unsigned char)displacement);
+    return mod == 0 || sqjit_native_emit_i32(&buf, displacement);
+}
+
 bool SQJitX64Memory::ArrayGet(SQInteger ip, SQInteger dst, SQInteger base,
     SQInteger key, bool constant, SQInteger index)
 {
     if(dst < 0 || dst >= _proto->_stacksize || base < 0 || base >= _proto->_stacksize)
         return false;
     const SQJitSlotState source = _slots[base];
+    if(source.kind == SQ_JIT_SLOT_STRING_PTR ||
+        (source.kind == SQ_JIT_SLOT_STACK_OBJECT && source.stack_object_reg >= 0 &&
+         sq_type(_entry[source.stack_object_reg]) == OT_STRING))
+        return StringGet(dst, base, key, constant, index);
     if(source.kind == SQ_JIT_SLOT_VIRTUAL_ARRAY) {
         const SQJitVirtualArrayPlan::Array *a = _virtual_arrays->At(ip,base);
         SQInteger index;
@@ -189,8 +269,8 @@ bool SQJitX64Memory::ArrayGet(SQInteger ip, SQInteger dst, SQInteger base,
 
     SQObjectType type = OT_INTEGER;
     SQArray *array = source.kind == SQ_JIT_SLOT_ARRAY_PTR ? _observed_arrays[base] : NULL;
-    if(source.kind == SQ_JIT_SLOT_STACK_OBJECT &&
-        sq_type(_entry[source.stack_object_reg]) == OT_ARRAY) {
+    if(source.kind == SQ_JIT_SLOT_STACK_OBJECT) {
+        if(sq_type(_entry[source.stack_object_reg]) != OT_ARRAY) return false;
         array = _array(_entry[source.stack_object_reg]);
     }
     SQInteger sample = constant ? index : 0;
@@ -208,8 +288,10 @@ bool SQJitX64Memory::ArrayGet(SQInteger ip, SQInteger dst, SQInteger base,
     const bool checked = source.kind == SQ_JIT_SLOT_STACK_OBJECT &&
         _checked_array_types[source.stack_object_reg] == type;
 
+    const SQInteger length = checked ? _checked_array_lengths[source.stack_object_reg] : 0;
+    const bool in_bounds = checked && constant && index >= 0 && index < length;
     if(constant) {
-        if(!sqjit_native_emit_mov_rcx_imm64(&_buf, index)) return false;
+        if(!in_bounds && !sqjit_native_emit_mov_rcx_imm64(&_buf, index)) return false;
     }
     else if(!_ensure_int(key) || !sqjit_native_emit_mov_rcx_mem(&_buf, key)) return false;
 
@@ -224,30 +306,40 @@ bool SQJitX64Memory::ArrayGet(SQInteger ip, SQInteger dst, SQInteger base,
     auto disp = [&](SQInteger d) { return sqjit_native_emit_i32(&_buf, d); };
     // Unsigned >= rejects negative indices as well. A constant in a guarded
     // array's range needs no per-access bounds check.
-    SQInteger length = checked ? _checked_array_lengths[source.stack_object_reg] : 0;
-    if(!(checked && constant && index >= 0 && index < length)) {
+    if(!in_bounds) {
         if(checked) {
             if(!sqjit_native_emit_cmp_rcx_i32(&_buf, length)) return false;
         }
-        else if(!byte(0x48) || !byte(0x3b) || !byte(0x88) || !disp(SQArray::RawSizeOffset())) return false;
+        else if(!byte(0x48) || !byte(0x3b) || !array_operand(_buf, 1, -1, SQArray::RawSizeOffset())) return false;
         if(!_guard(SQ_JIT_JCC_AE)) return false;
     }
-    if(
-        // mov rax,[rax+values]; imul rcx,rcx,sizeof(SQObjectPtr); add rax,rcx
-        !byte(0x48) || !byte(0x8b) || !byte(0x80) || !disp(SQArray::RawValuesOffset()) ||
-        !byte(0x48) || !byte(0x69) || !byte(0xc9) || !disp(sizeof(SQObjectPtr)) ||
-        !byte(0x48) || !byte(0x01) || !byte(0xc8)) return false;
+    if(!byte(0x48) || !byte(0x8b) || !array_operand(_buf, 0, -1, SQArray::RawValuesOffset())) return false;
+    SQInteger offset = 0;
+    int scale = -1;
+    if(constant && index >= 0 && (SQUnsignedInteger)index <=
+        (INT32_MAX - offsetof(SQObject, _unVal)) / sizeof(SQObjectPtr)) {
+        offset = index * sizeof(SQObjectPtr);
+    }
+    else if(sizeof(SQObjectPtr) == 16) {
+        // add rcx,rcx; both field accesses then use [rax + rcx*8 + field].
+        if(!byte(0x48) || !byte(0x01) || !byte(0xc9)) return false;
+        scale = 3;
+    }
+    else {
+        if(!byte(0x48) || !byte(0x69) || !byte(0xc9) || !disp(sizeof(SQObjectPtr))) return false;
+        scale = 0;
+    }
     // Weak references and mixed arrays keep the per-element check.
-    if(!checked && (!byte(0x81) || !byte(0xb8) || !disp(offsetof(SQObject, _type)) ||
+    if(!checked && (!byte(0x81) || !array_operand(_buf, 7, scale, offset + offsetof(SQObject, _type)) ||
         !disp(type) || !_guard(SQ_JIT_JCC_NE))) return false;
     if(type == OT_FLOAT) {
         if(!byte(sizeof(SQFloat) == 8 ? 0xf2 : 0xf3) || !byte(0x0f) || !byte(0x10) ||
-            !byte(0x80) || !disp(offsetof(SQObject, _unVal)) ||
+            !array_operand(_buf, 0, scale, offset + offsetof(SQObject, _unVal)) ||
             !sqjit_native_emit_mov_local_float_xmm0(&_buf, dst)) return false;
         _slots[dst].MarkScalar(SQ_JIT_SLOT_FLOAT, _loop);
     }
     else {
-        if(!byte(0x48) || !byte(0x8b) || !byte(0x80) || !disp(offsetof(SQObject, _unVal)) ||
+        if(!byte(0x48) || !byte(0x8b) || !array_operand(_buf, 0, scale, offset + offsetof(SQObject, _unVal)) ||
             !sqjit_native_emit_mov_mem_rax(&_buf, dst)) return false;
         _slots[dst].MarkScalar(SQ_JIT_SLOT_INT, _loop);
         if(type == OT_ARRAY) _slots[dst].kind = SQ_JIT_SLOT_ARRAY_PTR;
@@ -268,6 +360,50 @@ bool SQJitX64Memory::HelperResult(SQInteger dst)
         _slots[dst].entry_loaded = _loop;
     }
     return true;
+}
+
+// Match the VM's plain integer array fast path. The operands are captured
+// before writing the result, including when its local aliases the key or RHS.
+template<char Op>
+static SQInteger update_array_integer(SQInteger *log_slot, SQArray *array, SQInteger index,
+    SQInteger rhs, SQInteger *out)
+{
+    if((SQUnsignedInteger)index >= (SQUnsignedInteger)array->Size() ||
+        sq_type(array->_values[index]) != OT_INTEGER) return SQ_JIT_NATIVE_GUARD_FAILED;
+    SQJitWriteLog *log = sqjit_write_log_ensure(log_slot);
+    SQObjectPtr *slot = log ? log->RecordArraySlot(array, index) : NULL;
+    if(!slot) return SQ_JIT_NATIVE_GUARD_FAILED;
+    SQUnsignedInteger value = (SQUnsignedInteger)_integer(*slot);
+    if(Op == '+') value += (SQUnsignedInteger)rhs;
+    else if(Op == '-') value -= (SQUnsignedInteger)rhs;
+    else value *= (SQUnsignedInteger)rhs;
+    _integer(*slot) = *out = (SQInteger)value;
+    return SQ_JIT_NATIVE_RETURNED;
+}
+
+bool SQJitX64Memory::ArrayCompound(const SQInstruction &inst, SQInteger log)
+{
+    const SQInteger base = ((SQUnsignedInteger)inst._arg1 >> 16) & 0xffff;
+    const SQInteger rhs = inst._arg1 & 0xffff;
+    const void *helper;
+    switch(inst._arg3) {
+        case '+': helper = (const void *)update_array_integer<'+'>; break;
+        case '-': helper = (const void *)update_array_integer<'-'>; break;
+        case '*': helper = (const void *)update_array_integer<'*'>; break;
+        default: return false;
+    }
+    if(!_ensure_int(inst._arg2) || !_ensure_int(rhs)) return false;
+    const SQJitSlotState &source = _slots[base];
+    if(source.kind == SQ_JIT_SLOT_STACK_OBJECT && source.stack_object_reg >= 0) {
+        const SQInteger reg = source.stack_object_reg;
+        if(sq_type(_entry[reg]) != OT_ARRAY || !sqjit_native_emit_cmp_stack_type_i32(&_buf, reg, OT_ARRAY) ||
+            !_guard(SQ_JIT_JCC_NE) || !sqjit_native_emit_mov_rsi_stack_value(&_buf, reg)) return false;
+    }
+    else if(source.kind != SQ_JIT_SLOT_ARRAY_PTR || !sqjit_native_emit_mov_rsi_mem(&_buf, base)) return false;
+    return sqjit_native_emit_lea_rdi_mem(&_buf, log) && sqjit_native_emit_mov_rdx_mem(&_buf, inst._arg2) &&
+        sqjit_native_emit_mov_rcx_mem(&_buf, rhs) &&
+        sqjit_native_emit_lea_r8_mem(&_buf, inst._arg0) &&
+        sqjit_native_emit_mov_rax_ptr(&_buf, helper) && HelperResult(inst._arg0);
 }
 
 bool SQJitX64Memory::ArraySet(SQInteger dst, SQInteger base, SQInteger key, SQInteger value,
@@ -416,14 +552,45 @@ bool SQJitX64Memory::MemberSetLiteral(SQInteger dst, SQInteger base, SQInteger l
     return true;
 }
 
-bool SQJitX64Memory::MemberGet(SQInteger dst, SQInteger base, SQInteger literal)
+bool SQJitX64Memory::EmitInstanceInteger(SQInteger dst, SQInteger source, SQClass *klass,
+    SQInteger offset, SQInteger &done)
+{
+    // The artifact pins the weak reference, so even allocator reuse cannot
+    // make a different class look like the layout that supplied this offset.
+    SQWeakRef *ref = sqjit_keep_weak_reference(_dependencies, klass->GetWeakRef(OT_CLASS));
+    SQInteger other_type, other_class;
+    auto byte = [&](unsigned char b) { return sqjit_native_emit_u8(&_buf, b); };
+    auto disp = [&](SQInteger value) { return sqjit_native_emit_i32(&_buf, value); };
+    if(!sqjit_native_flush_float_cache(&_buf) ||
+        !sqjit_native_emit_cmp_stack_type_i32(&_buf, source, OT_INSTANCE) ||
+        !sqjit_native_emit_jcc_placeholder(&_buf, SQ_JIT_JCC_NE, &other_type) ||
+        !sqjit_native_emit_mov_rax_stack_value(&_buf, source) ||
+        // mov rcx,[rax+class]; cmp [rcx+weakref],rdx
+        !byte(0x48) || !byte(0x8b) || !byte(0x88) || !disp(offsetof(SQInstance, _class)) ||
+        !sqjit_native_emit_mov_rdx_i64(&_buf, (SQInteger)(intptr_t)ref) ||
+        !byte(0x48) || !byte(0x39) || !byte(0x91) || !disp(offsetof(SQClass, _weakref)) ||
+        !sqjit_native_emit_jcc_placeholder(&_buf, SQ_JIT_JCC_NE, &other_class) ||
+        // cmp dword [rax+field.type],OT_INTEGER; mov rax,[rax+field.value]
+        !byte(0x81) || !byte(0xb8) || !disp(offset + offsetof(SQObject, _type)) || !disp(OT_INTEGER) ||
+        !_guard(SQ_JIT_JCC_NE) ||
+        !byte(0x48) || !byte(0x8b) || !byte(0x80) || !disp(offset + offsetof(SQObject, _unVal)) ||
+        !sqjit_native_emit_mov_mem_rax(&_buf, dst) || !sqjit_native_emit_jmp_placeholder(&_buf, &done))
+        return false;
+    // A different class or table can still satisfy the original numeric read.
+    return sqjit_native_patch_i32(&_buf, other_type, _buf.size - other_type - 4) &&
+        sqjit_native_patch_i32(&_buf, other_class, _buf.size - other_class - 4);
+}
+
+bool SQJitX64Memory::MemberGet(SQInteger dst, SQInteger base, SQInteger literal, bool integer_fallback)
 {
     if(base < 0 || base >= _proto->_stacksize || literal < 0 || literal >= _proto->_nliterals ||
         _slots[base].kind != SQ_JIT_SLOT_STACK_OBJECT || _slots[base].stack_object_reg < 0) return false;
     SQInteger source = _slots[base].stack_object_reg;
     SQObjectPtr sample;
-    if(!sqjit_member_raw(_entry[source], _proto->_literals[literal], sample)) return false;
+    sqjit_member_raw(_entry[source], _proto->_literals[literal], sample);
     SQObjectType type = sq_type(sample);
+    if(integer_fallback && type != OT_ARRAY && type != OT_STRING && type != OT_FLOAT)
+        type = OT_INTEGER;
     if((type==OT_ARRAY || type==OT_STRING) && !BorrowedReadsSafe()) return false;
     const void *helper = type == OT_INTEGER ? (const void *)sqjit_helper_table_get_integer :
         type == OT_FLOAT ? (const void *)sqjit_helper_table_get_float :
@@ -444,10 +611,22 @@ bool SQJitX64Memory::MemberGet(SQInteger dst, SQInteger base, SQInteger literal)
         else if(!byte(0x48) || !byte(0x8b) || !byte(0x80) || !disp(offsetof(SQObject, _unVal)) ||
             !sqjit_native_emit_mov_mem_rax(&_buf, dst)) return false;
     }
-    else if(!sqjit_native_emit_mov_rdi_r13(&_buf) || !sqjit_native_emit_mov_rsi_i64(&_buf, source) ||
-        !sqjit_native_emit_mov_rdx_i64(&_buf, (SQInteger)(intptr_t)&_proto->_literals[literal]) ||
-        !sqjit_native_emit_lea_rcx_mem(&_buf, dst) ||
-        !sqjit_native_emit_mov_rax_ptr(&_buf, helper) || !HelperResult(dst)) return false;
+    else {
+        SQInteger done = -1;
+        if(sq_type(sample) == OT_INTEGER && sq_type(_entry[source]) == OT_INSTANCE) {
+            SQClass *klass = _instance(_entry[source])->_class;
+            SQObjectPtr *field = klass->_members->GetRawSlot(_proto->_literals[literal]);
+            if(klass->_locked && field && _isfield(*field)) {
+                SQInteger offset = offsetof(SQInstance, _values) + _member_idx(*field) * sizeof(SQObjectPtr);
+                if(!EmitInstanceInteger(dst, source, klass, offset, done)) return false;
+            }
+        }
+        if(!sqjit_native_emit_mov_rdi_r13(&_buf) || !sqjit_native_emit_mov_rsi_i64(&_buf, source) ||
+            !sqjit_native_emit_mov_rdx_i64(&_buf, (SQInteger)(intptr_t)&_proto->_literals[literal]) ||
+            !sqjit_native_emit_lea_rcx_mem(&_buf, dst) ||
+            !sqjit_native_emit_mov_rax_ptr(&_buf, helper) || !HelperResult(dst)) return false;
+        if(done >= 0 && !sqjit_native_patch_i32(&_buf, done, _buf.size - done - 4)) return false;
+    }
     _slots[dst].MarkScalar(type == OT_FLOAT ? SQ_JIT_SLOT_FLOAT : SQ_JIT_SLOT_INT, _loop);
     if(type == OT_ARRAY) {
         _slots[dst].kind = SQ_JIT_SLOT_ARRAY_PTR;

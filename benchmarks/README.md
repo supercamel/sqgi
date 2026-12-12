@@ -1,6 +1,153 @@
 # SQGI Cross-Runtime Benchmarks
 
-This directory contains the consolidated 76-case cross-runtime benchmark suite comparing **SQGI (LLVM JIT)** against **Node.js**, **GJS**, **Python**, and **C++ (`-O3 -march=native`)**.
+The suite compares SQGI with Node.js, GJS, Python, and an optimized C++ baseline. The default run includes **116 kernels**. The original 76 keep their source, order, scales, and correctness checks.
+
+## Choosing a workload
+
+| Flag | Cases | When to use it |
+|---|---:|---|
+| `--kernel-set all` | 116 | Default for new comparisons |
+| `--kernel-set keys114` | 114 | Repeat the comparison through the two string table workloads |
+| `--kernel-set pools112` | 112 | Repeat the comparison through the two floating-point object workloads |
+| `--kernel-set graphs110` | 110 | Repeat the comparison through the two linked object loops |
+| `--kernel-set trees108` | 108 | Repeat the comparison through the two nested method loops |
+| `--kernel-set indexed106` | 106 | Repeat the earlier comparison through the two indexed table loops |
+| `--kernel-set records104` | 104 | Repeat the earlier comparison through the two indexed object loops |
+| `--kernel-set prior` | 102 | Repeat the classic kernels and ten stateful steps in their original order |
+| `--kernel-set classic` | 92 | Repeat the core and extended comparison without the stateful steps |
+| `--kernel-set core` | 76 | Reproduce earlier JIT studies |
+| `--kernel-set extended` | 16 | Check larger working sets and dynamic workloads in isolation |
+| `--kernel-set steps` | 10 | Exercise nested calls, temporary objects and state changes between calls |
+| `--kernel-set records` | 2 | Exercise ordered updates to indexed objects through methods and callbacks |
+| `--kernel-set indexed` | 2 | Exercise strided access to table rows and transfers between aliased rows |
+| `--kernel-set trees` | 2 | Exercise nested method calls with different receiver classes and shared state |
+| `--kernel-set graphs` | 2 | Follow shared paths and relink objects while updating state |
+| `--kernel-set pools` | 2 | Update arrays of objects through methods that mix integer and floating-point values |
+| `--kernel-set keys` | 2 | Count and delete dynamically generated string keys |
+| `--kernel-set cycles` | 2 | Exercise changing periods and conditional floating-point returns |
+
+All four Python comparison and warmup drivers accept this option for the kernel suite. Direct language runners use `--kernel-set=core` or `--kernel-set=extended`. Combine a set with `--case` to select one member in drivers that support single cases. An empty selection is an error.
+
+For a warmed comparison of the stateful steps against Node, run from the repository root.
+
+```bash
+python3 tools/run_sqgi_node_benchmarks.py --sqgi build-x64/sqgi \
+  --kernel-set steps --iterations 240000 --warmups 8 --threshold 1000 \
+  --runs 7 --cpu 2 --output /tmp/sqgi-steps.json
+```
+
+The warmed comparison drivers report each group separately in `summary`. They divide the median SQGI time per kernel by the reference median, then take an equal-weight geometric mean. For two SQGI builds the numerator is the candidate. Lower ratios are better. Wins count ratios below 1 and exclude ties. A group measured alone can differ from the same group in a full run because process history affects compilation and allocation. Compare like settings and check individual kernels as well as the mean.
+
+## Periodic inputs and conditional returns
+
+Both cases use the same arithmetic in Squirrel, C++, JavaScript and Python. The [regression test](../test/test_benchmark_kernels.py) checks the result against Python and requires native loop execution on x86-64.
+
+| Case | What the checksum tests |
+|---|---|
+| `cycle_offsets` | Score signed offsets starting before the origin. The same function receives periods of 128 and 131. Negative remainders keep the sign of the dividend. |
+| `shock_absorber` | Use three return paths to update a floating-point estimate from a sequence of readings. The sum of squares and final estimate depend on every update. |
+
+## Computed string keys
+
+Both kernels build tables inside each invocation. [The regression driver](../test/test_benchmark_kernels.py) compares their results with Python and requires traces showing native execution of the enclosing function on x86-64. It applies the same requirement to the existing `word_freq_index` kernel. See the [measurements](../docs/internals/x86-64-jit-study.md#computed-string-keys).
+
+| Case | What the checksum tests |
+|---|---|
+| [`trigram_rank`](cases/trigram_rank/trigram_rank.nut) | Slide a three-byte window through a repeating string. Combine the frequency of each window with the running peak, position and number of distinct windows. |
+| [`session_expiry`](cases/session_expiry/session_expiry.nut) | Open, increment, close and reopen sessions using generated names. Mix the counts at closure and reopening with the sizes of both tables. |
+
+## Floating-point arrays and objects
+
+These [two kernels](../docs/internals/x86-64-jit-study.md#floating-point-arrays-and-objects) mix integer indexing and double arithmetic. The [tests](../test/test_benchmark_kernels.py) compare their results to the Python implementations and check that the x86-64 JIT executes both loops natively.
+
+| Case | What the checksum tests |
+|---|---|
+| [`envelope_bank`](cases/envelope_bank/envelope_bank.nut) | Three of 16 channels receive a sample on each frame. Each channel smooths a rising signal faster than a falling one. The result combines the frame peaks after gain adjustment with all final levels. |
+| [`stock_blend`](cases/stock_blend/stock_blend.nut) | A sale may first replenish a stock line and change its average cost. Two indices refer to the same line. The result combines sale costs with the final value of each entry, weighted by position. |
+
+## Linked object graphs
+
+These cases run the same operations in Squirrel, JavaScript, Python and C++. The [kernel checks](../test/test_benchmark_kernels.py) compare the results with Python and require both loops to run natively on x86-64. See the [timings and reproduction steps](../docs/internals/x86-64-jit-study.md#linked-object-graphs).
+
+| Case | What the checksum tests |
+|---|---|
+| [`decision_dag`](cases/decision_dag/decision_dag.nut) | Each step updates the scores along one path through a 19-node graph. Different paths can reach the same descendant. The checksum includes all final scores, weighted by position. |
+| [`job_splice`](cases/job_splice/job_splice.nut) | A queue rotates the first of 13 jobs to the tail when its time slice expires. The result includes the work on each turn, final order, remaining time slices and tail identity. The walk must finish after 13 jobs. |
+
+## Nested method calls
+
+The two cases use the same integer operations in Squirrel, JavaScript, Python and C++. The [regression tests](../test/test_benchmark_kernels.py) compare each checksum with Python and require the x86-64 loop to execute natively.
+
+| Case | What the checksum tests |
+|---|---|
+| [`signal_path`](cases/signal_path/signal_path.nut) | Two stages apply a gain and a bitwise transform in opposite orders. Both stages call the same method with different classes at each call site. |
+| [`shared_meters`](cases/shared_meters/shared_meters.nut) | Two ports start with separate meters. Halfway through, the second port switches to the first meter. The loop reads both values after both writes. The checksum includes the disconnected meter’s final value. |
+
+## Indexed tables
+
+Both cases create their rows inside the timed function and include the final state in the checksum. The Squirrel implementations use tables. C++ uses structs and follows the same row identities. The x86-64 regression suite checks that each update loop runs natively.
+
+| Case | What the checksum tests |
+|---|---|
+| [`quota_refill`](cases/quota_refill/quota_refill.nut) | Visit 29 rows with a stride of 11 and a nonzero starting offset. Vary the field insertion order. Each visit updates both credit and the visit count. |
+| [`bin_transfer`](cases/bin_transfer/bin_transfer.nut) | Debit one row and credit another. Two indexes share a row, so the credit must observe the debit even when the indexes differ. |
+
+## Indexed records
+
+Both cases include the final state of every object in their checksum. The C++, JavaScript, Python and Squirrel implementations use the same integer operations and initial values. The x86-64 regression test also verifies that each counted loop executes natively.
+
+| Case | What changes during the loop |
+|---|---|
+| `histogram_decay` | A callback feeds one bin and decays another. Their indexes sometimes coincide, so the second operation must see the first write. |
+| `phase_wheel` | The loop selects one of seven voices in order. Each voice advances a wrapping phase at its own rate and shifts the result by its own precision. |
+
+These loops create fresh state on each invocation. The separate `--suite persistent` comparison keeps objects across calls to a step function. Report those results separately when comparing runtime performance.
+
+## Stateful steps
+
+Each kernel constructs its own state once per invocation and advances it across the timed loop. The cases combine nested methods, temporary objects and changing state. See the [six-runtime comparison and regression coverage](../docs/internals/x86-64-jit-study.md#stateful-method-benchmarks).
+
+| Kernel | Work per step |
+|---|---|
+| `stereo_dynamics` | Update a compressor envelope and mix temporary stereo pairs. |
+| `brush_history` | Smooth a sample and read an older sample from a ring of retained objects. |
+| `sensor_bank` | Update a bank of filters, periodically removing and reconnecting one filter. |
+| `tariff_switch` | Change the pricing policy and discount while accumulating usage and cost. |
+| `curve_length` | Approximate a cubic curve with 16 chords. Each distance needs both the previous and the newly allocated point. |
+| `spring_ring` | Advance two coupled nodes, updating the same node twice every 32 steps. Retain a position snapshot for 16 steps. |
+| `kinematic_arm` | Compose four planar joint transforms and measure tracking error. Exchange the wrist every 128 steps while preserving each joint's angle. |
+| `parcel_batches` | Change wrapping policy every 64 steps. Each parcel creates a candidate batch, and only a completed batch becomes the saved record. |
+| `drift_monitor` | Remove and restore a sensor calibration while tracking variation. A valid zero offset must remain distinct from a missing value. |
+| `ray_reflect` | Normalize a direction and reflect it twice with overloaded vector operators. The second bounce overrides a default argument. |
+
+The [benchmark checks](../test/test_benchmark_kernels.py) compare the interpreter and JIT with Python at 4,099 iterations. On x86-64 they require native execution of every enclosing kernel, plus a trace and a successful direct call for each named entry method. The short `observeDrift` method falls below the recorder threshold, so only the enclosing kernel has a native execution requirement there. The [arena regressions](../test/cpp/arena_lifetimes.nut) exercise native entry, long loops, aliases, nullable fields and guard recovery. The [method-tree regressions](../test/cpp/method_trees.nut) check values, identity, mutation order and recovery on each of 24 separate fixtures. Run these checks with the following command.
+
+```sh
+ctest --test-dir build -R 'benchmark_kernels|sqjit_method_trees|sqjit_object_plan' --output-on-failure
+```
+
+## Extended cases
+
+| Kernel | Work per iteration |
+|---|---|
+| `pointer_chase` | Follow eight dependent loads around one shuffled 32,768-entry cycle. A scale of four amortizes initialization. |
+| `sparse_matvec` | Multiply a variable-length compressed row by a rotating input vector. |
+| `window_distinct` | Update distinct counts over a rolling window of 1,024 samples. |
+| `heat_stencil` | Relax one checkerboard row of a 32×32 grid with fixed edges. |
+| `word_freq_index` | Slice a word from a generated corpus and update its string-keyed count. |
+| `csv_quoted` | Scan a row with quoted commas, doubled quotes or empty fields. |
+| `varint_delta` | Decode a variable-length signed delta and update the stream position. |
+| `path_normalize` | Split a path, resolve dot segments using a stack and rebuild it. |
+| `record_shapes` | Read an optional field and update a common field across eight record layouts. |
+| `mixed_samples` | Insert an integer, fraction or missing reading and combine it with a previous reading. |
+| `closure_pipeline` | Feed four captured states in sequence and replace one stage every 32 steps. |
+| `undo_history` | Push or undo a linked edit, dropping the history every 128 steps. |
+| `union_find` | Merge graph components with path halving and union by size. |
+| `timer_heap` | Reschedule the earliest of 128 timers, breaking ties by timer ID. |
+| `spatial_grid` | Search nine neighbouring cells for nearby points, then insert a point. |
+| `sheet_recalc` | Update one input and recompute affected cells through four spreadsheet layers. |
+
+Inputs are deterministic. Each invocation builds its own state inside the timed function, including the index cycle and word corpus. These are scripted algorithms using native language representations. For example, C++ represents nullable readings with a double and a flag, JavaScript uses Number and null, and SQGI exercises integer, float and null values. A JIT-enabled run includes interpreter fallback. The [x86-64 study](../docs/internals/x86-64-jit-study.md#mixed-numeric-arrays-and-temporary-queues) records native execution, warmup and full-suite results.
 
 ## Layout
 
@@ -39,8 +186,24 @@ python3 benchmarks/harnesses/python_runner.py 20000 5 --case=mandelbrot
 ./build/sqgi_bench_cpp_kernels 20000 5 --case=mandelbrot
 ```
 
+## Measuring SQGI warmup
+
+Use two Release builds and choose a CPU available to the process. Run from the repository root.
+
+```bash
+python3 tools/run_jit_warmup.py \
+  --x64 build-x64/sqgi --llvm build-llvm/sqgi \
+  --iterations 24000 --threshold 1000 --runs 5 --passes 6 --cpu 2 \
+  --output /tmp/sqgi-warmup.json
+```
+
+The driver alternates fresh processes. Each pass calls every selected kernel once at full size. A separate interpreter process supplies the expected checksums, so the first timed invocation starts cold. Add `--case direct_call` to isolate one kernel.
+
+The JSON separates untraced call and process times from traced compilation time. The compiler counters include rejected attempts and lazy checked code generation. The first pass can include interpreter execution before the JIT threshold is reached. Later passes can still trigger compilation. Use `tools/run_sqgi_node_benchmarks.py` for warmed comparisons against Node.
+
 ## Adding a New Benchmark Case
 
 1. Create `benchmarks/cases/<name>/` with `<name>.nut`, `<name>.js`, `<name>.py`, and `<name>.hpp`.
-2. Add an entry to `benchmarks/manifest.json`.
-3. Include `<name>.hpp` and add its table entry in `benchmarks/harnesses/cpp_runner.cpp`.
+2. Add a manifest entry with a group, iteration scale, known checksum, check length, tolerance, and numeric type. Use `extended` for general kernels, `steps` for stateful method trees, `records` for indexed objects, `indexed` for indexed tables, `trees` for nested calls, `graphs` for linked objects, `pools` for floating-point arrays of objects and `keys` for computed string keys. Give each step a unique `trace_method` or set it to `null` and document why the inner method cannot form a trace. Give each record, table, tree, graph or pool case the name of its `native_loop`. Entries without a group belong to the frozen core.
+3. Rebuild `sqgi_bench_cpp_kernels`. CMake generates the C++ registry from the manifest.
+4. Run `ctest --test-dir build -R 'benchmark_kernels|jit_perf_correctness'` and the five-runtime comparison above. The test checks the SQGI interpreter and JIT against Python at 4,099 base iterations. The comparison checks timed outputs against the interpreter.

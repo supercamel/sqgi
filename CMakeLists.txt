@@ -93,7 +93,7 @@ if(ANDROID AND (SQ_ENABLE_JIT OR SQGI_ENABLE_KERNELS) AND NOT SQGI_ANDROID_EXPER
 endif()
 set(SQGI_KERNEL_BACKEND "LLVM" CACHE STRING "Kernel compiler backend: LLVM or NATIVE")
 set_property(CACHE SQGI_KERNEL_BACKEND PROPERTY STRINGS LLVM NATIVE)
-set(SQGI_BYTECODE_JIT_BACKEND "LLVM" CACHE STRING "Bytecode compiler: AUTO or LLVM")
+set(SQGI_BYTECODE_JIT_BACKEND "LLVM" CACHE STRING "Bytecode compiler: LLVM (default) or AUTO (deprecated handwritten backends)")
 set_property(CACHE SQGI_BYTECODE_JIT_BACKEND PROPERTY STRINGS AUTO LLVM)
 if(NOT SQGI_BYTECODE_JIT_BACKEND MATCHES "^(AUTO|LLVM)$")
     message(FATAL_ERROR "SQGI_BYTECODE_JIT_BACKEND must be AUTO or LLVM")
@@ -113,6 +113,10 @@ elseif(SQ_ENABLE_JIT AND CMAKE_SYSTEM_NAME STREQUAL "Linux" AND
     CMAKE_SYSTEM_PROCESSOR MATCHES "^(aarch64|arm64|ARM64)$")
     set(SQGI_HAS_NATIVE_JIT ON)
     set(SQGI_JIT_BACKEND aarch64)
+endif()
+if(SQGI_JIT_BACKEND MATCHES "^(x64|aarch64)$")
+    message(DEPRECATION "The handwritten ${SQGI_JIT_BACKEND} bytecode JIT is deprecated. "
+        "Select SQGI_BYTECODE_JIT_BACKEND=LLVM to migrate, or SQ_ENABLE_JIT=OFF to use the interpreter.")
 endif()
 if(SQ_ENABLE_JIT)
     message(STATUS "SQGI: experimental Squirrel bytecode JIT enabled")
@@ -307,15 +311,19 @@ if(SQ_ENABLE_JIT)
         Squirrel3/squirrel/jit/sqjit_specialize.cpp
         Squirrel3/squirrel/jit/sqjit_feedback.cpp
     )
-    if(SQGI_JIT_BACKEND STREQUAL "llvm")
-        list(APPEND SQUIRREL3_SRC Squirrel3/squirrel/jit/sqjit_backend_llvm.cpp
+    if(SQGI_JIT_BACKEND MATCHES "^(llvm|x64)$")
+        list(APPEND SQUIRREL3_SRC
             Squirrel3/squirrel/jit/sqjit_scalar_inline.cpp
+            Squirrel3/squirrel/jit/sqjit_local_closure.cpp
             Squirrel3/squirrel/jit/sqjit_local_array.cpp
             Squirrel3/squirrel/jit/sqjit_local_graph.cpp
             Squirrel3/squirrel/jit/sqjit_numeric.cpp
+            Squirrel3/squirrel/jit/sqjit_object_inline.cpp)
+    endif()
+    if(SQGI_JIT_BACKEND STREQUAL "llvm")
+        list(APPEND SQUIRREL3_SRC Squirrel3/squirrel/jit/sqjit_backend_llvm.cpp
             Squirrel3/squirrel/jit/sqjit_input_plan.cpp
             Squirrel3/squirrel/jit/sqjit_dynamic_array.cpp
-            Squirrel3/squirrel/jit/sqjit_object_inline.cpp
             Squirrel3/squirrel/jit/sqjit_llvm_objects.cpp
             Squirrel3/squirrel/jit/sqjit_llvm_table_predicate.cpp
             Squirrel3/squirrel/jit/sqjit_ir.cpp
@@ -323,6 +331,8 @@ if(SQ_ENABLE_JIT)
     elseif(SQGI_JIT_BACKEND STREQUAL "x64")
         list(APPEND SQUIRREL3_SRC
             Squirrel3/squirrel/jit/sqjit_backend_x64.cpp
+            Squirrel3/squirrel/jit/sqjit_backend_x64_scalar.cpp
+            Squirrel3/squirrel/jit/sqjit_backend_x64_trace.cpp
             Squirrel3/squirrel/jit/sqjit_backend_x64_emit.cpp
             Squirrel3/squirrel/jit/sqjit_backend_x64_calls.cpp
             Squirrel3/squirrel/jit/sqjit_backend_x64_leaf.cpp
@@ -636,20 +646,32 @@ endif()
 # anchor to preserve the prior file layout for diff readability.)
 
 # Optional native baseline for the cross-runtime computational benchmarks.
-add_executable(sqgi_bench_cpp_kernels EXCLUDE_FROM_ALL demo/benchmarks/cpp_jit_kernels.cpp)
-set(SQGI_CPP_BENCH_OPTIONS)
-if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
-    list(APPEND SQGI_CPP_BENCH_OPTIONS -O3 -fno-fast-math -ffp-contract=off)
-    if(NOT CMAKE_CROSSCOMPILING)
-        list(APPEND SQGI_CPP_BENCH_OPTIONS -march=native)
+find_package(Python3 COMPONENTS Interpreter QUIET)
+if(Python3_Interpreter_FOUND)
+    set(SQGI_BENCH_REGISTRY "${CMAKE_CURRENT_BINARY_DIR}/benchmark_registry.inc")
+    add_custom_command(OUTPUT "${SQGI_BENCH_REGISTRY}"
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tools/generate_benchmark_registry.py"
+                "${SQGI_BENCH_REGISTRY}"
+        DEPENDS tools/generate_benchmark_registry.py tools/benchmark_kernels.py benchmarks/manifest.json
+        VERBATIM)
+    add_executable(sqgi_bench_cpp_kernels EXCLUDE_FROM_ALL
+        demo/benchmarks/cpp_jit_kernels.cpp "${SQGI_BENCH_REGISTRY}")
+    target_include_directories(sqgi_bench_cpp_kernels PRIVATE
+        "${CMAKE_CURRENT_BINARY_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}/benchmarks")
+    set(SQGI_CPP_BENCH_OPTIONS)
+    if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+        list(APPEND SQGI_CPP_BENCH_OPTIONS -O3 -fno-fast-math -ffp-contract=off)
+        if(NOT CMAKE_CROSSCOMPILING)
+            list(APPEND SQGI_CPP_BENCH_OPTIONS -march=native)
+        endif()
+    elseif(MSVC)
+        list(APPEND SQGI_CPP_BENCH_OPTIONS /O2 /fp:strict)
     endif()
-elseif(MSVC)
-    list(APPEND SQGI_CPP_BENCH_OPTIONS /O2 /fp:strict)
+    target_compile_options(sqgi_bench_cpp_kernels PRIVATE ${SQGI_CPP_BENCH_OPTIONS})
+    string(JOIN " " SQGI_CPP_BENCH_FLAGS ${SQGI_CPP_BENCH_OPTIONS})
+    target_compile_definitions(sqgi_bench_cpp_kernels PRIVATE
+        SQGI_CPP_BENCH_FLAGS="${SQGI_CPP_BENCH_FLAGS}")
 endif()
-target_compile_options(sqgi_bench_cpp_kernels PRIVATE ${SQGI_CPP_BENCH_OPTIONS})
-string(JOIN " " SQGI_CPP_BENCH_FLAGS ${SQGI_CPP_BENCH_OPTIONS})
-target_compile_definitions(sqgi_bench_cpp_kernels PRIVATE
-    SQGI_CPP_BENCH_FLAGS="${SQGI_CPP_BENCH_FLAGS}")
 
 # ── Tests (CTest) ────────────────────────────────────────────────────────────
 enable_testing()
@@ -674,7 +696,7 @@ endif()
 function(add_sqgi_nut_test test_name test_file)
     add_test(
         NAME ${test_name}
-        COMMAND sqgi-bin ${CMAKE_SOURCE_DIR}/test/${test_file}
+        COMMAND sqgi-bin ${CMAKE_SOURCE_DIR}/test/${test_file} ${ARGN}
     )
     set_tests_properties(${test_name} PROPERTIES
         ENVIRONMENT "${SQGI_TEST_ENV}"
@@ -686,9 +708,10 @@ add_sqgi_nut_test(sqgi_test_glib                        test_glib.nut)
 if(TARGET sqgi-llvm-backend)
     add_executable(sqgi_test_llvm_jit_memory test/cpp/test_llvm_jit_memory.cpp)
     target_include_directories(sqgi_test_llvm_jit_memory PRIVATE src)
-    target_link_libraries(sqgi_test_llvm_jit_memory PRIVATE sqgi-llvm-backend)
+    target_link_libraries(sqgi_test_llvm_jit_memory PRIVATE sqgi-llvm-backend Threads::Threads)
     add_test(NAME sqgi_test_llvm_jit_memory COMMAND sqgi_test_llvm_jit_memory)
-    set_tests_properties(sqgi_test_llvm_jit_memory PROPERTIES
+    add_test(NAME sqgi_test_llvm_concurrent_passes COMMAND sqgi_test_llvm_jit_memory --concurrent-passes)
+    set_tests_properties(sqgi_test_llvm_jit_memory sqgi_test_llvm_concurrent_passes PROPERTIES
         LABELS "jit;kernel;llvm" TIMEOUT 30)
 endif()
 if(SQGI_ENABLE_KERNELS)
@@ -752,7 +775,7 @@ if(SQGI_ENABLE_KERNELS)
                 ENVIRONMENT "${SQGI_TEST_ENV}" WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
                 LABELS "kernel;demo" TIMEOUT 30)
         endforeach()
-        foreach(demo geometry reductions particles image matrix routing histogram stencil astar typed_objects compiled_workflow math async_parallel)
+        foreach(demo geometry reductions particles image matrix routing histogram stencil astar typed_objects compiled_workflow math async_parallel parse_ipv4)
             add_test(NAME sqgi_demo_kernel_${demo} COMMAND sqgi-bin "${CMAKE_SOURCE_DIR}/demo/kernels/${demo}.nut")
             set_tests_properties(sqgi_demo_kernel_${demo} PROPERTIES
                 ENVIRONMENT "${SQGI_TEST_ENV}" WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
@@ -774,6 +797,8 @@ if(SQGI_ENABLE_KERNELS)
         set_tests_properties(sqgi_test_kernel_small_calls PROPERTIES LABELS "kernel" TIMEOUT 30)
         add_sqgi_nut_test(sqgi_test_kernel_locals test_kernel_locals.nut)
         set_tests_properties(sqgi_test_kernel_locals PROPERTIES LABELS "kernel" TIMEOUT 30)
+        add_sqgi_nut_test(sqgi_test_kernel_bytes test_kernel_bytes.nut)
+        set_tests_properties(sqgi_test_kernel_bytes PROPERTIES LABELS "kernel" TIMEOUT 30)
         add_sqgi_nut_test(sqgi_test_typed_modules test_typed_modules.nut)
         set_tests_properties(sqgi_test_typed_modules PROPERTIES LABELS "kernel" TIMEOUT 30)
         add_sqgi_nut_test(sqgi_test_kernel_integration test_kernel.nut)
@@ -879,7 +904,9 @@ if(SQGI_JIT_BACKEND STREQUAL "aarch64")
 endif()
 add_sqgi_nut_test(sqgi_test_jit_math_runtime            test_jit_math.nut)
 add_sqgi_nut_test(sqgi_test_jit_fastpath                test_jit_fastpath.nut)
-add_sqgi_nut_test(sqgi_test_jit_fastpath_runtime        test_jit_fastpath.nut)
+if(NOT SQGI_HAS_NATIVE_JIT)
+    add_sqgi_nut_test(sqgi_test_jit_fastpath_runtime test_jit_fastpath.nut)
+endif()
 add_sqgi_nut_test(sqgi_test_jit_correctness             test_jit_correctness.nut)
 add_sqgi_nut_test(sqgi_test_jit_correctness_runtime     test_jit_correctness.nut)
 add_sqgi_nut_test(sqgi_test_integer_edges test_integer_edges.nut)
@@ -910,8 +937,24 @@ set_tests_properties(sqgi_test_integer_edges_runtime PROPERTIES
     PASS_REGULAR_EXPRESSION "integer edge tests passed")
 add_sqgi_nut_test(sqgi_test_jit_perf_correctness        test_jit_perf_correctness.nut)
 add_sqgi_nut_test(sqgi_test_jit_perf_correctness_runtime test_jit_perf_correctness.nut)
+add_sqgi_nut_test(sqgi_test_jit_benchmark_args test_jit_perf_correctness.nut
+    --bench --case=direct_call --iterations=20 --warmups=1)
+set_tests_properties(sqgi_test_jit_benchmark_args PROPERTIES
+    LABELS "jit"
+    PASS_REGULAR_EXPRESSION "BENCH\tdirect_call\t400\t[0-9.]+\t193938"
+    FAIL_REGULAR_EXPRESSION "BENCH\tbranch_call\t")
 add_sqgi_nut_test(sqgi_test_jit_async_suspend           test_jit_async_suspend.nut)
 add_sqgi_nut_test(sqgi_test_jit_async_suspend_runtime   test_jit_async_suspend.nut)
+if(Python3_Interpreter_FOUND AND SQGI_HAS_NATIVE_JIT AND
+   (SQGI_JIT_BACKEND STREQUAL "x64" OR SQGI_JIT_BACKEND STREQUAL "llvm"))
+    add_test(NAME sqgi_test_jit_async_methods
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/test/test_jit_async_methods.py
+            ${SQGI_JIT_BACKEND} ${CMAKE_CROSSCOMPILING_EMULATOR} $<TARGET_FILE:sqgi-bin>)
+else()
+    add_sqgi_nut_test(sqgi_test_jit_async_methods test_jit_async_methods.nut)
+endif()
+set_tests_properties(sqgi_test_jit_async_methods PROPERTIES
+    LABELS "jit;async" TIMEOUT 150 ENVIRONMENT "${SQGI_TEST_ENV}")
 add_sqgi_nut_test(sqgi_test_jit_side_exit_bailout       test_jit_side_exit_bailout.nut)
 add_sqgi_nut_test(sqgi_test_jit_membercache_offset      test_jit_membercache_offset.nut)
 set(JIT_TESTS
@@ -928,12 +971,31 @@ set(JIT_TESTS
     sqgi_test_jit_side_exit_bailout
     sqgi_test_jit_membercache_offset)
 if(SQGI_HAS_NATIVE_JIT)
-    add_sqgi_nut_test(sqgi_test_jit_native_runtime      test_jit_fastpath.nut)
+    function(add_sqgi_jit_output_test name script expected)
+        add_test(NAME ${name} COMMAND ${CMAKE_COMMAND}
+            "-DSQGI_EMULATOR=${CMAKE_CROSSCOMPILING_EMULATOR}" "-DSQGI_BIN=$<TARGET_FILE:sqgi-bin>"
+            "-DSCRIPT=${CMAKE_SOURCE_DIR}/test/${script}" "-DEXPECT=${expected}"
+            -P ${CMAKE_SOURCE_DIR}/test/check_jit_output.cmake)
+        set_tests_properties(${name} PROPERTIES WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
+    endfunction()
+    add_sqgi_jit_output_test(sqgi_test_jit_fastpath_runtime test_jit_fastpath.nut
+        "executed native proto 'numeric_variant_kernel'")
+    add_sqgi_jit_output_test(sqgi_test_jit_native_runtime test_jit_fastpath.nut
+        "proto exec attempts=[1-9][0-9]* success=[1-9][0-9]*")
+    if(SQGI_JIT_BACKEND STREQUAL "llvm")
+        add_sqgi_jit_output_test(sqgi_test_jit_loop_stats test_jit_loop_stats.nut
+            "loop_guard rank=1 [^\n]*name=sum_first [^\n]*guard_fail=[1-9][0-9]* [^\n]*exec_ok=[1-9][0-9]* [^\n]*backoffs=[1-9][0-9]* skips=[1-9]")
+        set_tests_properties(sqgi_test_jit_loop_stats PROPERTIES LABELS "jit;llvm"
+            ENVIRONMENT "${SQGI_TEST_ENV};SQGI_JIT=1;SQGI_JIT_THRESHOLD=100;SQGI_JIT_TRACE=stats")
+    endif()
     list(APPEND JIT_TESTS sqgi_test_jit_native_runtime)
 endif()
 set_tests_properties(${JIT_TESTS} PROPERTIES
     LABELS "jit;math"
 )
+set_tests_properties(sqgi_test_jit_math sqgi_test_jit_fastpath
+    sqgi_test_jit_correctness sqgi_test_jit_perf_correctness PROPERTIES
+    ENVIRONMENT "${SQGI_TEST_ENV};SQGI_JIT=0")
 set_tests_properties(sqgi_test_jit_math_runtime PROPERTIES
     ENVIRONMENT "${SQGI_TEST_ENV};SQGI_JIT=1;SQGI_JIT_THRESHOLD=1;SQGI_JIT_TRACE=0"
 )
@@ -964,15 +1026,8 @@ set_tests_properties(sqgi_test_jit_membercache_offset PROPERTIES
     PASS_REGULAR_EXPRESSION "jit membercache offset test passed"
 )
 if(SQGI_HAS_NATIVE_JIT)
-    set_tests_properties(sqgi_test_jit_fastpath_runtime PROPERTIES
-        PASS_REGULAR_EXPRESSION "\\[sqjit\\] executed native proto 'numeric_variant_kernel'"
-    )
-endif()
-if(SQGI_HAS_NATIVE_JIT)
     set_tests_properties(sqgi_test_jit_native_runtime PROPERTIES
-        ENVIRONMENT "${SQGI_TEST_ENV};SQGI_JIT=1;SQGI_JIT_THRESHOLD=1;SQGI_JIT_TRACE=1"
-        PASS_REGULAR_EXPRESSION "\\[sqjit\\] executed native proto 'numeric_variant_kernel'"
-    )
+        ENVIRONMENT "${SQGI_TEST_ENV};SQGI_JIT=1;SQGI_JIT_THRESHOLD=1;SQGI_JIT_TRACE=stats")
 endif()
 # Cover error/exit-code paths in main.c
 add_test(
@@ -1011,8 +1066,11 @@ set_tests_properties(sqgi_test_shebang PROPERTIES
     WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
 )
 
-find_package(Python3 COMPONENTS Interpreter QUIET)
 if(Python3_Interpreter_FOUND)
+    add_test(NAME sqgi_test_benchmark_kernels
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/test/test_benchmark_kernels.py $<TARGET_FILE:sqgi-bin>)
+    set_tests_properties(sqgi_test_benchmark_kernels PROPERTIES
+        LABELS "jit" TIMEOUT 60 ENVIRONMENT "${SQGI_TEST_ENV};SQGI_TEST_JIT_BACKEND=${SQGI_JIT_BACKEND}")
     add_test(NAME sqgi_test_file_lock
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/test/test_file_lock.py $<TARGET_FILE:sqgi-bin>)
     set_tests_properties(sqgi_test_file_lock PROPERTIES TIMEOUT 60 ENVIRONMENT "${SQGI_TEST_ENV}")
@@ -1143,6 +1201,17 @@ if(Python3_Interpreter_FOUND)
             COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/test/test_jit_defaults.py
                 ${CMAKE_CROSSCOMPILING_EMULATOR} $<TARGET_FILE:sqgi-bin>)
         set_tests_properties(sqgi_test_jit_defaults PROPERTIES LABELS "jit" TIMEOUT 60)
+        if(SQGI_JIT_BACKEND STREQUAL "x64")
+            add_test(NAME sqgi_test_jit_method_traces
+                COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/test/test_jit_method_traces.py
+                    ${CMAKE_CROSSCOMPILING_EMULATOR} $<TARGET_FILE:sqgi-bin>)
+            set_tests_properties(sqgi_test_jit_method_traces PROPERTIES LABELS "jit" TIMEOUT 120)
+        elseif(SQGI_JIT_BACKEND STREQUAL "llvm")
+            add_test(NAME sqgi_test_jit_llvm_graphs
+                COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/test/test_jit_method_traces.py
+                    --llvm-graphs ${CMAKE_CROSSCOMPILING_EMULATOR} $<TARGET_FILE:sqgi-bin>)
+            set_tests_properties(sqgi_test_jit_llvm_graphs PROPERTIES LABELS "jit;llvm" TIMEOUT 120)
+        endif()
     endif()
 endif()
 
@@ -1341,6 +1410,10 @@ if(SQ_ENABLE_JIT)
     target_compile_definitions(sqgi_test_cpp_sqjit_x64_win64_emit PRIVATE SQJIT_ABI_WIN64=1)
     add_test(NAME sqgi_test_cpp_sqjit_x64_win64_emit COMMAND sqgi_test_cpp_sqjit_x64_win64_emit)
     set_tests_properties(sqgi_test_cpp_sqjit_x64_win64_emit PROPERTIES LABELS "jit")
+    if(SQGI_JIT_BACKEND STREQUAL "x64")
+        add_sqgi_c_test(sqgi_test_cpp_sqjit_record_loop test/cpp/test_sqjit_record_loop.cpp)
+        set_tests_properties(sqgi_test_cpp_sqjit_record_loop PROPERTIES LABELS "jit")
+    endif()
     add_sqgi_c_test(sqgi_test_cpp_sqjit_contracts test/cpp/test_sqjit_contracts.cpp)
     set_tests_properties(sqgi_test_cpp_sqjit_contracts PROPERTIES LABELS "jit")
     add_sqgi_c_test(sqgi_test_cpp_sqjit_checked_accessors test/cpp/test_sqjit_checked_accessors.cpp)
@@ -1351,24 +1424,43 @@ if(SQ_ENABLE_JIT)
     set_tests_properties(sqgi_test_cpp_sqjit_values PROPERTIES LABELS "jit")
     add_sqgi_c_test(sqgi_test_cpp_sqjit_memory test/cpp/test_sqjit_memory.cpp)
     set_tests_properties(sqgi_test_cpp_sqjit_memory PROPERTIES LABELS "jit")
-    if(SQGI_JIT_BACKEND STREQUAL "llvm")
+    if(SQGI_JIT_BACKEND STREQUAL "llvm" OR SQGI_JIT_BACKEND STREQUAL "x64")
         add_executable(sqgi_bench_bytecode_jit test/cpp/bench_sqjit_compile.cpp $<TARGET_OBJECTS:sqgi-core>)
         target_link_libraries(sqgi_bench_bytecode_jit PRIVATE ${SQGI_DEPS})
         target_include_directories(sqgi_bench_bytecode_jit PRIVATE Squirrel3/include Squirrel3/squirrel)
+    endif()
+    if(SQGI_JIT_BACKEND STREQUAL "llvm")
         add_sqgi_c_test(sqgi_test_cpp_sqjit_llvm test/cpp/test_sqjit_llvm.cpp)
         set_tests_properties(sqgi_test_cpp_sqjit_llvm PROPERTIES LABELS "jit;llvm")
         add_sqgi_c_test(sqgi_test_cpp_sqjit_input_plan test/cpp/test_sqjit_input_plan.cpp)
         set_tests_properties(sqgi_test_cpp_sqjit_input_plan PROPERTIES LABELS "jit;llvm")
         add_sqgi_c_test(sqgi_test_cpp_sqjit_general test/cpp/test_sqjit_general.cpp)
         set_tests_properties(sqgi_test_cpp_sqjit_general PROPERTIES LABELS "jit;llvm")
+        add_test(NAME sqgi_test_cpp_sqjit_general_no_ssa COMMAND sqgi_test_cpp_sqjit_general)
+        set_tests_properties(sqgi_test_cpp_sqjit_general_no_ssa PROPERTIES
+            ENVIRONMENT "${SQGI_TEST_ENV};SQGI_JIT_IR=0" LABELS "jit;llvm" TIMEOUT 30)
+        add_sqgi_c_test(sqgi_test_cpp_sqjit_llvm_regressions test/cpp/test_sqjit_llvm_regressions.cpp)
+        target_link_libraries(sqgi_test_cpp_sqjit_llvm_regressions PRIVATE Threads::Threads)
+        set_tests_properties(sqgi_test_cpp_sqjit_llvm_regressions PROPERTIES
+            ENVIRONMENT "${SQGI_TEST_ENV};SQGI_JIT_IR=1" LABELS "jit;llvm")
+        add_test(NAME sqgi_test_cpp_sqjit_llvm_regressions_no_ssa
+            COMMAND sqgi_test_cpp_sqjit_llvm_regressions --general)
+        set_tests_properties(sqgi_test_cpp_sqjit_llvm_regressions_no_ssa PROPERTIES
+            ENVIRONMENT "${SQGI_TEST_ENV};SQGI_JIT_IR=0" LABELS "jit;llvm" TIMEOUT 30)
     endif()
     add_sqgi_c_test(sqgi_test_cpp_sqjit_leaf test/cpp/test_sqjit_leaf.cpp)
     set_tests_properties(sqgi_test_cpp_sqjit_leaf PROPERTIES LABELS "jit")
-    add_sqgi_c_test(sqgi_test_cpp_sqjit_arithmetic test/cpp/test_sqjit_arithmetic.cpp)
+    if(SQGI_JIT_BACKEND STREQUAL "llvm")
+        add_sqgi_c_test(sqgi_test_cpp_sqjit_arithmetic test/cpp/test_sqjit_llvm_arithmetic.cpp)
+    else()
+        add_sqgi_c_test(sqgi_test_cpp_sqjit_arithmetic test/cpp/test_sqjit_arithmetic.cpp)
+    endif()
     if(SQGI_JIT_BACKEND STREQUAL "llvm" AND CMAKE_SYSTEM_NAME STREQUAL "Linux" AND
        CMAKE_SYSTEM_PROCESSOR MATCHES "^(aarch64|arm64|ARM64)$")
         # This test executes AArch64 encoder output even with the LLVM backend.
-        target_sources(sqgi_test_cpp_sqjit_arithmetic PRIVATE
+        add_sqgi_c_test(sqgi_test_cpp_aarch64_arithmetic test/cpp/test_sqjit_arithmetic.cpp)
+        set_tests_properties(sqgi_test_cpp_aarch64_arithmetic PROPERTIES LABELS "jit;math")
+        target_sources(sqgi_test_cpp_aarch64_arithmetic PRIVATE
             Squirrel3/squirrel/jit/sqjit_backend_aarch64_emit.cpp)
     endif()
     set_tests_properties(sqgi_test_cpp_sqjit_arithmetic PROPERTIES LABELS "jit;math")
@@ -1378,6 +1470,10 @@ if(SQ_ENABLE_JIT)
     set_tests_properties(sqgi_test_cpp_sqjit_objects PROPERTIES LABELS "jit")
     add_sqgi_c_test(sqgi_test_cpp_sqjit_object_plan test/cpp/test_sqjit_object_plan.cpp)
     set_tests_properties(sqgi_test_cpp_sqjit_object_plan PROPERTIES LABELS "jit")
+    if(SQGI_HAS_NATIVE_JIT)
+        add_sqgi_c_test(sqgi_test_cpp_sqjit_method_trees test/cpp/test_sqjit_method_trees.cpp)
+        set_tests_properties(sqgi_test_cpp_sqjit_method_trees PROPERTIES LABELS "jit")
+    endif()
     add_sqgi_c_test(sqgi_test_cpp_sqjit_write_log test/cpp/test_sqjit_write_log.cpp)
     set_tests_properties(sqgi_test_cpp_sqjit_write_log PROPERTIES LABELS "jit")
     add_sqgi_c_test(sqgi_test_cpp_sqjit_member_plan test/cpp/test_sqjit_member_plan.cpp)

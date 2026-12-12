@@ -52,7 +52,7 @@ int main(void)
         SQJitProto jit = {};
         CHECK(!sqjit_backend_compile_loop(proto, entry_stack, NULL, 0, 0, 0, 1, &jit),
             "loop compiler rejects invalid stack slot operand");
-        CHECK(jit._loop_code.Entry() == NULL && jit._loop_code.MappedSize() == 0,
+        CHECK(jit._first_loop.code.Entry() == NULL && jit._first_loop.code.MappedSize() == 0,
             "loop invalid reject does not install native code");
 
         proto->Release();

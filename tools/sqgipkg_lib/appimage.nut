@@ -1,6 +1,7 @@
 local GLib = import("GLib")
 local Gio = import("Gio")
 local Base = import("linux_ooblerg.nut")
+local default_icons = GLib.path_get_dirname(GLib.canonicalize_filename(__FILE__, null)) + "/icons"
 
 class SqgiPkgAppImage extends Base.SqgiPkgLinuxOoblerg {
     function run_optional_tool(command, description) {
@@ -406,26 +407,24 @@ class SqgiPkgAppImage extends Base.SqgiPkgLinuxOoblerg {
             this.shell_quote(GLib.build_filenamev([icon_dir, app_id + "." + ext])), "copying desktop icon")
     }
 
+    function rasterize_desktop_icon(appdir, app_id, source) {
+        local GdkPixbuf = import("GdkPixbuf")
+        local icon = GdkPixbuf.Pixbuf.new_from_file_at_scale(source, 256, 256, true)
+        if (icon == null || !icon.savev(GLib.build_filenamev([appdir, app_id + ".png"]), "png", [], []))
+            this.fail("could not create AppImage PNG icon from " + source)
+    }
+
     function write_icon(appdir, app_id, icon_path) {
-        if (icon_path != "") {
-            this.copy_desktop_icon(appdir, app_id, icon_path)
+        if (icon_path == "") {
+            // Ship both formats of the default artwork so headless builds need no SVG loader.
+            this.copy_desktop_icon(appdir, app_id, default_icons + "/default.svg")
+            this.copy_desktop_icon(appdir, app_id, default_icons + "/default.png")
             return
         }
-
-        local icon_dir = GLib.build_filenamev([appdir, "usr", "share", "icons", "hicolor", "scalable", "apps"])
-        this.mkdir_p(icon_dir)
-
-        local icon =
-            "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"128\" height=\"128\" viewBox=\"0 0 128 128\">\n" +
-            "  <rect width=\"128\" height=\"128\" rx=\"24\" fill=\"#1d2733\"/>\n" +
-            "  <path d=\"M32 72c0-22 18-40 40-40h16v16H72c-13.25 0-24 10.75-24 24s10.75 24 24 24h24v16H72c-22 0-40-18-40-40z\" fill=\"#76d275\"/>\n" +
-            "  <path d=\"M64 56h32v16H64z\" fill=\"#f3f7f0\"/>\n" +
-            "  <path d=\"M64 80h40v16H64z\" fill=\"#f3f7f0\"/>\n" +
-            "</svg>\n"
-
-        local root_icon = GLib.build_filenamev([appdir, app_id + ".svg"])
-        this.write_file(root_icon, icon)
-        this.write_file(GLib.build_filenamev([icon_dir, app_id + ".svg"]), icon)
+        this.copy_desktop_icon(appdir, app_id, icon_path)
+        local ext = this.desktop_icon_extension(icon_path)
+        if (ext == "svg" || ext == "svgz")
+            this.rasterize_desktop_icon(appdir, app_id, this.abs_path(icon_path))
     }
 
 }

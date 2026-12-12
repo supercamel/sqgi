@@ -1,10 +1,12 @@
 /*  see copyright notice in squirrel.h */
 #include "sqpcheader.h"
 #include "sqfuncproto.h"
+#include "sqbytecode.h"
 #include "sqvm.h"
 #include "sqclosure.h"
 #include "sqstring.h"
 #include "sqjit.h"
+#include "sqjit_call_window.h"
 #include "sqjit_backend.h"
 #include "sqjit_platform.h"
 #include "sqjit_specialize.h"
@@ -13,9 +15,10 @@
 #include "sqjit_policy.h"
 #include "sqjit_object_plan.h"
 #include "sqjit_feedback.h"
+#include "sqjit_compile_timer.h"
 #include <new>
 
-static SQJitProto *sqjit_ensure_proto(SQFunctionProto *proto)
+SQJitProto *sqjit_ensure_proto(SQFunctionProto *proto)
 {
     if(!proto->_jit) {
         void *storage = sq_vm_malloc(sizeof(SQJitProto));
@@ -28,8 +31,9 @@ static SQJitProto *sqjit_ensure_proto(SQFunctionProto *proto)
 }
 
 static bool sqjit_compile_proto(SQFunctionProto *proto, SQObjectPtr *entry_stack, SQClosure *closure,
-    SQJitProto *jit)
+    SQJitProto *jit, SQInteger caller_live)
 {
+    (void)caller_live;
     SQJitContext &ctx = sqjit_context(proto->_sharedstate);
     if(!entry_stack || jit->_entry || jit->_eligibility == SQ_JIT_NEVER) {
         return jit->_entry != NULL;
@@ -43,6 +47,7 @@ static bool sqjit_compile_proto(SQFunctionProto *proto, SQObjectPtr *entry_stack
         }
     }
 
+    SQJitCompileTimer timer(ctx, ctx.proto_timing);
     void *storage = sq_vm_malloc(sizeof(SQJitNative));
     SQJitNative *native = storage ? new (storage) SQJitNative() : NULL;
     if(!native) {
@@ -72,7 +77,20 @@ static bool sqjit_compile_proto(SQFunctionProto *proto, SQObjectPtr *entry_stack
         // first can permanently select an entry that repeatedly guards out,
         // preventing the same pure object program from ever scalarizing.
         std::unique_ptr<SQJitObjectPlan> plan(new SQJitObjectPlan());
-        if(plan->Build(proto,entry_stack,closure)) {
+        bool scalarized = plan->Build(proto,entry_stack,closure);
+#if SQJIT_HAS_X64_NATIVE
+        if(!scalarized && !plan->retryable && entry_stack && sq_type(entry_stack[0]) == OT_TABLE) {
+            plan.reset(new SQJitObjectPlan());
+            scalarized = plan->BuildExpanded(proto, entry_stack, closure);
+        }
+        // Expanding each possible receiver into its own block can push
+        // a small graph past the ordinary 512-instruction budget. Prefer
+        // indexed storage then, keeping the scalar proof as a fallback.
+        if(scalarized && plan->allocations_removed && plan->Lowered()->_ninstructions > 512 &&
+           sqjit_x64_try_arena(proto, entry_stack, closure, native))
+            result = SQJitCompileResult::Success(SQ_JIT_BACKEND_X64);
+#endif
+        if(scalarized && !result) {
             plan->body._scalarized = true;
             plan->body._ninstructions = plan->Lowered()->_ninstructions;
             SQJitCompileResult lowered = sqjit_backend_compile_proto(plan->Lowered(),entry_stack,closure,&plan->body);
@@ -90,6 +108,10 @@ static bool sqjit_compile_proto(SQFunctionProto *proto, SQObjectPtr *entry_stack
                     SQ_JIT_REJECT_OTHER, -1, "object plan awaits class lock"};
             } else {
                 result = sqjit_backend_compile_proto(proto, entry_stack, closure, native, true);
+#if SQJIT_HAS_X64_NATIVE
+                if(!result && sqjit_x64_try_trace(proto, entry_stack, closure, native, caller_live))
+                    result = SQJitCompileResult::Success(SQ_JIT_BACKEND_X64);
+#endif
                 if(!result && plan->retryable) result.retryable = true;
             }
         }
@@ -174,7 +196,7 @@ void sqjit_record_side_exit(SQFunctionProto *proto, bool inlined_callee_exit)
     SQJitProto *jit = proto->_jit;
     jit->_side_exit_count++;
     if(jit->_feedback) jit->_feedback->active = true;
-    if(!jit->_entry || !jit->_entry->_is_general_tier) return;
+    if(!jit->_entry || !jit->_entry->_general_tier) return;
     const bool fb_changed = inlined_callee_exit ||
         (jit->_feedback && jit->_feedback->version != jit->_compiled_fb_version);
     const SQInteger max_gen = 2;
@@ -199,6 +221,109 @@ void sqjit_record_side_exit(SQFunctionProto *proto, bool inlined_callee_exit)
     }
 }
 
+#if SQJIT_HAS_X64_NATIVE
+// Keep a successful native loop until ordinary call counts justify a
+// second compilation. A specialised final loop can follow setup loops
+// that never got hot, so it need not be the first header we encountered.
+static bool defer_early_promotion(SQFunctionProto *proto, const SQJitProto &jit)
+{
+    auto terminal = [proto](const SQJitLoopState &loop) {
+        return loop.has_succeeded && !loop.guard_fail_count && loop.exit >= 0 &&
+            loop.exit < proto->_ninstructions && proto->_instructions[loop.exit].op == _OP_RETURN;
+    };
+    for(const auto &other : jit._other_loops)
+        if(other->code.prefer_loop_entry && terminal(*other)) return true;
+    const auto &loop = jit._first_loop;
+    if(!terminal(loop)) return false;
+    // A successful final loop may inline an entire method tree. Replacing
+    // it just to compile the setup can reintroduce calls on every trip.
+    if(loop.code.prefer_loop_entry) return true;
+    for(SQInteger ip = 0; ip < loop.header; ++ip) {
+        switch(proto->_instructions[ip].op) {
+        case _OP_LINE: case _OP_LOAD: case _OP_LOADINT: case _OP_LOADFLOAT: case _OP_LOADBOOL: break;
+        default: return false;
+        }
+    }
+    return true;
+}
+
+// The bytecode never changes, but rejecting an inlined callback only rules
+// out that callee. Reconsider a bounded number of different prototypes at
+// function entry, without an extra lookup on interpreted backedges.
+static SQUnsignedInteger callback_param_hint(SQFunctionProto *proto, SQObjectPtr *stack)
+{
+    SQUnsignedInteger hint = 0;
+    for(SQInteger k = 1; k < proto->_nparameters && k < proto->_stacksize; ++k) {
+        if(sq_type(stack[k]) == OT_CLOSURE)
+            hint = hint * (SQUnsignedInteger)1315423911u ^ (SQUnsignedInteger)(uintptr_t)_closure(stack[k]);
+    }
+    return hint;
+}
+
+static void note_callback_target(SQFunctionProto *proto, SQObjectPtr *stack,
+    SQJitLoopState &loop, const SQJitProto::LoopRegion &region)
+{
+    loop.callback_slot = -1;
+    if(!loop.code && loop.rejected_callbacks.size() >= 8) return;
+    SQInteger slot = -1;
+    bool hasCall = false;
+    for(SQInteger pc = region.start; pc <= region.end; ++pc) {
+        const auto &op = proto->_instructions[pc];
+        if(op.op != _OP_CALL) continue;
+        hasCall = true;
+        if(op._arg1 > 0 && op._arg1 < proto->_nparameters &&
+           op._arg1 < proto->_stacksize && sq_type(stack[op._arg1]) == OT_CLOSURE) {
+            slot = op._arg1;
+            break;
+        }
+    }
+    if(slot < 0 && hasCall) {
+        for(SQInteger k = 1; k < proto->_nparameters && k < proto->_stacksize; ++k) {
+            if(sq_type(stack[k]) == OT_CLOSURE) { slot = k; break; }
+        }
+    }
+    if(slot < 0) return;
+    auto *cl = _closure(stack[slot]);
+    auto *p = cl->_function;
+    if(!p) return;
+    try {
+        if(!loop.code) loop.rejected_callbacks.emplace_back(p->GetWeakRef(OT_FUNCPROTO));
+        else loop.rejected_callbacks.clear();
+        loop.callback_hint = loop.code ? callback_param_hint(proto, stack)
+                                       : (SQUnsignedInteger)(uintptr_t)p;
+        loop.callback_slot = slot;
+    } catch(const std::bad_alloc &) {
+        loop.callback_slot = -1;
+    }
+}
+
+static void reconsider_callback(SQJitProto *jit, SQJitLoopState &loop, SQObjectPtr *stack,
+    SQFunctionProto *proto)
+{
+    if(loop.callback_slot < 0) return;
+    auto &target = stack[loop.callback_slot];
+    if(sq_type(target) != OT_CLOSURE) return;
+    if(loop.code) {
+        // A long run of misses for one callback combination should not defer an
+        // already compiled alternative. Hash all closure parameter identities.
+        auto hint = callback_param_hint(proto, stack);
+        if(hint != loop.callback_hint) {
+            loop.callback_hint = hint;
+            loop.backoff_until = loop.backoff_delay = loop.guard_fail_count = 0;
+        }
+        return;
+    }
+    if(!loop.fail_count || !jit->RejectedLoop(loop.header)) return;
+    for(const auto &w : loop.rejected_callbacks) {
+        const auto &old = _weakref(w)->_obj;
+        if(sq_type(old) == OT_FUNCPROTO && _funcproto(old) == _closure(target)->_function) return;
+    }
+    loop.fail_count = 0;
+    loop.hot_count = 0;
+    jit->_loop_rejected[loop.header / 8] &= ~(1u << (loop.header % 8));
+}
+#endif
+
 void sqjit_on_function_enter(SQVM *v, SQFunctionProto *proto)
 {
     if(!v) { return; }
@@ -222,10 +347,20 @@ void sqjit_on_function_enter(SQVM *v, SQFunctionProto *proto)
     jit->_hot_count++;
     SQClosure *closure = (v && v->ci) ? _closure(v->ci->_closure) : NULL;
     SQObjectPtr *entry_stack = (v && v->ci) ? &v->_stack._vals[v->_stackbase] : NULL;
+#if SQJIT_HAS_X64_NATIVE
+    if(entry_stack && (jit->_first_loop.callback_slot >= 0 || !jit->_other_loops.empty())) {
+        reconsider_callback(jit, jit->_first_loop, entry_stack, proto);
+        for(auto &loop : jit->_other_loops) reconsider_callback(jit, *loop, entry_stack, proto);
+    }
+#endif
+#if !SQJIT_HAS_X64_NATIVE
+    // The handwritten x64 backend reads the live frame and has no consumer
+    // for the per-bytecode profiles used by the LLVM general tier.
     SQInteger fb_threshold = ctx.threshold >= 100 ? 64 : 1;
     if(!jit->_feedback && !proto->_bgenerator && jit->_eligibility != SQ_JIT_NEVER &&
        (jit->_hot_count >= fb_threshold || jit->_loop_backedge_count >= (SQUnsignedInteger)fb_threshold)) {
-        jit->_feedback = new SQJitFeedback(proto->_nparameters, proto->_ninstructions);
+        jit->_feedback = SQJitFeedback::TryCreate(proto->_nparameters, proto->_ninstructions);
+        if(!jit->_feedback) return;
     }
     if(jit->_feedback) {
         bool want_fb = (ctx.threshold < 100) || (jit->_side_exit_count > 0) ||
@@ -235,7 +370,8 @@ void sqjit_on_function_enter(SQVM *v, SQFunctionProto *proto)
     if(jit->_feedback && jit->_feedback->active && entry_stack && (!jit->_entry || jit->_side_exit_count > 0)) {
         sqjit_feedback_record_entry(jit->_feedback, entry_stack, proto->_nparameters);
     }
-    if(jit->_entry && jit->_entry->_is_general_tier &&
+#endif
+    if(jit->_entry && jit->_entry->_general_tier &&
        (jit->_side_exit_count >= 4 || jit->_guard_fail_count >= 4) &&
        jit->_compile_gen < 2 && jit->_feedback &&
        (jit->_feedback->version != jit->_compiled_fb_version || jit->_guard_fail_count >= 4)) {
@@ -254,10 +390,24 @@ void sqjit_on_function_enter(SQVM *v, SQFunctionProto *proto)
     if(ctx.threshold >= 100 && proto->_ninstructions > 64) {
         SQInteger scale = proto->_ninstructions / 16;
         if(scale > 32) scale = 32;
-        effective_threshold = ctx.threshold * scale;
+        effective_threshold = ctx.ScaledThreshold(scale);
     }
     SQInteger next_compile_hot = jit->_feedback ? jit->_feedback->next_compile_hot : 0;
-    if(jit->_hot_count >= effective_threshold && jit->_hot_count >= next_compile_hot &&
+    bool hot = jit->_hot_count >= effective_threshold;
+#if SQJIT_HAS_X64_NATIVE
+    // Successful loop compilation removes the interpreted backedges that
+    // normally heat the enclosing function. Try the whole frame on re-entry.
+    // An interpreted first construction locks a class, so allow one immediate
+    // retry after a transient rejection before resuming ordinary warmup.
+    // Each invocation visits the header before its first backedge. A loop
+    // warmed over several calls may therefore stop well below N-1 backedges.
+    hot = hot || (!jit->_entry && jit->_eligibility != SQ_JIT_NEVER &&
+        jit->_fail_count <= 1 && ctx.threshold > 1 &&
+        (jit->_loop_backedge_count >= (SQUnsignedInteger)(ctx.threshold - 1) ||
+         (jit->_first_loop.has_succeeded && jit->_first_loop.hot_count >= ctx.threshold)) &&
+        !defer_early_promotion(proto, *jit));
+#endif
+    if(hot && jit->_hot_count >= next_compile_hot &&
        !jit->_entry && jit->_eligibility != SQ_JIT_NEVER) {
         if(ctx.collect_stats) {
             ctx.Diagnostics().total.proto_hot++;
@@ -270,142 +420,169 @@ void sqjit_on_function_enter(SQVM *v, SQFunctionProto *proto)
             scprintf(_SC("[sqjit] hot proto '%s' reached JIT threshold (hot=%lld, insns=%lld)\n"),
                 sqjit_diag_proto_name(proto), (long long)jit->_hot_count, (long long)proto->_ninstructions);
         }
-        sqjit_compile_proto(proto, entry_stack, closure, jit);
+        if(v->ci) {
+            const SQInteger live = (SQInteger)v->ci->_prevtop - v->ci->_prevstkbase;
+            sqjit_compile_proto(proto, entry_stack, closure, jit, live);
+        }
     }
 }
 
+namespace {
+SQJitCallWindow native_call_window(SQVM *v, SQObjectPtr *stack, SQInteger raw_capacity)
+{
+    if(!stack) return {};
+    SQJitCallWindow window{raw_capacity, raw_capacity};
+    SQJitCallWindow::Locate(v, stack, window);
+    return window;
+}
+
+// Keep the capacity/live pair in registers for the bytecode CALL path.
+#if defined(__GNUC__) || defined(__clang__)
+__attribute__((always_inline))
+#endif
+inline bool try_execute_closure(SQVM *v, SQClosure *closure, SQObjectPtr *stack,
+    SQInteger nargs, SQObjectPtr &outres, const SQJitCallWindow &window)
+{
+    if(!v || !closure) return false;
+    SQJitContext *active = v->_sharedstate->_jit_context;
+    SQJitContext &ctx = active ? *active : sqjit_context(v->_sharedstate);
+    if(!ctx.enabled || !stack || v->_debughook) return false;
+    SQFunctionProto *proto = closure->_function;
+    if(proto && proto->_sharedstate != v->_sharedstate) return false;
+    ++ctx.proto_tick;
+    SQJitProto *jit = proto ? proto->_jit : nullptr;
+    SQJitNative *native = jit ? jit->_entry : nullptr;
+    if(ctx.collect_stats) {
+        ++ctx.Diagnostics().total.direct_call_attempts;
+        SQJitDiagProtoStats *diag = proto ? sqjit_diag_get_proto(proto) : nullptr;
+        if(diag) ++diag->direct_attempts;
+    }
+
+    constexpr SQInteger unavailable = -1; // A policy or storage miss does not consume the guard budget.
+    SQObjectPtr result;
+    auto invoke = [&]() -> SQInteger {
+        if(!native || proto->_bgenerator || proto->_varparams ||
+            proto->_nparameters != nargs || native->_requires_vm_frame)
+            return unavailable;
+        const SQInteger slots = native->_stack_storage_slots < 0 ? proto->_stacksize : native->_stack_storage_slots;
+        if(!window.Fits(slots, native->_stack_live_slots)) return unavailable;
+        if(jit->_guard_backoff_until > ctx.proto_tick) {
+            if(ctx.collect_stats) sqjit_proto_backoff_active(proto, jit);
+            return unavailable;
+        }
+        if(native->_ninstructions != proto->_ninstructions || !native->_code.Entry()) return unavailable;
+        if(native->_native_kind != SQ_JIT_NATIVE_RAW_CODE && !sqjit_native_precheck(native, stack))
+            return SQ_JIT_NATIVE_GUARD_FAILED;
+        SQJitExecutionScope execution(ctx, v);
+        return ((SQJitNativeObjectFn)native->_code.Entry())(stack, &result, closure);
+    };
+    const SQInteger status = invoke();
+    if(status == SQ_JIT_NATIVE_RETURNED &&
+       (jit->_guard_fail_count || jit->_guard_backoff_until || jit->_guard_backoff_delay))
+        sqjit_proto_note_success(jit);
+    if(ctx.collect_stats) {
+        SQJitDiagProtoStats *diag = proto ? sqjit_diag_get_proto(proto) : nullptr;
+        SQJitDiagStats &total = ctx.Diagnostics().total;
+        if(status == SQ_JIT_NATIVE_RETURNED) {
+            ++total.direct_call_successes;
+            if(diag) ++diag->direct_successes;
+        } else {
+            ++total.direct_call_misses;
+            if(diag) ++diag->direct_misses;
+            if(status == SQ_JIT_NATIVE_GUARD_FAILED) {
+                ++total.direct_call_guard_failures;
+                if(diag) ++diag->direct_guard_failures;
+            }
+        }
+    }
+    if(status == SQ_JIT_NATIVE_GUARD_FAILED)
+        sqjit_proto_note_guard_fail(proto, jit, SQ_JIT_DIRECT_GUARD_BACKOFF_WEIGHT);
+    if(ctx.trace && status == SQ_JIT_NATIVE_RETURNED && !native->_native_trace_executed) {
+        native->_native_trace_executed = true;
+        scprintf(_SC("[sqjit] executed native proto '%s' by direct call\n"), sqjit_diag_proto_name(proto));
+    }
+    if(status != SQ_JIT_NATIVE_RETURNED) return false;
+    // Replacing the destination can run a release hook. Finish using the callee first.
+    _Swap(outres, result);
+    return true;
+}
+
+} // namespace
+
 bool sqjit_native_call_fits_stack(SQVM *v, SQObjectPtr *stack, SQInteger slots, SQInteger live_slots)
 {
-    if(!stack || slots <= 0 || slots > MAX_FUNC_STACKSIZE) return false;
-    if(live_slots < -1) return false;
-    if(live_slots < 0) live_slots = slots;
-    if(live_slots > slots) return false;
-    if(!v) return true;
-    const uintptr_t address = (uintptr_t)stack;
-    const uintptr_t base = (uintptr_t)v->_stack._vals;
-    // Compare integer addresses, not unrelated C++ pointers. Include the
-    // one-past address so it cannot be mistaken for a separate raw buffer.
-    if(address < base) return true;
-    const uintptr_t bytes = address - base;
-    if(bytes > (uintptr_t)v->_stack.size() * sizeof(SQObjectPtr)) return true;
-    if(bytes % sizeof(SQObjectPtr) || v->_top < 0) return false;
-    const SQUnsignedInteger first = bytes / sizeof(SQObjectPtr);
-    if(first > v->_stack.size() || (SQUnsignedInteger)slots > v->_stack.size() - first) return false;
-    return live_slots == 0 || (first <= (SQUnsignedInteger)v->_top &&
-        (SQUnsignedInteger)live_slots <= (SQUnsignedInteger)v->_top - first);
+    return native_call_window(v, stack, slots).Fits(slots, live_slots);
 }
 
 bool sqjit_try_execute_closure(SQVM *v, SQClosure *closure, SQObjectPtr *stack, SQInteger nargs, SQObjectPtr &outres)
 {
-    if(!v) { return false; }
-    SQJitContext &ctx = sqjit_context(v->_sharedstate);
-    if(!ctx.enabled || !closure || !stack || v->_debughook) {
-        return false;
-    }
-    ctx.proto_tick++;
-    if(ctx.collect_stats) {
-        ctx.Diagnostics().total.direct_call_attempts++;
+    return sqjit_try_execute_closure(v, closure, stack, nargs, outres, nargs);
+}
+
+bool sqjit_try_execute_closure(SQVM *v, SQClosure *closure, SQObjectPtr *stack,
+    SQInteger nargs, SQObjectPtr &outres, SQInteger raw_capacity)
+{
+    const SQJitCallWindow window = raw_capacity < nargs ? SQJitCallWindow{} : native_call_window(v, stack, raw_capacity);
+    return try_execute_closure(v, closure, stack, nargs, outres, window);
+}
+
+bool sqjit_try_execute_vm_call(SQVM *v, SQClosure *closure, SQInteger first, SQInteger nargs, SQObjectPtr &out)
+{
+    if(!v || !v->ci) return false;
+    const SQJitCallWindow window = SQJitCallWindow::FromIndex(v, first);
+    if(window.capacity <= 0 || window.live <= 0 || nargs > window.live || nargs > window.capacity) return false;
+    return try_execute_closure(v, closure, &v->_stack._vals[first], nargs, out, window);
+}
+
+static bool sqjit_find_loop_region(SQFunctionProto *proto, SQJitContext &ctx,
+    SQJitProto::LoopRegion &region)
+{
+    SQJitProto *jit = proto->_jit;
+    for(const auto &cached : jit->_loop_regions) {
+        if(cached.header == region.header) {
+            region = cached;
+            return true;
+        }
     }
 
-    SQFunctionProto *proto = closure->_function;
-    if(ctx.collect_stats && proto) {
-        SQJitDiagProtoStats *entry = sqjit_diag_get_proto(proto);
-        if(entry) {
-            entry->direct_attempts++;
+    auto *stats = ctx.collect_stats ? sqjit_diag_get_loop(proto, region.header) : nullptr;
+    if(stats) ++stats->region_searches;
+    try {
+        if(sqjit_backend_loop_find_region(proto, region.header, &region.start, &region.end, &region.exit)) {
+            jit->_loop_regions.push_back(region);
+            return true;
         }
+        if(ctx.collect_stats) ++ctx.Diagnostics().total.loop_find_failures;
+        if(stats) ++stats->find_failures;
+        sqjit_loop_reject_header(jit, region.header);
+    } catch(const std::bad_alloc &) {
+        // Region analysis and its cache are optional during VM execution.
     }
-    if(!proto || proto->_bgenerator || proto->_varparams ||
-        proto->_nparameters != nargs || !proto->_jit || !proto->_jit->_entry ||
-        proto->_jit->_entry->_requires_vm_frame ||
-        !sqjit_native_call_fits_stack(v, stack,
-            proto->_jit->_entry->_stack_storage_slots < 0 ? proto->_stacksize : proto->_jit->_entry->_stack_storage_slots,
-            proto->_jit->_entry->_stack_live_slots)) {
-        if(ctx.collect_stats) {
-            ctx.Diagnostics().total.direct_call_misses++;
-            SQJitDiagProtoStats *entry = sqjit_diag_get_proto(proto);
-            if(entry) {
-                entry->direct_misses++;
-            }
-        }
-        return false;
-    }
-    if(sqjit_proto_backoff_active(proto, proto->_jit)) {
-        if(ctx.collect_stats) {
-            ctx.Diagnostics().total.direct_call_misses++;
-            SQJitDiagProtoStats *entry = sqjit_diag_get_proto(proto);
-            if(entry) {
-                entry->direct_misses++;
-            }
-        }
-        return false;
-    }
+    return false;
+}
 
-    SQJitNative *native = proto->_jit->_entry;
-    if(!native || native->_ninstructions != proto->_ninstructions || !native->_code.Entry()) {
-        if(ctx.collect_stats) {
-            ctx.Diagnostics().total.direct_call_misses++;
-            SQJitDiagProtoStats *entry = sqjit_diag_get_proto(proto);
-            if(entry) {
-                entry->direct_misses++;
-            }
-        }
-        return false;
-    }
-    if(!sqjit_native_precheck(native, stack)) {
-        if(ctx.collect_stats) {
-            ctx.Diagnostics().total.direct_call_misses++;
-            ctx.Diagnostics().total.direct_call_guard_failures++;
-            SQJitDiagProtoStats *entry = sqjit_diag_get_proto(proto);
-            if(entry) {
-                entry->direct_misses++;
-                entry->direct_guard_failures++;
-            }
-        }
-        sqjit_proto_note_guard_fail(proto, proto->_jit,
-            SQ_JIT_DIRECT_GUARD_BACKOFF_WEIGHT);
-        return false;
-    }
-
-    SQJitNativeObjectFn fn = (SQJitNativeObjectFn)native->_code.Entry();
-    SQObjectPtr result;
-    SQInteger status;
-    { SQJitExecutionScope execution(ctx, v); status = fn(stack, &result, closure); }
-    if(status != SQ_JIT_NATIVE_RETURNED) {
-        if(ctx.collect_stats) {
-            ctx.Diagnostics().total.direct_call_misses++;
-            SQJitDiagProtoStats *entry = sqjit_diag_get_proto(proto);
-            if(entry) {
-                entry->direct_misses++;
-            }
-            if(status == SQ_JIT_NATIVE_GUARD_FAILED) {
-                ctx.Diagnostics().total.direct_call_guard_failures++;
-                if(entry) {
-                    entry->direct_guard_failures++;
-                }
-            }
-        }
-        if(status == SQ_JIT_NATIVE_GUARD_FAILED) {
-            sqjit_proto_note_guard_fail(proto, proto->_jit,
-                SQ_JIT_DIRECT_GUARD_BACKOFF_WEIGHT);
-        }
-        return false;
-    }
-
-    outres = result;
-    sqjit_proto_note_success(proto->_jit);
-    if(ctx.collect_stats) {
-        ctx.Diagnostics().total.direct_call_successes++;
-        SQJitDiagProtoStats *entry = sqjit_diag_get_proto(proto);
-        if(entry) {
-            entry->direct_successes++;
-        }
-    }
-    if(ctx.trace && !native->_native_trace_executed) {
-        native->_native_trace_executed = true;
-        scprintf(_SC("[sqjit] executed native proto '%s' by direct call\n"), sqjit_diag_proto_name(proto));
+#if SQJIT_HAS_X64_NATIVE
+// Recognize straight-line i < bound loops with a single unit increment before
+// the backedge. At a hot header we can defer OSR for a short observed range
+// and still compile the very next invocation with enough work left to pay for it.
+static bool short_counted_loop(SQFunctionProto *proto, const SQJitProto::LoopRegion &r,
+    const SQObjectPtr *frame)
+{
+    if(r.start != r.header || r.end < r.header + 2) return false;
+    const SQInstruction &cmp = proto->_instructions[r.header], &inc = proto->_instructions[r.end - 1];
+    if(cmp.op != _OP_JCMP || cmp._arg3 != CMP_L || cmp._arg0 == cmp._arg2 ||
+        cmp._arg0 >= proto->_stacksize || cmp._arg2 >= proto->_stacksize ||
+        (inc.op != _OP_INCL && inc.op != _OP_PINCL) || inc._arg1 != cmp._arg2 || inc._arg3 != 1 ||
+        (inc.op == _OP_PINCL && (inc._arg0 == cmp._arg0 || inc._arg0 == cmp._arg2)) ||
+        !SQJitProto::ShortIntegerRange(frame[cmp._arg2], frame[cmp._arg0])) return false;
+    for(SQInteger ip = r.header + 1; ip < r.end - 1; ++ip) {
+        const SQBytecodeFacts f = sq_bytecode_facts(proto->_instructions[ip], ip, proto->_stacksize);
+        if(!f.valid || !f.fallthrough || f.target >= 0 ||
+            f.writes.test(cmp._arg2) || f.writes.test(cmp._arg0)) return false;
     }
     return true;
 }
+#endif
 
 bool sqjit_try_execute_current_loop(SQVM *v, SQInteger header_ip, bool *error)
 {
@@ -437,62 +614,40 @@ bool sqjit_try_execute_current_loop(SQVM *v, SQInteger header_ip, bool *error)
         }
     }
 
-    SQInteger start_ip = -1;
-    SQInteger end_ip = -1;
-    SQInteger exit_ip = -1;
-    SQJitProto *jit = proto->_jit;
+    SQJitProto::LoopRegion region{header_ip, -1, -1, -1};
+    SQJitProto *jit = proto->_jit ? proto->_jit : sqjit_ensure_proto(proto);
+    if(!jit) return false;
     // A precise exit must execute the failing bytecode's remaining effects.
-    // Legacy loop entries do not yet model JCMP temporary release, so they
-    // cannot take over a continuation from this experimental frame tier.
-    if(jit && jit->_entry && jit->_entry->_requires_vm_frame) return false;
-    if(jit) {
-        if(sqjit_loop_header_is_rejected(jit, header_ip)) {
+    if(jit->_entry && jit->_entry->_requires_vm_frame) return false;
+    if(jit->RejectedLoop(header_ip)) return false;
+#if SQJIT_HAS_X64_NATIVE
+    SQJitLoopState *loop = jit->_first_loop.header == header_ip ? &jit->_first_loop : jit->FindLoop(header_ip);
+#else
+    SQJitLoopState *loop = &jit->_first_loop;
+    if(loop->code.Entry() && loop->header != header_ip) return false;
+#endif
+    // A healthy installed loop pays no policy lookup on its next entry.
+    if(loop && loop->header == header_ip && loop->backoff_until > ctx.loop_tick &&
+        sqjit_loop_backoff_active(proto, loop, header_ip)) return false;
+
+    if(!loop || !loop->code.Entry()) {
+        if(loop && loop->fail_count > 0 && loop->header == header_ip) return false;
+        if(!sqjit_find_loop_region(proto, ctx, region)) return false;
+#if SQJIT_HAS_X64_NATIVE
+        if(!loop) loop = jit->AddLoop(header_ip);
+        if(!loop) return false;
+#endif
+        if(loop->hot_count < ctx.threshold) ++loop->hot_count;
+        if(loop->hot_count < ctx.threshold) {
             return false;
         }
-        if(jit->_loop_header_ip == header_ip &&
-            sqjit_loop_backoff_active(proto, jit, header_ip)) {
+#if SQJIT_HAS_X64_NATIVE
+        if(ctx.threshold > 1 && !SQJitProto::HasHeader(jit->_short_counted_headers, header_ip) &&
+            short_counted_loop(proto, region, &v->_stack._vals[v->_stackbase])) {
+            SQJitProto::MarkHeader(jit->_short_counted_headers, header_ip);
             return false;
         }
-        if(jit->_loop_code.Entry()) {
-            if(jit->_loop_header_ip != header_ip) {
-                return false;
-            }
-            goto execute_loop;
-        }
-        if(jit->_loop_fail_count > 0 && jit->_loop_header_ip == header_ip) {
-            return false;
-        }
-    }
-
-    if(!sqjit_backend_loop_find_region(proto, header_ip, &start_ip, &end_ip, &exit_ip)) {
-        if(ctx.collect_stats) {
-            ctx.Diagnostics().total.loop_find_failures++;
-            SQJitDiagLoopStats *entry = sqjit_diag_get_loop(proto, header_ip);
-            if(entry) {
-                entry->find_failures++;
-            }
-        }
-        jit = sqjit_ensure_proto(proto);
-        if(jit) {
-            sqjit_loop_reject_header(jit, header_ip);
-        }
-        return false;
-    }
-
-    jit = sqjit_ensure_proto(proto);
-    if(!jit) {
-        return false;
-    }
-
-    if(jit->_loop_code.Entry() && jit->_loop_header_ip != header_ip) {
-        return false;
-    }
-
-    if(!jit->_loop_code.Entry()) {
-        jit->_loop_hot_count++;
-        if(jit->_loop_hot_count < ctx.threshold) {
-            return false;
-        }
+#endif
         if(ctx.trace) {
             scprintf(_SC("[sqjit] hot loop in proto '%s' reached JIT threshold at ip %d\n"),
                 sqjit_diag_proto_name(proto), (SQInt32)header_ip);
@@ -504,18 +659,26 @@ bool sqjit_try_execute_current_loop(SQVM *v, SQInteger header_ip, bool *error)
                 entry->compile_attempts++;
             }
         }
-        SQJitCompileResult result = sqjit_backend_compile_loop(proto,
-            &v->_stack._vals[v->_stackbase], closure, start_ip, header_ip, end_ip, exit_ip, jit);
+        SQJitCompileResult result;
+        {
+            SQJitCompileTimer timer(ctx, ctx.loop_timing);
+            result = sqjit_backend_compile_loop(proto,
+                &v->_stack._vals[v->_stackbase], closure, region.start, header_ip, region.end, region.exit, jit, &loop->code);
+        }
         if(ctx.collect_stats) {
             SQJitDiagLoopStats *entry = sqjit_diag_get_loop(proto, header_ip);
             if(entry) entry->compile_result = result;
         }
         if(!result) {
             sqjit_diag_record_reject(proto, result);
-            jit->_loop_fail_count++;
-            jit->_loop_header_ip = header_ip;
-            jit->_loop_exit_ip = exit_ip;
+            loop->fail_count++;
+            loop->header = header_ip;
+            loop->exit = region.exit;
             sqjit_loop_reject_header(jit, header_ip);
+#if SQJIT_HAS_X64_NATIVE
+            if(result.category != SQ_JIT_REJECT_INVALID_BYTECODE)
+                note_callback_target(proto, &v->_stack._vals[v->_stackbase], *loop, region);
+#endif
             if(ctx.trace) {
                 scprintf(_SC("[sqjit] loop in proto '%s' at ip %d is not native eligible\n"),
                     sqjit_diag_proto_name(proto), (SQInt32)header_ip);
@@ -529,8 +692,11 @@ bool sqjit_try_execute_current_loop(SQVM *v, SQInteger header_ip, bool *error)
             }
             return false;
         }
-        jit->_loop_header_ip = header_ip;
-        jit->_loop_exit_ip = exit_ip;
+        loop->header = header_ip;
+        loop->exit = region.exit;
+#if SQJIT_HAS_X64_NATIVE
+        note_callback_target(proto, &v->_stack._vals[v->_stackbase], *loop, region);
+#endif
         jit->_version++;
         if(ctx.collect_stats) {
             ctx.Diagnostics().total.loop_compile_successes++;
@@ -541,11 +707,10 @@ bool sqjit_try_execute_current_loop(SQVM *v, SQInteger header_ip, bool *error)
         }
         if(ctx.trace) {
             scprintf(_SC("[sqjit] compiled native loop in proto '%s' ip %d..%d\n"),
-                sqjit_diag_proto_name(proto), (SQInt32)header_ip, (SQInt32)end_ip);
+                sqjit_diag_proto_name(proto), (SQInt32)header_ip, (SQInt32)region.end);
         }
     }
 
-execute_loop:
     SQInteger next_ip = header_ip;
     // The experimental second mapping never replaces a live mapping. Keep the
     // original backend rollback contract: retry only a GUARD_FAILED execution.
@@ -569,17 +734,17 @@ execute_loop:
         }
         return status;
     };
-    SQInteger status = execute(alternate ? jit->_loop_alternate_code : jit->_loop_code);
+    SQInteger status = execute(alternate ? jit->_loop_alternate_code : loop->code);
     if(status == SQ_JIT_NATIVE_GUARD_FAILED && adapt) {
         if(jit->_loop_alternate_code.Entry()) {
             alternate = !alternate;
-            status = execute(alternate ? jit->_loop_alternate_code : jit->_loop_code);
+            status = execute(alternate ? jit->_loop_alternate_code : loop->code);
         }
-        else if(jit->_loop_has_succeeded && !jit->_loop_alternate_attempted) {
+        else if(loop->has_succeeded && !jit->_loop_alternate_attempted) {
             // One extra compilation after demonstrated success, never an
             // unbounded recompile loop on unsupported inputs or allocation failure.
             jit->_loop_alternate_attempted = true;
-            if(sqjit_backend_loop_find_region(proto,header_ip,&start_ip,&end_ip,&exit_ip)) {
+            if(sqjit_find_loop_region(proto, ctx, region)) {
                 if(ctx.collect_stats) {
                     ctx.Diagnostics().total.loop_compile_attempts++;
                     SQJitDiagLoopStats *entry = sqjit_diag_get_loop(proto,header_ip);
@@ -588,8 +753,9 @@ execute_loop:
                 SQJitCompileResult result = {false,true,SQ_JIT_BACKEND_AARCH64,
                     SQ_JIT_REJECT_RESOURCE,-1,"alternate loop allocation failed"};
                 try {
+                    SQJitCompileTimer timer(ctx, ctx.loop_timing);
                     result = sqjit_backend_compile_loop(proto,
-                        &v->_stack._vals[v->_stackbase],closure,start_ip,header_ip,end_ip,exit_ip,jit,
+                        &v->_stack._vals[v->_stackbase],closure,region.start,header_ip,region.end,region.exit,jit,
                         &jit->_loop_alternate_code);
                 }
                 catch(const std::bad_alloc &) {
@@ -629,19 +795,27 @@ execute_loop:
             return false;
         }
         v->ci->_ip = &proto->_instructions[next_ip];
-        sqjit_loop_note_guard_fail(proto,jit,header_ip);
+        if(ctx.collect_stats) {
+            ctx.Diagnostics().total.loop_exec_side_exits++;
+            if(auto *entry = sqjit_diag_get_loop(proto, header_ip)) entry->exec_side_exits++;
+        }
+        sqjit_loop_note_guard_fail(proto,loop,header_ip);
         // A guard at the header must execute in the interpreter once; otherwise
         // immediately reentering this same failing native header cannot progress.
-        if(jit->_loop_guard_backoff_until < ctx.loop_tick + 2)
-            jit->_loop_guard_backoff_until = ctx.loop_tick + 2;
+        if(loop->backoff_until < ctx.loop_tick + 2)
+            loop->backoff_until = ctx.loop_tick + 2;
         return true;
     }
+    if(status == SQ_JIT_NATIVE_ERROR) {
+        if(error) *error = true;
+        return false;
+    }
     if(status != SQ_JIT_NATIVE_RETURNED) {
-        if(status == SQ_JIT_NATIVE_GUARD_FAILED) sqjit_loop_note_guard_fail(proto,jit,header_ip);
+        if(status == SQ_JIT_NATIVE_GUARD_FAILED) sqjit_loop_note_guard_fail(proto,loop,header_ip);
         return false;
     }
     if(next_ip < 0 || next_ip >= proto->_ninstructions) return false;
-    jit->_loop_has_succeeded = true;
+    loop->has_succeeded = true;
     jit->_loop_prefer_alternate = alternate;
 
     v->ci->_ip = &proto->_instructions[next_ip];
@@ -652,15 +826,37 @@ execute_loop:
             entry->exec_successes++;
         }
     }
-    sqjit_loop_note_success(jit);
-    if(ctx.trace && !jit->_loop_trace_executed) {
-        jit->_loop_trace_executed = true;
+    if(loop->guard_fail_count || loop->backoff_until || loop->backoff_delay)
+        sqjit_loop_note_success(loop);
+#if SQJIT_HAS_X64_NATIVE
+    // A checked iteration can publish its backedge before the natural exit.
+    // Let the VM run at that entry once, including normal call warmup, before
+    // trying the scalar loop again with the newly published slots.
+    if(next_ip != loop->exit) loop->backoff_until = ctx.loop_tick + 2;
+#endif
+    if(ctx.trace && !loop->trace_executed) {
+        loop->trace_executed = true;
         scprintf(_SC("[sqjit] executed native loop in proto '%s' at ip %d\n"),
             sqjit_diag_proto_name(proto), (SQInt32)header_ip);
     }
     return true;
 #endif
 }
+
+#if SQJIT_HAS_X64_NATIVE
+void sqjit_try_initializer(SQVM *v, SQFunctionProto *proto, SQObjectPtr &outres)
+{
+    SQJitProto *jit = proto->_jit;
+    if(jit && (jit->_eligibility == SQ_JIT_NEVER ||
+        (jit->_entry && jit->_entry->_frame_return != -1))) return;
+    sqjit_on_function_enter(v, proto);
+    jit = proto->_jit;
+    // Only a proven, non-throwing void initializer may complete this frame.
+    // Other constructors continue at their original bytecode entry.
+    if(jit && jit->_entry && jit->_entry->_frame_return == -1)
+        sqjit_try_execute_current(v, outres);
+}
+#endif
 
 SQJitExecResult sqjit_try_execute_current(SQVM *v, SQObjectPtr &outres)
 {
@@ -694,6 +890,9 @@ SQJitExecResult sqjit_try_execute_current(SQVM *v, SQObjectPtr &outres)
         return SQ_JIT_EXEC_NOT_EXECUTED;
     }
 
+#if SQJIT_HAS_X64_NATIVE
+    if(native->_method_trace) return SQ_JIT_EXEC_NOT_EXECUTED;
+#endif
     SQObjectPtr *stack = &v->_stack._vals[v->_stackbase];
     if(!sqjit_native_call_fits_stack(v, stack,
         native->_stack_storage_slots < 0 ? proto->_stacksize : native->_stack_storage_slots,
@@ -709,12 +908,14 @@ SQJitExecResult sqjit_try_execute_current(SQVM *v, SQObjectPtr &outres)
         return SQ_JIT_EXEC_ERROR;
     }
     if(status == SQ_JIT_NATIVE_SUSPENDED) {
+        if(ctx.trace)
+            scprintf(_SC("[sqjit] suspended native proto '%s'\n"), sqjit_diag_proto_name(proto));
         outres = result;
         return SQ_JIT_EXEC_ROOT_RETURNED;
     }
     if(status == SQ_JIT_NATIVE_SIDE_EXIT) {
         // Support inlined-callee frame reconstruction (-2): callee frame(s) are already pushed on v->ci.
-        if(native->_is_general_tier && sq_type(result) == OT_INTEGER && _integer(result) == -2 &&
+        if(native->_general_tier && sq_type(result) == OT_INTEGER && _integer(result) == -2 &&
            v->ci && v->_callsstacksize >= frame_depth) {
             if(ctx.collect_stats) {
                 ctx.Diagnostics().total.proto_exec_side_exits++;
@@ -765,7 +966,7 @@ SQJitExecResult sqjit_try_execute_current(SQVM *v, SQObjectPtr &outres)
                 (long long)proto->_jit->_compiled_fb_version);
         }
         sqjit_record_side_exit(proto, false);
-        if(!native->_is_general_tier || proto->_jit->_compile_gen >= 4) {
+        if(!native->_general_tier || proto->_jit->_compile_gen >= 4) {
             sqjit_proto_note_guard_fail(proto, proto->_jit);
         }
         return SQ_JIT_EXEC_RESUMED;
@@ -787,8 +988,14 @@ SQJitExecResult sqjit_try_execute_current(SQVM *v, SQObjectPtr &outres)
     if(proto->_jit && proto->_jit->_side_exit_count > 0) {
         proto->_jit->_side_exit_count--;
     }
-    v->_stack._vals[v->_stackbase] = result;
-    if(v->Return(1, 0, v->temp_reg)) {
+    SQInteger return_slot = 0;
+#if SQJIT_HAS_X64_NATIVE
+    if(native->_frame_return != SQJitNative::PRIVATE_RESULT)
+        return_slot = native->_frame_return;
+    else
+#endif
+        v->_stack._vals[v->_stackbase] = result;
+    if(v->Return(return_slot < 0 ? 0xff : 1, return_slot, v->temp_reg)) {
         _Swap(outres, v->temp_reg);
         if(ctx.trace && !native->_native_trace_executed) {
             native->_native_trace_executed = true;

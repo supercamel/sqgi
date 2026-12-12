@@ -18,4 +18,9 @@ constexpr SQOpcode SQJIT_OP_STR_LEN = (SQOpcode)0x8B;
 constexpr SQOpcode SQJIT_OP_STR_GET = (SQOpcode)0x8C;
 constexpr SQOpcode SQJIT_OP_CLASS_IS = (SQOpcode)0x8D;
 constexpr SQOpcode SQJIT_OP_BASE_METHOD = (SQOpcode)0x8E;
+// Access an integer range in a private scalar frame (value, index, base, count).
+constexpr SQOpcode SQJIT_OP_CELL_GET = (SQOpcode)0x8F;
+constexpr SQOpcode SQJIT_OP_CELL_SET = (SQOpcode)0x90;
+// Record a caught scalar without publishing it before a successful return.
+constexpr SQOpcode SQJIT_OP_CAUGHT = (SQOpcode)0x91;
 #endif

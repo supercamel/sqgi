@@ -16,6 +16,19 @@
 #endif
 
 
+// A native method may skip lookups only while their retained class
+// owners stay unchanged. Table and delegate hints do not retain a class.
+void SQMemberCache::SetOwner(SQClass *klass)
+{
+    SQClass *old = sq_type(_owner) == OT_CLASS ? _class(_owner) : NULL;
+    if(old == klass) return;
+#if defined(SQ_ENABLE_JIT) && SQJIT_HAS_X64_NATIVE
+    ++(klass ? klass : old)->_sharedstate->_jit_member_epoch;
+#endif
+    if(klass) _owner = klass;
+    else _owner.Null();
+}
+
 const SQChar *IdType2Name(SQObjectType type)
 {
     switch(_RAW_TYPE(type))

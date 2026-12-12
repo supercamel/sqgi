@@ -10,9 +10,11 @@
 #include "jit/sqjit_leaf.h"
 #include "jit/sqjit.h"
 #include "jit/sqjit_backend.h"
+#include "jit/sqjit_write_log.h"
 #include <cstring>
 #include <stdio.h>
 #include <initializer_list>
+#include <vector>
 
 static bool run(SQVM *v, const SQChar *source)
 {
@@ -46,6 +48,65 @@ static SQJitObservation observe(SQVM *v, const SQChar *name)
 }
 static void debug_hook(HSQUIRRELVM, SQInteger, const SQChar *, SQInteger, const SQChar *) {}
 
+#if SQJIT_HAS_X64_NATIVE
+static bool captured_arithmetic(SQVM *vm)
+{
+    if(!run(vm, _SC(R"(
+        function apply_captured(fn,x,flag) { return fn(x,flag) }
+        function arithmetic_cases(factor) {
+            return [
+                @(x,flag) (x*factor)-factor,
+                @(x,flag) factor-(x+factor),
+                function(x,flag) { local a=factor; return a*a },
+                function(x,flag) { local a=factor; local product=a*x; return product-a },
+                @(x,flag) (flag ? x+2 : factor)*x,
+                @(x,flag) (flag ? x*5 : x-2)-factor
+            ]
+        }
+        arithmetic_leaves <- arithmetic_cases(-7)
+    )"))) return false;
+    auto *caller = prototype(vm, _SC("apply_captured"));
+    if(!caller) return false;
+    auto &ctx = sqjit_context(vm->_sharedstate);
+    SQJitExecutionScope execution(ctx, vm);
+    std::vector<SQObjectPtr> frame(caller->_stacksize);
+    frame[0] = vm->_roottable;
+    for(SQInteger index = 0; index < 6; ++index) {
+        const SQInteger top = sq_gettop(vm);
+        sq_pushroottable(vm); sq_pushstring(vm, _SC("arithmetic_leaves"), -1);
+        if(SQ_FAILED(sq_get(vm, -2))) return false;
+        sq_pushinteger(vm, index);
+        if(SQ_FAILED(sq_get(vm, -2))) return false;
+        HSQOBJECT leaf; sq_getstackobj(vm, -1, &leaf);
+        frame[1] = leaf;
+        sq_settop(vm, top);
+        frame[2] = SQInteger(1); frame[3] = true;
+        SQJitNative code;
+        if(!sqjit_backend_compile_proto(caller, frame.data(), nullptr, &code)) return false;
+        auto enter = (SQJitNativeObjectFn)code._code.Entry();
+        for(SQInteger x : {-19, 0, 6}) for(bool flag : {false, true}) {
+            const bool enabled = ctx.enabled;
+            ctx.enabled = false;
+            sq_pushobject(vm, leaf); sq_pushroottable(vm); sq_pushinteger(vm, x); sq_pushbool(vm, flag);
+            SQInteger expected = 0;
+            const bool interpreted = SQ_SUCCEEDED(sq_call(vm, 3, SQTrue, SQTrue)) &&
+                SQ_SUCCEEDED(sq_getinteger(vm, -1, &expected));
+            sq_settop(vm, top);
+            ctx.enabled = enabled;
+            frame[2] = x; frame[3] = flag; vm->temp_reg = SQInteger(123);
+            SQObjectPtr out;
+            if(!interpreted || enter(frame.data(), &out, nullptr) != SQ_JIT_NATIVE_RETURNED ||
+                sq_type(out) != OT_INTEGER || _integer(out) != expected) {
+                printf("capture case %lld x=%lld flag=%d expected=%lld\n",
+                    (long long)index, (long long)x, flag, (long long)expected);
+                return false;
+            }
+        }
+    }
+    return true;
+}
+#endif
+
 int main()
 {
     int failures = 0;
@@ -55,6 +116,9 @@ int main()
         SQJitContext &ctx = sqjit_context(v->_sharedstate);
         ctx.enabled = enabled != 0; ctx.threshold = 1;
         ctx.trace = ctx.trace_stats = false; sqjit_observe_enable(v);
+#if SQJIT_HAS_X64_NATIVE
+        if(enabled) CHECK(captured_arithmetic(v), "native capture arithmetic matches the interpreter at joins and live uses");
+#endif
         CHECK(run(v, _SC(
             "function step(x,y) { return (x*33+y)%97 }\n"
             "function call_step(x,y) { return step(x,y)+1 }\n"
@@ -77,6 +141,8 @@ int main()
             "function early_return(x) { if(x<0) return -x; if(x==17) return x+1; return x-2 }\n"
             "function call_early_return(x) { return early_return(x) }\n"
             "function division(x,y) { return x/y }\n"
+            "function remainder(x,y) { return x%y }\n"
+            "function division_loop(x,y) { local kind=typeof x,r=0; for(local i=0;i<4;i++) r+=x/y+x%y; return r }\n"
             "function literal_division(x) { return x/7 }\n"
             "function literal_remainder(x) { return x%7 }\n"
             "function power_division(x) { return x/64 }\n"
@@ -119,6 +185,7 @@ int main()
             " for(local x=-30;x<30;x++) { local expected=x<0 ? -x : (x==17 ? x+1 : x-2);\n"
             "  if(call_early_return(x)!=expected) throw \"early return branches\"; }\n"
             " local a=[0]; if(logged_division(a,9,2)!=4 || a[0]!=1) throw \"division value\";\n"
+            " if(division(17,-3)!=-5 || remainder(-17,-3)!=-2 || division_loop(-17,-3)!=12) throw \"dynamic negative divisor\";\n"
             " foreach(x in [-9223372036854775807-1,-9223372036854775807,-1000003,-998,-64,-8,-7,-1,0,1,7,8,64,998,1000003,9223372036854775807]) {\n"
             "  if(literal_division(x)!=division(x,7) || literal_remainder(x)!=x-division(x,7)*7 ||\n"
             "     negative_division(x)!=division(x,-7) || power_division(x)!=division(x,64) ||\n"
@@ -136,6 +203,21 @@ int main()
             " if(call_loop(20)!=expected || volatile_caller(7)!=12) throw \"loop call value\";\n"
             " if(call_mixed(true,3)!=3 || call_mixed(false,3)!=true) throw \"mixed return fallback\";\n"
             "}\n")), "define and warm scalar calls");
+#if SQJIT_HAS_X64_NATIVE
+        if(enabled) {
+            CHECK(observe(v,_SC("division")).direct.successes>0 &&
+                observe(v,_SC("remainder")).direct.successes>0 &&
+                observe(v,_SC("division_loop")).loop.successes>0,
+                "dynamic division runs in native calls and loop regions");
+        }
+#endif
+        CHECK(run(v,_SC(
+            "local low=-9223372036854775807-1, errors=0;\n"
+            "try { division(low,-1) } catch(e) { if(e==\"integer overflow\") errors++ }\n"
+            "try { division_loop(5,0) } catch(e) { if(e==\"division by zero\") errors++ }\n"
+            "try { remainder(1,0) } catch(e) { if(e==\"modulo by zero\") errors++ }\n"
+            "if(errors!=3 || remainder(low,-1)!=0) throw \"unsafe signed divisor\";\n")),
+            "guarded arithmetic replays VM overflow and zero-divisor semantics");
         // Nested native returns may reuse a caller's object-owning temporary
         // (including the prepared callee). Returning scalar tags must release
         // that previous owner rather than overwriting its bits in place.
@@ -169,6 +251,248 @@ int main()
             _SC("closed"),_SC("varying"),_SC("has_loop")})
             CHECK(!SQJitLeafPlan::Eligible(prototype(v,name)), "unsupported effects/function shapes rejected");
 #if SQJIT_HAS_X64_NATIVE
+        CHECK(run(v,_SC(R"SQ(
+            function period_sum(start, period, count) {
+                local kind = typeof start, total = 0
+                for (local i = 0; i < count; ++i) total += (start + i) % period
+                return total
+            }
+            function attenuate(x, c) {
+                if (c < 0) return x * 0.5
+                if (c > 3) return x * 0.25 + 1.0
+                return x - 0.125
+            }
+            function smooth(samples, n) {
+                local width = samples.len(), value = 1.25, sum = 0.25
+                for (local i = 0; i < n; ++i) {
+                    local old = value
+                    value = attenuate(value, samples[i % width])
+                    sum += value + old
+                }
+                return sum + value
+            }
+            function private_smooth(n) {
+                local samples = [-1, 2, 6, 0]
+                return smooth(samples, n)
+            }
+            for (local j = 0; j < 6; ++j) {
+                if (period_sum(0, 8, 64) != 224 || period_sum(-19, 8, 10) != -33 ||
+                    period_sum(-19, 7, 38) != -5 || period_sum(37, -3, 13) != 13 ||
+                    period_sum(1, 1, 20) != 0) throw "signed remainder across periods"
+                if (smooth([-1,2,6,0],12) != 19.671875 || smooth([-1,2,6],12) != 18.58154296875 ||
+                    smooth([0,0],12) != 12.0 || smooth([1,8,-3,4,0],12) != 26.10968017578125 ||
+                    smooth([],0) != 1.5 || private_smooth(12) != 19.671875)
+                    throw "floating returns changed an alias or accumulator"
+            }
+        )SQ")), "changing periods, signed indices and all three floating leaf returns");
+        if(enabled) {
+            CHECK(observe(v,_SC("period_sum")).loop.successes > 0, "native remainder loop ran");
+            CHECK(observe(v,_SC("smooth")).loop.successes > 0, "native multi-return loop ran");
+            auto o = observe(v,_SC("private_smooth"));
+            CHECK(o.direct.successes + o.frame.successes > 0, "native private call tree ran");
+        }
+        CHECK(run(v,_SC(R"SQ(
+            local caught = false
+            try { period_sum(5,0,8) } catch(e) { caught = e == "modulo by zero" }
+            if (!caught || period_sum(-9223372036854775807-1,-1,5) != 0) throw "unsafe remainder"
+            if (smooth([-1,2.0,6],12) != 18.58154296875) throw "late array element changed tag"
+            if (smooth([-1,2,6,0],12) != 19.671875) throw "re-entry after replay"
+        )SQ")), "guard failure restores the original state before interpreter replay");
+        if(enabled) {
+            CHECK(observe(v,_SC("period_sum")).loop.guard_failures > 0, "unsafe divisor guarded out");
+            CHECK(observe(v,_SC("smooth")).loop.guard_failures > 0, "element type change guarded out");
+        }
+        // Enter the OSR fixture after its first backedge, with integer loop temporaries.
+        ctx.threshold = 4;
+        // A function reached by indexing an array still resolves unqualified
+        // names through the array delegate and then its own root table.
+        CHECK(run(v,_SC(R"(
+            function array_leaf_step(x) { return x * 3 + 1 }
+            function array_leaf_total(n=0) {
+                local sum = 0
+                for (local i = 0; i < n; ++i) sum += array_leaf_step(i)
+                return sum
+            }
+            registered_leaves <- [array_leaf_total]
+            for (local j = 0; j < 4; ++j)
+                if (registered_leaves[0](32) != 1520) throw "array receiver lookup"
+        )")), "array receiver resolves root leaf in a hot loop");
+        if(enabled) {
+            auto *p = prototype(v,_SC("array_leaf_total"));
+            SQObjectPtr caller, receiver;
+            _table(v->_roottable)->Get(SQObjectPtr(SQString::Create(v->_sharedstate,_SC("array_leaf_total"))),caller);
+            _table(v->_roottable)->Get(SQObjectPtr(SQString::Create(v->_sharedstate,_SC("registered_leaves"))),receiver);
+            bool compiled = p && p->_jit && p->_jit->_first_loop.code.Entry() &&
+                observe(v,_SC("array_leaf_total")).loop.successes > 0;
+            CHECK(compiled,"array receiver with root fallback enters native loop");
+            if(compiled) {
+                auto &region = p->_jit->_first_loop;
+                auto enter = (SQJitNativeLoopFn)region.code.Entry();
+                SQInteger self = -1;
+                for(SQInteger ip=region.header; ip<region.exit; ++ip)
+                    if(p->_instructions[ip].op == _OP_PREPCALLK) self=p->_instructions[ip]._arg3;
+                auto probe = [&](bool success, bool wrong_receiver=false) {
+                    SQJitExecutionScope scope(ctx,v);
+                    std::vector<SQObjectPtr> frame(p->_stacksize,SQObjectPtr(SQInteger(0)));
+                    frame[0] = wrong_receiver ? v->_roottable : receiver;
+                    frame[1] = SQInteger(4);
+                    if(self>=0) frame[self] = frame[0]; // previous iteration's receiver
+                    SQInteger next = region.header;
+                    SQInteger status = enter(frame.data(),&next,_closure(caller));
+                    CHECK(status == (success ? SQ_JIT_NATIVE_RETURNED : SQ_JIT_NATIVE_GUARD_FAILED) &&
+                        next == (success ? region.exit : region.header) &&
+                        sq_type(frame[2]) == OT_INTEGER && _integer(frame[2]) == (success ? 22 : 0),
+                        "guarded root call commits only after receiver and binding checks");
+                };
+                probe(true);
+                probe(false,true);
+                CHECK(run(v,_SC("saved_leaf <- array_leaf_step; ::array_leaf_step = @(x) x-1")),
+                    "replace root leaf");
+                probe(false);
+                CHECK(run(v,_SC("if(registered_leaves[0](4)!=2) throw \"new root\"; ::array_leaf_step = saved_leaf")),
+                    "replay observes replacement root leaf");
+                sq_getdefaultdelegate(v,OT_ARRAY);
+                sq_pushstring(v,_SC("array_leaf_step"),-1);
+                sq_pushroottable(v); sq_pushstring(v,_SC("less"),-1);
+                CHECK(SQ_SUCCEEDED(sq_get(v,-2)),"lookup alternate method");
+                sq_remove(v,-2);
+                CHECK(SQ_SUCCEEDED(sq_newslot(v,-3,SQFalse)),"shadow root leaf on array delegate");
+                probe(false);
+                sq_pushstring(v,_SC("array_leaf_step"),-1);
+                CHECK(SQ_SUCCEEDED(sq_deleteslot(v,-2,SQFalse)),"restore array delegate");
+                sq_pop(v,1);
+                probe(true);
+            }
+        }
+        CHECK(run(v, _SC(R"(
+            function make_callback(scale, bias) {
+                return [@(x) x * scale + bias, function(s) { scale = s }]
+            }
+            function map_values(fn, offset) {
+                local total = 0
+                for(local i = 0; i < 16; i++) total += fn(offset + i)
+                return total
+            }
+            function reduce_values(fn, n=0) {
+                local total = 0
+                for(local i=0; i<n; i++) total += fn(i)
+                return total
+            }
+            function sample_value(fn,x) { return fn(x) }
+            function captured_result(fn,n=0) {
+                local last = 99
+                local read = @() last
+                for(local i=0; i<n; i++) last = fn(i)
+                return read
+            }
+            function make_select(flag, half) { return @(x) flag ? x * half : half }
+            function make_ternary(a) { return @(x,y,z) x*a + y-z }
+            function callback_arms(fn,x,y,z,n=0) {
+                local s=0
+                for(local i=0; i<n; i++) {
+                    if(i == 100) s += fn(x,y,z)
+                    if(i == 2) s += fn(x,y,z)
+                }
+                return s
+            }
+            function open_loop(n, fn=null) {
+                local k=9
+                local inner=@(x) k+x
+                if(n == -1) return inner
+                if(fn == null) fn=inner
+                local sum=0
+                for(k=0; k<n; k++) sum += fn(2)
+                return sum
+            }
+            cb_a <- make_callback(3,7)
+            cb_b <- make_callback(5,-2)
+            cb_closed <- open_loop(-1)
+            local yes = make_select(true,0.5), no = make_select(false,0.25)
+            ternary <- make_ternary(3)
+            for(local j=0; j<24; j++) {
+                if(map_values(cb_a[0],1) != 520 || map_values(cb_b[0],1) != 648)
+                    throw "closures sharing a prototype reused the wrong captures"
+                if(reduce_values(cb_a[0],20) != 710 || reduce_values(cb_b[0],20) != 910)
+                    throw "wrong native loop result"
+                if(sample_value(yes,8) != 4.0 || sample_value(no,8) != 0.25)
+                    throw "mixed float and bool captures"
+                if(open_loop(24,cb_closed) != 264) throw "closed capture"
+                if(captured_result(cb_a[0],20)() != 64 || captured_result(cb_a[0],0)() != 99)
+                    throw "escaped caller local must observe the native loop's last write"
+                if(callback_arms(ternary,j+4,13,2,24) != (j+4)*3+11 ||
+                    callback_arms(ternary,j+4,13,2,2) != 0)
+                    throw "untaken arm must not initialize another arm's callback arguments"
+            }
+            cb_a[1](4)
+            if(map_values(cb_a[0],1) != 656) throw "stale capture after another closure wrote it"
+        )")), "scalar callback values match the interpreter");
+        if(enabled) {
+            for(auto name : {_SC("map_values"), _SC("sample_value")}) {
+                SQJitObservation o = observe(v,name);
+                CHECK(o.compilation.backend == SQ_JIT_BACKEND_X64 && o.direct.successes + o.frame.successes > 0 &&
+                    o.direct.guard_failures + o.frame.guard_failures == 0,
+                    "different closure instances share native code with fresh capture snapshots");
+            }
+            CHECK(observe(v,_SC("reduce_values")).loop.successes > 0 &&
+                observe(v,_SC("open_loop")).loop.successes > 0, "read-only callbacks execute in native loops");
+            CHECK(observe(v,_SC("callback_arms")).loop.successes > 0,
+                "conditional three-argument callback executes in the native loop");
+            CHECK(observe(v,_SC("captured_result")).loop.successes > 0,
+                "a local captured by another closure stays observable after a native loop");
+            SQFunctionProto *arms = prototype(v, _SC("callback_arms"));
+            SQObjectPtr caller, callback;
+            _table(v->_roottable)->Get(SQObjectPtr(SQString::Create(v->_sharedstate, _SC("callback_arms"))), caller);
+            _table(v->_roottable)->Get(SQObjectPtr(SQString::Create(v->_sharedstate, _SC("ternary"))), callback);
+            SQInteger scratch = -1;
+            if(arms && arms->_jit && arms->_jit->_first_loop.code.Entry()) {
+                for(SQInteger ip = arms->_jit->_first_loop.header; ip < arms->_jit->_first_loop.exit; ++ip) {
+                    const SQInstruction &call = arms->_instructions[ip];
+                    if(call.op == _OP_CALL && call._arg3 == 4) {
+                        scratch = call._arg2 + 2;
+                        break;
+                    }
+                }
+            }
+            const bool found_call = arms && scratch >= 0 && scratch < arms->_stacksize &&
+                sq_type(caller) == OT_CLOSURE && sq_type(callback) == OT_CLOSURE;
+            CHECK(found_call, "locate the dead argument slot in the generated callback loop");
+            if(found_call) {
+                std::vector<SQObjectPtr> frame(arms->_stacksize, SQObjectPtr(SQInteger(0)));
+                frame[0] = v->_roottable;
+                frame[1] = callback;
+                SQJitExecutionScope scope(ctx, v);
+                SQJitWriteLog parent(16, sq_vm_malloc, &ctx);
+                SQJitNativeLoopFn enter = (SQJitNativeLoopFn)arms->_jit->_first_loop.code.Entry();
+                SQInteger next = arms->_jit->_first_loop.header;
+                frame[scratch] = SQInteger(12345);
+                CHECK(enter(frame.data(), &next, _closure(caller)) == SQ_JIT_NATIVE_RETURNED &&
+                    next == arms->_jit->_first_loop.exit && sq_type(frame[scratch]) == OT_INTEGER &&
+                    _integer(frame[scratch]) == 12345, "zero-trip native loop leaves dead scalar scratch untouched");
+                SQObjectPtr owner(SQString::Create(v->_sharedstate, _SC("dead callback argument")));
+                frame[scratch] = owner;
+                next = arms->_jit->_first_loop.header;
+                CHECK(enter(frame.data(), &next, _closure(caller)) == SQ_JIT_NATIVE_GUARD_FAILED &&
+                    next == arms->_jit->_first_loop.header && sq_type(frame[scratch]) == OT_STRING &&
+                    _string(frame[scratch]) == _string(owner) && ctx.active_logs == &parent,
+                    "entry retry preserves the dead slot's owner and the active parent journal");
+            }
+        }
+        CHECK(run(v, _SC(R"(
+            if(open_loop(24) != 324) throw "open capture observed a stale counter"
+            cb_a[1](0.5)
+            if(map_values(cb_a[0],1) != 180.0) throw "changed capture type"
+            if(map_values(@(x) x - 1,1) != 120) throw "replacement prototype"
+            local writes = 0
+            local mutator = function(x) { writes++; return x }
+            if(map_values(mutator,1) != 136 || writes != 16) throw "callback effect count"
+            if(map_values(cb_b[0].bindenv({}),1) != 648) throw "bound closure fallback"
+        )")), "changed callback identities, capture types and open outers preserve VM semantics");
+        if(enabled) {
+            CHECK(observe(v,_SC("open_loop")).loop.guard_failures > 0, "open alias takes the VM path");
+            SQJitObservation o = observe(v,_SC("map_values"));
+            CHECK(o.frame.guard_failures + o.direct.guard_failures > 0, "changing a capture type guards out");
+        }
+        ctx.threshold = 1;
         if(enabled) {
             for(const SQChar *name : {_SC("call_step"),_SC("nested_calls"),_SC("isolated"),_SC("call_choose"),
                 _SC("call_blend"),_SC("call_less"),_SC("call_equal"),_SC("call_bool_equal"),_SC("call_early_return"),

@@ -12,6 +12,9 @@
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
+#include <cstring>
+#include <memory>
+#include <string>
 #include <vector>
 
 using Clock = std::chrono::steady_clock;
@@ -21,7 +24,17 @@ static double micros(Clock::time_point begin, Clock::time_point end) {
 static double median(std::vector<double> values) {
     std::sort(values.begin(), values.end()); return values[values.size()/2];
 }
-int main() {
+int main(int argc, char **argv) {
+    const bool compile_only = argc == 2 && std::strcmp(argv[1], "--compile-only") == 0;
+    if(argc != 1 && !compile_only) {
+        std::fprintf(stderr, "usage: %s [--compile-only]\n", argv[0]);
+        return 1;
+    }
+#ifdef SQJIT_BACKEND_LLVM
+    const auto backend = SQ_JIT_BACKEND_LLVM;
+#else
+    const auto backend = SQ_JIT_BACKEND_X64;
+#endif
     SQVM *v = sq_open(128);
     sqjit_context(v->_sharedstate).enabled = false;
     const SQChar *source = _SC(
@@ -39,12 +52,17 @@ int main() {
     sq_pushroottable(v);
     if(SQ_FAILED(sq_call(v, 1, SQFalse, SQTrue))) return 1;
     sq_settop(v, 0);
-    std::puts("case\tcompile_us\tfirst_native_us\twarm_ns_per_iteration\trelease_us");
-    for(auto name : {_SC("numeric"), _SC("calls"), _SC("branches"), _SC("floats"), _SC("array_read"), _SC("array_float"), _SC("array_write")}) {
+    std::puts(compile_only ? "case\tcompile_us\tstatus" :
+        "case\tcompile_us\tfirst_native_us\twarm_ns_per_iteration\trelease_us");
+    bool rejected_execution_case = false;
+    for(auto name : {"numeric", "calls", "branches", "floats", "array_read", "array_float", "array_write"}) {
         SQObjectPtr callable;
-        if(!_table(v->_roottable)->Get(SQObjectPtr(SQString::Create(v->_sharedstate, name)), callable)) return 1;
+        const std::basic_string<SQChar> key(name, name + std::strlen(name));
+        if(!_table(v->_roottable)->Get(SQObjectPtr(SQString::Create(v->_sharedstate, key.c_str())), callable)) return 1;
         SQClosure *closure = _closure(callable);
-        SQObjectPtr args[] = {v->_roottable, SQObjectPtr((SQInteger)40000)};
+        std::vector<SQObjectPtr> args(closure->_function->_stacksize);
+        args[0] = v->_roottable;
+        args[1] = SQObjectPtr((SQInteger)40000);
         SQObjectPtr expected;
         sq_pushobject(v, callable); sq_pushroottable(v); sq_pushinteger(v, 40000);
         if(SQ_FAILED(sq_call(v, 2, SQTrue, SQTrue))) return 1;
@@ -54,30 +72,45 @@ int main() {
                 (sq_type(out) == OT_FLOAT ? _float(out) == _float(expected) : _integer(out) == _integer(expected));
         };
         std::vector<double> compile, first, warm, release;
+        const char *rejection = nullptr;
         for(unsigned sample = 0; sample < 9; ++sample) {
             auto start = Clock::now();
-            SQJitNative *native = new SQJitNative;
-            auto result = sqjit_backend_compile_proto(closure->_function, args, closure, native);
+            std::unique_ptr<SQJitNative> native(new SQJitNative);
+            auto result = sqjit_backend_compile_proto(closure->_function, args.data(), closure, native.get());
             auto compiled = Clock::now();
-            if(!result.compiled || result.backend != SQ_JIT_BACKEND_LLVM) {
-                std::fprintf(stderr, "compile failed: %s\n", result.reason); return 1;
+            if(result.backend != backend) return 1;
+            if(!result.compiled) {
+                if(sample != 0) {
+                    std::fprintf(stderr, "compile failed: %s\n", result.reason); return 1;
+                }
+                rejection = result.reason;
+                break;
             }
+            compile.push_back(micros(start, compiled));
+            if(compile_only) continue;
+            if(native->_requires_vm_frame || !native->_code.Entry()) return 1;
             auto entry = (SQJitNativeObjectFn)native->_code.Entry();
             SQObjectPtr out;
-            if(entry(args, &out, closure) != SQ_JIT_NATIVE_RETURNED || !matches(out)) return 1;
+            auto begin_entry = Clock::now();
+            if(entry(args.data(), &out, closure) != SQ_JIT_NATIVE_RETURNED || !matches(out)) return 1;
             auto entered = Clock::now();
             for(unsigned iteration = 0; iteration < 25; ++iteration)
-                if(entry(args, &out, closure) != SQ_JIT_NATIVE_RETURNED || !matches(out)) return 1;
+                if(entry(args.data(), &out, closure) != SQ_JIT_NATIVE_RETURNED || !matches(out)) return 1;
             auto warmed = Clock::now();
-            delete native;
+            native.reset();
             auto freed = Clock::now();
-            compile.push_back(micros(start, compiled)); first.push_back(micros(compiled, entered));
+            first.push_back(micros(begin_entry, entered));
             warm.push_back(micros(entered, warmed) * 1000 / (25 * 40000));
             release.push_back(micros(warmed, freed));
         }
-        scprintf(_SC("%s\t%.3f\t%.3f\t%.3f\t%.3f\n"), name,
-            median(compile), median(first), median(warm), median(release));
+        if(rejection && !compile_only) {
+            std::fprintf(stderr, "%s: %s\n", name, rejection);
+            rejected_execution_case = true;
+        } else if(rejection) std::printf("%s\t-\trejected: %s\n", name, rejection);
+        else if(compile_only) std::printf("%s\t%.3f\tcompiled\n", name, median(compile));
+        else std::printf("%s\t%.3f\t%.3f\t%.3f\t%.3f\n", name,
+                median(compile), median(first), median(warm), median(release));
     }
     sq_close(v);
-    return 0;
+    return rejected_execution_case ? 1 : 0;
 }

@@ -13,7 +13,7 @@ SQJitWriteLog::SQJitWriteLog(SQUnsignedInteger limit, Allocate allocate, SQJitCo
       _value_size(0), _value_capacity(INLINE_SIZE), _value_epoch(0),
       _buckets(NULL), _owner_buckets(NULL), _size(0), _capacity(INLINE_SIZE),
       _epoch(0), _limit(limit < 65536 ? limit : 65536), _allocate(allocate),
-      _last_array(NULL), _last_index(-1), _ordered(true), _small_array(NULL), _small_indices(0),
+      _last_array(NULL), _last_index(-1), _ordered(true), _next_array_entry(0), _small{},
       _context(context), _previous_log(context ? context->active_logs : NULL),
       _pins(NULL), _pin_capacity(0), _pins_indexed(0), _value_pins_indexed(0), _pending_slot(NULL)
 {
@@ -223,19 +223,42 @@ SQUnsignedInteger SQJitWriteLog::Bucket(const SQObjectPtr &target, SQInteger ind
     return (SQUnsignedInteger)hash & (2 * _capacity - 1);
 }
 
-bool SQJitWriteLog::Contains(const SQObjectPtr &target, SQInteger index) const
+inline void SQJitWriteLog::AdvanceArrayEntry(SQUnsignedInteger entry)
+{
+    _next_array_entry = entry + 1 < _size ? entry + 1 : _epoch;
+}
+
+inline bool SQJitWriteLog::MatchNextArray(SQArray *array, SQInteger index)
+{
+    // Repeated sweeps often visit destinations in their original journal order.
+    // The hint is an entry index so it survives growth. Check the full identity.
+    if(_next_array_entry == _size) return false;
+    const Entry &e = _entries[_next_array_entry];
+    if(e.kind != ARRAY_INDEX || _array(e.target) != array || e.index != index) return false;
+    AdvanceArrayEntry(_next_array_entry);
+    return true;
+}
+
+bool SQJitWriteLog::Contains(const SQObjectPtr &target, SQInteger index)
 {
     if(!_buckets) {
         for(SQUnsignedInteger n = _epoch; n < _size; ++n) {
             const Entry &e = _entries[n];
-            if(e.kind == ARRAY_INDEX && _array(e.target) == _array(target) && e.index == index) return true;
+            if(e.kind == ARRAY_INDEX && _array(e.target) == _array(target) && e.index == index) {
+                AdvanceArrayEntry(n);
+                return true;
+            }
         }
         return false;
     }
     SQUnsignedInteger bucket = Bucket(target, index);
     while(_buckets[bucket]) {
-        const Entry &e = _entries[_buckets[bucket] - 1];
-        if(e.kind == ARRAY_INDEX && _array(e.target) == _array(target) && e.index == index) return true;
+        const SQUnsignedInteger n = _buckets[bucket] - 1;
+        const Entry &e = _entries[n];
+        if(e.kind == ARRAY_INDEX && _array(e.target) == _array(target) && e.index == index) {
+            AdvanceArrayEntry(n);
+            return true;
+        }
         bucket = (bucket + 1) & (2 * _capacity - 1);
     }
     return false;
@@ -342,34 +365,52 @@ SQJitWriteLog::Entry *SQJitWriteLog::Append(Kind kind, const SQObjectPtr &target
 
 bool SQJitWriteLog::RecordArray(const SQObjectPtr &target, SQInteger index)
 {
-    if(sq_type(target) != OT_ARRAY || index < 0 || index >= _array(target)->Size()) return false;
+    return sq_type(target) == OT_ARRAY && RecordArraySlot(_array(target), index);
+}
+
+SQObjectPtr *SQJitWriteLog::RecordArraySlot(SQArray *array, SQInteger index)
+{
+    if(!array || index < 0 || index >= array->Size()) return NULL;
     // Preserve the raw value, including weak references, rather than Get's
     // dereferenced value. Only elide intermediate non-owning scalar values.
-    const SQObjectPtr &old_value = _array(target)->_values[index];
-    if(!CanRelease(old_value)) return false;
+    SQObjectPtr &old_value = array->_values[index];
     // Numeric kernels repeatedly update a few elements. An exact bitset for
-    // one retained array avoids searching the undo entries on every write.
+    // two retained arrays avoids searching the undo entries on every write.
     // Owning values still need a new record to preserve displaced lifetimes.
     const uint64_t bit = index < 64 ? UINT64_C(1) << index : 0;
-    if(bit && _small_array == _array(target) && (_small_indices & bit) &&
-        !ISREFCOUNTED(sq_type(old_value))) return true;
+    if(!ISREFCOUNTED(sq_type(old_value)) && ((bit &&
+        ((_small[0].array == array && (_small[0].indices & bit)) ||
+         (_small[1].array == array && (_small[1].indices & bit)))) ||
+        MatchNextArray(array, index))) return &old_value;
+    return RecordArrayMiss(array, index, old_value, bit) ? &old_value : NULL;
+}
+
+bool SQJitWriteLog::RecordArrayMiss(SQArray *array, SQInteger index, const SQObjectPtr &old_value, uint64_t bit)
+{
+    const bool owns = ISREFCOUNTED(sq_type(old_value));
+    if(owns && !CanRelease(old_value)) return false;
     // Ascending writes to one array are provably distinct. Delay building the
     // index until that pattern breaks; streaming writes pay only undo storage.
-    bool distinct = _ordered && (!_last_array || (_last_array == _array(target) && index > _last_index));
+    SQObjectPtr target(array);
+    bool distinct = _ordered && (!_last_array || (_last_array == array && index > _last_index));
     if(!distinct) {
         _ordered = false;
         if(!EnsureIndex()) return false;
-        if(!ISREFCOUNTED(sq_type(old_value)) && Contains(target, index)) return true;
+        if(!owns && Contains(target, index)) return true;
     }
     Entry *e = Append(ARRAY_INDEX, target, index);
     if(!e) return false;
     e->old_value = old_value;
     Index(_size - 1);
-    _last_array = _array(target);
+    _last_array = array;
     _last_index = index;
     if(bit) {
-        if(_small_array != _array(target)) { _small_array = _array(target); _small_indices = 0; }
-        _small_indices |= bit;
+        if(_small[0].array == array) _small[0].indices |= bit;
+        else if(_small[1].array == array) _small[1].indices |= bit;
+        else {
+            _small[1] = _small[0];
+            _small[0] = {array, bit};
+        }
     }
     return true;
 }
@@ -381,12 +422,12 @@ bool SQJitWriteLog::RecordArraySize(const SQObjectPtr &target, SQInteger size)
     // Keep reverse replay valid across a structural change. Deduplication is
     // restricted to the interval since the last resize record.
     _epoch = _size;
+    _next_array_entry = _epoch;
     _value_epoch = _value_size;
     _last_array = NULL;
     _last_index = -1;
     _ordered = true;
-    _small_array = NULL;
-    _small_indices = 0;
+    _small[0] = _small[1] = {};
     if(_buckets) memset(_buckets, 0, 2 * _capacity * sizeof(SQUnsignedInteger));
     if(_owner_buckets) memset(_owner_buckets, 0, 2 * _capacity * sizeof(SQUnsignedInteger));
     if(_value_buckets) memset(_value_buckets, 0, 2 * _value_capacity * sizeof(SQUnsignedInteger));
@@ -626,10 +667,8 @@ void SQJitWriteLog::Rollback()
     while(heap) ReplayEntry(_entries[--heap]);
 }
 
-SQJitWriteLog *sqjit_write_log_ensure(SQInteger *slot)
+SQJitWriteLog *sqjit_write_log_create(SQInteger *slot)
 {
-    if(!slot) return NULL;
-    if(*slot) return (SQJitWriteLog *)(intptr_t)*slot;
     void *mem = sq_vm_malloc(sizeof(SQJitWriteLog));
     if(!mem) return NULL;
     SQJitWriteLog *log = new (mem) SQJitWriteLog;

@@ -4,6 +4,7 @@
 
 #include "sqpcheader.h"
 #include "sqobject.h"
+#include <memory>
 #include <stdint.h>
 #include <vector>
 
@@ -62,13 +63,14 @@ struct SQJitSiteFeedback {
     uint16_t lhs_types = 0;
     uint16_t rhs_types = 0;
     uint16_t res_types = 0;
-    uint8_t shape_count = 0; // 0..4, 5 = megamorphic
-    uint8_t call_count = 0;  // 0..4, 5 = megamorphic
-    SQJitShapeEntry shapes[SQ_JIT_FB_MAX_POLY];
-    SQJitCallEntry calls[SQ_JIT_FB_MAX_POLY];
+    uint8_t shape_count = 0; // Above SQ_JIT_FB_MAX_POLY means megamorphic.
+    uint8_t call_count = 0;  // Above SQ_JIT_FB_MAX_POLY means megamorphic.
+    std::unique_ptr<SQJitShapeEntry[]> shapes;
+    std::unique_ptr<SQJitCallEntry[]> calls;
 };
 
 struct SQJitFeedback {
+    static SQJitFeedback *TryCreate(SQInteger nparams, SQInteger ninstructions) noexcept;
     explicit SQJitFeedback(SQInteger nparams, SQInteger ninstructions);
     SQInteger sample_count = 0;
     uint64_t version = 0; // Incremented whenever any type mask or polymorphic entry widens.

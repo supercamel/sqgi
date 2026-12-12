@@ -100,6 +100,7 @@ SQTable *CreateDefaultDelegate(SQSharedState *ss,const SQRegFunction *funcz)
 void SQSharedState::Init()
 {
     _jit_class_epoch = 1;
+    _jit_member_epoch = 1;
     _scratchpad=NULL;
     _scratchpadsize=0;
 #ifndef NO_GARBAGE_COLLECTOR

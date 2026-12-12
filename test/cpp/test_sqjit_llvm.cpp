@@ -5,6 +5,7 @@
 #include "sqtable.h"
 #include "sqstring.h"
 #include "sqstdmath.h"
+#include "sqstdstring.h"
 #include "jit/sqjit_scalar_inline.h"
 #include "jit/sqjit_local_array.h"
 #include "jit/sqjit_local_graph.h"
@@ -124,10 +125,41 @@ for(local i = 0; i < 6; i++) {
               (o.direct.successes + o.frame.successes > 0));
         sq_close(v);
     }
+    // With feedback, the typed IR tier can inline this helper into read().
+    // Keep the test finite even if a decrement is misread as an add of 255.
+    {
+        SQVM *v = sq_open(128);
+        auto &ctx = sqjit_context(v->_sharedstate);
+        ctx.enabled = true; ctx.threshold = 1000;
+        ctx.trace = ctx.trace_stats = false; sqjit_observe_enable(v);
+        CHECK(run(v, _SC(R"DEC(
+            function prev_pair(x) {
+                local was = x--
+                --x
+                return was*1000 + x
+            }
+            class Counter {
+                data = null
+                constructor() { this.data = [17, 19, 21] }
+                function read(j) {
+                    if (j == 1) return this.data[j]
+                    return this.data[0] + prev_pair(j) + j
+                }
+            }
+            local a = Counter()
+            for (local i=0; i<10000; ++i) {
+                local x = 5 + (i&7)
+                if (a.read(x) != 15+1002*x) throw "signed local decrement"
+            }
+        )DEC")));
+        auto o = observe_method(v, _SC("Counter"), _SC("read"));
+        CHECK(o.compilation.backend == SQ_JIT_BACKEND_LLVM && o.frame.successes > 0);
+        sq_close(v);
+    }
     // Repeat teardown to exercise ORC artifact ownership, not just execution.
     for(int pass = 0; pass < 3; ++pass) {
         SQVM *v = sq_open(64);
-        sq_pushroottable(v);sqstd_register_mathlib(v);sq_pop(v,1);
+        sq_pushroottable(v);sqstd_register_mathlib(v);sqstd_register_stringlib(v);sq_pop(v,1);
         auto &ctx = sqjit_context(v->_sharedstate);
         ctx.enabled = pass != 0; ctx.threshold = 1; ctx.precise_exits = false;
         ctx.trace = ctx.trace_stats = false; sqjit_observe_enable(v);
@@ -933,9 +965,9 @@ class_weak<-RootValue.weakref();RootValue=null;
         if(ctx.enabled){
             CHECK(run(v,_SC("function invalid_loop(t,n){for(local i=0;i<n;i++)t.count=t.count+1;return t.count;}invalid_state <- {count=0};invalid_loop(invalid_state,3);")));
             SQObjectPtr f;CHECK(_table(v->_roottable)->Get(SQObjectPtr(SQString::Create(v->_sharedstate,_SC("invalid_loop"))),f));
-            auto jit=_closure(f)->_function->_jit;CHECK(jit && jit->_loop_code.Entry());
-            if(jit && jit->_loop_code.Entry()) {
-                jit->_loop_code.SetStub((void*)&invalid_loop_exit);
+            auto jit=_closure(f)->_function->_jit;CHECK(jit && jit->_first_loop.code.Entry());
+            if(jit && jit->_first_loop.code.Entry()) {
+                jit->_first_loop.code.SetStub((void*)&invalid_loop_exit);
                 CHECK(run(v,_SC("local caught=false;try{invalid_loop(invalid_state,3);}catch(e){caught=true;}if(!caught || invalid_state.count!=100)throw \"invalid continuation replayed effects\";")));
             }
         }
@@ -1131,6 +1163,42 @@ if("abc".find("b") != 999) { string_delegate.find = saved_find; throw "string de
 string_delegate.find = saved_find;
 if("abc".find("b") != 1) throw "string delegate restore";
 // LLVM local string compiler pass tests (inline + heap growth, inlined helper, delegate & binding guards)
+function llvm_find_index(s, needle, start) {
+    local at = s.find(needle, start);
+    if(at == -1) return 98;
+    if(at == null) return 97;
+    at--;
+    if(at == null) return 96;
+    return at;
+}
+function llvm_find_truth(s) {
+    local at = s.find("a");
+    if(at) return 1;
+    if(!at) return 2;
+    return 3;
+}
+function llvm_find_join(s, fallback) {
+    local at = s.find("a");
+    local value = at == null ? fallback : at;
+    if(value == null) return 96;
+    return value;
+}
+function llvm_split_length(s, sep) {
+    local parts = split(s, sep);
+    return parts.len()*100 + parts.join("-").len();
+}
+for(local m = 0; m < 4; m++) {
+    if(llvm_find_index("ab","a",0) != -1 || llvm_find_index("ab","z",0) != 97 ||
+       llvm_find_index("a\x00bc","bc",0) != 97 || llvm_find_index("a\x00bc","bc",2) != 1 ||
+       llvm_find_index("abc","b\x00x",0) != 0 || llvm_find_index("abc","\x00",2) != 1)
+        throw "find null, decrement or NUL boundary";
+    if(llvm_find_truth("ab") != 2 || llvm_find_truth("ba") != 1 || llvm_find_truth("b") != 2)
+        throw "find truthiness";
+    if(llvm_find_join("a", -1) != 0 || llvm_find_join("ba", -1) != 1 ||
+       llvm_find_join("b", -1) != -1) throw "find with negative fallback";
+    if(llvm_split_length("a,b\x00,c",",") != 203 || llvm_split_length("\x00,c",",;") != 0 ||
+       llvm_split_length("a\x00bc","b") != 101) throw "split NUL boundary";
+}
 function llvm_str_concat_heap(n) {
     local frags = ["abcdefghij", "klmnopqrst", "0123456789", "ABCDEFGHIJ"];
     local total = 0;
@@ -1375,6 +1443,11 @@ table_delegate.len = saved_tlen;
 if(llvm_str_tbl_churn(6) != 582) throw "llvm_str_tbl_churn delegate restore";
 )optkernels")));
         if(ctx.enabled){
+            for(auto name : {_SC("llvm_find_index"), _SC("llvm_find_truth"),
+                             _SC("llvm_find_join"), _SC("llvm_split_length")}) {
+                auto o = observation(v, name);
+                CHECK(o.compilation.compiled && o.direct.successes + o.frame.successes > 0);
+            }
             for(auto name : {_SC("short_circuit_neg_float"), _SC("math_dload_helper"), _SC("math_inline_caller"), _SC("local_array_comparith"), _SC("fixed_array_sieve"), _SC("bitwise_and_not"), _SC("self_rec_fib"), _SC("self_rec_tak"), _SC("multi_float_vectors"), _SC("outer_closure_apply"), _SC("string_byte_hash"), _SC("string_param_glob"), _SC("string_param_at"), _SC("llvm_str_concat_heap"), _SC("llvm_str_case_slice"), _SC("llvm_str_glob_caller"), _SC("llvm_str_iarr_vm"), _SC("llvm_rec_cursor_parse"), _SC("llvm_sub_parse_driver"), _SC("llvm_sub_tak_driver"), _SC("llvm_str_tbl_churn"), _SC("llvm_str_tbl_mut_grow")}) {
                 auto o = observation(v, name);
                 CHECK(o.compilation.compiled && o.direct.successes + o.frame.successes > 0);

@@ -2,6 +2,7 @@
 #include "sqfuncproto.h"
 #include "sqbytecode.h"
 #include "sqjit_leaf.h"
+#include "sqjit_platform.h"
 #include "sqjit_numeric_ops.h"
 #include <set>
 
@@ -20,10 +21,10 @@ static SQJitLeafValue literal(SQFunctionProto *p, SQInteger index)
     return result;
 }
 
-bool SQJitLeafPlan::Eligible(SQFunctionProto *p, bool scalar_loops)
+bool SQJitLeafPlan::Eligible(SQFunctionProto *p, bool scalar_loops, bool read_captures)
 {
     if(!p || p->_bgenerator || p->_varparams || (!scalar_loops && p->_ndefaultparams) ||
-        (!scalar_loops && p->_noutervalues) || (scalar_loops && p->_noutervalues > 8) ||
+        (!scalar_loops && !read_captures && p->_noutervalues) || p->_noutervalues > 8 ||
         p->_stacksize <= 0 || p->_stacksize > (scalar_loops ? MAX_SCALAR_SLOTS : MAX_SLOTS) || p->_nparameters < 1 ||
         p->_nparameters > MAX_PARAMETERS || p->_nparameters > p->_stacksize ||
         p->_ninstructions <= 0 || p->_ninstructions > (scalar_loops ? MAX_SCALAR_INSTRUCTIONS : MAX_INSTRUCTIONS)) return false;
@@ -33,10 +34,16 @@ bool SQJitLeafPlan::Eligible(SQFunctionProto *p, bool scalar_loops)
         if(!f.valid || f.reads.test(0) || f.writes.test(0) ||
             (f.target >= 0 && ((!scalar_loops && f.target <= ip) || f.target >= p->_ninstructions))) return false;
         switch(i.op) {
+        case SQJIT_OP_CAUGHT:
+            if(!scalar_loops) return false;
+            break;
         case SQJIT_OP_INPUT_LOAD:
             if(!scalar_loops || i._arg1<0 || i._arg1>=128 || !scalar((SQJitSlotKind)i._arg3))return false;
             break;
         case SQJIT_OP_TOFLOAT: if(!scalar_loops) return false; break;
+        case SQJIT_OP_CELL_GET: case SQJIT_OP_CELL_SET:
+            if(!scalar_loops || i._arg2 < p->_nparameters) return false;
+            break;
         case SQJIT_OP_VECTOR_APPEND:case SQJIT_OP_VECTOR_LEN:
         case SQJIT_OP_VECTOR_SET:case SQJIT_OP_VECTOR_ALLOC:
             if(!scalar_loops)return false;break;
@@ -61,11 +68,15 @@ bool SQJitLeafPlan::Eligible(SQFunctionProto *p, bool scalar_loops)
         case _OP_DIV: case _OP_MOD: case _OP_NEG: case _OP_EQ: case _OP_NE:
         case _OP_CMP: case _OP_JCMP: case _OP_JZ: case _OP_JMP: case _OP_RETURN:
             break;
-        case _OP_INCL: case _OP_PINCL: case _OP_AND: case _OP_OR:
+        case _OP_INCL: case _OP_PINCL:
+            if(!scalar_loops && !SQJIT_HAS_X64_NATIVE) return false;
+            if(i.op == _OP_PINCL && i._arg0 >= p->_stacksize) return false;
+            break;
+        case _OP_AND: case _OP_OR:
         case _OP_BITW: case _OP_BWNOT: case _OP_NOT:
             if(!scalar_loops) return false; break;
         case _OP_GETOUTER:
-            if(!scalar_loops || i._arg1 < 0 || i._arg1 >= p->_noutervalues) return false;
+            if((!scalar_loops && !read_captures) || i._arg1 < 0 || i._arg1 >= p->_noutervalues) return false;
             break;
         case _OP_LOADFLOAT: if(sizeof(SQFloat) != sizeof(SQInt32)) return false; break;
         case _OP_LOAD: if(!scalar(literal(p, i._arg1).kind)) return false; break;
@@ -82,7 +93,7 @@ bool SQJitLeafPlan::Build(SQFunctionProto *p, const std::vector<SQJitSlotKind> &
                           const std::vector<SQJitSlotKind> &outers)
 {
     instructions.clear(); return_kind = SQ_JIT_SLOT_UNKNOWN; mixed_returns = false;
-    if(!Eligible(p, scalar_loops) || arguments.size() != (size_t)p->_nparameters ||
+    if(!Eligible(p, scalar_loops, !outers.empty()) || arguments.size() != (size_t)p->_nparameters ||
        (SQInteger)outers.size() != p->_noutervalues) return false;
     SQBytecodeAnalysis analysis;
     if(!analysis.Build(p->_instructions, p->_ninstructions, p->_stacksize)) return false;
@@ -125,7 +136,19 @@ bool SQJitLeafPlan::Build(SQFunctionProto *p, const std::vector<SQJitSlotKind> &
         const SQBytecodeFacts &facts = analysis.facts[ip];
         auto set = [&](SQInteger dst, SQJitLeafValue value) { state[dst] = value; node.result = value.kind; };
         switch(i.op) {
+        case SQJIT_OP_CAUGHT:
+            if(!scalar(state[i._arg0].kind)) return false;
+            break;
         case SQJIT_OP_INPUT_LOAD:set(i._arg0,SQJitLeafValue((SQJitSlotKind)i._arg3));break;
+        case SQJIT_OP_CELL_GET: case SQJIT_OP_CELL_SET:
+            if(state[i._arg1].kind != SQ_JIT_SLOT_INT ||
+                (i.op == SQJIT_OP_CELL_SET && state[i._arg0].kind != SQ_JIT_SLOT_INT)) return false;
+            for(SQInteger n=i._arg2;n<i._arg2+i._arg3;++n) {
+                if(state[n].kind != SQ_JIT_SLOT_INT) return false;
+                if(i.op == SQJIT_OP_CELL_SET) state[n].constant = false;
+            }
+            if(i.op == SQJIT_OP_CELL_GET) set(i._arg0,SQJitLeafValue(SQ_JIT_SLOT_INT));
+            break;
         case SQJIT_OP_TOFLOAT:
             if(!scalar(state[i._arg1].kind))return false;
             set(i._arg0,SQJitLeafValue(SQ_JIT_SLOT_FLOAT));break;
@@ -198,13 +221,18 @@ bool SQJitLeafPlan::Build(SQFunctionProto *p, const std::vector<SQJitSlotKind> &
             if(i.op == _OP_MOD && result != SQ_JIT_SLOT_INT) return false;
             set(i._arg0, SQJitLeafValue(result)); break;
         }
-        case _OP_INCL: case _OP_PINCL:
-            if(state[i._arg1].kind != SQ_JIT_SLOT_INT) return false;
+        case _OP_INCL: case _OP_PINCL: {
+            const SQJitSlotKind kind = state[i._arg1].kind;
+            if(kind != SQ_JIT_SLOT_INT && (scalar_loops || kind != SQ_JIT_SLOT_FLOAT)) return false;
             if(i.op == _OP_PINCL) set(i._arg0, state[i._arg1]);
-            set(i._arg1, SQJitLeafValue(SQ_JIT_SLOT_INT)); break;
-        case _OP_NEG:
-            if(scalar_loops ? !numeric(state[i._arg1].kind) : state[i._arg1].kind != SQ_JIT_SLOT_INT) return false;
-            set(i._arg0, SQJitLeafValue(state[i._arg1].kind)); break;
+            set(i._arg1, SQJitLeafValue(kind));
+            break;
+        }
+        case _OP_NEG: {
+            const SQJitSlotKind kind = state[i._arg1].kind;
+            if(!numeric(kind) || (kind == SQ_JIT_SLOT_FLOAT && !scalar_loops && !SQJIT_HAS_X64_NATIVE)) return false;
+            set(i._arg0, SQJitLeafValue(kind)); break;
+        }
         case _OP_BITW:
             if(state[i._arg2].kind != SQ_JIT_SLOT_INT || state[i._arg1].kind != SQ_JIT_SLOT_INT ||
                (i._arg3 != BW_AND && i._arg3 != BW_OR && i._arg3 != BW_XOR &&

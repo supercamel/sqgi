@@ -1,0 +1,2362 @@
+{
+  "metadata": {
+    "runtimes": {
+      "sqgi": {
+        "binary": "<builds>/2026-12-12-float-dispatch/x64/sqgi",
+        "sha256": "6403bfe2191082f1abd52e61122aa1c9f561c1327a4ee727db67bc3d11618e11",
+        "integer_bytes": 8,
+        "float_bytes": 8,
+        "build": {
+          "CMAKE_BUILD_TYPE": "Release",
+          "CMAKE_CXX_COMPILER": "/usr/bin/c++",
+          "CMAKE_CXX_FLAGS": "",
+          "CMAKE_CXX_FLAGS_RELEASE": "-O3 -DNDEBUG",
+          "CMAKE_CXX_FLAGS_RELWITHDEBINFO": "-O2 -g -DNDEBUG",
+          "SQGI_BYTECODE_JIT_BACKEND": "AUTO",
+          "SQGI_ENABLE_ASAN": "OFF",
+          "SQGI_ENABLE_LTO": "OFF",
+          "SQGI_PGO_DIRECTORY": "<builds>/2026-12-12-float-dispatch/x64/profiles",
+          "SQGI_PGO_MODE": "OFF",
+          "SQGI_THREADED_DISPATCH": "OFF",
+          "SQ_ENABLE_JIT": "ON"
+        },
+        "profile_identity": null
+      },
+      "sqgi_baseline": {
+        "binary": "<builds>/2026-12-12-float-dispatch/llvm/sqgi",
+        "sha256": "6ed031543a16ef475a4281ed4cf426815a59b96c3a76a4c4a5d89f95ed6cfd0b",
+        "integer_bytes": 8,
+        "float_bytes": 8,
+        "build": {
+          "CMAKE_BUILD_TYPE": "Release",
+          "CMAKE_CXX_COMPILER": "/usr/bin/c++",
+          "CMAKE_CXX_FLAGS": "",
+          "CMAKE_CXX_FLAGS_RELEASE": "-O3 -DNDEBUG",
+          "CMAKE_CXX_FLAGS_RELWITHDEBINFO": "-O2 -g -DNDEBUG",
+          "SQGI_BYTECODE_JIT_BACKEND": "LLVM",
+          "SQGI_ENABLE_ASAN": "OFF",
+          "SQGI_ENABLE_LTO": "OFF",
+          "SQGI_PGO_DIRECTORY": "<builds>/2026-12-12-float-dispatch/llvm/profiles",
+          "SQGI_PGO_MODE": "OFF",
+          "SQGI_THREADED_DISPATCH": "OFF",
+          "SQ_ENABLE_JIT": "ON"
+        },
+        "profile_identity": null
+      },
+      "node": {
+        "binary": "~/.nvm/versions/node/v26.14.0/bin/node",
+        "version": "v26.14.0"
+      },
+      "gjs": {
+        "binary": "/usr/bin/gjs",
+        "version": "gjs 1.80.2",
+        "mode": "module"
+      },
+      "python": {
+        "binary": "~/miniconda3/bin/python3",
+        "version": "Python 3.12.2"
+      },
+      "cpp": {
+        "binary": "<builds>/2026-12-12-float-dispatch/x64/sqgi_bench_cpp_kernels",
+        "sha256": "68ee886d3113a7d4adc44d275bb8e831783c346b0365a2466fd3b583cf33b2c8",
+        "compiler": "GCC 13.3.0",
+        "target_flags": "-O3 -fno-fast-math -ffp-contract=off -march=native",
+        "build": {
+          "CMAKE_BUILD_TYPE": "Release",
+          "CMAKE_CXX_COMPILER": "/usr/bin/c++",
+          "CMAKE_CXX_FLAGS": "",
+          "CMAKE_CXX_FLAGS_RELEASE": "-O3 -DNDEBUG",
+          "CMAKE_CXX_FLAGS_RELWITHDEBINFO": "-O2 -g -DNDEBUG",
+          "SQGI_BYTECODE_JIT_BACKEND": "AUTO",
+          "SQGI_ENABLE_ASAN": "OFF",
+          "SQGI_ENABLE_LTO": "OFF",
+          "SQGI_PGO_DIRECTORY": "<builds>/2026-12-12-float-dispatch/x64/profiles",
+          "SQGI_PGO_MODE": "OFF",
+          "SQGI_THREADED_DISPATCH": "OFF",
+          "SQ_ENABLE_JIT": "ON"
+        },
+        "integer_bytes": 8,
+        "float_bytes": 8,
+        "representation": "typed fixed fields/arrays; unordered_map string keys; growing vector"
+      }
+    },
+    "platform": "Linux-7.0.0-44-generic-x86_64-with-glibc2.39",
+    "runs": 6,
+    "iterations": 80000,
+    "warmups": 5,
+    "threshold": 1000,
+    "jit": 1,
+    "cpu": 2,
+    "suite": "kernels",
+    "seed": 17,
+    "started_utc": "2026-12-12T09:46:11.371838+00:00",
+    "load_average_start": [
+      1.89208984375,
+      0.62109375,
+      0.6005859375
+    ],
+    "source_hashes": {
+      "benchmarks/harnesses/sqgi_runner.nut": "93ec1ab5e6338802219727262faf227ae35a3274c7d02c567e120948f5470657",
+      "benchmarks/harnesses/js_runner.js": "7b1fa997b04aad79ef3a9b2caef2d8fcc7cc2c4243bc6b3fb1a2e43ac9f3cab5",
+      "benchmarks/harnesses/python_runner.py": "971becb10710dede26a2364633b68bb30a6b4134e1f967322919f86a42ff3f63",
+      "benchmarks/harnesses/cpp_runner.cpp": "dcab3869ddae34ef6cebe8bdb5ac5b4cd6b4cd6781de47fc9c50966b4a6df5ba",
+      "tools/generate_benchmark_registry.py": "1a5561fe7e9c0e4bacb12b51815f311fda89a3b078f4f45ec947552a020361d6",
+      "tools/benchmark_kernels.py": "f1106d93b68dec01776a006279cc06ecdae76a9598069c5afa41995bf16ba3b1",
+      "benchmarks/manifest.json": "2897aa813f1e08855f2542df0440657dd69386daff9638d8c0d03ffee97959f4",
+      "benchmarks/harnesses/load_cases.nut": "bf90c6c00af381ac2f2bd7bd410855285b55365cf39ef930e907123a06952220",
+      "benchmarks/cases/stereo_dynamics/stereo_dynamics.nut": "35a26a09b3aa803b78c7194342fa448a41c9ce8cc6ca4788012a5662fba81617",
+      "benchmarks/cases/stereo_dynamics/stereo_dynamics.js": "9e9c6f5e302e58faf6da17fb2a2c4af5c76dd9e9f2491f6a5243cee162377409",
+      "benchmarks/cases/stereo_dynamics/stereo_dynamics.py": "f05dafb4635bf611d86dc04518fe8b279f0e3d85ebdc520442ea136f4d6f5eae",
+      "benchmarks/cases/stereo_dynamics/stereo_dynamics.hpp": "ee110c15c1cdaf16ba49ea68d8ea0e156a180d5388102dbdb47152879727e960",
+      "benchmarks/cases/brush_history/brush_history.nut": "595a3cabe66e75d494070a4323619de3bf57223eeaecf700ec9b3c0bc7e1b731",
+      "benchmarks/cases/brush_history/brush_history.js": "ead168f79d7b03f74e42d675b391a0103ac4d96536ddf4dbdd4b43f82dae989d",
+      "benchmarks/cases/brush_history/brush_history.py": "8912c530764beaddc45eb4cfc3fd524514e66cd582ab3728742e55ca8f5a43d9",
+      "benchmarks/cases/brush_history/brush_history.hpp": "5f6fd518b96951ae455ce0df4cd316e493f94742550a9ab0ba8dd2b51aad0480",
+      "benchmarks/cases/sensor_bank/sensor_bank.nut": "585926deca1ff086525d5998702db0ce67d7d5df3492b41cdd96e2e40dac69d4",
+      "benchmarks/cases/sensor_bank/sensor_bank.js": "7269e6ef49c8fcddd5abf4ddd2a619a4827eeea0e611beb1f9893db1b94d2c1d",
+      "benchmarks/cases/sensor_bank/sensor_bank.py": "8680580073f477284d74444759a7b162bfcd10b492f8c864e83ea10a1f696f4e",
+      "benchmarks/cases/sensor_bank/sensor_bank.hpp": "a3907566d3bcd73bc75637155152f117a6f9454548792da1430af46c05c9e5d3",
+      "benchmarks/cases/tariff_switch/tariff_switch.nut": "fd2a518fa0e4f73d57c06068f7f26fb930c9d9d3388441217f8ec6c4dc5bb2cf",
+      "benchmarks/cases/tariff_switch/tariff_switch.js": "1b095567def6d2bfd4e20bce7e64a51f02036a18158c26446cb7ed82d077cb80",
+      "benchmarks/cases/tariff_switch/tariff_switch.py": "6f2611b5b49bd2089cd28a46c3a37a806b16f982f3101df6b5ec29561b8b6f2b",
+      "benchmarks/cases/tariff_switch/tariff_switch.hpp": "9e03379e1f820398f489bf6fa1ccb162582aeb8e7641b49b5dd8fc386c457d09",
+      "benchmarks/cases/curve_length/curve_length.nut": "22f691c149506b8282874570fba62cf784d7266a50765941a69c400bd715e872",
+      "benchmarks/cases/curve_length/curve_length.js": "9951def4e358b1c2464fd92d4c9e8d8337809014cf1fa70b5b3c53dd299145c5",
+      "benchmarks/cases/curve_length/curve_length.py": "5da82f55a6d980592c81be69044406bd45ec674d4fef82c07325b33dac1fcc24",
+      "benchmarks/cases/curve_length/curve_length.hpp": "4333406ff8b81b93146136e73ac77c10da4642777552731a1f50c4f8557c683f",
+      "benchmarks/cases/spring_ring/spring_ring.nut": "a4581c914db0bd75fcfdb09f75fb610bcce48b78a4679ef1f0122888b61b45a2",
+      "benchmarks/cases/spring_ring/spring_ring.js": "6f19ba00d803dec9a25b69a11a85385c35b63a449daa2ad76411c1a2790d4164",
+      "benchmarks/cases/spring_ring/spring_ring.py": "07fa6c2b731f2fa6a4a4cbfc574de617c428bd6f1d7a439081cb92a66b71b665",
+      "benchmarks/cases/spring_ring/spring_ring.hpp": "042e62743d7a5149f6f5125a37cd2d3840ed3adc471b9b606ec837f2e43cd4ba",
+      "benchmarks/cases/kinematic_arm/kinematic_arm.nut": "4e44758f8a9a1037f0de703c1546d5e9b9df0f9b968129345eb575156648bb8b",
+      "benchmarks/cases/kinematic_arm/kinematic_arm.js": "9b7cb7d42690328eb2c0de8c64c0902c0af59ead1c9d2f201aa7fd74a8699d01",
+      "benchmarks/cases/kinematic_arm/kinematic_arm.py": "1169b0cb8f70af376e96907931d7f5d259c1c05ae21f6613c5bdc9705512bf30",
+      "benchmarks/cases/kinematic_arm/kinematic_arm.hpp": "b927a20402ea6bc3d07e4dd45ba082b80f00dac8be18b98b7474f7c4f6e43251",
+      "benchmarks/cases/parcel_batches/parcel_batches.nut": "5410a194e357736e0e13168b842dbfaa754e897c0491a9fe2081bf23a112cf93",
+      "benchmarks/cases/parcel_batches/parcel_batches.js": "932e14a758b658bd141b3eed28ba934876b35ec724f11f23730b9c3dd456a44b",
+      "benchmarks/cases/parcel_batches/parcel_batches.py": "9563cea5402dfd6824b151883d540e3cb644a1bb38f7ffe47759472668066f31",
+      "benchmarks/cases/parcel_batches/parcel_batches.hpp": "c20cda2d8d7833d6c71a53ed3f008224e910ec282eea2b579a20bfd8b7a37225"
+    },
+    "order": "rotating runtime order, one fresh process per runtime per round",
+    "kernel_set": "steps",
+    "cpu_frequency": {
+      "cpuinfo_max_freq": "4800000",
+      "scaling_governor": "powersave"
+    },
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-12700",
+    "finished_utc": "2026-12-12T09:47:25.669337+00:00",
+    "load_average_end": [
+      1.642578125,
+      0.89599609375,
+      0.7060546875
+    ]
+  },
+  "completed_rounds": 6,
+  "medians": {
+    "stereo_dynamics": {
+      "sqgi": 0.1387625,
+      "sqgi_baseline": 0.3977125,
+      "node": 0.0077685689999999995,
+      "gjs": 0.031843750000000004,
+      "python": 0.820719706,
+      "cpp": 0.003940144
+    },
+    "brush_history": {
+      "sqgi": 0.882444,
+      "sqgi_baseline": 0.15289350000000002,
+      "node": 0.0146775315,
+      "gjs": 0.01360625,
+      "python": 0.338037,
+      "cpp": 0.0021766370000000004
+    },
+    "sensor_bank": {
+      "sqgi": 0.148756,
+      "sqgi_baseline": 0.18964999999999999,
+      "node": 0.008948356,
+      "gjs": 0.03975625,
+      "python": 0.38892472499999997,
+      "cpp": 0.0051155565
+    },
+    "tariff_switch": {
+      "sqgi": 0.19895649999999998,
+      "sqgi_baseline": 0.036688,
+      "node": 0.0019341565,
+      "gjs": 0.00829375,
+      "python": 0.151521125,
+      "cpp": 0.00177255
+    },
+    "curve_length": {
+      "sqgi": 0.45986899999999997,
+      "sqgi_baseline": 0.8517939999999999,
+      "node": 0.19693454999999999,
+      "gjs": 0.75886875,
+      "python": 12.634450768499999,
+      "cpp": 0.0953643625
+    },
+    "spring_ring": {
+      "sqgi": 0.47348100000000004,
+      "sqgi_baseline": 0.1401125,
+      "node": 0.051948456000000004,
+      "gjs": 0.121525,
+      "python": 1.830452325,
+      "cpp": 0.0046066685
+    },
+    "kinematic_arm": {
+      "sqgi": 0.2521185,
+      "sqgi_baseline": 0.1361,
+      "node": 0.038309125,
+      "gjs": 0.08245625,
+      "python": 1.3914235245,
+      "cpp": 0.028320194
+    },
+    "parcel_batches": {
+      "sqgi": 0.17365,
+      "sqgi_baseline": 0.0383875,
+      "node": 0.0061003815,
+      "gjs": 0.01425,
+      "python": 0.25834189399999996,
+      "cpp": 0.0017435375
+    }
+  },
+  "sqgi_over_other_time": {
+    "stereo_dynamics": {
+      "sqgi_baseline": 0.3489015306282805,
+      "node": 17.862041258821286,
+      "gjs": 4.357605495583906,
+      "python": 0.16907416622941426,
+      "cpp": 35.21762148794562
+    },
+    "brush_history": {
+      "sqgi_baseline": 5.771625347055303,
+      "node": 60.122098869281935,
+      "gjs": 64.85578318787321,
+      "python": 2.6104953008102667,
+      "cpp": 405.4162453362687
+    },
+    "sensor_bank": {
+      "sqgi_baseline": 0.7843712101239125,
+      "node": 16.623835707922215,
+      "gjs": 3.7417009904103127,
+      "python": 0.3824801830225631,
+      "cpp": 29.0791431978124
+    },
+    "tariff_switch": {
+      "sqgi_baseline": 5.422931203663323,
+      "node": 102.86473716061755,
+      "gjs": 23.988726450640538,
+      "python": 1.3130611325648485,
+      "cpp": 112.24309610448223
+    },
+    "curve_length": {
+      "sqgi_baseline": 0.5398828824809755,
+      "node": 2.335136216575507,
+      "gjs": 0.6059928017855525,
+      "python": 0.03639802065211554,
+      "cpp": 4.822231155794703
+    },
+    "spring_ring": {
+      "sqgi_baseline": 3.37929164064591,
+      "node": 9.114438357898452,
+      "gjs": 3.8961612836864847,
+      "python": 0.2586688511540447,
+      "cpp": 102.78165229384317
+    },
+    "kinematic_arm": {
+      "sqgi_baseline": 1.8524504041146217,
+      "node": 6.581160493746595,
+      "gjs": 3.057603274463731,
+      "python": 0.18119465106111193,
+      "cpp": 8.902428422630157
+    },
+    "parcel_batches": {
+      "sqgi_baseline": 4.5236079452946925,
+      "node": 28.465432858584336,
+      "gjs": 12.185964912280701,
+      "python": 0.6721712739320554,
+      "cpp": 99.59636658230752
+    }
+  },
+  "summary": {
+    "sqgi_baseline": {
+      "steps": {
+        "count": 8,
+        "geometric_mean": 1.8392433342046977,
+        "median": 2.615871022380266,
+        "wins": 3,
+        "ties": 0
+      }
+    },
+    "node": {
+      "steps": {
+        "count": 8,
+        "geometric_mean": 17.103231467111524,
+        "median": 17.242938483371752,
+        "wins": 0,
+        "ties": 0
+      }
+    },
+    "gjs": {
+      "steps": {
+        "count": 8,
+        "geometric_mean": 6.216948823857867,
+        "median": 4.1268833896351955,
+        "wins": 1,
+        "ties": 0
+      }
+    },
+    "python": {
+      "steps": {
+        "count": 8,
+        "geometric_mean": 0.3553388231700099,
+        "median": 0.32057451708830387,
+        "wins": 6,
+        "ties": 0
+      }
+    },
+    "cpp": {
+      "steps": {
+        "count": 8,
+        "geometric_mean": 46.122703129183435,
+        "median": 67.40699403512657,
+        "wins": 0,
+        "ties": 0
+      }
+    }
+  },
+  "spread": {
+    "stereo_dynamics": {
+      "sqgi": {
+        "min": 0.137425,
+        "max": 0.146287,
+        "relative_range": 0.06386451671020635
+      },
+      "sqgi_baseline": {
+        "min": 0.396575,
+        "max": 0.4141,
+        "relative_range": 0.044064493824056354
+      },
+      "node": {
+        "min": 0.007682712,
+        "max": 0.063439625,
+        "relative_range": 7.177243711164824
+      },
+      "gjs": {
+        "min": 0.0316625,
+        "max": 0.0338625,
+        "relative_range": 0.0690873405299311
+      },
+      "python": {
+        "min": 0.797698425,
+        "max": 0.859240775,
+        "relative_range": 0.0749858320082788
+      },
+      "cpp": {
+        "min": 0.003938825,
+        "max": 0.004200675,
+        "relative_range": 0.06645696197905461
+      }
+    },
+    "brush_history": {
+      "sqgi": {
+        "min": 0.878313,
+        "max": 0.929975,
+        "relative_range": 0.0585442249026567
+      },
+      "sqgi_baseline": {
+        "min": 0.152575,
+        "max": 0.160263,
+        "relative_range": 0.05028336718042297
+      },
+      "node": {
+        "min": 0.014196775,
+        "max": 0.015400813,
+        "relative_range": 0.08203273145760234
+      },
+      "gjs": {
+        "min": 0.01235,
+        "max": 0.0140875,
+        "relative_range": 0.1276986678915939
+      },
+      "python": {
+        "min": 0.334662475,
+        "max": 0.354921575,
+        "relative_range": 0.0599316051201495
+      },
+      "cpp": {
+        "min": 0.002128337,
+        "max": 0.002320788,
+        "relative_range": 0.08841667214147315
+      }
+    },
+    "sensor_bank": {
+      "sqgi": {
+        "min": 0.147638,
+        "max": 0.161137,
+        "relative_range": 0.09074591949232308
+      },
+      "sqgi_baseline": {
+        "min": 0.1852,
+        "max": 0.193525,
+        "relative_range": 0.04389665172686528
+      },
+      "node": {
+        "min": 0.005787338,
+        "max": 0.03604045,
+        "relative_range": 3.3808569976429195
+      },
+      "gjs": {
+        "min": 0.0388875,
+        "max": 0.0407625,
+        "relative_range": 0.04716239584970921
+      },
+      "python": {
+        "min": 0.378659375,
+        "max": 0.400837063,
+        "relative_range": 0.057023085894063366
+      },
+      "cpp": {
+        "min": 0.005070313,
+        "max": 0.005439487,
+        "relative_range": 0.07216692846614046
+      }
+    },
+    "tariff_switch": {
+      "sqgi": {
+        "min": 0.197288,
+        "max": 0.207138,
+        "relative_range": 0.04950830960536599
+      },
+      "sqgi_baseline": {
+        "min": 0.035125,
+        "max": 0.038462,
+        "relative_range": 0.09095617095508067
+      },
+      "node": {
+        "min": 0.001886413,
+        "max": 0.002088,
+        "relative_range": 0.10422476154333946
+      },
+      "gjs": {
+        "min": 0.0082125,
+        "max": 0.008575,
+        "relative_range": 0.04370761115297663
+      },
+      "python": {
+        "min": 0.149748425,
+        "max": 0.162524412,
+        "relative_range": 0.08431818995536111
+      },
+      "cpp": {
+        "min": 0.001703875,
+        "max": 0.001871513,
+        "relative_range": 0.09457448308933453
+      }
+    },
+    "curve_length": {
+      "sqgi": {
+        "min": 0.457937,
+        "max": 0.491387,
+        "relative_range": 0.07273810585188399
+      },
+      "sqgi_baseline": {
+        "min": 0.805588,
+        "max": 0.992325,
+        "relative_range": 0.21922788843311888
+      },
+      "node": {
+        "min": 0.1938119,
+        "max": 0.20531875,
+        "relative_range": 0.058429818434601676
+      },
+      "gjs": {
+        "min": 0.7552625,
+        "max": 0.7936125,
+        "relative_range": 0.05053574811191014
+      },
+      "python": {
+        "min": 12.471149487,
+        "max": 13.060151375,
+        "relative_range": 0.04661871725112816
+      },
+      "cpp": {
+        "min": 0.095221975,
+        "max": 0.099922388,
+        "relative_range": 0.0492889888505258
+      }
+    },
+    "spring_ring": {
+      "sqgi": {
+        "min": 0.471438,
+        "max": 0.497237,
+        "relative_range": 0.05448793087790209
+      },
+      "sqgi_baseline": {
+        "min": 0.13635,
+        "max": 0.1422,
+        "relative_range": 0.04175216344009274
+      },
+      "node": {
+        "min": 0.047135688,
+        "max": 0.0563476,
+        "relative_range": 0.17732792674338568
+      },
+      "gjs": {
+        "min": 0.1201875,
+        "max": 0.128025,
+        "relative_range": 0.06449290269491872
+      },
+      "python": {
+        "min": 1.81709415,
+        "max": 1.890821875,
+        "relative_range": 0.0402784186143718
+      },
+      "cpp": {
+        "min": 0.004558175,
+        "max": 0.004785037,
+        "relative_range": 0.04924643481509458
+      }
+    },
+    "kinematic_arm": {
+      "sqgi": {
+        "min": 0.249963,
+        "max": 0.2603,
+        "relative_range": 0.04100056124401813
+      },
+      "sqgi_baseline": {
+        "min": 0.133087,
+        "max": 0.1386,
+        "relative_range": 0.04050698016164578
+      },
+      "node": {
+        "min": 0.03759985,
+        "max": 0.03977675,
+        "relative_range": 0.05682458161077818
+      },
+      "gjs": {
+        "min": 0.0820125,
+        "max": 0.0863125,
+        "relative_range": 0.052148866823315376
+      },
+      "python": {
+        "min": 1.361594563,
+        "max": 1.494968375,
+        "relative_range": 0.09585421667204254
+      },
+      "cpp": {
+        "min": 0.028265175,
+        "max": 0.029921375,
+        "relative_range": 0.05848123780508001
+      }
+    },
+    "parcel_batches": {
+      "sqgi": {
+        "min": 0.172325,
+        "max": 0.181938,
+        "relative_range": 0.05535847970054698
+      },
+      "sqgi_baseline": {
+        "min": 0.036263,
+        "max": 0.039413,
+        "relative_range": 0.08205796157603387
+      },
+      "node": {
+        "min": 0.005796038,
+        "max": 0.006627213,
+        "relative_range": 0.1362496755325876
+      },
+      "gjs": {
+        "min": 0.0142375,
+        "max": 0.015775,
+        "relative_range": 0.10789473684210531
+      },
+      "python": {
+        "min": 0.256645425,
+        "max": 0.275270038,
+        "relative_range": 0.0720928871102881
+      },
+      "cpp": {
+        "min": 0.00167455,
+        "max": 0.00211475,
+        "relative_range": 0.2524752120330076
+      }
+    }
+  },
+  "samples": {
+    "stereo_dynamics": {
+      "sqgi": [
+        0.146287,
+        0.139437,
+        0.13795,
+        0.139113,
+        0.138412,
+        0.137425
+      ],
+      "sqgi_baseline": [
+        0.4141,
+        0.404813,
+        0.397875,
+        0.39755,
+        0.396575,
+        0.397462
+      ],
+      "node": [
+        0.007682712,
+        0.00774445,
+        0.0077678,
+        0.007769338,
+        0.007811825,
+        0.063439625
+      ],
+      "gjs": [
+        0.0338625,
+        0.0328875,
+        0.0316625,
+        0.03185,
+        0.0317,
+        0.0318375
+      ],
+      "python": [
+        0.859240775,
+        0.841647913,
+        0.819338012,
+        0.802238062,
+        0.797698425,
+        0.8221014
+      ],
+      "cpp": [
+        0.004200675,
+        0.003939913,
+        0.003938825,
+        0.003940375,
+        0.0039393,
+        0.00404985
+      ]
+    },
+    "brush_history": {
+      "sqgi": [
+        0.929975,
+        0.878313,
+        0.883363,
+        0.884775,
+        0.881525,
+        0.881475
+      ],
+      "sqgi_baseline": [
+        0.160263,
+        0.156062,
+        0.152837,
+        0.15295,
+        0.152688,
+        0.152575
+      ],
+      "node": [
+        0.015283388,
+        0.014708238,
+        0.014646825,
+        0.014267587,
+        0.014196775,
+        0.015400813
+      ],
+      "gjs": [
+        0.0140875,
+        0.0137875,
+        0.0133375,
+        0.0138,
+        0.013425,
+        0.01235
+      ],
+      "python": [
+        0.3498449,
+        0.354921575,
+        0.338727725,
+        0.334662475,
+        0.335278037,
+        0.337346275
+      ],
+      "cpp": [
+        0.002320788,
+        0.002179425,
+        0.002128912,
+        0.002176737,
+        0.002176537,
+        0.002128337
+      ]
+    },
+    "sensor_bank": {
+      "sqgi": [
+        0.161137,
+        0.148812,
+        0.148512,
+        0.1487,
+        0.14895,
+        0.147638
+      ],
+      "sqgi_baseline": [
+        0.193525,
+        0.189062,
+        0.1852,
+        0.185725,
+        0.190775,
+        0.190238
+      ],
+      "node": [
+        0.006002612,
+        0.012130012,
+        0.005787338,
+        0.01109785,
+        0.03604045,
+        0.006798862
+      ],
+      "gjs": [
+        0.0407625,
+        0.03965,
+        0.038975,
+        0.03995,
+        0.0398625,
+        0.0388875
+      ],
+      "python": [
+        0.39436955,
+        0.399047938,
+        0.381351263,
+        0.378659375,
+        0.3834799,
+        0.400837063
+      ],
+      "cpp": [
+        0.005439487,
+        0.00511585,
+        0.005117325,
+        0.005082037,
+        0.005115263,
+        0.005070313
+      ]
+    },
+    "tariff_switch": {
+      "sqgi": [
+        0.207138,
+        0.197288,
+        0.199813,
+        0.2003,
+        0.1981,
+        0.197975
+      ],
+      "sqgi_baseline": [
+        0.036663,
+        0.036713,
+        0.035125,
+        0.035362,
+        0.037812,
+        0.038462
+      ],
+      "node": [
+        0.002088,
+        0.002069088,
+        0.001939838,
+        0.001886413,
+        0.001928475,
+        0.001902863
+      ],
+      "gjs": [
+        0.008575,
+        0.008425,
+        0.0082625,
+        0.008325,
+        0.00825,
+        0.0082125
+      ],
+      "python": [
+        0.162524412,
+        0.160475412,
+        0.150555225,
+        0.149748425,
+        0.151493275,
+        0.151548975
+      ],
+      "cpp": [
+        0.001871513,
+        0.0017534,
+        0.0017917,
+        0.001797912,
+        0.001703875,
+        0.001740675
+      ]
+    },
+    "curve_length": {
+      "sqgi": [
+        0.491387,
+        0.45835,
+        0.461388,
+        0.45835,
+        0.457937,
+        0.469237
+      ],
+      "sqgi_baseline": [
+        0.992325,
+        0.828975,
+        0.8068,
+        0.805588,
+        0.886075,
+        0.874613
+      ],
+      "node": [
+        0.1938119,
+        0.20531875,
+        0.196563088,
+        0.199921,
+        0.196655775,
+        0.197213325
+      ],
+      "gjs": [
+        0.7936125,
+        0.770725,
+        0.756375,
+        0.7569625,
+        0.7552625,
+        0.760775
+      ],
+      "python": [
+        13.060151375,
+        12.654622987,
+        12.471149487,
+        12.5787944,
+        12.61427855,
+        12.709739063
+      ],
+      "cpp": [
+        0.099922388,
+        0.09527515,
+        0.095221975,
+        0.095453575,
+        0.095274637,
+        0.096492287
+      ]
+    },
+    "spring_ring": {
+      "sqgi": [
+        0.497237,
+        0.471438,
+        0.472775,
+        0.474187,
+        0.472463,
+        0.481162
+      ],
+      "sqgi_baseline": [
+        0.1422,
+        0.140687,
+        0.13635,
+        0.139538,
+        0.139038,
+        0.14085
+      ],
+      "node": [
+        0.047135688,
+        0.054555612,
+        0.0493413,
+        0.0563476,
+        0.055042787,
+        0.049017563
+      ],
+      "gjs": [
+        0.128025,
+        0.1229125,
+        0.1201875,
+        0.1227,
+        0.12035,
+        0.1202125
+      ],
+      "python": [
+        1.890821875,
+        1.81709415,
+        1.823286775,
+        1.837576225,
+        1.847033875,
+        1.823328425
+      ],
+      "cpp": [
+        0.004785037,
+        0.004558175,
+        0.0046093,
+        0.004651225,
+        0.004604037,
+        0.004564225
+      ]
+    },
+    "kinematic_arm": {
+      "sqgi": [
+        0.259987,
+        0.250663,
+        0.2603,
+        0.249963,
+        0.252437,
+        0.2518
+      ],
+      "sqgi_baseline": [
+        0.1386,
+        0.13545,
+        0.133087,
+        0.133112,
+        0.136962,
+        0.13675
+      ],
+      "node": [
+        0.039714737,
+        0.03977675,
+        0.03759985,
+        0.037872812,
+        0.03820785,
+        0.0384104
+      ],
+      "gjs": [
+        0.086225,
+        0.0863125,
+        0.0823375,
+        0.0820125,
+        0.082575,
+        0.08215
+      ],
+      "python": [
+        1.494968375,
+        1.361594563,
+        1.397709737,
+        1.368170888,
+        1.385137312,
+        1.420831112
+      ],
+      "cpp": [
+        0.029921375,
+        0.028342638,
+        0.02829775,
+        0.028265175,
+        0.028427675,
+        0.028276563
+      ]
+    },
+    "parcel_batches": {
+      "sqgi": [
+        0.181938,
+        0.17665,
+        0.173962,
+        0.172325,
+        0.172987,
+        0.173338
+      ],
+      "sqgi_baseline": [
+        0.038525,
+        0.03825,
+        0.036562,
+        0.036263,
+        0.039413,
+        0.039313
+      ],
+      "node": [
+        0.005796038,
+        0.006185037,
+        0.006134888,
+        0.006065875,
+        0.0059758,
+        0.006627213
+      ],
+      "gjs": [
+        0.014925,
+        0.015775,
+        0.01425,
+        0.01425,
+        0.01425,
+        0.0142375
+      ],
+      "python": [
+        0.275270038,
+        0.256645425,
+        0.260370625,
+        0.25817785,
+        0.257817113,
+        0.258505938
+      ],
+      "cpp": [
+        0.0017863,
+        0.001674575,
+        0.001700775,
+        0.00167455,
+        0.00204795,
+        0.00211475
+      ]
+    }
+  },
+  "raw": [
+    {
+      "runtime": "interpreter_reference",
+      "command": [
+        "<builds>/2026-12-12-float-dispatch/x64/sqgi",
+        "benchmarks/harnesses/sqgi_runner.nut",
+        "--bench",
+        "--iterations=80000",
+        "--warmups=0",
+        "--seed=17",
+        "--kernel-set=steps"
+      ],
+      "stdout": "BENCH\tstereo_dynamics\t80000\t1.023438\t55395.584592394327\nBENCH\tbrush_history\t80000\t0.454100\t314037.7753460441\nBENCH\tsensor_bank\t80000\t0.738287\t391518.30392075737\nBENCH\ttariff_switch\t80000\t0.193700\t558043.5\nBENCH\tcurve_length\t80000\t19.309125\t742812.61810306739\nBENCH\tspring_ring\t80000\t2.748463\t10857.85020828734\nBENCH\tkinematic_arm\t80000\t1.935938\t323743.5761452312\nBENCH\tparcel_batches\t80000\t0.394950\t1149820.7724609375\n",
+      "stderr": ""
+    },
+    {
+      "round": 1,
+      "runtime": "sqgi",
+      "command": [
+        "<builds>/2026-12-12-float-dispatch/x64/sqgi",
+        "benchmarks/harnesses/sqgi_runner.nut",
+        "--bench",
+        "--iterations=80000",
+        "--warmups=5",
+        "--seed=17",
+        "--kernel-set=steps"
+      ],
+      "stdout": "BENCH\tstereo_dynamics\t80000\t0.146287\t55395.584592394327\nBENCH\tbrush_history\t80000\t0.929975\t314037.7753460441\nBENCH\tsensor_bank\t80000\t0.161137\t391518.30392075737\nBENCH\ttariff_switch\t80000\t0.207138\t558043.5\nBENCH\tcurve_length\t80000\t0.491387\t742812.61810306739\nBENCH\tspring_ring\t80000\t0.497237\t10857.85020828734\nBENCH\tkinematic_arm\t80000\t0.259987\t323743.5761452312\nBENCH\tparcel_batches\t80000\t0.181938\t1149820.7724609375\n",
+      "stderr": ""
+    },
+    {
+      "round": 1,
+      "runtime": "sqgi_baseline",
+      "command": [
+        "<builds>/2026-12-12-float-dispatch/llvm/sqgi",
+        "benchmarks/harnesses/sqgi_runner.nut",
+        "--bench",
+        "--iterations=80000",
+        "--warmups=5",
+        "--seed=17",
+        "--kernel-set=steps"
+      ],
+      "stdout": "BENCH\tstereo_dynamics\t80000\t0.414100\t55395.584592394327\nBENCH\tbrush_history\t80000\t0.160263\t314037.7753460441\nBENCH\tsensor_bank\t80000\t0.193525\t391518.30392075737\nBENCH\ttariff_switch\t80000\t0.036663\t558043.5\nBENCH\tcurve_length\t80000\t0.992325\t742812.61810306739\nBENCH\tspring_ring\t80000\t0.142200\t10857.85020828734\nBENCH\tkinematic_arm\t80000\t0.138600\t323743.5761452312\nBENCH\tparcel_batches\t80000\t0.038525\t1149820.7724609375\n",
+      "stderr": ""
+    },
+    {
+      "round": 1,
+      "runtime": "node",
+      "command": [
+        "~/.nvm/versions/node/v26.14.0/bin/node",
+        "benchmarks/harnesses/js_runner.js",
+        "80000",
+        "5",
+        "17",
+        "--kernel-set=steps"
+      ],
+      "stdout": "BENCH\tstereo_dynamics\t80000\t0.007682712\t55395.58459239433\nBENCH\tbrush_history\t80000\t0.015283388\t314037.7753460441\nBENCH\tsensor_bank\t80000\t0.006002612\t391518.3039207574\nBENCH\ttariff_switch\t80000\t0.002088000\t558043.5\nBENCH\tcurve_length\t80000\t0.193811900\t742812.6181030674\nBENCH\tspring_ring\t80000\t0.047135688\t10857.85020828734\nBENCH\tkinematic_arm\t80000\t0.039714737\t323743.5761452312\nBENCH\tparcel_batches\t80000\t0.005796038\t1149820.7724609375\nSINK\t17731149.903883606\n",
+      "stderr": ""
+    },
+    {
+      "round": 1,
+      "runtime": "gjs",
+      "command": [
+        "/usr/bin/gjs",
+        "-m",
+        "benchmarks/harnesses/js_runner.js",
+        "80000",
+        "5",
+        "17",
+        "--kernel-set=steps"
+      ],
+      "stdout": "BENCH\tstereo_dynamics\t80000\t0.033862500\t55395.58459239433\nBENCH\tbrush_history\t80000\t0.014087500\t314037.7753460441\nBENCH\tsensor_bank\t80000\t0.040762500\t391518.3039207574\nBENCH\ttariff_switch\t80000\t0.008575000\t558043.5\nBENCH\tcurve_length\t80000\t0.793612500\t742812.6181030674\nBENCH\tspring_ring\t80000\t0.128025000\t10857.85020828734\nBENCH\tkinematic_arm\t80000\t0.086225000\t323743.5761452312\nBENCH\tparcel_batches\t80000\t0.014925000\t1149820.7724609375\nSINK\t17731149.903883606\n",
+      "stderr": ""
+    },
+    {
+      "round": 1,
+      "runtime": "python",
+      "command": [
+        "~/miniconda3/bin/python3",
+        "benchmarks/harnesses/python_runner.py",
+        "80000",
+        "5",
+        "17",
+        "--kernel-set=steps"
+      ],
+      "stdout": "BENCH\tstereo_dynamics\t80000\t0.859240775\t55395.58459239433\nBENCH\tbrush_history\t80000\t0.349844900\t314037.7753460441\nBENCH\tsensor_bank\t80000\t0.394369550\t391518.3039207574\nBENCH\ttariff_switch\t80000\t0.162524412\t558043.5\nBENCH\tcurve_length\t80000\t13.060151375\t742812.6181030674\nBENCH\tspring_ring\t80000\t1.890821875\t10857.85020828734\nBENCH\tkinematic_arm\t80000\t1.494968375\t323743.5761452312\nBENCH\tparcel_batches\t80000\t0.275270038\t1149820.7724609375\nSINK\t17731149.903883606\n",
+      "stderr": ""
+    },
+    {
+      "round": 1,
+      "runtime": "cpp",
+      "command": [
+        "<builds>/2026-12-12-float-dispatch/x64/sqgi_bench_cpp_kernels",
+        "80000",
+        "5",
+        "--kernel-set=steps"
+      ],
+      "stdout": "BENCH\tstereo_dynamics\t80000\t0.004200675\t55395.584592394327\nBENCH\tbrush_history\t80000\t0.002320788\t314037.7753460441\nBENCH\tsensor_bank\t80000\t0.005439487\t391518.30392075737\nBENCH\ttariff_switch\t80000\t0.001871513\t558043.5\nBENCH\tcurve_length\t80000\t0.099922388\t742812.61810306739\nBENCH\tspring_ring\t80000\t0.004785037\t10857.85020828734\nBENCH\tkinematic_arm\t80000\t0.029921375\t323743.5761452312\nBENCH\tparcel_batches\t80000\t0.001786300\t1149820.7724609375\nSINK\t17731149.903883606\n",
+      "stderr": ""
+    },
+    {
+      "round": 2,
+      "runtime": "sqgi_baseline",
+      "command": [
+        "<builds>/2026-12-12-float-dispatch/llvm/sqgi",
+        "benchmarks/harnesses/sqgi_runner.nut",
+        "--bench",
+        "--iterations=80000",
+        "--warmups=5",
+        "--seed=17",
+        "--kernel-set=steps"
+      ],
+      "stdout": "BENCH\tstereo_dynamics\t80000\t0.404813\t55395.584592394327\nBENCH\tbrush_history\t80000\t0.156062\t314037.7753460441\nBENCH\tsensor_bank\t80000\t0.189062\t391518.30392075737\nBENCH\ttariff_switch\t80000\t0.036713\t558043.5\nBENCH\tcurve_length\t80000\t0.828975\t742812.61810306739\nBENCH\tspring_ring\t80000\t0.140687\t10857.85020828734\nBENCH\tkinematic_arm\t80000\t0.135450\t323743.5761452312\nBENCH\tparcel_batches\t80000\t0.038250\t1149820.7724609375\n",
+      "stderr": ""
+    },
+    {
+      "round": 2,
+      "runtime": "node",
+      "command": [
+        "~/.nvm/versions/node/v26.14.0/bin/node",
+        "benchmarks/harnesses/js_runner.js",
+        "80000",
+        "5",
+        "17",
+        "--kernel-set=steps"
+      ],
+      "stdout": "BENCH\tstereo_dynamics\t80000\t0.007744450\t55395.58459239433\nBENCH\tbrush_history\t80000\t0.014708238\t314037.7753460441\nBENCH\tsensor_bank\t80000\t0.012130012\t391518.3039207574\nBENCH\ttariff_switch\t80000\t0.002069088\t558043.5\nBENCH\tcurve_length\t80000\t0.205318750\t742812.6181030674\nBENCH\tspring_ring\t80000\t0.054555612\t10857.85020828734\nBENCH\tkinematic_arm\t80000\t0.039776750\t323743.5761452312\nBENCH\tparcel_batches\t80000\t0.006185037\t1149820.7724609375\nSINK\t17731149.903883606\n",
+      "stderr": ""
+    },
+    {
+      "round": 2,
+      "runtime": "gjs",
+      "command": [
+        "/usr/bin/gjs",
+        "-m",
+        "benchmarks/harnesses/js_runner.js",
+        "80000",
+        "5",
+        "17",
+        "--kernel-set=steps"
+      ],
+      "stdout": "BENCH\tstereo_dynamics\t80000\t0.032887500\t55395.58459239433\nBENCH\tbrush_history\t80000\t0.013787500\t314037.7753460441\nBENCH\tsensor_bank\t80000\t0.039650000\t391518.3039207574\nBENCH\ttariff_switch\t80000\t0.008425000\t558043.5\nBENCH\tcurve_length\t80000\t0.770725000\t742812.6181030674\nBENCH\tspring_ring\t80000\t0.122912500\t10857.85020828734\nBENCH\tkinematic_arm\t80000\t0.086312500\t323743.5761452312\nBENCH\tparcel_batches\t80000\t0.015775000\t1149820.7724609375\nSINK\t17731149.903883606\n",
+      "stderr": ""
+    },
+    {
+      "round": 2,
+      "runtime": "python",
+      "command": [
+        "~/miniconda3/bin/python3",
+        "benchmarks/harnesses/python_runner.py",
+        "80000",
+        "5",
+        "17",
+        "--kernel-set=steps"
+      ],
+      "stdout": "BENCH\tstereo_dynamics\t80000\t0.841647913\t55395.58459239433\nBENCH\tbrush_history\t80000\t0.354921575\t314037.7753460441\nBENCH\tsensor_bank\t80000\t0.399047938\t391518.3039207574\nBENCH\ttariff_switch\t80000\t0.160475412\t558043.5\nBENCH\tcurve_length\t80000\t12.654622987\t742812.6181030674\nBENCH\tspring_ring\t80000\t1.817094150\t10857.85020828734\nBENCH\tkinematic_arm\t80000\t1.361594563\t323743.5761452312\nBENCH\tparcel_batches\t80000\t0.256645425\t1149820.7724609375\nSINK\t17731149.903883606\n",
+      "stderr": ""
+    },
+    {
+      "round": 2,
+      "runtime": "cpp",
+      "command": [
+        "<builds>/2026-12-12-float-dispatch/x64/sqgi_bench_cpp_kernels",
+        "80000",
+        "5",
+        "--kernel-set=steps"
+      ],
+      "stdout": "BENCH\tstereo_dynamics\t80000\t0.003939913\t55395.584592394327\nBENCH\tbrush_history\t80000\t0.002179425\t314037.7753460441\nBENCH\tsensor_bank\t80000\t0.005115850\t391518.30392075737\nBENCH\ttariff_switch\t80000\t0.001753400\t558043.5\nBENCH\tcurve_length\t80000\t0.095275150\t742812.61810306739\nBENCH\tspring_ring\t80000\t0.004558175\t10857.85020828734\nBENCH\tkinematic_arm\t80000\t0.028342638\t323743.5761452312\nBENCH\tparcel_batches\t80000\t0.001674575\t1149820.7724609375\nSINK\t17731149.903883606\n",
+      "stderr": ""
+    },
+    {
+      "round": 2,
+      "runtime": "sqgi",
+      "command": [
+        "<builds>/2026-12-12-float-dispatch/x64/sqgi",
+        "benchmarks/harnesses/sqgi_runner.nut",
+        "--bench",
+        "--iterations=80000",
+        "--warmups=5",
+        "--seed=17",
+        "--kernel-set=steps"
+      ],
+      "stdout": "BENCH\tstereo_dynamics\t80000\t0.139437\t55395.584592394327\nBENCH\tbrush_history\t80000\t0.878313\t314037.7753460441\nBENCH\tsensor_bank\t80000\t0.148812\t391518.30392075737\nBENCH\ttariff_switch\t80000\t0.197288\t558043.5\nBENCH\tcurve_length\t80000\t0.458350\t742812.61810306739\nBENCH\tspring_ring\t80000\t0.471438\t10857.85020828734\nBENCH\tkinematic_arm\t80000\t0.250663\t323743.5761452312\nBENCH\tparcel_batches\t80000\t0.176650\t1149820.7724609375\n",
+      "stderr": ""
+    },
+    {
+      "round": 3,
+      "runtime": "node",
+      "command": [
+        "~/.nvm/versions/node/v26.14.0/bin/node",
+        "benchmarks/harnesses/js_runner.js",
+        "80000",
+        "5",
+        "17",
+        "--kernel-set=steps"
+      ],
+      "stdout": "BENCH\tstereo_dynamics\t80000\t0.007767800\t55395.58459239433\nBENCH\tbrush_history\t80000\t0.014646825\t314037.7753460441\nBENCH\tsensor_bank\t80000\t0.005787338\t391518.3039207574\nBENCH\ttariff_switch\t80000\t0.001939838\t558043.5\nBENCH\tcurve_length\t80000\t0.196563088\t742812.6181030674\nBENCH\tspring_ring\t80000\t0.049341300\t10857.85020828734\nBENCH\tkinematic_arm\t80000\t0.037599850\t323743.5761452312\nBENCH\tparcel_batches\t80000\t0.006134888\t1149820.7724609375\nSINK\t17731149.903883606\n",
+      "stderr": ""
+    },
+    {
+      "round": 3,
+      "runtime": "gjs",
+      "command": [
+        "/usr/bin/gjs",
+        "-m",
+        "benchmarks/harnesses/js_runner.js",
+        "80000",
+        "5",
+        "17",
+        "--kernel-set=steps"
+      ],
+      "stdout": "BENCH\tstereo_dynamics\t80000\t0.031662500\t55395.58459239433\nBENCH\tbrush_history\t80000\t0.013337500\t314037.7753460441\nBENCH\tsensor_bank\t80000\t0.038975000\t391518.3039207574\nBENCH\ttariff_switch\t80000\t0.008262500\t558043.5\nBENCH\tcurve_length\t80000\t0.756375000\t742812.6181030674\nBENCH\tspring_ring\t80000\t0.120187500\t10857.85020828734\nBENCH\tkinematic_arm\t80000\t0.082337500\t323743.5761452312\nBENCH\tparcel_batches\t80000\t0.014250000\t1149820.7724609375\nSINK\t17731149.903883606\n",
+      "stderr": ""
+    },
+    {
+      "round": 3,
+      "runtime": "python",
+      "command": [
+        "~/miniconda3/bin/python3",
+        "benchmarks/harnesses/python_runner.py",
+        "80000",
+        "5",
+        "17",
+        "--kernel-set=steps"
+      ],
+      "stdout": "BENCH\tstereo_dynamics\t80000\t0.819338012\t55395.58459239433\nBENCH\tbrush_history\t80000\t0.338727725\t314037.7753460441\nBENCH\tsensor_bank\t80000\t0.381351263\t391518.3039207574\nBENCH\ttariff_switch\t80000\t0.150555225\t558043.5\nBENCH\tcurve_length\t80000\t12.471149487\t742812.6181030674\nBENCH\tspring_ring\t80000\t1.823286775\t10857.85020828734\nBENCH\tkinematic_arm\t80000\t1.397709737\t323743.5761452312\nBENCH\tparcel_batches\t80000\t0.260370625\t1149820.7724609375\nSINK\t17731149.903883606\n",
+      "stderr": ""
+    },
+    {
+      "round": 3,
+      "runtime": "cpp",
+      "command": [
+        "<builds>/2026-12-12-float-dispatch/x64/sqgi_bench_cpp_kernels",
+        "80000",
+        "5",
+        "--kernel-set=steps"
+      ],
+      "stdout": "BENCH\tstereo_dynamics\t80000\t0.003938825\t55395.584592394327\nBENCH\tbrush_history\t80000\t0.002128912\t314037.7753460441\nBENCH\tsensor_bank\t80000\t0.005117325\t391518.30392075737\nBENCH\ttariff_switch\t80000\t0.001791700\t558043.5\nBENCH\tcurve_length\t80000\t0.095221975\t742812.61810306739\nBENCH\tspring_ring\t80000\t0.004609300\t10857.85020828734\nBENCH\tkinematic_arm\t80000\t0.028297750\t323743.5761452312\nBENCH\tparcel_batches\t80000\t0.001700775\t1149820.7724609375\nSINK\t17731149.903883606\n",
+      "stderr": ""
+    },
+    {
+      "round": 3,
+      "runtime": "sqgi",
+      "command": [
+        "<builds>/2026-12-12-float-dispatch/x64/sqgi",
+        "benchmarks/harnesses/sqgi_runner.nut",
+        "--bench",
+        "--iterations=80000",
+        "--warmups=5",
+        "--seed=17",
+        "--kernel-set=steps"
+      ],
+      "stdout": "BENCH\tstereo_dynamics\t80000\t0.137950\t55395.584592394327\nBENCH\tbrush_history\t80000\t0.883363\t314037.7753460441\nBENCH\tsensor_bank\t80000\t0.148512\t391518.30392075737\nBENCH\ttariff_switch\t80000\t0.199813\t558043.5\nBENCH\tcurve_length\t80000\t0.461388\t742812.61810306739\nBENCH\tspring_ring\t80000\t0.472775\t10857.85020828734\nBENCH\tkinematic_arm\t80000\t0.260300\t323743.5761452312\nBENCH\tparcel_batches\t80000\t0.173962\t1149820.7724609375\n",
+      "stderr": ""
+    },
+    {
+      "round": 3,
+      "runtime": "sqgi_baseline",
+      "command": [
+        "<builds>/2026-12-12-float-dispatch/llvm/sqgi",
+        "benchmarks/harnesses/sqgi_runner.nut",
+        "--bench",
+        "--iterations=80000",
+        "--warmups=5",
+        "--seed=17",
+        "--kernel-set=steps"
+      ],
+      "stdout": "BENCH\tstereo_dynamics\t80000\t0.397875\t55395.584592394327\nBENCH\tbrush_history\t80000\t0.152837\t314037.7753460441\nBENCH\tsensor_bank\t80000\t0.185200\t391518.30392075737\nBENCH\ttariff_switch\t80000\t0.035125\t558043.5\nBENCH\tcurve_length\t80000\t0.806800\t742812.61810306739\nBENCH\tspring_ring\t80000\t0.136350\t10857.85020828734\nBENCH\tkinematic_arm\t80000\t0.133087\t323743.5761452312\nBENCH\tparcel_batches\t80000\t0.036562\t1149820.7724609375\n",
+      "stderr": ""
+    },
+    {
+      "round": 4,
+      "runtime": "gjs",
+      "command": [
+        "/usr/bin/gjs",
+        "-m",
+        "benchmarks/harnesses/js_runner.js",
+        "80000",
+        "5",
+        "17",
+        "--kernel-set=steps"
+      ],
+      "stdout": "BENCH\tstereo_dynamics\t80000\t0.031850000\t55395.58459239433\nBENCH\tbrush_history\t80000\t0.013800000\t314037.7753460441\nBENCH\tsensor_bank\t80000\t0.039950000\t391518.3039207574\nBENCH\ttariff_switch\t80000\t0.008325000\t558043.5\nBENCH\tcurve_length\t80000\t0.756962500\t742812.6181030674\nBENCH\tspring_ring\t80000\t0.122700000\t10857.85020828734\nBENCH\tkinematic_arm\t80000\t0.082012500\t323743.5761452312\nBENCH\tparcel_batches\t80000\t0.014250000\t1149820.7724609375\nSINK\t17731149.903883606\n",
+      "stderr": ""
+    },
+    {
+      "round": 4,
+      "runtime": "python",
+      "command": [
+        "~/miniconda3/bin/python3",
+        "benchmarks/harnesses/python_runner.py",
+        "80000",
+        "5",
+        "17",
+        "--kernel-set=steps"
+      ],
+      "stdout": "BENCH\tstereo_dynamics\t80000\t0.802238062\t55395.58459239433\nBENCH\tbrush_history\t80000\t0.334662475\t314037.7753460441\nBENCH\tsensor_bank\t80000\t0.378659375\t391518.3039207574\nBENCH\ttariff_switch\t80000\t0.149748425\t558043.5\nBENCH\tcurve_length\t80000\t12.578794400\t742812.6181030674\nBENCH\tspring_ring\t80000\t1.837576225\t10857.85020828734\nBENCH\tkinematic_arm\t80000\t1.368170888\t323743.5761452312\nBENCH\tparcel_batches\t80000\t0.258177850\t1149820.7724609375\nSINK\t17731149.903883606\n",
+      "stderr": ""
+    },
+    {
+      "round": 4,
+      "runtime": "cpp",
+      "command": [
+        "<builds>/2026-12-12-float-dispatch/x64/sqgi_bench_cpp_kernels",
+        "80000",
+        "5",
+        "--kernel-set=steps"
+      ],
+      "stdout": "BENCH\tstereo_dynamics\t80000\t0.003940375\t55395.584592394327\nBENCH\tbrush_history\t80000\t0.002176737\t314037.7753460441\nBENCH\tsensor_bank\t80000\t0.005082037\t391518.30392075737\nBENCH\ttariff_switch\t80000\t0.001797912\t558043.5\nBENCH\tcurve_length\t80000\t0.095453575\t742812.61810306739\nBENCH\tspring_ring\t80000\t0.004651225\t10857.85020828734\nBENCH\tkinematic_arm\t80000\t0.028265175\t323743.5761452312\nBENCH\tparcel_batches\t80000\t0.001674550\t1149820.7724609375\nSINK\t17731149.903883606\n",
+      "stderr": ""
+    },
+    {
+      "round": 4,
+      "runtime": "sqgi",
+      "command": [
+        "<builds>/2026-12-12-float-dispatch/x64/sqgi",
+        "benchmarks/harnesses/sqgi_runner.nut",
+        "--bench",
+        "--iterations=80000",
+        "--warmups=5",
+        "--seed=17",
+        "--kernel-set=steps"
+      ],
+      "stdout": "BENCH\tstereo_dynamics\t80000\t0.139113\t55395.584592394327\nBENCH\tbrush_history\t80000\t0.884775\t314037.7753460441\nBENCH\tsensor_bank\t80000\t0.148700\t391518.30392075737\nBENCH\ttariff_switch\t80000\t0.200300\t558043.5\nBENCH\tcurve_length\t80000\t0.458350\t742812.61810306739\nBENCH\tspring_ring\t80000\t0.474187\t10857.85020828734\nBENCH\tkinematic_arm\t80000\t0.249963\t323743.5761452312\nBENCH\tparcel_batches\t80000\t0.172325\t1149820.7724609375\n",
+      "stderr": ""
+    },
+    {
+      "round": 4,
+      "runtime": "sqgi_baseline",
+      "command": [
+        "<builds>/2026-12-12-float-dispatch/llvm/sqgi",
+        "benchmarks/harnesses/sqgi_runner.nut",
+        "--bench",
+        "--iterations=80000",
+        "--warmups=5",
+        "--seed=17",
+        "--kernel-set=steps"
+      ],
+      "stdout": "BENCH\tstereo_dynamics\t80000\t0.397550\t55395.584592394327\nBENCH\tbrush_history\t80000\t0.152950\t314037.7753460441\nBENCH\tsensor_bank\t80000\t0.185725\t391518.30392075737\nBENCH\ttariff_switch\t80000\t0.035362\t558043.5\nBENCH\tcurve_length\t80000\t0.805588\t742812.61810306739\nBENCH\tspring_ring\t80000\t0.139538\t10857.85020828734\nBENCH\tkinematic_arm\t80000\t0.133112\t323743.5761452312\nBENCH\tparcel_batches\t80000\t0.036263\t1149820.7724609375\n",
+      "stderr": ""
+    },
+    {
+      "round": 4,
+      "runtime": "node",
+      "command": [
+        "~/.nvm/versions/node/v26.14.0/bin/node",
+        "benchmarks/harnesses/js_runner.js",
+        "80000",
+        "5",
+        "17",
+        "--kernel-set=steps"
+      ],
+      "stdout": "BENCH\tstereo_dynamics\t80000\t0.007769338\t55395.58459239433\nBENCH\tbrush_history\t80000\t0.014267587\t314037.7753460441\nBENCH\tsensor_bank\t80000\t0.011097850\t391518.3039207574\nBENCH\ttariff_switch\t80000\t0.001886413\t558043.5\nBENCH\tcurve_length\t80000\t0.199921000\t742812.6181030674\nBENCH\tspring_ring\t80000\t0.056347600\t10857.85020828734\nBENCH\tkinematic_arm\t80000\t0.037872812\t323743.5761452312\nBENCH\tparcel_batches\t80000\t0.006065875\t1149820.7724609375\nSINK\t17731149.903883606\n",
+      "stderr": ""
+    },
+    {
+      "round": 5,
+      "runtime": "python",
+      "command": [
+        "~/miniconda3/bin/python3",
+        "benchmarks/harnesses/python_runner.py",
+        "80000",
+        "5",
+        "17",
+        "--kernel-set=steps"
+      ],
+      "stdout": "BENCH\tstereo_dynamics\t80000\t0.797698425\t55395.58459239433\nBENCH\tbrush_history\t80000\t0.335278037\t314037.7753460441\nBENCH\tsensor_bank\t80000\t0.383479900\t391518.3039207574\nBENCH\ttariff_switch\t80000\t0.151493275\t558043.5\nBENCH\tcurve_length\t80000\t12.614278550\t742812.6181030674\nBENCH\tspring_ring\t80000\t1.847033875\t10857.85020828734\nBENCH\tkinematic_arm\t80000\t1.385137312\t323743.5761452312\nBENCH\tparcel_batches\t80000\t0.257817113\t1149820.7724609375\nSINK\t17731149.903883606\n",
+      "stderr": ""
+    },
+    {
+      "round": 5,
+      "runtime": "cpp",
+      "command": [
+        "<builds>/2026-12-12-float-dispatch/x64/sqgi_bench_cpp_kernels",
+        "80000",
+        "5",
+        "--kernel-set=steps"
+      ],
+      "stdout": "BENCH\tstereo_dynamics\t80000\t0.003939300\t55395.584592394327\nBENCH\tbrush_history\t80000\t0.002176537\t314037.7753460441\nBENCH\tsensor_bank\t80000\t0.005115263\t391518.30392075737\nBENCH\ttariff_switch\t80000\t0.001703875\t558043.5\nBENCH\tcurve_length\t80000\t0.095274637\t742812.61810306739\nBENCH\tspring_ring\t80000\t0.004604037\t10857.85020828734\nBENCH\tkinematic_arm\t80000\t0.028427675\t323743.5761452312\nBENCH\tparcel_batches\t80000\t0.002047950\t1149820.7724609375\nSINK\t17731149.903883606\n",
+      "stderr": ""
+    },
+    {
+      "round": 5,
+      "runtime": "sqgi",
+      "command": [
+        "<builds>/2026-12-12-float-dispatch/x64/sqgi",
+        "benchmarks/harnesses/sqgi_runner.nut",
+        "--bench",
+        "--iterations=80000",
+        "--warmups=5",
+        "--seed=17",
+        "--kernel-set=steps"
+      ],
+      "stdout": "BENCH\tstereo_dynamics\t80000\t0.138412\t55395.584592394327\nBENCH\tbrush_history\t80000\t0.881525\t314037.7753460441\nBENCH\tsensor_bank\t80000\t0.148950\t391518.30392075737\nBENCH\ttariff_switch\t80000\t0.198100\t558043.5\nBENCH\tcurve_length\t80000\t0.457937\t742812.61810306739\nBENCH\tspring_ring\t80000\t0.472463\t10857.85020828734\nBENCH\tkinematic_arm\t80000\t0.252437\t323743.5761452312\nBENCH\tparcel_batches\t80000\t0.172987\t1149820.7724609375\n",
+      "stderr": ""
+    },
+    {
+      "round": 5,
+      "runtime": "sqgi_baseline",
+      "command": [
+        "<builds>/2026-12-12-float-dispatch/llvm/sqgi",
+        "benchmarks/harnesses/sqgi_runner.nut",
+        "--bench",
+        "--iterations=80000",
+        "--warmups=5",
+        "--seed=17",
+        "--kernel-set=steps"
+      ],
+      "stdout": "BENCH\tstereo_dynamics\t80000\t0.396575\t55395.584592394327\nBENCH\tbrush_history\t80000\t0.152688\t314037.7753460441\nBENCH\tsensor_bank\t80000\t0.190775\t391518.30392075737\nBENCH\ttariff_switch\t80000\t0.037812\t558043.5\nBENCH\tcurve_length\t80000\t0.886075\t742812.61810306739\nBENCH\tspring_ring\t80000\t0.139038\t10857.85020828734\nBENCH\tkinematic_arm\t80000\t0.136962\t323743.5761452312\nBENCH\tparcel_batches\t80000\t0.039413\t1149820.7724609375\n",
+      "stderr": ""
+    },
+    {
+      "round": 5,
+      "runtime": "node",
+      "command": [
+        "~/.nvm/versions/node/v26.14.0/bin/node",
+        "benchmarks/harnesses/js_runner.js",
+        "80000",
+        "5",
+        "17",
+        "--kernel-set=steps"
+      ],
+      "stdout": "BENCH\tstereo_dynamics\t80000\t0.007811825\t55395.58459239433\nBENCH\tbrush_history\t80000\t0.014196775\t314037.7753460441\nBENCH\tsensor_bank\t80000\t0.036040450\t391518.3039207574\nBENCH\ttariff_switch\t80000\t0.001928475\t558043.5\nBENCH\tcurve_length\t80000\t0.196655775\t742812.6181030674\nBENCH\tspring_ring\t80000\t0.055042787\t10857.85020828734\nBENCH\tkinematic_arm\t80000\t0.038207850\t323743.5761452312\nBENCH\tparcel_batches\t80000\t0.005975800\t1149820.7724609375\nSINK\t17731149.903883606\n",
+      "stderr": ""
+    },
+    {
+      "round": 5,
+      "runtime": "gjs",
+      "command": [
+        "/usr/bin/gjs",
+        "-m",
+        "benchmarks/harnesses/js_runner.js",
+        "80000",
+        "5",
+        "17",
+        "--kernel-set=steps"
+      ],
+      "stdout": "BENCH\tstereo_dynamics\t80000\t0.031700000\t55395.58459239433\nBENCH\tbrush_history\t80000\t0.013425000\t314037.7753460441\nBENCH\tsensor_bank\t80000\t0.039862500\t391518.3039207574\nBENCH\ttariff_switch\t80000\t0.008250000\t558043.5\nBENCH\tcurve_length\t80000\t0.755262500\t742812.6181030674\nBENCH\tspring_ring\t80000\t0.120350000\t10857.85020828734\nBENCH\tkinematic_arm\t80000\t0.082575000\t323743.5761452312\nBENCH\tparcel_batches\t80000\t0.014250000\t1149820.7724609375\nSINK\t17731149.903883606\n",
+      "stderr": ""
+    },
+    {
+      "round": 6,
+      "runtime": "cpp",
+      "command": [
+        "<builds>/2026-12-12-float-dispatch/x64/sqgi_bench_cpp_kernels",
+        "80000",
+        "5",
+        "--kernel-set=steps"
+      ],
+      "stdout": "BENCH\tstereo_dynamics\t80000\t0.004049850\t55395.584592394327\nBENCH\tbrush_history\t80000\t0.002128337\t314037.7753460441\nBENCH\tsensor_bank\t80000\t0.005070313\t391518.30392075737\nBENCH\ttariff_switch\t80000\t0.001740675\t558043.5\nBENCH\tcurve_length\t80000\t0.096492287\t742812.61810306739\nBENCH\tspring_ring\t80000\t0.004564225\t10857.85020828734\nBENCH\tkinematic_arm\t80000\t0.028276563\t323743.5761452312\nBENCH\tparcel_batches\t80000\t0.002114750\t1149820.7724609375\nSINK\t17731149.903883606\n",
+      "stderr": ""
+    },
+    {
+      "round": 6,
+      "runtime": "sqgi",
+      "command": [
+        "<builds>/2026-12-12-float-dispatch/x64/sqgi",
+        "benchmarks/harnesses/sqgi_runner.nut",
+        "--bench",
+        "--iterations=80000",
+        "--warmups=5",
+        "--seed=17",
+        "--kernel-set=steps"
+      ],
+      "stdout": "BENCH\tstereo_dynamics\t80000\t0.137425\t55395.584592394327\nBENCH\tbrush_history\t80000\t0.881475\t314037.7753460441\nBENCH\tsensor_bank\t80000\t0.147638\t391518.30392075737\nBENCH\ttariff_switch\t80000\t0.197975\t558043.5\nBENCH\tcurve_length\t80000\t0.469237\t742812.61810306739\nBENCH\tspring_ring\t80000\t0.481162\t10857.85020828734\nBENCH\tkinematic_arm\t80000\t0.251800\t323743.5761452312\nBENCH\tparcel_batches\t80000\t0.173338\t1149820.7724609375\n",
+      "stderr": ""
+    },
+    {
+      "round": 6,
+      "runtime": "sqgi_baseline",
+      "command": [
+        "<builds>/2026-12-12-float-dispatch/llvm/sqgi",
+        "benchmarks/harnesses/sqgi_runner.nut",
+        "--bench",
+        "--iterations=80000",
+        "--warmups=5",
+        "--seed=17",
+        "--kernel-set=steps"
+      ],
+      "stdout": "BENCH\tstereo_dynamics\t80000\t0.397462\t55395.584592394327\nBENCH\tbrush_history\t80000\t0.152575\t314037.7753460441\nBENCH\tsensor_bank\t80000\t0.190238\t391518.30392075737\nBENCH\ttariff_switch\t80000\t0.038462\t558043.5\nBENCH\tcurve_length\t80000\t0.874613\t742812.61810306739\nBENCH\tspring_ring\t80000\t0.140850\t10857.85020828734\nBENCH\tkinematic_arm\t80000\t0.136750\t323743.5761452312\nBENCH\tparcel_batches\t80000\t0.039313\t1149820.7724609375\n",
+      "stderr": ""
+    },
+    {
+      "round": 6,
+      "runtime": "node",
+      "command": [
+        "~/.nvm/versions/node/v26.14.0/bin/node",
+        "benchmarks/harnesses/js_runner.js",
+        "80000",
+        "5",
+        "17",
+        "--kernel-set=steps"
+      ],
+      "stdout": "BENCH\tstereo_dynamics\t80000\t0.063439625\t55395.58459239433\nBENCH\tbrush_history\t80000\t0.015400813\t314037.7753460441\nBENCH\tsensor_bank\t80000\t0.006798862\t391518.3039207574\nBENCH\ttariff_switch\t80000\t0.001902863\t558043.5\nBENCH\tcurve_length\t80000\t0.197213325\t742812.6181030674\nBENCH\tspring_ring\t80000\t0.049017563\t10857.85020828734\nBENCH\tkinematic_arm\t80000\t0.038410400\t323743.5761452312\nBENCH\tparcel_batches\t80000\t0.006627213\t1149820.7724609375\nSINK\t17731149.903883606\n",
+      "stderr": ""
+    },
+    {
+      "round": 6,
+      "runtime": "gjs",
+      "command": [
+        "/usr/bin/gjs",
+        "-m",
+        "benchmarks/harnesses/js_runner.js",
+        "80000",
+        "5",
+        "17",
+        "--kernel-set=steps"
+      ],
+      "stdout": "BENCH\tstereo_dynamics\t80000\t0.031837500\t55395.58459239433\nBENCH\tbrush_history\t80000\t0.012350000\t314037.7753460441\nBENCH\tsensor_bank\t80000\t0.038887500\t391518.3039207574\nBENCH\ttariff_switch\t80000\t0.008212500\t558043.5\nBENCH\tcurve_length\t80000\t0.760775000\t742812.6181030674\nBENCH\tspring_ring\t80000\t0.120212500\t10857.85020828734\nBENCH\tkinematic_arm\t80000\t0.082150000\t323743.5761452312\nBENCH\tparcel_batches\t80000\t0.014237500\t1149820.7724609375\nSINK\t17731149.903883606\n",
+      "stderr": ""
+    },
+    {
+      "round": 6,
+      "runtime": "python",
+      "command": [
+        "~/miniconda3/bin/python3",
+        "benchmarks/harnesses/python_runner.py",
+        "80000",
+        "5",
+        "17",
+        "--kernel-set=steps"
+      ],
+      "stdout": "BENCH\tstereo_dynamics\t80000\t0.822101400\t55395.58459239433\nBENCH\tbrush_history\t80000\t0.337346275\t314037.7753460441\nBENCH\tsensor_bank\t80000\t0.400837063\t391518.3039207574\nBENCH\ttariff_switch\t80000\t0.151548975\t558043.5\nBENCH\tcurve_length\t80000\t12.709739063\t742812.6181030674\nBENCH\tspring_ring\t80000\t1.823328425\t10857.85020828734\nBENCH\tkinematic_arm\t80000\t1.420831112\t323743.5761452312\nBENCH\tparcel_batches\t80000\t0.258505938\t1149820.7724609375\nSINK\t17731149.903883606\n",
+      "stderr": ""
+    }
+  ],
+  "all_kernels_check": {
+    "purpose": "Correctness only. Single round of all 100 kernels with one warmup.",
+    "iterations": 4099,
+    "threshold": 1000,
+    "raw": [
+      {
+        "runtime": "interpreter_reference",
+        "command": [
+          "<builds>/2026-12-12-float-dispatch/x64/sqgi",
+          "benchmarks/harnesses/sqgi_runner.nut",
+          "--bench",
+          "--iterations=4099",
+          "--warmups=0",
+          "--seed=17",
+          "--kernel-set=all"
+        ],
+        "stdout": "BENCH\tdirect_call\t81980\t0.064857\t704779\nBENCH\tbranch_call\t81980\t0.063979\t34010\nBENCH\tfloat_call\t81980\t0.039607\t3.7637795275590551\nBENCH\tnumeric_loop\t81980\t0.032862\t268400283\nBENCH\tvector\t4099\t2.672847\t0.034423590197449283\nBENCH\tdynamic_member\t4099\t0.274945\t559713\nBENCH\tdynamic_key_get_set\t4099\t0.055135\t7975020\nBENCH\tobject_member_write_fallback\t4099\t0.159551\t80089\nBENCH\tarray_append\t4099\t0.048304\t74731\nBENCH\tarray_write\t4099\t0.031959\t30433\nBENCH\tarray_read\t81980\t0.017065\t204950\nBENCH\tarray_float\t81980\t0.016492\t163960\nBENCH\tmath_intrinsic\t4099\t0.245426\t61875.72372962637\nBENCH\tmath_variable\t4099\t0.227373\t7977.6908905639139\nBENCH\tmatrix\t4099\t0.459868\t-0.14902078105035416\nBENCH\tmandelbrot\t4099\t0.607953\t44682\nBENCH\tnbody_step\t4099\t1.399610\t-49.786566173054844\nBENCH\tsieve_primes\t4099\t2.249329\t1600173\nBENCH\tgcd_collatz\t4099\t1.451818\t170328\nBENCH\trk4_oscillator\t4099\t0.451818\t-13.553066612841492\nBENCH\tbitwise_crc32\t4099\t3.112954\t134791670\nBENCH\theapsort_small\t4099\t12.103928\t338730074\nBENCH\tfsm_dispatch\t4099\t2.917053\t544660\nBENCH\tbiquad_dsp\t4099\t1.530373\t677.45455301643983\nBENCH\trecursive_tak\t4099\t16.089778\t9565\nBENCH\tfft_radix2\t4099\t7.273969\t262336\nBENCH\tray_sphere\t4099\t0.445231\t306.97947986781969\nBENCH\tlevenshtein_dp\t4099\t14.227373\t38258\nBENCH\tclosure_map_reduce\t4099\t0.782630\t3442168\nBENCH\tstring_hash_parse\t4099\t0.391559\t196456944\nBENCH\tstring_concat_build\t4099\t0.625518\t990459\nBENCH\tstring_slice_search\t4099\t0.863625\t4268082\nBENCH\tstring_case_ascii\t4099\t0.125640\t1362950\nBENCH\tstring_split_join\t4099\t0.322762\t1459249\nBENCH\tstring_glob_match\t4099\t3.354233\t14350\nBENCH\tstring_rle_encode\t4099\t1.178824\t1038119\nBENCH\tbinary_search\t4099\t3.908026\t284195\nBENCH\thash_table_churn\t4099\t0.559893\t33759364\nBENCH\tbfs_grid_path\t4099\t8.701147\t57386\nBENCH\tlu_solve_4x4\t4099\t2.897536\t22763.293273297681\nBENCH\tshunting_yard_eval\t4099\t3.040498\t150640\nBENCH\tjson_mini_parse\t4099\t6.142718\t572571935\nBENCH\tini_config_parse\t4099\t1.952671\t4469982\nBENCH\tbytecode_stack_vm\t4099\t16.253720\t5105699\nBENCH\tdijkstra_small\t4099\t10.298853\t567476\nBENCH\tknapsack_01_dp\t4099\t15.674067\t751163\nBENCH\tlz77_compress\t4099\t11.347646\t10785073\nBENCH\tbase64_roundtrip\t4099\t2.586485\t1466242\nBENCH\tmergesort_int\t4099\t25.066114\t107662488\nBENCH\tregex_nfa_match\t4099\t15.846792\t10246\nBENCH\too_shapes_polymorphic\t4099\t0.695292\t428.99996234568408\nBENCH\too_entity_simulation\t4099\t3.629422\t98.507371776146599\nBENCH\too_expr_ast_eval\t4099\t0.781654\t4956145\nBENCH\too_bank_ledger\t4099\t0.359600\t139790\nBENCH\too_ring_queue\t4099\t2.285923\t50326943\nBENCH\too_state_machine\t4099\t0.166138\t517239670\nBENCH\too_bst_dynamic\t4099\t0.323737\t64525\nBENCH\too_lru_cache\t4099\t0.506709\t3660348\nBENCH\too_particle_pool\t4099\t1.162967\t69.852258527241176\nBENCH\too_dynamic_ast\t4099\t0.641864\t17282284\nBENCH\too_scene_graph\t4099\t2.353501\t21.317250000000065\nBENCH\too_method_loop\t4099\t1.430105\t62.965841132555525\nBENCH\tforeach_array_table\t4099\t0.410344\t73490611\nBENCH\ttable_nested_index\t4099\t0.127592\t2347765\nBENCH\ttemplate_render\t4099\t1.110271\t1343956\nBENCH\tclosure_stateful_prng\t4099\t0.132715\t6257683\nBENCH\tclosure_event_bus\t4099\t0.143938\t931894851\nBENCH\tarray_higher_order\t4099\t2.271286\t12549616\nBENCH\tgrid_2d_life\t4099\t7.651866\t52160\nBENCH\tarray_sort_objects\t4099\t5.786289\t3099208\nBENCH\trecursive_descent_expr\t4099\t2.597219\t320777\nBENCH\tquicksort_recursive\t4099\t2.848500\t33748443\nBENCH\tdefault_params_varargs\t4099\t0.476946\t104511253\nBENCH\ttry_catch_hot_guard\t4099\t0.243474\t4982794\nBENCH\tgenerator_stream\t4099\t0.954379\t29446422\nBENCH\tdelegate_proxy_props\t4099\t0.649915\t1548380\nBENCH\tpointer_chase\t16396\t0.200720\t270369149\nBENCH\tsparse_matvec\t4099\t0.448890\t11938.265625\nBENCH\twindow_distinct\t4099\t0.082459\t2961606\nBENCH\theat_stencil\t4099\t1.054160\t1033438.3427705351\nBENCH\tword_freq_index\t4099\t0.210295\t255054\nBENCH\tcsv_quoted\t4099\t0.636009\t5640110\nBENCH\tvarint_delta\t4099\t0.114662\t718524476\nBENCH\tpath_normalize\t4099\t1.176384\t1284040\nBENCH\trecord_shapes\t4099\t0.067333\t2065432\nBENCH\tmixed_samples\t4099\t0.085875\t446974.4375\nBENCH\tclosure_pipeline\t4099\t0.252257\t8567761\nBENCH\tundo_history\t4099\t0.121005\t135196176\nBENCH\tunion_find\t4099\t0.141986\t2054957\nBENCH\ttimer_heap\t4099\t0.520127\t259245864\nBENCH\tspatial_grid\t4099\t1.292998\t197686\nBENCH\tsheet_recalc\t4099\t1.357648\t66643928\nBENCH\tstereo_dynamics\t4099\t1.009515\t2831.4840175396257\nBENCH\tbrush_history\t4099\t0.428641\t16077.218449373662\nBENCH\tsensor_bank\t4099\t0.727495\t20019.388771139897\nBENCH\ttariff_switch\t4099\t0.180532\t28578.40625\nBENCH\tcurve_length\t4099\t18.595755\t38061.22452634095\nBENCH\tspring_ring\t4099\t2.624055\t551.49592224280605\nBENCH\tkinematic_arm\t4099\t1.858014\t16593.884010983595\nBENCH\tparcel_batches\t4099\t0.381313\t58877.90625\n",
+        "stderr": ""
+      },
+      {
+        "round": 1,
+        "runtime": "sqgi",
+        "command": [
+          "<builds>/2026-12-12-float-dispatch/x64/sqgi",
+          "benchmarks/harnesses/sqgi_runner.nut",
+          "--bench",
+          "--iterations=4099",
+          "--warmups=1",
+          "--seed=17",
+          "--kernel-set=all"
+        ],
+        "stdout": "BENCH\tdirect_call\t81980\t0.003598\t704779\nBENCH\tbranch_call\t81980\t0.003111\t34010\nBENCH\tfloat_call\t81980\t0.002318\t3.7637795275590551\nBENCH\tnumeric_loop\t81980\t0.005672\t268400283\nBENCH\tvector\t4099\t0.153452\t0.034423590197449283\nBENCH\tdynamic_member\t4099\t0.324225\t559713\nBENCH\tdynamic_key_get_set\t4099\t0.068553\t7975020\nBENCH\tobject_member_write_fallback\t4099\t0.091486\t80089\nBENCH\tarray_append\t4099\t0.013418\t74731\nBENCH\tarray_write\t4099\t0.020005\t30433\nBENCH\tarray_read\t81980\t0.000976\t204950\nBENCH\tarray_float\t81980\t0.000927\t163960\nBENCH\tmath_intrinsic\t4099\t0.040986\t61875.72372962637\nBENCH\tmath_variable\t4099\t0.056599\t7977.6908905639139\nBENCH\tmatrix\t4099\t0.050500\t-0.14902078105035416\nBENCH\tmandelbrot\t4099\t0.041961\t44682\nBENCH\tnbody_step\t4099\t0.048548\t-49.786566173054844\nBENCH\tsieve_primes\t4099\t0.094901\t1600173\nBENCH\tgcd_collatz\t4099\t0.111003\t170328\nBENCH\trk4_oscillator\t4099\t0.090510\t-13.553066612841492\nBENCH\tbitwise_crc32\t4099\t0.085875\t134791670\nBENCH\theapsort_small\t4099\t0.901439\t338730074\nBENCH\tfsm_dispatch\t4099\t0.099536\t544660\nBENCH\tbiquad_dsp\t4099\t0.066602\t677.45455301643983\nBENCH\trecursive_tak\t4099\t0.815321\t9565\nBENCH\tfft_radix2\t4099\t0.488656\t262336\nBENCH\tray_sphere\t4099\t0.021713\t306.97947986781969\nBENCH\tlevenshtein_dp\t4099\t0.460844\t38258\nBENCH\tclosure_map_reduce\t4099\t0.030251\t3442168\nBENCH\tstring_hash_parse\t4099\t0.013906\t196456944\nBENCH\tstring_concat_build\t4099\t0.088802\t990459\nBENCH\tstring_slice_search\t4099\t0.083435\t4268082\nBENCH\tstring_case_ascii\t4099\t0.034399\t1362950\nBENCH\tstring_split_join\t4099\t0.076848\t1459249\nBENCH\tstring_glob_match\t4099\t0.246402\t14350\nBENCH\tstring_rle_encode\t4099\t0.125396\t1038119\nBENCH\tbinary_search\t4099\t0.149549\t284195\nBENCH\thash_table_churn\t4099\t0.019029\t33759364\nBENCH\tbfs_grid_path\t4099\t0.308856\t57386\nBENCH\tlu_solve_4x4\t4099\t0.147353\t22763.293273297681\nBENCH\tshunting_yard_eval\t4099\t0.280800\t150640\nBENCH\tjson_mini_parse\t4099\t0.294462\t572571935\nBENCH\tini_config_parse\t4099\t0.130764\t4469982\nBENCH\tbytecode_stack_vm\t4099\t0.702610\t5105699\nBENCH\tdijkstra_small\t4099\t0.350085\t567476\nBENCH\tknapsack_01_dp\t4099\t0.716272\t751163\nBENCH\tlz77_compress\t4099\t0.497926\t10785073\nBENCH\tbase64_roundtrip\t4099\t0.122225\t1466242\nBENCH\tmergesort_int\t4099\t2.023420\t107662488\nBENCH\tregex_nfa_match\t4099\t0.789949\t10246\nBENCH\too_shapes_polymorphic\t4099\t0.017077\t428.99996234568408\nBENCH\too_entity_simulation\t4099\t0.088558\t98.507371776146599\nBENCH\too_expr_ast_eval\t4099\t0.838009\t4956145\nBENCH\too_bank_ledger\t4099\t0.728958\t139790\nBENCH\too_ring_queue\t4099\t0.027080\t50326943\nBENCH\too_state_machine\t4099\t0.303001\t517239670\nBENCH\too_bst_dynamic\t4099\t0.071725\t64525\nBENCH\too_lru_cache\t4099\t0.049768\t3660348\nBENCH\too_particle_pool\t4099\t0.026836\t69.852258527241176\nBENCH\too_dynamic_ast\t4099\t0.117346\t17282284\nBENCH\too_scene_graph\t4099\t0.240790\t21.317250000000065\nBENCH\too_method_loop\t4099\t0.070749\t62.965841132555525\nBENCH\tforeach_array_table\t4099\t0.020737\t73490611\nBENCH\ttable_nested_index\t4099\t0.011466\t2347765\nBENCH\ttemplate_render\t4099\t0.344474\t1343956\nBENCH\tclosure_stateful_prng\t4099\t0.028300\t6257683\nBENCH\tclosure_event_bus\t4099\t0.074164\t931894851\nBENCH\tarray_higher_order\t4099\t0.077092\t12549616\nBENCH\tgrid_2d_life\t4099\t0.389607\t52160\nBENCH\tarray_sort_objects\t4099\t0.399854\t3099208\nBENCH\trecursive_descent_expr\t4099\t0.142718\t320777\nBENCH\tquicksort_recursive\t4099\t0.364235\t33748443\nBENCH\tdefault_params_varargs\t4099\t0.095633\t104511253\nBENCH\ttry_catch_hot_guard\t4099\t0.008051\t4982794\nBENCH\tgenerator_stream\t4099\t0.012442\t29446422\nBENCH\tdelegate_proxy_props\t4099\t0.244450\t1548380\nBENCH\tpointer_chase\t16396\t0.026775\t270369149\nBENCH\tsparse_matvec\t4099\t0.027812\t11938.265625\nBENCH\twindow_distinct\t4099\t0.006099\t2961606\nBENCH\theat_stencil\t4099\t0.040254\t1033438.3427705351\nBENCH\tword_freq_index\t4099\t0.280312\t255054\nBENCH\tcsv_quoted\t4099\t0.026836\t5640110\nBENCH\tvarint_delta\t4099\t0.014882\t718524476\nBENCH\tpath_normalize\t4099\t0.085143\t1284040\nBENCH\trecord_shapes\t4099\t0.021713\t2065432\nBENCH\tmixed_samples\t4099\t0.031715\t446974.4375\nBENCH\tclosure_pipeline\t4099\t0.003659\t8567761\nBENCH\tundo_history\t4099\t0.013662\t135196176\nBENCH\tunion_find\t4099\t0.009027\t2054957\nBENCH\ttimer_heap\t4099\t0.046109\t259245864\nBENCH\tspatial_grid\t4099\t0.148817\t197686\nBENCH\tsheet_recalc\t4099\t0.041474\t66643928\nBENCH\tstereo_dynamics\t4099\t0.166870\t2831.4840175396257\nBENCH\tbrush_history\t4099\t0.467431\t16077.218449373662\nBENCH\tsensor_bank\t4099\t0.192486\t20019.388771139897\nBENCH\ttariff_switch\t4099\t0.229324\t28578.40625\nBENCH\tcurve_length\t4099\t1.802879\t38061.22452634095\nBENCH\tspring_ring\t4099\t2.166382\t551.49592224280605\nBENCH\tkinematic_arm\t4099\t0.344474\t16593.884010983595\nBENCH\tparcel_batches\t4099\t0.204684\t58877.90625\n",
+        "stderr": ""
+      },
+      {
+        "round": 1,
+        "runtime": "sqgi_baseline",
+        "command": [
+          "<builds>/2026-12-12-float-dispatch/llvm/sqgi",
+          "benchmarks/harnesses/sqgi_runner.nut",
+          "--bench",
+          "--iterations=4099",
+          "--warmups=1",
+          "--seed=17",
+          "--kernel-set=all"
+        ],
+        "stdout": "BENCH\tdirect_call\t81980\t0.037326\t704779\nBENCH\tbranch_call\t81980\t0.036631\t34010\nBENCH\tfloat_call\t81980\t0.032313\t3.7637795275590551\nBENCH\tnumeric_loop\t81980\t0.037168\t268400283\nBENCH\tvector\t4099\t3.603562\t0.034423590197449283\nBENCH\tdynamic_member\t4099\t0.654794\t559713\nBENCH\tdynamic_key_get_set\t4099\t0.047817\t7975020\nBENCH\tobject_member_write_fallback\t4099\t0.137351\t80089\nBENCH\tarray_append\t4099\t0.046841\t74731\nBENCH\tarray_write\t4099\t0.014882\t30433\nBENCH\tarray_read\t81980\t0.007917\t204950\nBENCH\tarray_float\t81980\t0.011442\t163960\nBENCH\tmath_intrinsic\t4099\t0.269578\t61875.72372962637\nBENCH\tmath_variable\t4099\t0.232496\t7977.6908905639139\nBENCH\tmatrix\t4099\t0.501098\t-0.14902078105035416\nBENCH\tmandelbrot\t4099\t0.786045\t44682\nBENCH\tnbody_step\t4099\t1.552330\t-49.786566173054844\nBENCH\tsieve_primes\t4099\t1.400829\t1600173\nBENCH\tgcd_collatz\t4099\t0.883386\t170328\nBENCH\trk4_oscillator\t4099\t0.306416\t-13.553066612841492\nBENCH\tbitwise_crc32\t4099\t1.113442\t134791670\nBENCH\theapsort_small\t4099\t2.878995\t338730074\nBENCH\tfsm_dispatch\t4099\t1.181264\t544660\nBENCH\tbiquad_dsp\t4099\t0.756038\t677.45455301643983\nBENCH\trecursive_tak\t4099\t1.005611\t9565\nBENCH\tfft_radix2\t4099\t2.776775\t262336\nBENCH\tray_sphere\t4099\t0.490120\t306.97947986781969\nBENCH\tlevenshtein_dp\t4099\t3.382532\t38258\nBENCH\tclosure_map_reduce\t4099\t0.057819\t3442168\nBENCH\tstring_hash_parse\t4099\t2.136375\t196456944\nBENCH\tstring_concat_build\t4099\t0.899000\t990459\nBENCH\tstring_slice_search\t4099\t1.179800\t4268082\nBENCH\tstring_case_ascii\t4099\t0.139790\t1362950\nBENCH\tstring_split_join\t4099\t0.346182\t1459249\nBENCH\tstring_glob_match\t4099\t7.675775\t14350\nBENCH\tstring_rle_encode\t4099\t1.492071\t1038119\nBENCH\tbinary_search\t4099\t0.150768\t284195\nBENCH\thash_table_churn\t4099\t1.210539\t33759364\nBENCH\tbfs_grid_path\t4099\t2.569163\t57386\nBENCH\tlu_solve_4x4\t4099\t3.766528\t22763.293273297681\nBENCH\tshunting_yard_eval\t4099\t0.193950\t150640\nBENCH\tjson_mini_parse\t4099\t0.280068\t572571935\nBENCH\tini_config_parse\t4099\t2.043669\t4469982\nBENCH\tbytecode_stack_vm\t4099\t3.859478\t5105699\nBENCH\tdijkstra_small\t4099\t2.727251\t567476\nBENCH\tknapsack_01_dp\t4099\t2.406685\t751163\nBENCH\tlz77_compress\t4099\t2.074652\t10785073\nBENCH\tbase64_roundtrip\t4099\t3.487924\t1466242\nBENCH\tmergesort_int\t4099\t5.212003\t107662488\nBENCH\tregex_nfa_match\t4099\t3.061722\t10246\nBENCH\too_shapes_polymorphic\t4099\t0.700415\t428.99996234568408\nBENCH\too_entity_simulation\t4099\t1.373750\t98.507371776146599\nBENCH\too_expr_ast_eval\t4099\t0.527202\t4956145\nBENCH\too_bank_ledger\t4099\t2.292754\t139790\nBENCH\too_ring_queue\t4099\t1.899488\t50326943\nBENCH\too_state_machine\t4099\t1.627470\t517239670\nBENCH\too_bst_dynamic\t4099\t0.737741\t64525\nBENCH\too_lru_cache\t4099\t2.740668\t3660348\nBENCH\too_particle_pool\t4099\t0.602098\t69.852258527241176\nBENCH\too_dynamic_ast\t4099\t0.560381\t17282284\nBENCH\too_scene_graph\t4099\t0.911198\t21.317250000000065\nBENCH\too_method_loop\t4099\t0.439863\t62.965841132555525\nBENCH\tforeach_array_table\t4099\t0.425470\t73490611\nBENCH\ttable_nested_index\t4099\t0.147597\t2347765\nBENCH\ttemplate_render\t4099\t1.195901\t1343956\nBENCH\tclosure_stateful_prng\t4099\t0.345694\t6257683\nBENCH\tclosure_event_bus\t4099\t0.154916\t931894851\nBENCH\tarray_higher_order\t4099\t1.687241\t12549616\nBENCH\tgrid_2d_life\t4099\t3.076116\t52160\nBENCH\tarray_sort_objects\t4099\t4.141498\t3099208\nBENCH\trecursive_descent_expr\t4099\t0.149061\t320777\nBENCH\tquicksort_recursive\t4099\t1.985850\t33748443\nBENCH\tdefault_params_varargs\t4099\t0.370334\t104511253\nBENCH\ttry_catch_hot_guard\t4099\t0.931447\t4982794\nBENCH\tgenerator_stream\t4099\t0.005367\t29446422\nBENCH\tdelegate_proxy_props\t4099\t0.910222\t1548380\nBENCH\tpointer_chase\t16396\t0.026897\t270369149\nBENCH\tsparse_matvec\t4099\t0.494267\t11938.265625\nBENCH\twindow_distinct\t4099\t0.101244\t2961606\nBENCH\theat_stencil\t4099\t0.897292\t1033438.3427705351\nBENCH\tword_freq_index\t4099\t2.398390\t255054\nBENCH\tcsv_quoted\t4099\t2.341303\t5640110\nBENCH\tvarint_delta\t4099\t0.117102\t718524476\nBENCH\tpath_normalize\t4099\t2.983655\t1284040\nBENCH\trecord_shapes\t4099\t0.078068\t2065432\nBENCH\tmixed_samples\t4099\t0.088802\t446974.4375\nBENCH\tclosure_pipeline\t4099\t2.502074\t8567761\nBENCH\tundo_history\t4099\t0.134423\t135196176\nBENCH\tunion_find\t4099\t0.167114\t2054957\nBENCH\ttimer_heap\t4099\t1.142718\t259245864\nBENCH\tspatial_grid\t4099\t1.277629\t197686\nBENCH\tsheet_recalc\t4099\t1.461088\t66643928\nBENCH\tstereo_dynamics\t4099\t3.618200\t2831.4840175396257\nBENCH\tbrush_history\t4099\t1.250793\t16077.218449373662\nBENCH\tsensor_bank\t4099\t0.185899\t20019.388771139897\nBENCH\ttariff_switch\t4099\t0.804830\t28578.40625\nBENCH\tcurve_length\t4099\t0.895096\t38061.22452634095\nBENCH\tspring_ring\t4099\t3.654794\t551.49592224280605\nBENCH\tkinematic_arm\t4099\t2.969749\t16593.884010983595\nBENCH\tparcel_batches\t4099\t1.510612\t58877.90625\n",
+        "stderr": ""
+      },
+      {
+        "round": 1,
+        "runtime": "node",
+        "command": [
+          "~/.nvm/versions/node/v26.14.0/bin/node",
+          "benchmarks/harnesses/js_runner.js",
+          "4099",
+          "1",
+          "17",
+          "--kernel-set=all"
+        ],
+        "stdout": "BENCH\tdirect_call\t81980\t0.005727641\t704779\nBENCH\tbranch_call\t81980\t0.004711844\t34010\nBENCH\tfloat_call\t81980\t0.002923701\t3.763779527559055\nBENCH\tnumeric_loop\t81980\t0.007130056\t268400283\nBENCH\tvector\t4099\t0.147683825\t0.03442359019744928\nBENCH\tdynamic_member\t4099\t0.799666260\t559713\nBENCH\tdynamic_key_get_set\t4099\t0.047713833\t7975020\nBENCH\tobject_member_write_fallback\t4099\t0.071938522\t80089\nBENCH\tarray_append\t4099\t0.050839961\t74731\nBENCH\tarray_write\t4099\t0.021933886\t30433\nBENCH\tarray_read\t81980\t0.009220847\t204950\nBENCH\tarray_float\t81980\t0.021182069\t163960\nBENCH\tmath_intrinsic\t4099\t0.050965357\t61875.72372962637\nBENCH\tmath_variable\t4099\t0.067775067\t7977.690890563914\nBENCH\tmatrix\t4099\t0.076802879\t-0.14902078105035416\nBENCH\tmandelbrot\t4099\t0.065660405\t44682\nBENCH\tnbody_step\t4099\t0.546076116\t-49.786566173054844\nBENCH\tsieve_primes\t4099\t0.148645035\t1600173\nBENCH\tgcd_collatz\t4099\t0.082144182\t170328\nBENCH\trk4_oscillator\t4099\t0.085784582\t-13.553066612841492\nBENCH\tbitwise_crc32\t4099\t0.235496950\t134791670\nBENCH\theapsort_small\t4099\t0.695289827\t338730074\nBENCH\tfsm_dispatch\t4099\t0.560982679\t544660\nBENCH\tbiquad_dsp\t4099\t0.103950964\t677.4545530164398\nBENCH\trecursive_tak\t4099\t0.990497438\t9565\nBENCH\tfft_radix2\t4099\t0.341146865\t262336\nBENCH\tray_sphere\t4099\t0.015289827\t306.9794798678197\nBENCH\tlevenshtein_dp\t4099\t1.549412052\t38258\nBENCH\tclosure_map_reduce\t4099\t0.051098561\t3442168\nBENCH\tstring_hash_parse\t4099\t0.029013174\t196456944\nBENCH\tstring_concat_build\t4099\t0.133285679\t990459\nBENCH\tstring_slice_search\t4099\t0.132606489\t4268082\nBENCH\tstring_case_ascii\t4099\t1.414962430\t1362950\nBENCH\tstring_split_join\t4099\t0.168431569\t1459249\nBENCH\tstring_glob_match\t4099\t0.242434984\t14350\nBENCH\tstring_rle_encode\t4099\t0.160697731\t1038119\nBENCH\tbinary_search\t4099\t0.136783850\t284195\nBENCH\thash_table_churn\t4099\t0.108540864\t33759364\nBENCH\tbfs_grid_path\t4099\t0.224693340\t57386\nBENCH\tlu_solve_4x4\t4099\t0.066907538\t22763.29327329768\nBENCH\tshunting_yard_eval\t4099\t0.323684557\t150640\nBENCH\tjson_mini_parse\t4099\t0.262891925\t572571935\nBENCH\tini_config_parse\t4099\t0.188480605\t4469982\nBENCH\tbytecode_stack_vm\t4099\t0.398336667\t5105699\nBENCH\tdijkstra_small\t4099\t0.690390583\t567476\nBENCH\tknapsack_01_dp\t4099\t0.869479385\t751163\nBENCH\tlz77_compress\t4099\t0.766395950\t10785073\nBENCH\tbase64_roundtrip\t4099\t0.075561112\t1466242\nBENCH\tmergesort_int\t4099\t3.142658697\t107662488\nBENCH\tregex_nfa_match\t4099\t0.957809222\t10246\nBENCH\too_shapes_polymorphic\t4099\t0.147627226\t428.9999623456841\nBENCH\too_entity_simulation\t4099\t0.037665772\t98.5073717761466\nBENCH\too_expr_ast_eval\t4099\t0.171163211\t4956145\nBENCH\too_bank_ledger\t4099\t0.048758478\t139790\nBENCH\too_ring_queue\t4099\t0.024618444\t50326943\nBENCH\too_state_machine\t4099\t0.045109539\t517239670\nBENCH\too_bst_dynamic\t4099\t0.361924128\t64525\nBENCH\too_lru_cache\t4099\t0.199688461\t3660348\nBENCH\too_particle_pool\t4099\t0.954111735\t69.85225852724118\nBENCH\too_dynamic_ast\t4099\t0.860426689\t17282284\nBENCH\too_scene_graph\t4099\t0.185480605\t21.317250000000065\nBENCH\too_method_loop\t4099\t0.053749207\t62.965841132555525\nBENCH\tforeach_array_table\t4099\t0.090343986\t73490611\nBENCH\ttable_nested_index\t4099\t0.124304465\t2347765\nBENCH\ttemplate_render\t4099\t0.536703098\t1343956\nBENCH\tclosure_stateful_prng\t4099\t0.009100024\t6257683\nBENCH\tclosure_event_bus\t4099\t0.045304952\t931894851\nBENCH\tarray_higher_order\t4099\t0.357438644\t12549616\nBENCH\tgrid_2d_life\t4099\t0.404350573\t52160\nBENCH\tarray_sort_objects\t4099\t0.414877043\t3099208\nBENCH\trecursive_descent_expr\t4099\t0.093043913\t320777\nBENCH\tquicksort_recursive\t4099\t5.693982191\t33748443\nBENCH\tdefault_params_varargs\t4099\t0.099817273\t104511253\nBENCH\ttry_catch_hot_guard\t4099\t0.105029519\t4982794\nBENCH\tgenerator_stream\t4099\t1.593149549\t29446422\nBENCH\tdelegate_proxy_props\t4099\t0.290795072\t1548380\nBENCH\tpointer_chase\t16396\t0.033693767\t270369149\nBENCH\tsparse_matvec\t4099\t0.661865333\t11938.265625\nBENCH\twindow_distinct\t4099\t0.007862893\t2961606\nBENCH\theat_stencil\t4099\t0.024819712\t1033438.3427705351\nBENCH\tword_freq_index\t4099\t0.098228348\t255054\nBENCH\tcsv_quoted\t4099\t0.026389363\t5640110\nBENCH\tvarint_delta\t4099\t0.003810198\t718524476\nBENCH\tpath_normalize\t4099\t0.159948280\t1284040\nBENCH\trecord_shapes\t4099\t0.043705782\t2065432\nBENCH\tmixed_samples\t4099\t0.043879483\t446974.4375\nBENCH\tclosure_pipeline\t4099\t2.355599171\t8567761\nBENCH\tundo_history\t4099\t0.028760429\t135196176\nBENCH\tunion_find\t4099\t0.748673823\t2054957\nBENCH\ttimer_heap\t4099\t0.037337887\t259245864\nBENCH\tspatial_grid\t4099\t0.120352281\t197686\nBENCH\tsheet_recalc\t4099\t0.059016101\t66643928\nBENCH\tstereo_dynamics\t4099\t0.057048792\t2831.4840175396257\nBENCH\tbrush_history\t4099\t0.619366919\t16077.218449373662\nBENCH\tsensor_bank\t4099\t0.012810929\t20019.388771139897\nBENCH\ttariff_switch\t4099\t0.040572823\t28578.40625\nBENCH\tcurve_length\t4099\t0.156212247\t38061.22452634095\nBENCH\tspring_ring\t4099\t0.362032691\t551.495922242806\nBENCH\tkinematic_arm\t4099\t0.241271530\t16593.884010983595\nBENCH\tparcel_batches\t4099\t0.117583801\t58877.90625\nSINK\t4975131952.1482525\n",
+        "stderr": ""
+      },
+      {
+        "round": 1,
+        "runtime": "gjs",
+        "command": [
+          "/usr/bin/gjs",
+          "-m",
+          "benchmarks/harnesses/js_runner.js",
+          "4099",
+          "1",
+          "17",
+          "--kernel-set=all"
+        ],
+        "stdout": "BENCH\tdirect_call\t81980\t0.003671627\t704779\nBENCH\tbranch_call\t81980\t0.008172725\t34010\nBENCH\tfloat_call\t81980\t0.001475970\t3.763779527559055\nBENCH\tnumeric_loop\t81980\t0.005232984\t268400283\nBENCH\tvector\t4099\t0.183947304\t0.03442359019744928\nBENCH\tdynamic_member\t4099\t0.021712613\t559713\nBENCH\tdynamic_key_get_set\t4099\t0.011710173\t7975020\nBENCH\tobject_member_write_fallback\t4099\t0.049768236\t80089\nBENCH\tarray_append\t4099\t0.006586972\t74731\nBENCH\tarray_write\t4099\t0.015613564\t30433\nBENCH\tarray_read\t81980\t0.000866065\t204950\nBENCH\tarray_float\t81980\t0.000744084\t163960\nBENCH\tmath_intrinsic\t4099\t0.002683581\t61875.72372962637\nBENCH\tmath_variable\t4099\t0.030739205\t7977.690890563914\nBENCH\tmatrix\t4099\t0.014393755\t-0.14902078105035416\nBENCH\tmandelbrot\t4099\t0.024152232\t44682\nBENCH\tnbody_step\t4099\t0.071968773\t-49.786566173054844\nBENCH\tsieve_primes\t4099\t0.150280556\t1600173\nBENCH\tgcd_collatz\t4099\t0.090509880\t170328\nBENCH\trk4_oscillator\t4099\t0.025372042\t-13.553066612841492\nBENCH\tbitwise_crc32\t4099\t0.494754818\t134791670\nBENCH\theapsort_small\t4099\t1.110514760\t338730074\nBENCH\tfsm_dispatch\t4099\t0.081971212\t544660\nBENCH\tbiquad_dsp\t4099\t0.041229568\t677.4545530164398\nBENCH\trecursive_tak\t4099\t1.888753354\t9565\nBENCH\tfft_radix2\t4099\t0.456696755\t262336\nBENCH\tray_sphere\t4099\t0.017809222\t306.9794798678197\nBENCH\tlevenshtein_dp\t4099\t0.816784582\t38258\nBENCH\tclosure_map_reduce\t4099\t0.012686021\t3442168\nBENCH\tstring_hash_parse\t4099\t0.012198097\t196456944\nBENCH\tstring_concat_build\t4099\t0.155647719\t990459\nBENCH\tstring_slice_search\t4099\t1.029275433\t4268082\nBENCH\tstring_case_ascii\t4099\t0.054891437\t1362950\nBENCH\tstring_split_join\t4099\t0.257623811\t1459249\nBENCH\tstring_glob_match\t4099\t0.177848256\t14350\nBENCH\tstring_rle_encode\t4099\t0.108319102\t1038119\nBENCH\tbinary_search\t4099\t0.133691144\t284195\nBENCH\thash_table_churn\t4099\t0.245913637\t33759364\nBENCH\tbfs_grid_path\t4099\t0.341790681\t57386\nBENCH\tlu_solve_4x4\t4099\t0.104903635\t22763.29327329768\nBENCH\tshunting_yard_eval\t4099\t0.325445231\t150640\nBENCH\tjson_mini_parse\t4099\t0.367406685\t572571935\nBENCH\tini_config_parse\t4099\t1.331788241\t4469982\nBENCH\tbytecode_stack_vm\t4099\t0.782385948\t5105699\nBENCH\tdijkstra_small\t4099\t0.377165162\t567476\nBENCH\tknapsack_01_dp\t4099\t1.120761161\t751163\nBENCH\tlz77_compress\t4099\t0.724323006\t10785073\nBENCH\tbase64_roundtrip\t4099\t0.133935106\t1466242\nBENCH\tmergesort_int\t4099\t2.892168822\t107662488\nBENCH\tregex_nfa_match\t4099\t1.181019761\t10246\nBENCH\too_shapes_polymorphic\t4099\t0.089046109\t428.9999623456841\nBENCH\too_entity_simulation\t4099\t0.124420590\t98.5073717761466\nBENCH\too_expr_ast_eval\t4099\t0.007074896\t4956145\nBENCH\too_bank_ledger\t4099\t0.016101488\t139790\nBENCH\too_ring_queue\t4099\t0.054403513\t50326943\nBENCH\too_state_machine\t4099\t0.036838253\t517239670\nBENCH\too_bst_dynamic\t4099\t0.011222249\t64525\nBENCH\too_lru_cache\t4099\t0.050012198\t3660348\nBENCH\too_particle_pool\t4099\t0.036594291\t69.85225852724118\nBENCH\too_dynamic_ast\t4099\t0.036594291\t17282284\nBENCH\too_scene_graph\t4099\t0.115150037\t21.317250000000065\nBENCH\too_method_loop\t4099\t0.043669188\t62.965841132555525\nBENCH\tforeach_array_table\t4099\t0.124908514\t73490611\nBENCH\ttable_nested_index\t4099\t0.025616004\t2347765\nBENCH\ttemplate_render\t4099\t0.736765065\t1343956\nBENCH\tclosure_stateful_prng\t4099\t0.006343010\t6257683\nBENCH\tclosure_event_bus\t4099\t0.013173945\t931894851\nBENCH\tarray_higher_order\t4099\t0.209807270\t12549616\nBENCH\tgrid_2d_life\t4099\t0.392290803\t52160\nBENCH\tarray_sort_objects\t4099\t0.294462064\t3099208\nBENCH\trecursive_descent_expr\t4099\t0.168089778\t320777\nBENCH\tquicksort_recursive\t4099\t0.446450354\t33748443\nBENCH\tdefault_params_varargs\t4099\t0.032690900\t104511253\nBENCH\ttry_catch_hot_guard\t4099\t0.076848012\t4982794\nBENCH\tgenerator_stream\t4099\t0.582581117\t29446422\nBENCH\tdelegate_proxy_props\t4099\t0.488411808\t1548380\nBENCH\tpointer_chase\t16396\t0.036533301\t270369149\nBENCH\tsparse_matvec\t4099\t0.032202976\t11938.265625\nBENCH\twindow_distinct\t4099\t0.008782630\t2961606\nBENCH\theat_stencil\t4099\t0.050256160\t1033438.3427705351\nBENCH\tword_freq_index\t4099\t0.084654794\t255054\nBENCH\tcsv_quoted\t4099\t0.025859966\t5640110\nBENCH\tvarint_delta\t4099\t0.003171505\t718524476\nBENCH\tpath_normalize\t4099\t0.098316663\t1284040\nBENCH\trecord_shapes\t4099\t0.008050744\t2065432\nBENCH\tmixed_samples\t4099\t0.003659429\t446974.4375\nBENCH\tclosure_pipeline\t4099\t0.023176384\t8567761\nBENCH\tundo_history\t4099\t0.004635277\t135196176\nBENCH\tunion_find\t4099\t0.014149793\t2054957\nBENCH\ttimer_heap\t4099\t0.042937302\t259245864\nBENCH\tspatial_grid\t4099\t0.219077824\t197686\nBENCH\tsheet_recalc\t4099\t0.112954379\t66643928\nBENCH\tstereo_dynamics\t4099\t0.033422786\t2831.4840175396257\nBENCH\tbrush_history\t4099\t0.010246402\t16077.218449373662\nBENCH\tsensor_bank\t4099\t0.040741644\t20019.388771139897\nBENCH\ttariff_switch\t4099\t0.009270554\t28578.40625\nBENCH\tcurve_length\t4099\t0.796535740\t38061.22452634095\nBENCH\tspring_ring\t4099\t0.179555989\t551.495922242806\nBENCH\tkinematic_arm\t4099\t0.088314223\t16593.884010983595\nBENCH\tparcel_batches\t4099\t0.017565260\t58877.90625\nSINK\t4975131952.1482525\n",
+        "stderr": ""
+      },
+      {
+        "round": 1,
+        "runtime": "python",
+        "command": [
+          "~/miniconda3/bin/python3",
+          "benchmarks/harnesses/python_runner.py",
+          "4099",
+          "1",
+          "17",
+          "--kernel-set=all"
+        ],
+        "stdout": "BENCH\tdirect_call\t81980\t0.085944352\t704779\nBENCH\tbranch_call\t81980\t0.064263089\t34010\nBENCH\tfloat_call\t81980\t0.039182447\t3.763779527559055\nBENCH\tnumeric_loop\t81980\t0.057831020\t268400283\nBENCH\tvector\t4099\t1.719727251\t0.03442359019744928\nBENCH\tdynamic_member\t4099\t0.261583313\t559713\nBENCH\tdynamic_key_get_set\t4099\t0.104524030\t7975020\nBENCH\tobject_member_write_fallback\t4099\t0.188724079\t80089\nBENCH\tarray_append\t4099\t0.061118566\t74731\nBENCH\tarray_write\t4099\t0.048083679\t30433\nBENCH\tarray_read\t81980\t0.021164687\t204950\nBENCH\tarray_float\t81980\t0.019467638\t163960.0\nBENCH\tmath_intrinsic\t4099\t0.169462064\t61875.72372962637\nBENCH\tmath_variable\t4099\t0.154931691\t7977.690890563914\nBENCH\tmatrix\t4099\t0.333252745\t-0.14902078105035416\nBENCH\tmandelbrot\t4099\t0.623794584\t44682\nBENCH\tnbody_step\t4099\t1.677534033\t-49.786566173054844\nBENCH\tsieve_primes\t4099\t1.897874604\t1600173\nBENCH\tgcd_collatz\t4099\t1.327674799\t170328\nBENCH\trk4_oscillator\t4099\t0.402222493\t-13.553066612841492\nBENCH\tbitwise_crc32\t4099\t5.330766528\t134791670\nBENCH\theapsort_small\t4099\t11.980988046\t338730074\nBENCH\tfsm_dispatch\t4099\t2.159973896\t544660\nBENCH\tbiquad_dsp\t4099\t1.696188583\t677.4545530164398\nBENCH\trecursive_tak\t4099\t11.685267870\t9565\nBENCH\tfft_radix2\t4099\t8.198958039\t262336.0\nBENCH\tray_sphere\t4099\t0.579187363\t306.9794798678197\nBENCH\tlevenshtein_dp\t4099\t11.345983167\t38258\nBENCH\tclosure_map_reduce\t4099\t0.574026348\t3442168\nBENCH\tstring_hash_parse\t4099\t0.605587460\t196456944\nBENCH\tstring_concat_build\t4099\t0.633151012\t990459\nBENCH\tstring_slice_search\t4099\t1.016286899\t4268082\nBENCH\tstring_case_ascii\t4099\t0.138804099\t1362950\nBENCH\tstring_split_join\t4099\t0.191974872\t1459249\nBENCH\tstring_glob_match\t4099\t3.033624787\t14350\nBENCH\tstring_rle_encode\t4099\t1.085449866\t1038119\nBENCH\tbinary_search\t4099\t4.472038058\t284195\nBENCH\thash_table_churn\t4099\t0.595377653\t33759364\nBENCH\tbfs_grid_path\t4099\t6.122352281\t57386\nBENCH\tlu_solve_4x4\t4099\t2.704474994\t22763.29327329768\nBENCH\tshunting_yard_eval\t4099\t2.835339839\t150640\nBENCH\tjson_mini_parse\t4099\t5.158389119\t572571935\nBENCH\tini_config_parse\t4099\t2.232693340\t4469982\nBENCH\tbytecode_stack_vm\t4099\t11.934695535\t5105699\nBENCH\tdijkstra_small\t4099\t7.475424006\t567476\nBENCH\tknapsack_01_dp\t4099\t14.486809222\t751163\nBENCH\tlz77_compress\t4099\t10.222960966\t10785073\nBENCH\tbase64_roundtrip\t4099\t3.282948280\t1466242\nBENCH\tmergesort_int\t4099\t26.821050256\t107662488\nBENCH\tregex_nfa_match\t4099\t13.437147109\t10246\nBENCH\too_shapes_polymorphic\t4099\t0.490458161\t428.9999623456841\nBENCH\too_entity_simulation\t4099\t2.632344230\t98.5073717761466\nBENCH\too_expr_ast_eval\t4099\t0.464938766\t4956145\nBENCH\too_bank_ledger\t4099\t0.285885582\t139790\nBENCH\too_ring_queue\t4099\t1.411026836\t50326943\nBENCH\too_state_machine\t4099\t0.117747255\t517239670\nBENCH\too_bst_dynamic\t4099\t0.208244938\t64525\nBENCH\too_lru_cache\t4099\t0.354250305\t3660348\nBENCH\too_particle_pool\t4099\t0.777146621\t69.85225852724118\nBENCH\too_dynamic_ast\t4099\t0.422606977\t17282284\nBENCH\too_scene_graph\t4099\t1.630801171\t21.317250000000065\nBENCH\too_method_loop\t4099\t1.206825567\t62.965841132555525\nBENCH\tforeach_array_table\t4099\t0.602661137\t73490611\nBENCH\ttable_nested_index\t4099\t0.153876799\t2347765\nBENCH\ttemplate_render\t4099\t1.447138570\t1343956\nBENCH\tclosure_stateful_prng\t4099\t0.166973408\t6257683\nBENCH\tclosure_event_bus\t4099\t0.167977068\t931894851\nBENCH\tarray_higher_order\t4099\t1.902220054\t12549616\nBENCH\tgrid_2d_life\t4099\t5.634780434\t52160\nBENCH\tarray_sort_objects\t4099\t0.979430593\t3099208\nBENCH\trecursive_descent_expr\t4099\t1.982255184\t320777\nBENCH\tquicksort_recursive\t4099\t3.524288119\t33748443\nBENCH\tdefault_params_varargs\t4099\t0.606572579\t104511253\nBENCH\ttry_catch_hot_guard\t4099\t0.338709441\t4982794\nBENCH\tgenerator_stream\t4099\t0.813810442\t29446422\nBENCH\tdelegate_proxy_props\t4099\t1.026199317\t1548380\nBENCH\tpointer_chase\t16396\t0.306582276\t270369149\nBENCH\tsparse_matvec\t4099\t0.532171749\t11938.265625\nBENCH\twindow_distinct\t4099\t0.150696999\t2961606\nBENCH\theat_stencil\t4099\t1.073233716\t1033438.3427705351\nBENCH\tword_freq_index\t4099\t0.267149793\t255054\nBENCH\tcsv_quoted\t4099\t0.562519883\t5640110\nBENCH\tvarint_delta\t4099\t0.133552330\t718524476\nBENCH\tpath_normalize\t4099\t0.720959258\t1284040\nBENCH\trecord_shapes\t4099\t0.119527202\t2065432\nBENCH\tmixed_samples\t4099\t0.088889241\t446974.4375\nBENCH\tclosure_pipeline\t4099\t0.271744572\t8567761\nBENCH\tundo_history\t4099\t0.104502806\t135196176\nBENCH\tunion_find\t4099\t0.175792388\t2054957\nBENCH\ttimer_heap\t4099\t0.464921688\t259245864\nBENCH\tspatial_grid\t4099\t1.677696999\t197686\nBENCH\tsheet_recalc\t4099\t1.170450110\t66643928\nBENCH\tstereo_dynamics\t4099\t0.847127104\t2831.4840175396257\nBENCH\tbrush_history\t4099\t0.336315931\t16077.218449373662\nBENCH\tsensor_bank\t4099\t0.386202244\t20019.388771139897\nBENCH\ttariff_switch\t4099\t0.150681630\t28578.40625\nBENCH\tcurve_length\t4099\t12.679808734\t38061.22452634095\nBENCH\tspring_ring\t4099\t1.839359356\t551.495922242806\nBENCH\tkinematic_arm\t4099\t1.356847768\t16593.884010983595\nBENCH\tparcel_batches\t4099\t0.262362771\t58877.90625\nSINK\t4975131952.1482525\n",
+        "stderr": ""
+      },
+      {
+        "round": 1,
+        "runtime": "cpp",
+        "command": [
+          "<builds>/2026-12-12-float-dispatch/x64/sqgi_bench_cpp_kernels",
+          "4099",
+          "1",
+          "--kernel-set=all"
+        ],
+        "stdout": "BENCH\tdirect_call\t81980\t0.003717126\t704779\nBENCH\tbranch_call\t81980\t0.002631983\t34010\nBENCH\tfloat_call\t81980\t0.001462088\t3.7637795275590551\nBENCH\tnumeric_loop\t81980\t0.004859356\t268400283\nBENCH\tvector\t4099\t0.008456697\t0.034423590197449283\nBENCH\tdynamic_member\t4099\t0.028983655\t559713\nBENCH\tdynamic_key_get_set\t4099\t0.020045865\t7975020\nBENCH\tobject_member_write_fallback\t4099\t0.005127592\t80089\nBENCH\tarray_append\t4099\t0.003632349\t74731\nBENCH\tarray_write\t4099\t0.000742376\t30433\nBENCH\tarray_read\t81980\t0.000209063\t204950\nBENCH\tarray_float\t81980\t0.000417992\t163960\nBENCH\tmath_intrinsic\t4099\t0.008344718\t61875.72372962637\nBENCH\tmath_variable\t4099\t0.025646499\t7977.6908905639139\nBENCH\tmatrix\t4099\t0.005530861\t-0.14902078105035416\nBENCH\tmandelbrot\t4099\t0.020911198\t44682\nBENCH\tnbody_step\t4099\t0.039647231\t-49.786566173054844\nBENCH\tsieve_primes\t4099\t0.020710661\t1600173\nBENCH\tgcd_collatz\t4099\t0.063585753\t170328\nBENCH\trk4_oscillator\t4099\t0.017447426\t-13.553066612841492\nBENCH\tbitwise_crc32\t4099\t0.033575994\t134791670\nBENCH\theapsort_small\t4099\t0.587629666\t338730074\nBENCH\tfsm_dispatch\t4099\t0.028478409\t544660\nBENCH\tbiquad_dsp\t4099\t0.040512076\t677.45455301643983\nBENCH\trecursive_tak\t4099\t0.287540620\t9565\nBENCH\tfft_radix2\t4099\t0.163469871\t262336\nBENCH\tray_sphere\t4099\t0.008934130\t306.97947986781969\nBENCH\tlevenshtein_dp\t4099\t0.078901439\t38258\nBENCH\tclosure_map_reduce\t4099\t0.003631130\t3442168\nBENCH\tstring_hash_parse\t4099\t0.003887778\t196456944\nBENCH\tstring_concat_build\t4099\t0.104687241\t990459\nBENCH\tstring_slice_search\t4099\t0.058847524\t4268082\nBENCH\tstring_case_ascii\t4099\t0.036083191\t1362950\nBENCH\tstring_split_join\t4099\t0.152412052\t1459249\nBENCH\tstring_glob_match\t4099\t0.042563796\t14350\nBENCH\tstring_rle_encode\t4099\t0.065575994\t1038119\nBENCH\tbinary_search\t4099\t0.093430837\t284195\nBENCH\thash_table_churn\t4099\t0.158693340\t33759364\nBENCH\tbfs_grid_path\t4099\t0.111881678\t57386\nBENCH\tlu_solve_4x4\t4099\t0.048280068\t22763.293273297681\nBENCH\tshunting_yard_eval\t4099\t0.074062942\t150640\nBENCH\tjson_mini_parse\t4099\t0.057269822\t572571935\nBENCH\tini_config_parse\t4099\t0.057545987\t4469982\nBENCH\tbytecode_stack_vm\t4099\t0.300349597\t5105699\nBENCH\tdijkstra_small\t4099\t0.140728958\t567476\nBENCH\tknapsack_01_dp\t4099\t0.161741644\t751163\nBENCH\tlz77_compress\t4099\t0.136119541\t10785073\nBENCH\tbase64_roundtrip\t4099\t0.005563796\t1466242\nBENCH\tmergesort_int\t4099\t1.341017077\t107662488\nBENCH\tregex_nfa_match\t4099\t0.261471091\t10246\nBENCH\too_shapes_polymorphic\t4099\t0.017333496\t428.99996234568408\nBENCH\too_entity_simulation\t4099\t0.028150281\t98.507371776146599\nBENCH\too_expr_ast_eval\t4099\t0.014946572\t4956145\nBENCH\too_bank_ledger\t4099\t0.001541108\t139790\nBENCH\too_ring_queue\t4099\t0.003027324\t50326943\nBENCH\too_state_machine\t4099\t0.001727251\t517239670\nBENCH\too_bst_dynamic\t4099\t0.004333740\t64525\nBENCH\too_lru_cache\t4099\t0.018141986\t3660348\nBENCH\too_particle_pool\t4099\t0.006035374\t69.852258527241176\nBENCH\too_dynamic_ast\t4099\t0.015330081\t17282284\nBENCH\too_scene_graph\t4099\t0.016215174\t21.317250000000065\nBENCH\too_method_loop\t4099\t0.010846304\t62.965841132555525\nBENCH\tforeach_array_table\t4099\t0.008267382\t73490611\nBENCH\ttable_nested_index\t4099\t0.010428153\t2347765\nBENCH\ttemplate_render\t4099\t0.198407172\t1343956\nBENCH\tclosure_stateful_prng\t4099\t0.003246158\t6257683\nBENCH\tclosure_event_bus\t4099\t0.002890949\t931894851\nBENCH\tarray_higher_order\t4099\t0.021435472\t12549616\nBENCH\tgrid_2d_life\t4099\t0.057956087\t52160\nBENCH\tarray_sort_objects\t4099\t0.060613808\t3099208\nBENCH\trecursive_descent_expr\t4099\t0.017675775\t320777\nBENCH\tquicksort_recursive\t4099\t0.219727007\t33748443\nBENCH\tdefault_params_varargs\t4099\t0.002268602\t104511253\nBENCH\ttry_catch_hot_guard\t4099\t0.010263479\t4982794\nBENCH\tgenerator_stream\t4099\t0.004098805\t29446422\nBENCH\tdelegate_proxy_props\t4099\t0.000834594\t1548380\nBENCH\tpointer_chase\t16396\t0.026687851\t270369149\nBENCH\tsparse_matvec\t4099\t0.009216882\t11938.265625\nBENCH\twindow_distinct\t4099\t0.001837765\t2961606\nBENCH\theat_stencil\t4099\t0.012666504\t1033438.3427705351\nBENCH\tword_freq_index\t4099\t0.019162479\t255054\nBENCH\tcsv_quoted\t4099\t0.009628446\t5640110\nBENCH\tvarint_delta\t4099\t0.001038058\t718524476\nBENCH\tpath_normalize\t4099\t0.082339595\t1284040\nBENCH\trecord_shapes\t4099\t0.006556965\t2065432\nBENCH\tmixed_samples\t4099\t0.001051476\t446974.4375\nBENCH\tclosure_pipeline\t4099\t0.004333496\t8567761\nBENCH\tundo_history\t4099\t0.007577214\t135196176\nBENCH\tunion_find\t4099\t0.003419615\t2054957\nBENCH\ttimer_heap\t4099\t0.025596975\t259245864\nBENCH\tspatial_grid\t4099\t0.092712369\t197686\nBENCH\tsheet_recalc\t4099\t0.068096609\t66643928\nBENCH\tstereo_dynamics\t4099\t0.003951696\t2831.4840175396257\nBENCH\tbrush_history\t4099\t0.002141010\t16077.218449373662\nBENCH\tsensor_bank\t4099\t0.005094413\t20019.388771139897\nBENCH\ttariff_switch\t4099\t0.001716028\t28578.40625\nBENCH\tcurve_length\t4099\t0.095211515\t38061.22452634095\nBENCH\tspring_ring\t4099\t0.004629422\t551.49592224280605\nBENCH\tkinematic_arm\t4099\t0.028261039\t16593.884010983595\nBENCH\tparcel_batches\t4099\t0.002044401\t58877.90625\nSINK\t4975131952.1482525\n",
+        "stderr": ""
+      }
+    ]
+  },
+  "x64_diagnostics": {
+    "purpose": "Separate individual runs with SQGI_JIT_TRACE=stats. Timing comparisons exclude these runs.",
+    "threshold": 1000,
+    "cpu": 10,
+    "iterations": 80000,
+    "warmups": 5,
+    "output": {
+      "spring_ring": [
+        "BENCH\tspring_ring\t80000\t0.533737\t10857.85020828734",
+        "[sqjit:stats] compile_ns proto=8983275 loop=27219 proto_attempts=8 loop_attempts=1 checked=64218 checked_attempts=2",
+        "[sqjit:stats] proto enters=494059 hot=8 compile=8 success=5 fail=3",
+        "[sqjit:stats] proto exec attempts=493031 success=0 guard_fail=1022",
+        "[sqjit:stats] proto side_exits=0",
+        "[sqjit:stats] direct calls attempts=962062 success=481121 miss=480941 guard_fail=1044",
+        "[sqjit:stats] loops try=1124 find_fail=16 compile=1 success=0 fail=1 exec=0 exec_success=0 guard_fail=0 side_exits=0",
+        "[sqjit:stats] rejects=4 unique_reasons=2",
+        "[sqjit:stats] backoff proto=31 proto_skips=959802 loop=0 loop_skips=0",
+        "[sqjit:stats] coverage protos=22/4096 loops=21/1024 sites=4/256 (rankings may be incomplete at capacity)",
+        "[sqjit:stats] reject category count=3 category=call",
+        "[sqjit:stats] reject category count=1 category=other",
+        "[sqjit:stats] reject reason count=3 reason=unsupported callee or receiver",
+        "[sqjit:stats] reject reason count=1 reason=unsupported instruction or operand combination",
+        "[sqjit:stats] proto_hot rank=1 name=norm2 source=benchmarks/harnesses/../cases/spring_ring/spring_ring.nut line=9 enters=481921 exec_ok=0 direct_ok=608 side_exits=0 compile_ok=1 reason=none",
+        "[sqjit:stats] proto_hot rank=2 name=coupleNodes source=benchmarks/harnesses/../cases/spring_ring/spring_ring.nut line=22 enters=1008 exec_ok=0 direct_ok=479505 side_exits=0 compile_ok=1 reason=none",
+        "[sqjit:stats] proto_hot rank=3 name=scale source=benchmarks/harnesses/../cases/spring_ring/spring_ring.nut line=8 enters=4032 exec_ok=0 direct_ok=0 side_exits=0 compile_ok=0 reason=unsupported callee or receiver",
+        "[sqjit:stats] proto_hot rank=4 name=plus source=benchmarks/harnesses/../cases/spring_ring/spring_ring.nut line=6 enters=3024 exec_ok=0 direct_ok=0 side_exits=0 compile_ok=0 reason=unsupported callee or receiver",
+        "[sqjit:stats] proto_hot rank=5 name=minus source=benchmarks/harnesses/../cases/spring_ring/spring_ring.nut line=7 enters=2016 exec_ok=0 direct_ok=0 side_exits=0 compile_ok=0 reason=unsupported callee or receiver",
+        "[sqjit:stats] proto_hot rank=6 name=advance source=benchmarks/harnesses/../cases/spring_ring/spring_ring.nut line=17 enters=1008 exec_ok=0 direct_ok=1008 side_exits=0 compile_ok=1 reason=none",
+        "[sqjit:stats] proto_hot rank=7 name=constructor source=benchmarks/harnesses/../cases/spring_ring/spring_ring.nut line=5 enters=1000 exec_ok=0 direct_ok=0 side_exits=0 compile_ok=1 reason=none",
+        "[sqjit:stats] proto_hot rank=8 name=constructor source=benchmarks/harnesses/../cases/spring_ring/spring_ring.nut line=15 enters=28 exec_ok=0 direct_ok=0 side_exits=0 compile_ok=0 reason=none",
+        "[sqjit:stats] proto_hot rank=9 name=spring_ring_kernel source=benchmarks/harnesses/../cases/spring_ring/spring_ring.nut line=29 enters=7 exec_ok=0 direct_ok=0 side_exits=0 compile_ok=1 reason=unsupported instruction or operand combination",
+        "[sqjit:stats] proto_hot rank=10 name=parse_arg_str source=benchmarks/harnesses/sqgi_runner.nut line=32 enters=2 exec_ok=0 direct_ok=0 side_exits=0 compile_ok=0 reason=none",
+        "[sqjit:stats] proto_hot rank=11 name=parse_arg_int source=benchmarks/harnesses/sqgi_runner.nut line=23 enters=2 exec_ok=0 direct_ok=0 side_exits=0 compile_ok=0 reason=none",
+        "[sqjit:stats] proto_hot rank=12 name=main source=<sqgi async bootstrap> line=1 enters=1 exec_ok=0 direct_ok=0 side_exits=0 compile_ok=0 reason=none",
+        "[sqjit:stats] proto_hot rank=13 name=main source=benchmarks/harnesses/sqgi_runner.nut line=4 enters=1 exec_ok=0 direct_ok=0 side_exits=0 compile_ok=0 reason=none",
+        "[sqjit:stats] proto_hot rank=14 name=main source=benchmarks/harnesses/load_cases.nut line=3 enters=1 exec_ok=0 direct_ok=0 side_exits=0 compile_ok=0 reason=none",
+        "[sqjit:stats] proto_hot rank=15 name=<anonymous> source=benchmarks/harnesses/load_cases.nut line=5 enters=1 exec_ok=0 direct_ok=0 side_exits=0 compile_ok=0 reason=none",
+        "[sqjit:stats] proto_hot rank=16 name=main source=benchmarks/harnesses/../cases/spring_ring/spring_ring.nut line=2 enters=1 exec_ok=0 direct_ok=0 side_exits=0 compile_ok=0 reason=none",
+        "[sqjit:stats] proto_hot rank=17 name=run_correctness source=benchmarks/harnesses/sqgi_runner.nut line=53 enters=1 exec_ok=0 direct_ok=0 side_exits=0 compile_ok=0 reason=none",
+        "[sqjit:stats] proto_hot rank=18 name=approx source=benchmarks/harnesses/sqgi_runner.nut line=16 enters=1 exec_ok=0 direct_ok=0 side_exits=0 compile_ok=0 reason=none",
+        "[sqjit:stats] proto_hot rank=19 name=absf source=benchmarks/harnesses/sqgi_runner.nut line=13 enters=1 exec_ok=0 direct_ok=0 side_exits=0 compile_ok=0 reason=none",
+        "[sqjit:stats] proto_hot rank=20 name=has_arg source=benchmarks/harnesses/sqgi_runner.nut line=41 enters=1 exec_ok=0 direct_ok=0 side_exits=0 compile_ok=0 reason=none",
+        "[sqjit:stats] proto_hot rank=21 name=bench_one source=benchmarks/harnesses/sqgi_runner.nut line=66 enters=1 exec_ok=0 direct_ok=0 side_exits=0 compile_ok=0 reason=none",
+        "[sqjit:stats] proto_hot rank=22 name=check_eq source=benchmarks/harnesses/sqgi_runner.nut line=6 enters=1 exec_ok=0 direct_ok=0 side_exits=0 compile_ok=0 reason=none",
+        "[sqjit:stats] proto_guard rank=1 proto=(nil) name=norm2 source=benchmarks/harnesses/../cases/spring_ring/spring_ring.nut guard_fail=2041 exec=481921 exec_ok=0 direct=481529 direct_ok=608 backoffs=30 skips=959802 rejects=0 last_reject_ip=-1 reason=none",
+        "[sqjit:stats] proto_guard rank=2 proto=(nil) name=spring_ring_kernel source=benchmarks/harnesses/../cases/spring_ring/spring_ring.nut guard_fail=9 exec=7 exec_ok=0 direct=4 direct_ok=0 backoffs=1 skips=0 rejects=1 last_reject_ip=21 reason=unsupported instruction or operand combination",
+        "[sqjit:stats] proto_guard rank=3 proto=(nil) name=coupleNodes source=benchmarks/harnesses/../cases/spring_ring/spring_ring.nut guard_fail=8 exec=1008 exec_ok=0 direct=479513 direct_ok=479505 backoffs=0 skips=0 rejects=0 last_reject_ip=-1 reason=none",
+        "[sqjit:stats] proto_guard rank=4 proto=(nil) name=advance source=benchmarks/harnesses/../cases/spring_ring/spring_ring.nut guard_fail=8 exec=1008 exec_ok=0 direct=1016 direct_ok=1008 backoffs=0 skips=0 rejects=0 last_reject_ip=-1 reason=none",
+        "[sqjit:stats] reject_site rank=1 proto=(nil) name=scale source=benchmarks/harnesses/../cases/spring_ring/spring_ring.nut line=8 ip=0 count=1 reason=unsupported callee or receiver",
+        "[sqjit:stats] reject_site rank=2 proto=(nil) name=plus source=benchmarks/harnesses/../cases/spring_ring/spring_ring.nut line=6 ip=0 count=1 reason=unsupported callee or receiver",
+        "[sqjit:stats] reject_site rank=3 proto=(nil) name=minus source=benchmarks/harnesses/../cases/spring_ring/spring_ring.nut line=7 ip=0 count=1 reason=unsupported callee or receiver",
+        "[sqjit:stats] reject_site rank=4 proto=(nil) name=spring_ring_kernel source=benchmarks/harnesses/../cases/spring_ring/spring_ring.nut line=32 ip=21 count=1 reason=unsupported instruction or operand combination"
+      ],
+      "kinematic_arm": [
+        "BENCH\tkinematic_arm\t80000\t0.270962\t323743.5761452312",
+        "[sqjit:stats] compile_ns proto=597713 loop=16399 proto_attempts=6 loop_attempts=1 checked=31047 checked_attempts=2",
+        "[sqjit:stats] proto enters=6096 hot=6 compile=6 success=5 fail=1",
+        "[sqjit:stats] proto exec attempts=5054 success=0 guard_fail=18",
+        "[sqjit:stats] proto side_exits=0",
+        "[sqjit:stats] direct calls attempts=483513 success=482497 miss=1016 guard_fail=33",
+        "[sqjit:stats] loops try=1124 find_fail=16 compile=1 success=0 fail=1 exec=0 exec_success=0 guard_fail=0 side_exits=0",
+        "[sqjit:stats] rejects=2 unique_reasons=2",
+        "[sqjit:stats] backoff proto=5 proto_skips=1966 loop=0 loop_skips=0",
+        "[sqjit:stats] coverage protos=21/4096 loops=21/1024 sites=2/256 (rankings may be incomplete at capacity)",
+        "[sqjit:stats] reject category count=1 category=call",
+        "[sqjit:stats] reject category count=1 category=other",
+        "[sqjit:stats] reject reason count=1 reason=unsupported instruction or operand combination",
+        "[sqjit:stats] reject reason count=1 reason=unsupported callee or receiver",
+        "[sqjit:stats] proto_hot rank=1 name=stepPose source=benchmarks/harnesses/../cases/kinematic_arm/kinematic_arm.nut line=43 enters=1000 exec_ok=0 direct_ok=479513 side_exits=0 compile_ok=1 reason=none",
+        "[sqjit:stats] proto_hot rank=2 name=turn source=benchmarks/harnesses/../cases/kinematic_arm/kinematic_arm.nut line=25 enters=1016 exec_ok=0 direct_ok=2984 side_exits=0 compile_ok=1 reason=none",
+        "[sqjit:stats] proto_hot rank=3 name=error2 source=benchmarks/harnesses/../cases/kinematic_arm/kinematic_arm.nut line=14 enters=2000 exec_ok=0 direct_ok=0 side_exits=0 compile_ok=1 reason=none",
+        "[sqjit:stats] proto_hot rank=4 name=extend source=benchmarks/harnesses/../cases/kinematic_arm/kinematic_arm.nut line=9 enters=1016 exec_ok=0 direct_ok=0 side_exits=0 compile_ok=1 reason=none",
+        "[sqjit:stats] proto_hot rank=5 name=constructor source=benchmarks/harnesses/../cases/kinematic_arm/kinematic_arm.nut line=7 enters=1000 exec_ok=0 direct_ok=0 side_exits=0 compile_ok=1 reason=none",
+        "[sqjit:stats] proto_hot rank=6 name=constructor source=benchmarks/harnesses/../cases/kinematic_arm/kinematic_arm.nut line=23 enters=35 exec_ok=0 direct_ok=0 side_exits=0 compile_ok=0 reason=none",
+        "[sqjit:stats] proto_hot rank=7 name=kinematic_arm_kernel source=benchmarks/harnesses/../cases/kinematic_arm/kinematic_arm.nut line=52 enters=7 exec_ok=0 direct_ok=0 side_exits=0 compile_ok=0 reason=unsupported callee or receiver",
+        "[sqjit:stats] proto_hot rank=8 name=constructor source=benchmarks/harnesses/../cases/kinematic_arm/kinematic_arm.nut line=36 enters=7 exec_ok=0 direct_ok=0 side_exits=0 compile_ok=0 reason=none",
+        "[sqjit:stats] proto_hot rank=9 name=parse_arg_str source=benchmarks/harnesses/sqgi_runner.nut line=32 enters=2 exec_ok=0 direct_ok=0 side_exits=0 compile_ok=0 reason=none",
+        "[sqjit:stats] proto_hot rank=10 name=parse_arg_int source=benchmarks/harnesses/sqgi_runner.nut line=23 enters=2 exec_ok=0 direct_ok=0 side_exits=0 compile_ok=0 reason=none",
+        "[sqjit:stats] proto_hot rank=11 name=main source=<sqgi async bootstrap> line=1 enters=1 exec_ok=0 direct_ok=0 side_exits=0 compile_ok=0 reason=none",
+        "[sqjit:stats] proto_hot rank=12 name=main source=benchmarks/harnesses/sqgi_runner.nut line=4 enters=1 exec_ok=0 direct_ok=0 side_exits=0 compile_ok=0 reason=none",
+        "[sqjit:stats] proto_hot rank=13 name=main source=benchmarks/harnesses/load_cases.nut line=3 enters=1 exec_ok=0 direct_ok=0 side_exits=0 compile_ok=0 reason=none",
+        "[sqjit:stats] proto_hot rank=14 name=<anonymous> source=benchmarks/harnesses/load_cases.nut line=5 enters=1 exec_ok=0 direct_ok=0 side_exits=0 compile_ok=0 reason=none",
+        "[sqjit:stats] proto_hot rank=15 name=main source=benchmarks/harnesses/../cases/kinematic_arm/kinematic_arm.nut line=2 enters=1 exec_ok=0 direct_ok=0 side_exits=0 compile_ok=0 reason=none",
+        "[sqjit:stats] proto_hot rank=16 name=run_correctness source=benchmarks/harnesses/sqgi_runner.nut line=53 enters=1 exec_ok=0 direct_ok=0 side_exits=0 compile_ok=0 reason=none",
+        "[sqjit:stats] proto_hot rank=17 name=approx source=benchmarks/harnesses/sqgi_runner.nut line=16 enters=1 exec_ok=0 direct_ok=0 side_exits=0 compile_ok=0 reason=none",
+        "[sqjit:stats] proto_hot rank=18 name=absf source=benchmarks/harnesses/sqgi_runner.nut line=13 enters=1 exec_ok=0 direct_ok=0 side_exits=0 compile_ok=0 reason=none",
+        "[sqjit:stats] proto_hot rank=19 name=has_arg source=benchmarks/harnesses/sqgi_runner.nut line=41 enters=1 exec_ok=0 direct_ok=0 side_exits=0 compile_ok=0 reason=none",
+        "[sqjit:stats] proto_hot rank=20 name=bench_one source=benchmarks/harnesses/sqgi_runner.nut line=66 enters=1 exec_ok=0 direct_ok=0 side_exits=0 compile_ok=0 reason=none",
+        "[sqjit:stats] proto_hot rank=21 name=check_eq source=benchmarks/harnesses/sqgi_runner.nut line=6 enters=1 exec_ok=0 direct_ok=0 side_exits=0 compile_ok=0 reason=none",
+        "[sqjit:stats] proto_guard rank=1 proto=(nil) name=error2 source=benchmarks/harnesses/../cases/kinematic_arm/kinematic_arm.nut guard_fail=35 exec=2000 exec_ok=0 direct=1000 direct_ok=0 backoffs=5 skips=1966 rejects=0 last_reject_ip=-1 reason=none",
+        "[sqjit:stats] proto_guard rank=2 proto=(nil) name=turn source=benchmarks/harnesses/../cases/kinematic_arm/kinematic_arm.nut guard_fail=16 exec=1016 exec_ok=0 direct=3000 direct_ok=2984 backoffs=0 skips=0 rejects=0 last_reject_ip=-1 reason=none",
+        "[sqjit:stats] reject_site rank=1 proto=(nil) name=kinematic_arm_kernel source=benchmarks/harnesses/../cases/kinematic_arm/kinematic_arm.nut line=56 ip=44 count=1 reason=unsupported instruction or operand combination",
+        "[sqjit:stats] reject_site rank=2 proto=(nil) name=kinematic_arm_kernel source=benchmarks/harnesses/../cases/kinematic_arm/kinematic_arm.nut line=52 ip=0 count=1 reason=unsupported callee or receiver"
+      ],
+      "parcel_batches": [
+        "BENCH\tparcel_batches\t80000\t0.193963\t1149820.7724609375",
+        "[sqjit:stats] compile_ns proto=294305 loop=19888 proto_attempts=6 loop_attempts=1 checked=71892 checked_attempts=5",
+        "[sqjit:stats] proto enters=12593 hot=6 compile=6 success=5 fail=1",
+        "[sqjit:stats] proto exec attempts=11586 success=3 guard_fail=0",
+        "[sqjit:stats] proto side_exits=0",
+        "[sqjit:stats] direct calls attempts=502205 success=494641 miss=7564 guard_fail=7513",
+        "[sqjit:stats] loops try=1125 find_fail=17 compile=1 success=0 fail=1 exec=0 exec_success=0 guard_fail=0 side_exits=0",
+        "[sqjit:stats] rejects=2 unique_reasons=2",
+        "[sqjit:stats] backoff proto=1 proto_skips=102 loop=0 loop_skips=0",
+        "[sqjit:stats] coverage protos=20/4096 loops=22/1024 sites=2/256 (rankings may be incomplete at capacity)",
+        "[sqjit:stats] reject category count=1 category=call",
+        "[sqjit:stats] reject category count=1 category=other",
+        "[sqjit:stats] reject reason count=1 reason=unsupported instruction or operand combination",
+        "[sqjit:stats] reject reason count=1 reason=unsupported callee or receiver",
+        "[sqjit:stats] proto_hot rank=1 name=packBatch source=benchmarks/harnesses/../cases/parcel_batches/parcel_batches.nut line=21 enters=8564 exec_ok=0 direct_ok=471949 side_exits=0 compile_ok=1 reason=none",
+        "[sqjit:stats] proto_hot rank=2 name=score source=benchmarks/harnesses/../cases/parcel_batches/parcel_batches.nut line=12 enters=1000 exec_ok=1 direct_ok=16128 side_exits=0 compile_ok=1 reason=none",
+        "[sqjit:stats] proto_hot rank=3 name=packed source=benchmarks/harnesses/../cases/parcel_batches/parcel_batches.nut line=3 enters=1000 exec_ok=1 direct_ok=3322 side_exits=0 compile_ok=1 reason=none",
+        "[sqjit:stats] proto_hot rank=4 name=packed source=benchmarks/harnesses/../cases/parcel_batches/parcel_batches.nut line=6 enters=1000 exec_ok=1 direct_ok=3242 side_exits=0 compile_ok=1 reason=none",
+        "[sqjit:stats] proto_hot rank=5 name=constructor source=benchmarks/harnesses/../cases/parcel_batches/parcel_batches.nut line=11 enters=1000 exec_ok=0 direct_ok=0 side_exits=0 compile_ok=1 reason=none",
+        "[sqjit:stats] proto_hot rank=6 name=parcel_batches_kernel source=benchmarks/harnesses/../cases/parcel_batches/parcel_batches.nut line=34 enters=7 exec_ok=0 direct_ok=0 side_exits=0 compile_ok=0 reason=unsupported callee or receiver",
+        "[sqjit:stats] proto_hot rank=7 name=constructor source=benchmarks/harnesses/../cases/parcel_batches/parcel_batches.nut line=19 enters=7 exec_ok=0 direct_ok=0 side_exits=0 compile_ok=0 reason=none",
+        "[sqjit:stats] proto_hot rank=8 name=parse_arg_str source=benchmarks/harnesses/sqgi_runner.nut line=32 enters=2 exec_ok=0 direct_ok=0 side_exits=0 compile_ok=0 reason=none",
+        "[sqjit:stats] proto_hot rank=9 name=parse_arg_int source=benchmarks/harnesses/sqgi_runner.nut line=23 enters=2 exec_ok=0 direct_ok=0 side_exits=0 compile_ok=0 reason=none",
+        "[sqjit:stats] proto_hot rank=10 name=main source=<sqgi async bootstrap> line=1 enters=1 exec_ok=0 direct_ok=0 side_exits=0 compile_ok=0 reason=none",
+        "[sqjit:stats] proto_hot rank=11 name=main source=benchmarks/harnesses/sqgi_runner.nut line=4 enters=1 exec_ok=0 direct_ok=0 side_exits=0 compile_ok=0 reason=none",
+        "[sqjit:stats] proto_hot rank=12 name=main source=benchmarks/harnesses/load_cases.nut line=3 enters=1 exec_ok=0 direct_ok=0 side_exits=0 compile_ok=0 reason=none",
+        "[sqjit:stats] proto_hot rank=13 name=<anonymous> source=benchmarks/harnesses/load_cases.nut line=5 enters=1 exec_ok=0 direct_ok=0 side_exits=0 compile_ok=0 reason=none",
+        "[sqjit:stats] proto_hot rank=14 name=main source=benchmarks/harnesses/../cases/parcel_batches/parcel_batches.nut line=2 enters=1 exec_ok=0 direct_ok=0 side_exits=0 compile_ok=0 reason=none",
+        "[sqjit:stats] proto_hot rank=15 name=run_correctness source=benchmarks/harnesses/sqgi_runner.nut line=53 enters=1 exec_ok=0 direct_ok=0 side_exits=0 compile_ok=0 reason=none",
+        "[sqjit:stats] proto_hot rank=16 name=approx source=benchmarks/harnesses/sqgi_runner.nut line=16 enters=1 exec_ok=0 direct_ok=0 side_exits=0 compile_ok=0 reason=none",
+        "[sqjit:stats] proto_hot rank=17 name=absf source=benchmarks/harnesses/sqgi_runner.nut line=13 enters=1 exec_ok=0 direct_ok=0 side_exits=0 compile_ok=0 reason=none",
+        "[sqjit:stats] proto_hot rank=18 name=has_arg source=benchmarks/harnesses/sqgi_runner.nut line=41 enters=1 exec_ok=0 direct_ok=0 side_exits=0 compile_ok=0 reason=none",
+        "[sqjit:stats] proto_hot rank=19 name=bench_one source=benchmarks/harnesses/sqgi_runner.nut line=66 enters=1 exec_ok=0 direct_ok=0 side_exits=0 compile_ok=0 reason=none",
+        "[sqjit:stats] proto_hot rank=20 name=check_eq source=benchmarks/harnesses/sqgi_runner.nut line=6 enters=1 exec_ok=0 direct_ok=0 side_exits=0 compile_ok=0 reason=none",
+        "[sqjit:stats] proto_guard rank=1 proto=(nil) name=packBatch source=benchmarks/harnesses/../cases/parcel_batches/parcel_batches.nut guard_fail=7513 exec=8564 exec_ok=0 direct=479513 direct_ok=471949 backoffs=1 skips=102 rejects=0 last_reject_ip=-1 reason=none",
+        "[sqjit:stats] reject_site rank=1 proto=(nil) name=parcel_batches_kernel source=benchmarks/harnesses/../cases/parcel_batches/parcel_batches.nut line=38 ip=34 count=1 reason=unsupported instruction or operand combination",
+        "[sqjit:stats] reject_site rank=2 proto=(nil) name=parcel_batches_kernel source=benchmarks/harnesses/../cases/parcel_batches/parcel_batches.nut line=34 ip=0 count=1 reason=unsupported callee or receiver"
+      ]
+    }
+  },
+  "method_tree_tests": {
+    "x64": [
+      "N01_chain                direct=767 frame=0 guards=0 steady=32/32/32",
+      "N02_locals               direct=767 frame=0 guards=0 steady=32/32/32",
+      "N03_receiver             direct=767 frame=0 guards=0 steady=32/32/32",
+      "N04_repeated             direct=767 frame=0 guards=0 steady=32/32/32",
+      "N05_conditional          direct=696 frame=0 guards=8 steady=32/32/32",
+      "T01_short                direct=767 frame=0 guards=0 steady=32/32/32",
+      "T02_chain                direct=767 frame=0 guards=0 steady=32/32/32",
+      "T03_escape               direct=767 frame=0 guards=0 steady=32/32/32",
+      "T04_retain               direct=766 frame=0 guards=1 steady=32/32/32",
+      "T05_shared               direct=767 frame=0 guards=0 steady=32/32/32",
+      "T06_distinct             direct=767 frame=0 guards=0 steady=32/32/32",
+      "S01_accumulate           direct=767 frame=0 guards=0 steady=32/32/32",
+      "S02_inputs               direct=767 frame=0 guards=0 steady=32/32/32",
+      "S03_crossing             direct=629 frame=0 guards=16 steady=32/32/32",
+      "S04_replace              direct=767 frame=0 guards=0 steady=32/32/32",
+      "S05_aliases              direct=712 frame=0 guards=8 steady=32/32/32",
+      "S06_once                 direct=712 frame=0 guards=8 steady=32/32/32",
+      "L01_depth                direct=767 frame=0 guards=0 steady=32/32/32",
+      "L02_breadth              direct=767 frame=0 guards=0 steady=32/32/32",
+      "L03_balanced             direct=767 frame=0 guards=0 steady=32/32/32",
+      "L04_shared               direct=767 frame=0 guards=0 steady=32/32/32",
+      "L05_temporary            direct=767 frame=0 guards=0 steady=32/32/32",
+      "L06_stateful             direct=767 frame=0 guards=0 steady=32/32/32",
+      "I01_pipeline             direct=690 frame=0 guards=8 steady=32/32/32"
+    ],
+    "llvm": [
+      "N01_chain                direct=767 frame=1 guards=0 steady=32/32/32",
+      "N02_locals               direct=767 frame=1 guards=0 steady=32/32/32",
+      "N03_receiver             direct=0 frame=768 guards=0 steady=32/32/32",
+      "N04_repeated             direct=0 frame=768 guards=0 steady=32/32/32",
+      "N05_conditional          direct=0 frame=768 guards=0 steady=32/32/32",
+      "T01_short                direct=0 frame=768 guards=0 steady=32/32/32",
+      "T02_chain                direct=0 frame=768 guards=0 steady=32/32/32",
+      "T03_escape               direct=0 frame=768 guards=0 steady=32/32/32",
+      "T04_retain               direct=0 frame=768 guards=0 steady=32/32/32",
+      "T05_shared               direct=0 frame=768 guards=0 steady=32/32/32",
+      "T06_distinct             direct=0 frame=768 guards=0 steady=32/32/32",
+      "S01_accumulate           direct=0 frame=768 guards=0 steady=32/32/32",
+      "S02_inputs               direct=767 frame=1 guards=0 steady=32/32/32",
+      "S03_crossing             direct=0 frame=768 guards=0 steady=32/32/32",
+      "S04_replace              direct=0 frame=768 guards=0 steady=32/32/32",
+      "S05_aliases              direct=0 frame=768 guards=0 steady=32/32/32",
+      "S06_once                 direct=0 frame=768 guards=0 steady=32/32/32",
+      "L01_depth                direct=0 frame=768 guards=0 steady=32/32/32",
+      "L02_breadth              direct=767 frame=1 guards=0 steady=32/32/32",
+      "L03_balanced             direct=0 frame=768 guards=0 steady=32/32/32",
+      "L04_shared               direct=0 frame=768 guards=0 steady=32/32/32",
+      "L05_temporary            direct=0 frame=768 guards=0 steady=32/32/32",
+      "L06_stateful             direct=0 frame=768 guards=0 steady=32/32/32",
+      "I01_pipeline             direct=0 frame=768 guards=0 steady=32/32/32"
+    ],
+    "san": [
+      "N01_chain                direct=767 frame=0 guards=0 steady=32/32/32",
+      "N02_locals               direct=767 frame=0 guards=0 steady=32/32/32",
+      "N03_receiver             direct=767 frame=0 guards=0 steady=32/32/32",
+      "N04_repeated             direct=767 frame=0 guards=0 steady=32/32/32",
+      "N05_conditional          direct=696 frame=0 guards=8 steady=32/32/32",
+      "T01_short                direct=767 frame=0 guards=0 steady=32/32/32",
+      "T02_chain                direct=767 frame=0 guards=0 steady=32/32/32",
+      "T03_escape               direct=767 frame=0 guards=0 steady=32/32/32",
+      "T04_retain               direct=766 frame=0 guards=1 steady=32/32/32",
+      "T05_shared               direct=767 frame=0 guards=0 steady=32/32/32",
+      "T06_distinct             direct=767 frame=0 guards=0 steady=32/32/32",
+      "S01_accumulate           direct=767 frame=0 guards=0 steady=32/32/32",
+      "S02_inputs               direct=767 frame=0 guards=0 steady=32/32/32",
+      "S03_crossing             direct=629 frame=0 guards=16 steady=32/32/32",
+      "S04_replace              direct=767 frame=0 guards=0 steady=32/32/32",
+      "S05_aliases              direct=712 frame=0 guards=8 steady=32/32/32",
+      "S06_once                 direct=712 frame=0 guards=8 steady=32/32/32",
+      "L01_depth                direct=767 frame=0 guards=0 steady=32/32/32",
+      "L02_breadth              direct=767 frame=0 guards=0 steady=32/32/32",
+      "L03_balanced             direct=767 frame=0 guards=0 steady=32/32/32",
+      "L04_shared               direct=767 frame=0 guards=0 steady=32/32/32",
+      "L05_temporary            direct=767 frame=0 guards=0 steady=32/32/32",
+      "L06_stateful             direct=767 frame=0 guards=0 steady=32/32/32",
+      "I01_pipeline             direct=690 frame=0 guards=8 steady=32/32/32"
+    ]
+  },
+  "jit_tests": {
+    "x64": "100% tests passed, 0 tests failed out of 42",
+    "llvm": "100% tests passed, 0 tests failed out of 48",
+    "san": "100% tests passed, 0 tests failed out of 40",
+    "llvm-san": "100% tests passed, 0 tests failed out of 48"
+  },
+  "trace_line_coverage": {
+    "method_trees_only": {
+      "sqjit_backend_x64_trace.cpp": {
+        "covered": 239,
+        "executable": 328,
+        "missed": [
+          62,
+          64,
+          81,
+          83,
+          85,
+          87,
+          93,
+          95,
+          97,
+          99,
+          101,
+          103,
+          104,
+          106,
+          108,
+          117,
+          124,
+          119,
+          174,
+          176,
+          177,
+          178,
+          179,
+          180,
+          181,
+          182,
+          281,
+          285,
+          286,
+          293,
+          294,
+          296,
+          297,
+          299,
+          300,
+          301,
+          302,
+          303,
+          304,
+          305,
+          306,
+          307,
+          316,
+          317,
+          318,
+          319,
+          320,
+          321,
+          322,
+          323,
+          334,
+          343,
+          344,
+          355,
+          357,
+          400,
+          401,
+          406,
+          407,
+          408,
+          409,
+          411,
+          412,
+          413,
+          414,
+          436,
+          437,
+          441,
+          442,
+          443,
+          444,
+          445,
+          446,
+          457,
+          458,
+          459,
+          460,
+          461,
+          463,
+          478,
+          534,
+          542,
+          555,
+          556,
+          561,
+          562,
+          581,
+          582,
+          583
+        ]
+      },
+      "sqjit_backend_x64_trace_emit.inc": {
+        "covered": 153,
+        "executable": 212,
+        "missed": [
+          129,
+          175,
+          176,
+          182,
+          183,
+          194,
+          195,
+          226,
+          228,
+          229,
+          230,
+          231,
+          233,
+          234,
+          235,
+          236,
+          238,
+          240,
+          242,
+          243,
+          245,
+          246,
+          248,
+          249,
+          251,
+          252,
+          253,
+          254,
+          255,
+          256,
+          257,
+          258,
+          259,
+          260,
+          262,
+          263,
+          267,
+          268,
+          269,
+          270,
+          271,
+          273,
+          274,
+          275,
+          276,
+          277,
+          279,
+          280,
+          281,
+          282,
+          283,
+          284,
+          285,
+          286,
+          288,
+          289,
+          291,
+          292,
+          294
+        ]
+      },
+      "sqjit_backend_x64_trace_record.inc": {
+        "covered": 382,
+        "executable": 672,
+        "missed": [
+          31,
+          32,
+          33,
+          34,
+          38,
+          40,
+          41,
+          66,
+          68,
+          88,
+          100,
+          101,
+          102,
+          103,
+          104,
+          105,
+          106,
+          119,
+          125,
+          126,
+          136,
+          152,
+          153,
+          154,
+          155,
+          156,
+          157,
+          158,
+          159,
+          161,
+          162,
+          163,
+          164,
+          165,
+          166,
+          167,
+          168,
+          170,
+          176,
+          198,
+          199,
+          200,
+          201,
+          202,
+          203,
+          204,
+          206,
+          225,
+          226,
+          227,
+          228,
+          229,
+          236,
+          237,
+          238,
+          239,
+          240,
+          241,
+          242,
+          243,
+          244,
+          245,
+          246,
+          247,
+          248,
+          249,
+          250,
+          251,
+          259,
+          260,
+          264,
+          265,
+          266,
+          267,
+          268,
+          269,
+          271,
+          272,
+          273,
+          274,
+          275,
+          276,
+          278,
+          279,
+          280,
+          287,
+          290,
+          291,
+          295,
+          297,
+          298,
+          299,
+          300,
+          301,
+          302,
+          303,
+          304,
+          305,
+          306,
+          307,
+          309,
+          310,
+          311,
+          312,
+          313,
+          314,
+          315,
+          317,
+          318,
+          319,
+          321,
+          322,
+          324,
+          325,
+          326,
+          327,
+          328,
+          329,
+          331,
+          332,
+          333,
+          334,
+          335,
+          338,
+          339,
+          340,
+          341,
+          342,
+          343,
+          344,
+          345,
+          346,
+          348,
+          349,
+          350,
+          351,
+          352,
+          353,
+          354,
+          355,
+          357,
+          358,
+          359,
+          360,
+          361,
+          362,
+          363,
+          364,
+          366,
+          368,
+          369,
+          370,
+          371,
+          372,
+          373,
+          374,
+          375,
+          376,
+          377,
+          378,
+          379,
+          380,
+          381,
+          382,
+          384,
+          387,
+          388,
+          389,
+          390,
+          392,
+          393,
+          402,
+          414,
+          415,
+          416,
+          435,
+          437,
+          438,
+          439,
+          440,
+          446,
+          447,
+          448,
+          449,
+          450,
+          451,
+          452,
+          453,
+          454,
+          455,
+          456,
+          457,
+          458,
+          459,
+          460,
+          461,
+          462,
+          463,
+          464,
+          465,
+          467,
+          468,
+          469,
+          479,
+          480,
+          481,
+          482,
+          491,
+          502,
+          531,
+          533,
+          534,
+          535,
+          536,
+          537,
+          549,
+          550,
+          551,
+          552,
+          553,
+          554,
+          555,
+          556,
+          557,
+          587,
+          589,
+          610,
+          611,
+          613,
+          614,
+          615,
+          618,
+          619,
+          620,
+          621,
+          622,
+          623,
+          625,
+          626,
+          627,
+          628,
+          629,
+          631,
+          632,
+          633,
+          634,
+          644,
+          663,
+          664,
+          665,
+          666,
+          667,
+          668,
+          669,
+          670,
+          671,
+          672,
+          673,
+          674,
+          676,
+          677,
+          678,
+          679,
+          680,
+          682,
+          689,
+          692,
+          781,
+          782,
+          810,
+          817,
+          818,
+          819,
+          820,
+          821,
+          833,
+          834,
+          835,
+          836,
+          837,
+          839,
+          840,
+          841,
+          842,
+          843,
+          844,
+          847,
+          849,
+          850,
+          851
+        ]
+      }
+    },
+    "jit_label": {
+      "sqjit_backend_x64_trace.cpp": {
+        "covered": 308,
+        "executable": 328,
+        "missed": [
+          179,
+          320,
+          321,
+          322,
+          408,
+          436,
+          437,
+          441,
+          442,
+          443,
+          444,
+          445,
+          446,
+          534,
+          542,
+          561,
+          562,
+          581,
+          582,
+          583
+        ]
+      },
+      "sqjit_backend_x64_trace_emit.inc": {
+        "covered": 212,
+        "executable": 212,
+        "missed": []
+      },
+      "sqjit_backend_x64_trace_record.inc": {
+        "covered": 648,
+        "executable": 672,
+        "missed": [
+          31,
+          32,
+          33,
+          34,
+          88,
+          119,
+          125,
+          126,
+          136,
+          170,
+          206,
+          229,
+          237,
+          275,
+          276,
+          278,
+          300,
+          306,
+          344,
+          402,
+          458,
+          589,
+          667,
+          692
+        ]
+      }
+    }
+  }
+}

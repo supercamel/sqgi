@@ -6,5 +6,5 @@
 
 bool sqjit_x64_inline_leaf(SQJitNativeCodeBuffer &buf, SQFunctionProto *callee,
     const SQJitLeafPlan &plan, SQInteger scratch, SQInteger target,
-    const std::function<bool()> &guard_not_equal);
+    const std::function<bool()> &guard_not_equal, SQInteger capture_end);
 #endif

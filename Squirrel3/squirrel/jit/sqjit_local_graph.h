@@ -4,9 +4,11 @@
 #include "sqpcheader.h"
 #include <vector>
 struct SQFunctionProto;
+SQInteger sqjit_graph_lengths_match(SQSharedState *ss, SQInteger flags);
 class SQJitLocalGraphPlan {
 public:
-    bool Build(SQFunctionProto *, const std::vector<SQInteger> &incoming = {}, SQObjectPtr *entry = nullptr);
+    bool Build(SQFunctionProto *, const std::vector<SQInteger> &incoming = {}, SQObjectPtr *entry = nullptr,
+        bool indexed_cells = false);
     SQFunctionProto *Lowered() const;
     std::vector<SQInteger> temporary_writes;
     bool string_length = false;

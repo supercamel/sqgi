@@ -12,7 +12,8 @@ struct SQJitClassBinding {
 bool sqjit_class_bindings_match(const std::vector<SQJitClassBinding> &,SQObjectPtr *,SQClosure *);
 class SQJitObjectInlinePlan {
 public:
-    bool Build(SQFunctionProto *,SQObjectPtr *,SQClosure *,const std::vector<SQInteger> &);
+    bool Build(SQFunctionProto *,SQObjectPtr *,SQClosure *,const std::vector<SQInteger> &,
+        bool indexed_cells=false);
     SQFunctionProto *Lowered() const;
     bool retry=false;
     std::vector<SQJitClassBinding> bindings;

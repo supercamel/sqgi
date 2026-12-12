@@ -56,6 +56,7 @@ Status interpret(const Module &m,size_t index,Call &call) {
         case Op::Gt:out=i.type==Type::F64?real(a)>real(b):integer(a)>integer(b);break;
         case Op::Ge:out=i.type==Type::F64?real(a)>=real(b):integer(a)>=integer(b);break;
         case Op::Load:out=((const uint64_t*)(uintptr_t)a)[b];break;
+        case Op::LoadByte:out=((const unsigned char*)(uintptr_t)a)[b];break;
         case Op::Store:((uint64_t*)(uintptr_t)a)[b]=slots[i.dst]; writes=false;break;
         case Op::Bounds:if(a>=(i.b>=0?b:i.immediate)) return fail(BoundsError,i.line);writes=false;break;
         case Op::Require:if(!a) return fail(RequirementError,i.line);writes=false;break;

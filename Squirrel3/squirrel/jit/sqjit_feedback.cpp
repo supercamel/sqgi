@@ -13,6 +13,22 @@ SQJitFeedback::SQJitFeedback(SQInteger nparams, SQInteger ninstructions)
       param_class_state(nparams > 0 ? (size_t)nparams : 0, 0),
       sites(ninstructions > 0 ? (size_t)ninstructions : 0) {}
 
+// Most bytecodes only record type masks. Allocate polymorphic entries on first use.
+template <typename T>
+static bool ensure_entries(std::unique_ptr<T[]> &entries) {
+    if(!entries) entries.reset(new (std::nothrow) T[SQ_JIT_FB_MAX_POLY]);
+    return entries != nullptr;
+}
+
+SQJitFeedback *SQJitFeedback::TryCreate(SQInteger nparams, SQInteger ninstructions) noexcept {
+    try {
+        return new SQJitFeedback(nparams, ninstructions);
+    } catch(const std::exception &) {
+        // Vector construction can exceed capacity or exhaust memory. The VM can run without feedback.
+        return nullptr;
+    }
+}
+
 static inline SQObjectPtr weak_of(const SQObjectPtr &o) {
     if(ISREFCOUNTED(sq_type(o))) {
         return SQObjectPtr(_refcounted(o)->GetWeakRef(sq_type(o)));
@@ -73,6 +89,7 @@ void sqjit_feedback_record_arith(SQJitFeedback *fb, SQInteger ip, const SQObject
             if(weak_matches_ptr(s.shapes[k].weak_class, cls, OT_CLASS)) return;
         }
         if(s.shape_count < SQ_JIT_FB_MAX_POLY) {
+            if(!ensure_entries(s.shapes)) return;
             auto &e = s.shapes[s.shape_count++];
             e.weak_class = cls->GetWeakRef(OT_CLASS);
             e.member_index = -1;
@@ -118,6 +135,7 @@ static void record_member_common(SQJitFeedback *fb, SQInteger ip, const SQObject
             fb->version++;
             return;
         }
+        if(!ensure_entries(s.shapes)) return;
         auto &e = s.shapes[s.shape_count++];
         e.weak_class = SQObjectPtr(cls->GetWeakRef(OT_CLASS));
         e.member_index = (int32_t)_member_idx(idx);
@@ -182,6 +200,7 @@ void sqjit_feedback_record_call(SQJitFeedback *fb, SQInteger ip, const SQObjectP
         fb->version++;
         return;
     }
+    if(!ensure_entries(s.calls)) return;
     auto &e = s.calls[s.call_count++];
     e.weak_target = weak_of(callee);
     if(rcls) e.weak_class = SQObjectPtr(rcls->GetWeakRef(OT_CLASS));

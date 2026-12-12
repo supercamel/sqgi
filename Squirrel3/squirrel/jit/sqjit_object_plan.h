@@ -11,6 +11,10 @@ struct SQJitObjectPlan {
     SQJitObjectPlan(const SQJitObjectPlan &) = delete;
     SQJitObjectPlan &operator=(const SQJitObjectPlan &) = delete;
     bool Build(SQFunctionProto *proto, SQObjectPtr *entry, SQClosure *closure);
+#if SQJIT_HAS_X64_NATIVE
+    bool BuildExpanded(SQFunctionProto *proto, SQObjectPtr *entry, SQClosure *closure);
+    bool clear_temporary = false;
+#endif
     bool Guard(SQObjectPtr *entry, SQClosure *closure) const;
     SQFunctionProto *Lowered() const;
     void Mark(SQCollectable **chain);

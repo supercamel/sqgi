@@ -26,8 +26,11 @@ function findBenchRoot() {
   throw new Error('unable to locate benchmarks/persistent/manifest.json');
 }
 
-function loadGlobalScript(filePath) {
-  const src = readText(filePath);
+function loadGlobalScript(filePath, model) {
+  // GJS eval scopes class declarations to one script. Load the model and
+  // its persistent setup/step functions in that same scope.
+  const shared = model ? readText(`${benchRoot}/../cases/${model}/${model}.js`) : '';
+  const src = shared + '\n' + readText(filePath);
   if (isNode) vm.runInThisContext(src, { filename: filePath });
   else (0, eval)(src);
 }
@@ -61,7 +64,7 @@ const selected = manifest.cases.filter((c) => !onlyCase || c.name === onlyCase);
 if (selected.length === 0) throw new Error(`unknown persistent benchmark case: ${onlyCase}`);
 
 for (const c of selected) {
-  loadGlobalScript(`${benchRoot}/cases/${c.name}/${c.name}.js`);
+  loadGlobalScript(`${benchRoot}/cases/${c.name}/${c.name}.js`, c.shared_model);
 }
 
 if (!skipCheck) {

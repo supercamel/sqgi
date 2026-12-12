@@ -1,0 +1,5236 @@
+{
+  "host": "Linux-7.0.0-44-generic-x86_64-with-glibc2.39",
+  "cpu": "12th Gen Intel(R) Core(TM) i7-12700",
+  "base_revision": "3647b26ce84a8011be5af7556355d68fc53e87a5",
+  "builds": {
+    "baseline_x64": "6b184c448829b38d40bd569d2aebf470eb19d73034fa4caeaffef3f8aca80cf6",
+    "candidate_x64": "421a4a316c6acb59adfe2b7ea9406473a672a2aca90dc66cb9f368b4911c06e2",
+    "llvm": "b0c17a747276a125d8565bc57ea5c1ac71b75b96d430cb43080e56ae5152144b"
+  },
+  "method": "Each pair alternates process order on logical CPU 4. Times are microseconds per reported workload iteration. Each ratio uses per-runtime medians, and geometric means weight workloads equally. Baseline is the preceding x64 executable except in llvm where baseline is LLVM and candidate is x64. Node uses SQGI time divided by Node time.",
+  "measurements": {
+    "target": {
+      "suite": "kernels",
+      "runs": 9,
+      "iterations": 64000,
+      "warmups": 5,
+      "threshold": 1000,
+      "cpu": 4,
+      "seed": 17,
+      "jit": 1,
+      "case": "mandelbrot",
+      "binary_sha256": {
+        "baseline": "6b184c448829b38d40bd569d2aebf470eb19d73034fa4caeaffef3f8aca80cf6",
+        "candidate": "421a4a316c6acb59adfe2b7ea9406473a672a2aca90dc66cb9f368b4911c06e2"
+      },
+      "script_sha256": "0b8949b38f7e0ca28acdd75aeeb397fadf7559a4f6e92b5274317f20fce64723",
+      "comparisons": {
+        "mandelbrot": {
+          "baseline_us": 0.687484,
+          "candidate_us": 0.078516,
+          "speedup": 8.755973304804115
+        }
+      },
+      "samples": {
+        "baseline": {
+          "mandelbrot": [
+            0.701156,
+            0.686328,
+            0.679672,
+            0.674312,
+            0.688109,
+            0.682187,
+            0.702375,
+            0.689234,
+            0.687484
+          ]
+        },
+        "candidate": {
+          "mandelbrot": [
+            0.080578,
+            0.078031,
+            0.078594,
+            0.077781,
+            0.078875,
+            0.078797,
+            0.078516,
+            0.078203,
+            0.078469
+          ]
+        }
+      },
+      "checksums": {
+        "mandelbrot": "702202"
+      },
+      "geomean_baseline_over_candidate": 8.755973304804117,
+      "candidate_faster": 1,
+      "ties": 0
+    },
+    "kernels": {
+      "suite": "kernels",
+      "runs": 5,
+      "iterations": 24000,
+      "warmups": 5,
+      "threshold": 1000,
+      "cpu": 4,
+      "seed": 17,
+      "jit": 1,
+      "binary_sha256": {
+        "baseline": "6b184c448829b38d40bd569d2aebf470eb19d73034fa4caeaffef3f8aca80cf6",
+        "candidate": "421a4a316c6acb59adfe2b7ea9406473a672a2aca90dc66cb9f368b4911c06e2"
+      },
+      "script_sha256": "0b8949b38f7e0ca28acdd75aeeb397fadf7559a4f6e92b5274317f20fce64723",
+      "comparisons": {
+        "direct_call": {
+          "baseline_us": 0.00376,
+          "candidate_us": 0.003667,
+          "speedup": 1.0253613307881102
+        },
+        "branch_call": {
+          "baseline_us": 0.003008,
+          "candidate_us": 0.003048,
+          "speedup": 0.9868766404199475
+        },
+        "float_call": {
+          "baseline_us": 0.003429,
+          "candidate_us": 0.003394,
+          "speedup": 1.0103123158515028
+        },
+        "numeric_loop": {
+          "baseline_us": 0.005904,
+          "candidate_us": 0.005858,
+          "speedup": 1.00785250938887
+        },
+        "vector": {
+          "baseline_us": 0.060625,
+          "candidate_us": 0.059417,
+          "speedup": 1.0203308817341838
+        },
+        "dynamic_member": {
+          "baseline_us": 0.258708,
+          "candidate_us": 0.253708,
+          "speedup": 1.0197076954609237
+        },
+        "dynamic_key_get_set": {
+          "baseline_us": 0.0215,
+          "candidate_us": 0.0215,
+          "speedup": 1.0
+        },
+        "object_member_write_fallback": {
+          "baseline_us": 0.033292,
+          "candidate_us": 0.033958,
+          "speedup": 0.9803875375463809
+        },
+        "array_append": {
+          "baseline_us": 0.031625,
+          "candidate_us": 0.031125,
+          "speedup": 1.0160642570281124
+        },
+        "array_write": {
+          "baseline_us": 0.004875,
+          "candidate_us": 0.004875,
+          "speedup": 1.0
+        },
+        "array_read": {
+          "baseline_us": 0.001033,
+          "candidate_us": 0.001069,
+          "speedup": 0.9663236669784846
+        },
+        "array_float": {
+          "baseline_us": 0.00175,
+          "candidate_us": 0.001715,
+          "speedup": 1.0204081632653061
+        },
+        "math_intrinsic": {
+          "baseline_us": 0.025958,
+          "candidate_us": 0.025708,
+          "speedup": 1.0097245993465067
+        },
+        "math_variable": {
+          "baseline_us": 0.045083,
+          "candidate_us": 0.045083,
+          "speedup": 1.0
+        },
+        "matrix": {
+          "baseline_us": 0.047375,
+          "candidate_us": 0.047667,
+          "speedup": 0.9938741687121069
+        },
+        "mandelbrot": {
+          "baseline_us": 0.661708,
+          "candidate_us": 0.074958,
+          "speedup": 8.827716854772005
+        },
+        "nbody_step": {
+          "baseline_us": 1.479917,
+          "candidate_us": 1.470333,
+          "speedup": 1.006518251307697
+        },
+        "sieve_primes": {
+          "baseline_us": 0.449792,
+          "candidate_us": 0.492625,
+          "speedup": 0.9130515097690942
+        },
+        "gcd_collatz": {
+          "baseline_us": 0.118583,
+          "candidate_us": 0.115625,
+          "speedup": 1.0255827027027027
+        },
+        "rk4_oscillator": {
+          "baseline_us": 0.490042,
+          "candidate_us": 0.484,
+          "speedup": 1.0124834710743802
+        },
+        "bitwise_crc32": {
+          "baseline_us": 0.32775,
+          "candidate_us": 0.320833,
+          "speedup": 1.0215595029189641
+        },
+        "heapsort_small": {
+          "baseline_us": 2.19425,
+          "candidate_us": 2.275417,
+          "speedup": 0.9643287362272497
+        },
+        "fsm_dispatch": {
+          "baseline_us": 0.1035,
+          "candidate_us": 0.103,
+          "speedup": 1.0048543689320388
+        },
+        "biquad_dsp": {
+          "baseline_us": 0.260708,
+          "candidate_us": 0.263,
+          "speedup": 0.9912851711026616
+        },
+        "recursive_tak": {
+          "baseline_us": 20.075708,
+          "candidate_us": 19.991125,
+          "speedup": 1.0042310275184612
+        },
+        "fft_radix2": {
+          "baseline_us": 16.82625,
+          "candidate_us": 16.629667,
+          "speedup": 1.0118212228783656
+        },
+        "ray_sphere": {
+          "baseline_us": 0.442667,
+          "candidate_us": 0.442875,
+          "speedup": 0.9995303415184871
+        },
+        "levenshtein_dp": {
+          "baseline_us": 2.056792,
+          "candidate_us": 2.134375,
+          "speedup": 0.9636507174231334
+        },
+        "closure_map_reduce": {
+          "baseline_us": 0.068667,
+          "candidate_us": 0.085,
+          "speedup": 0.8078470588235295
+        },
+        "string_hash_parse": {
+          "baseline_us": 0.088958,
+          "candidate_us": 0.092792,
+          "speedup": 0.95868178291232
+        },
+        "string_concat_build": {
+          "baseline_us": 0.603458,
+          "candidate_us": 0.600125,
+          "speedup": 1.0055538429493855
+        },
+        "string_slice_search": {
+          "baseline_us": 0.903042,
+          "candidate_us": 0.86425,
+          "speedup": 1.044885160543824
+        },
+        "string_case_ascii": {
+          "baseline_us": 0.128333,
+          "candidate_us": 0.126583,
+          "speedup": 1.013824921197949
+        },
+        "string_split_join": {
+          "baseline_us": 0.329875,
+          "candidate_us": 0.316792,
+          "speedup": 1.0412983913735194
+        },
+        "string_glob_match": {
+          "baseline_us": 3.492667,
+          "candidate_us": 3.491333,
+          "speedup": 1.0003820890187214
+        },
+        "string_rle_encode": {
+          "baseline_us": 1.187167,
+          "candidate_us": 1.170875,
+          "speedup": 1.0139143802711648
+        },
+        "binary_search": {
+          "baseline_us": 0.182,
+          "candidate_us": 0.199208,
+          "speedup": 0.9136179269908838
+        },
+        "hash_table_churn": {
+          "baseline_us": 0.536208,
+          "candidate_us": 0.524792,
+          "speedup": 1.0217533803868961
+        },
+        "bfs_grid_path": {
+          "baseline_us": 1.292333,
+          "candidate_us": 1.316542,
+          "speedup": 0.9816116766498902
+        },
+        "lu_solve_4x4": {
+          "baseline_us": 0.392417,
+          "candidate_us": 0.401417,
+          "speedup": 0.9775794248873366
+        },
+        "shunting_yard_eval": {
+          "baseline_us": 3.185792,
+          "candidate_us": 3.17225,
+          "speedup": 1.0042688943179132
+        },
+        "json_mini_parse": {
+          "baseline_us": 4.946667,
+          "candidate_us": 5.026125,
+          "speedup": 0.9841910020144742
+        },
+        "ini_config_parse": {
+          "baseline_us": 2.033417,
+          "candidate_us": 2.045917,
+          "speedup": 0.9938902702309037
+        },
+        "bytecode_stack_vm": {
+          "baseline_us": 1.415708,
+          "candidate_us": 1.527958,
+          "speedup": 0.9265359388150721
+        },
+        "dijkstra_small": {
+          "baseline_us": 0.882292,
+          "candidate_us": 0.949333,
+          "speedup": 0.9293809443051069
+        },
+        "knapsack_01_dp": {
+          "baseline_us": 2.549125,
+          "candidate_us": 2.76775,
+          "speedup": 0.9210098455424082
+        },
+        "lz77_compress": {
+          "baseline_us": 0.750458,
+          "candidate_us": 0.767833,
+          "speedup": 0.9773713815373916
+        },
+        "base64_roundtrip": {
+          "baseline_us": 0.394,
+          "candidate_us": 0.400458,
+          "speedup": 0.9838734648827094
+        },
+        "mergesort_int": {
+          "baseline_us": 5.765917,
+          "candidate_us": 5.959333,
+          "speedup": 0.9675440187685433
+        },
+        "regex_nfa_match": {
+          "baseline_us": 6.492917,
+          "candidate_us": 6.775583,
+          "speedup": 0.9582816711122866
+        },
+        "oo_shapes_polymorphic": {
+          "baseline_us": 0.578375,
+          "candidate_us": 0.564958,
+          "speedup": 1.0237486680425802
+        },
+        "oo_entity_simulation": {
+          "baseline_us": 2.344833,
+          "candidate_us": 2.344333,
+          "speedup": 1.0002132802805745
+        },
+        "oo_expr_ast_eval": {
+          "baseline_us": 1.1735,
+          "candidate_us": 1.171,
+          "speedup": 1.002134927412468
+        },
+        "oo_bank_ledger": {
+          "baseline_us": 0.360042,
+          "candidate_us": 0.36425,
+          "speedup": 0.9884474948524364
+        },
+        "oo_ring_queue": {
+          "baseline_us": 2.884375,
+          "candidate_us": 2.891708,
+          "speedup": 0.9974641284666363
+        },
+        "oo_state_machine": {
+          "baseline_us": 0.189375,
+          "candidate_us": 0.189833,
+          "speedup": 0.997587353094562
+        },
+        "oo_bst_dynamic": {
+          "baseline_us": 0.350375,
+          "candidate_us": 0.354542,
+          "speedup": 0.9882468085586474
+        },
+        "oo_lru_cache": {
+          "baseline_us": 0.558542,
+          "candidate_us": 0.568667,
+          "speedup": 0.9821952038715099
+        },
+        "oo_particle_pool": {
+          "baseline_us": 1.175917,
+          "candidate_us": 1.182542,
+          "speedup": 0.99439766198579
+        },
+        "oo_dynamic_ast": {
+          "baseline_us": 1.03075,
+          "candidate_us": 1.032958,
+          "speedup": 0.9978624493929086
+        },
+        "oo_scene_graph": {
+          "baseline_us": 2.489542,
+          "candidate_us": 2.478333,
+          "speedup": 1.00452279818733
+        },
+        "oo_method_loop": {
+          "baseline_us": 0.449917,
+          "candidate_us": 0.439667,
+          "speedup": 1.0233130983221392
+        },
+        "foreach_array_table": {
+          "baseline_us": 0.401417,
+          "candidate_us": 0.403375,
+          "speedup": 0.9951459559962815
+        },
+        "table_nested_index": {
+          "baseline_us": 0.136875,
+          "candidate_us": 0.128208,
+          "speedup": 1.0676010857356797
+        },
+        "template_render": {
+          "baseline_us": 1.090083,
+          "candidate_us": 1.157042,
+          "speedup": 0.9421291534793033
+        },
+        "closure_stateful_prng": {
+          "baseline_us": 0.143125,
+          "candidate_us": 0.146167,
+          "speedup": 0.979188188852477
+        },
+        "closure_event_bus": {
+          "baseline_us": 0.148875,
+          "candidate_us": 0.14275,
+          "speedup": 1.0429071803852892
+        },
+        "array_higher_order": {
+          "baseline_us": 1.608042,
+          "candidate_us": 1.605792,
+          "speedup": 1.0014011777365934
+        },
+        "grid_2d_life": {
+          "baseline_us": 0.720417,
+          "candidate_us": 0.737292,
+          "speedup": 0.9771121889292167
+        },
+        "array_sort_objects": {
+          "baseline_us": 2.829917,
+          "candidate_us": 3.011708,
+          "speedup": 0.9396385705387109
+        },
+        "recursive_descent_expr": {
+          "baseline_us": 2.7425,
+          "candidate_us": 2.798792,
+          "speedup": 0.9798870369788109
+        },
+        "quicksort_recursive": {
+          "baseline_us": 2.850458,
+          "candidate_us": 2.85925,
+          "speedup": 0.9969250677625252
+        },
+        "default_params_varargs": {
+          "baseline_us": 0.505417,
+          "candidate_us": 0.507083,
+          "speedup": 0.9967145418008493
+        },
+        "try_catch_hot_guard": {
+          "baseline_us": 0.132125,
+          "candidate_us": 0.136833,
+          "speedup": 0.965593095232875
+        },
+        "generator_stream": {
+          "baseline_us": 0.942208,
+          "candidate_us": 0.943875,
+          "speedup": 0.9982338763077738
+        },
+        "delegate_proxy_props": {
+          "baseline_us": 0.762167,
+          "candidate_us": 0.769042,
+          "speedup": 0.9910603061991413
+        }
+      },
+      "samples": {
+        "baseline": {
+          "direct_call": [
+            0.003783,
+            0.00376,
+            0.003842,
+            0.003677,
+            0.003669
+          ],
+          "branch_call": [
+            0.003035,
+            0.003015,
+            0.003008,
+            0.00295,
+            0.002948
+          ],
+          "float_call": [
+            0.00346,
+            0.003456,
+            0.003429,
+            0.00336,
+            0.00336
+          ],
+          "numeric_loop": [
+            0.006135,
+            0.005965,
+            0.005865,
+            0.005904,
+            0.00584
+          ],
+          "vector": [
+            0.06275,
+            0.060625,
+            0.060792,
+            0.059583,
+            0.059375
+          ],
+          "dynamic_member": [
+            0.270333,
+            0.259958,
+            0.258708,
+            0.255625,
+            0.252958
+          ],
+          "dynamic_key_get_set": [
+            0.022,
+            0.0215,
+            0.0215,
+            0.020542,
+            0.020958
+          ],
+          "object_member_write_fallback": [
+            0.03425,
+            0.034042,
+            0.033292,
+            0.032667,
+            0.033042
+          ],
+          "array_append": [
+            0.033917,
+            0.031625,
+            0.032167,
+            0.031417,
+            0.030792
+          ],
+          "array_write": [
+            0.005083,
+            0.004875,
+            0.004958,
+            0.004792,
+            0.00475
+          ],
+          "array_read": [
+            0.001052,
+            0.001038,
+            0.001033,
+            0.00096,
+            0.001004
+          ],
+          "array_float": [
+            0.001808,
+            0.001756,
+            0.00175,
+            0.001713,
+            0.001713
+          ],
+          "math_intrinsic": [
+            0.026958,
+            0.026125,
+            0.025958,
+            0.025417,
+            0.0255
+          ],
+          "math_variable": [
+            0.048083,
+            0.045042,
+            0.04575,
+            0.045,
+            0.045083
+          ],
+          "matrix": [
+            0.049875,
+            0.047333,
+            0.048583,
+            0.047375,
+            0.047208
+          ],
+          "mandelbrot": [
+            0.699667,
+            0.661708,
+            0.632792,
+            0.675,
+            0.651
+          ],
+          "nbody_step": [
+            1.525042,
+            1.477167,
+            1.435083,
+            1.481583,
+            1.479917
+          ],
+          "sieve_primes": [
+            0.465583,
+            0.448792,
+            0.450375,
+            0.449792,
+            0.448125
+          ],
+          "gcd_collatz": [
+            0.116625,
+            0.114583,
+            0.118583,
+            0.119958,
+            0.121667
+          ],
+          "rk4_oscillator": [
+            0.503875,
+            0.490042,
+            0.480917,
+            0.489833,
+            0.497375
+          ],
+          "bitwise_crc32": [
+            0.338125,
+            0.327833,
+            0.319708,
+            0.326917,
+            0.32775
+          ],
+          "heapsort_small": [
+            2.31475,
+            2.211417,
+            2.159875,
+            2.19425,
+            2.18075
+          ],
+          "fsm_dispatch": [
+            0.110583,
+            0.103875,
+            0.101667,
+            0.1035,
+            0.101625
+          ],
+          "biquad_dsp": [
+            0.273125,
+            0.261958,
+            0.255208,
+            0.260458,
+            0.260708
+          ],
+          "recursive_tak": [
+            21.033958,
+            20.075708,
+            19.978167,
+            19.96425,
+            20.142417
+          ],
+          "fft_radix2": [
+            17.663958,
+            16.82625,
+            16.780958,
+            16.34425,
+            17.58225
+          ],
+          "ray_sphere": [
+            0.47025,
+            0.442667,
+            0.431125,
+            0.440167,
+            0.454458
+          ],
+          "levenshtein_dp": [
+            2.155792,
+            2.056792,
+            1.998708,
+            1.994,
+            2.097833
+          ],
+          "closure_map_reduce": [
+            0.073292,
+            0.068667,
+            0.070792,
+            0.065833,
+            0.067667
+          ],
+          "string_hash_parse": [
+            0.091917,
+            0.088958,
+            0.087167,
+            0.089792,
+            0.087667
+          ],
+          "string_concat_build": [
+            0.625333,
+            0.603458,
+            0.602083,
+            0.581875,
+            0.607458
+          ],
+          "string_slice_search": [
+            0.914708,
+            0.903917,
+            0.864792,
+            0.882208,
+            0.903042
+          ],
+          "string_case_ascii": [
+            0.144042,
+            0.132208,
+            0.125583,
+            0.127833,
+            0.128333
+          ],
+          "string_split_join": [
+            0.340542,
+            0.334167,
+            0.319125,
+            0.326167,
+            0.329875
+          ],
+          "string_glob_match": [
+            3.704542,
+            3.492667,
+            3.405458,
+            3.483833,
+            3.562542
+          ],
+          "string_rle_encode": [
+            1.241042,
+            1.168583,
+            1.189208,
+            1.187167,
+            1.164792
+          ],
+          "binary_search": [
+            0.193083,
+            0.182,
+            0.1815,
+            0.19475,
+            0.18175
+          ],
+          "hash_table_churn": [
+            0.537208,
+            0.536208,
+            0.538167,
+            0.530042,
+            0.532833
+          ],
+          "bfs_grid_path": [
+            1.339083,
+            1.303042,
+            1.287292,
+            1.284542,
+            1.292333
+          ],
+          "lu_solve_4x4": [
+            0.410583,
+            0.399583,
+            0.392417,
+            0.391167,
+            0.391792
+          ],
+          "shunting_yard_eval": [
+            3.324542,
+            3.172958,
+            3.110667,
+            3.185792,
+            3.254042
+          ],
+          "json_mini_parse": [
+            5.040125,
+            4.964792,
+            4.946667,
+            4.92675,
+            4.941125
+          ],
+          "ini_config_parse": [
+            2.079292,
+            2.058083,
+            2.000208,
+            2.033417,
+            2.018417
+          ],
+          "bytecode_stack_vm": [
+            1.423833,
+            1.457167,
+            1.379458,
+            1.388583,
+            1.415708
+          ],
+          "dijkstra_small": [
+            0.889958,
+            0.892167,
+            0.853583,
+            0.853417,
+            0.882292
+          ],
+          "knapsack_01_dp": [
+            2.622792,
+            2.562875,
+            2.549125,
+            2.539708,
+            2.512167
+          ],
+          "lz77_compress": [
+            0.750458,
+            0.76125,
+            0.740958,
+            0.768,
+            0.74
+          ],
+          "base64_roundtrip": [
+            0.395417,
+            0.394,
+            0.383792,
+            0.383833,
+            0.394
+          ],
+          "mergesort_int": [
+            5.919083,
+            5.763833,
+            5.765917,
+            5.774042,
+            5.755458
+          ],
+          "regex_nfa_match": [
+            6.64475,
+            6.492917,
+            6.466208,
+            6.446292,
+            6.576042
+          ],
+          "oo_shapes_polymorphic": [
+            0.595833,
+            0.568917,
+            0.578375,
+            0.599792,
+            0.569625
+          ],
+          "oo_entity_simulation": [
+            2.448,
+            2.333083,
+            2.33425,
+            2.344833,
+            2.354625
+          ],
+          "oo_expr_ast_eval": [
+            1.187375,
+            1.187833,
+            1.169792,
+            1.165708,
+            1.1735
+          ],
+          "oo_bank_ledger": [
+            0.368417,
+            0.356833,
+            0.357333,
+            0.363125,
+            0.360042
+          ],
+          "oo_ring_queue": [
+            2.91325,
+            2.881917,
+            2.882583,
+            2.884375,
+            2.885542
+          ],
+          "oo_state_machine": [
+            0.195833,
+            0.189292,
+            0.188667,
+            0.193333,
+            0.189375
+          ],
+          "oo_bst_dynamic": [
+            0.356833,
+            0.350333,
+            0.351917,
+            0.350083,
+            0.350375
+          ],
+          "oo_lru_cache": [
+            0.56975,
+            0.558542,
+            0.557458,
+            0.548208,
+            0.587458
+          ],
+          "oo_particle_pool": [
+            1.199,
+            1.175917,
+            1.197292,
+            1.155917,
+            1.171417
+          ],
+          "oo_dynamic_ast": [
+            1.075875,
+            1.03075,
+            1.036292,
+            1.015458,
+            1.013083
+          ],
+          "oo_scene_graph": [
+            2.596667,
+            2.489542,
+            2.488875,
+            2.46125,
+            2.505917
+          ],
+          "oo_method_loop": [
+            0.449917,
+            0.449583,
+            0.452333,
+            0.453375,
+            0.443875
+          ],
+          "foreach_array_table": [
+            0.48575,
+            0.412375,
+            0.384667,
+            0.399333,
+            0.401417
+          ],
+          "table_nested_index": [
+            0.144792,
+            0.127042,
+            0.141833,
+            0.136875,
+            0.136042
+          ],
+          "template_render": [
+            1.110375,
+            1.086875,
+            1.0955,
+            1.090083,
+            1.074792
+          ],
+          "closure_stateful_prng": [
+            0.143125,
+            0.141417,
+            0.150208,
+            0.138958,
+            0.160292
+          ],
+          "closure_event_bus": [
+            0.15225,
+            0.14725,
+            0.152,
+            0.146667,
+            0.148875
+          ],
+          "array_higher_order": [
+            1.615208,
+            1.608042,
+            1.599417,
+            1.613667,
+            1.5715
+          ],
+          "grid_2d_life": [
+            0.720417,
+            0.790333,
+            0.687083,
+            0.759792,
+            0.713125
+          ],
+          "array_sort_objects": [
+            2.986208,
+            2.848958,
+            2.814417,
+            2.823208,
+            2.829917
+          ],
+          "recursive_descent_expr": [
+            2.823,
+            2.752292,
+            2.708333,
+            2.728875,
+            2.7425
+          ],
+          "quicksort_recursive": [
+            3.0135,
+            2.809958,
+            2.820833,
+            2.860542,
+            2.850458
+          ],
+          "default_params_varargs": [
+            0.523125,
+            0.505417,
+            0.498,
+            0.504083,
+            0.539333
+          ],
+          "try_catch_hot_guard": [
+            0.146542,
+            0.135792,
+            0.12475,
+            0.126542,
+            0.132125
+          ],
+          "generator_stream": [
+            1.004167,
+            0.939958,
+            0.937292,
+            0.942208,
+            0.955125
+          ],
+          "delegate_proxy_props": [
+            0.802542,
+            0.752958,
+            0.757917,
+            0.7685,
+            0.762167
+          ]
+        },
+        "candidate": {
+          "direct_call": [
+            0.003915,
+            0.003675,
+            0.00366,
+            0.003592,
+            0.003667
+          ],
+          "branch_call": [
+            0.003217,
+            0.003048,
+            0.003025,
+            0.003048,
+            0.003071
+          ],
+          "float_call": [
+            0.003483,
+            0.003398,
+            0.003379,
+            0.003329,
+            0.003394
+          ],
+          "numeric_loop": [
+            0.005987,
+            0.005877,
+            0.005727,
+            0.00569,
+            0.005858
+          ],
+          "vector": [
+            0.063625,
+            0.059417,
+            0.05925,
+            0.0595,
+            0.059375
+          ],
+          "dynamic_member": [
+            0.273833,
+            0.253167,
+            0.250667,
+            0.253708,
+            0.254375
+          ],
+          "dynamic_key_get_set": [
+            0.022,
+            0.021917,
+            0.021167,
+            0.0215,
+            0.020917
+          ],
+          "object_member_write_fallback": [
+            0.034583,
+            0.033958,
+            0.032583,
+            0.034042,
+            0.033333
+          ],
+          "array_append": [
+            0.032917,
+            0.031833,
+            0.031125,
+            0.03075,
+            0.030917
+          ],
+          "array_write": [
+            0.004917,
+            0.00525,
+            0.004875,
+            0.004833,
+            0.004833
+          ],
+          "array_read": [
+            0.001133,
+            0.001071,
+            0.001069,
+            0.001069,
+            0.001067
+          ],
+          "array_float": [
+            0.001796,
+            0.001723,
+            0.001715,
+            0.001713,
+            0.001713
+          ],
+          "math_intrinsic": [
+            0.027083,
+            0.025708,
+            0.025708,
+            0.025833,
+            0.025667
+          ],
+          "math_variable": [
+            0.047292,
+            0.045167,
+            0.045042,
+            0.044875,
+            0.045083
+          ],
+          "matrix": [
+            0.0765,
+            0.047667,
+            0.048792,
+            0.047375,
+            0.047375
+          ],
+          "mandelbrot": [
+            0.078875,
+            0.074875,
+            0.074792,
+            0.07575,
+            0.074958
+          ],
+          "nbody_step": [
+            1.496625,
+            1.470333,
+            1.469625,
+            1.461125,
+            1.474292
+          ],
+          "sieve_primes": [
+            0.516667,
+            0.486875,
+            0.486292,
+            0.502083,
+            0.492625
+          ],
+          "gcd_collatz": [
+            0.117792,
+            0.112625,
+            0.1185,
+            0.115625,
+            0.114542
+          ],
+          "rk4_oscillator": [
+            0.492167,
+            0.481167,
+            0.484,
+            0.484542,
+            0.479125
+          ],
+          "bitwise_crc32": [
+            0.331292,
+            0.321667,
+            0.314625,
+            0.320292,
+            0.320833
+          ],
+          "heapsort_small": [
+            2.318208,
+            2.275417,
+            2.241375,
+            2.276708,
+            2.271958
+          ],
+          "fsm_dispatch": [
+            0.10575,
+            0.106917,
+            0.102875,
+            0.103,
+            0.101958
+          ],
+          "biquad_dsp": [
+            0.263,
+            0.260708,
+            0.266208,
+            0.260833,
+            0.263667
+          ],
+          "recursive_tak": [
+            20.050458,
+            19.985625,
+            19.821625,
+            19.991125,
+            20.106167
+          ],
+          "fft_radix2": [
+            16.724167,
+            16.600917,
+            16.680208,
+            16.594333,
+            16.629667
+          ],
+          "ray_sphere": [
+            0.453542,
+            0.442875,
+            0.4415,
+            0.441583,
+            0.4485
+          ],
+          "levenshtein_dp": [
+            2.227292,
+            2.236792,
+            2.112583,
+            2.134375,
+            2.118208
+          ],
+          "closure_map_reduce": [
+            0.080375,
+            0.08575,
+            0.078042,
+            0.086792,
+            0.085
+          ],
+          "string_hash_parse": [
+            0.092792,
+            0.094625,
+            0.090292,
+            0.094125,
+            0.090417
+          ],
+          "string_concat_build": [
+            0.731083,
+            0.606708,
+            0.598625,
+            0.588583,
+            0.600125
+          ],
+          "string_slice_search": [
+            0.915042,
+            0.902708,
+            0.854708,
+            0.86425,
+            0.842875
+          ],
+          "string_case_ascii": [
+            0.128333,
+            0.126833,
+            0.126583,
+            0.120167,
+            0.125292
+          ],
+          "string_split_join": [
+            0.339125,
+            0.331458,
+            0.312292,
+            0.316792,
+            0.313917
+          ],
+          "string_glob_match": [
+            3.541875,
+            3.475708,
+            3.452458,
+            3.527417,
+            3.491333
+          ],
+          "string_rle_encode": [
+            1.176292,
+            1.195125,
+            1.170875,
+            1.161667,
+            1.167458
+          ],
+          "binary_search": [
+            0.202833,
+            0.199208,
+            0.196083,
+            0.200042,
+            0.196417
+          ],
+          "hash_table_churn": [
+            0.524792,
+            0.526292,
+            0.519083,
+            0.518375,
+            0.532917
+          ],
+          "bfs_grid_path": [
+            1.312333,
+            1.338833,
+            1.316958,
+            1.316542,
+            1.314875
+          ],
+          "lu_solve_4x4": [
+            0.417417,
+            0.410083,
+            0.401042,
+            0.396708,
+            0.401417
+          ],
+          "shunting_yard_eval": [
+            3.17225,
+            3.182625,
+            3.119042,
+            3.13325,
+            3.182417
+          ],
+          "json_mini_parse": [
+            5.026125,
+            5.169375,
+            4.912458,
+            4.863917,
+            5.036042
+          ],
+          "ini_config_parse": [
+            2.033083,
+            2.062,
+            2.045917,
+            1.997708,
+            2.046375
+          ],
+          "bytecode_stack_vm": [
+            1.531167,
+            1.545458,
+            1.527958,
+            1.507958,
+            1.522125
+          ],
+          "dijkstra_small": [
+            0.957792,
+            0.952792,
+            0.949333,
+            0.932,
+            0.940042
+          ],
+          "knapsack_01_dp": [
+            2.798208,
+            2.779417,
+            2.761458,
+            2.76775,
+            2.762833
+          ],
+          "lz77_compress": [
+            0.767833,
+            0.767833,
+            0.787208,
+            0.767625,
+            0.761917
+          ],
+          "base64_roundtrip": [
+            0.398083,
+            0.400458,
+            0.407042,
+            0.389708,
+            0.402
+          ],
+          "mergesort_int": [
+            5.971417,
+            5.9615,
+            5.861708,
+            5.943208,
+            5.959333
+          ],
+          "regex_nfa_match": [
+            6.775583,
+            6.793,
+            6.754,
+            6.795292,
+            6.711542
+          ],
+          "oo_shapes_polymorphic": [
+            0.57,
+            0.564958,
+            0.563708,
+            0.562167,
+            0.577083
+          ],
+          "oo_entity_simulation": [
+            2.344333,
+            2.357875,
+            2.362125,
+            2.295125,
+            2.264708
+          ],
+          "oo_expr_ast_eval": [
+            1.171,
+            1.191208,
+            1.1705,
+            1.171875,
+            1.153083
+          ],
+          "oo_bank_ledger": [
+            0.360583,
+            0.367708,
+            0.3645,
+            0.36425,
+            0.356333
+          ],
+          "oo_ring_queue": [
+            2.891708,
+            2.907,
+            2.836625,
+            2.876917,
+            2.948208
+          ],
+          "oo_state_machine": [
+            0.189833,
+            0.19125,
+            0.187083,
+            0.188833,
+            0.196167
+          ],
+          "oo_bst_dynamic": [
+            0.354542,
+            0.346708,
+            0.3615,
+            0.347875,
+            0.359292
+          ],
+          "oo_lru_cache": [
+            0.564167,
+            0.56275,
+            0.612,
+            0.581083,
+            0.568667
+          ],
+          "oo_particle_pool": [
+            1.177708,
+            1.182542,
+            1.140917,
+            1.207333,
+            1.241708
+          ],
+          "oo_dynamic_ast": [
+            1.026458,
+            1.040208,
+            1.012875,
+            1.032958,
+            1.05725
+          ],
+          "oo_scene_graph": [
+            2.472583,
+            2.500458,
+            2.478333,
+            2.430333,
+            2.526167
+          ],
+          "oo_method_loop": [
+            0.439667,
+            0.433208,
+            0.445125,
+            0.434625,
+            0.455333
+          ],
+          "foreach_array_table": [
+            0.415458,
+            0.410458,
+            0.403375,
+            0.391958,
+            0.4025
+          ],
+          "table_nested_index": [
+            0.127042,
+            0.141208,
+            0.128208,
+            0.121292,
+            0.134042
+          ],
+          "template_render": [
+            1.144417,
+            1.150708,
+            1.162583,
+            1.157042,
+            1.175333
+          ],
+          "closure_stateful_prng": [
+            0.139583,
+            0.1465,
+            0.132042,
+            0.146167,
+            0.153
+          ],
+          "closure_event_bus": [
+            0.148792,
+            0.14275,
+            0.148667,
+            0.136875,
+            0.140875
+          ],
+          "array_higher_order": [
+            1.605792,
+            1.613042,
+            1.597917,
+            1.56875,
+            1.634208
+          ],
+          "grid_2d_life": [
+            0.725,
+            0.699792,
+            0.743708,
+            0.737292,
+            0.7375
+          ],
+          "array_sort_objects": [
+            3.011708,
+            3.024792,
+            3.011583,
+            2.962417,
+            3.061458
+          ],
+          "recursive_descent_expr": [
+            2.803375,
+            2.961292,
+            2.738833,
+            2.676875,
+            2.798792
+          ],
+          "quicksort_recursive": [
+            2.930125,
+            3.0055,
+            2.857833,
+            2.85925,
+            2.857875
+          ],
+          "default_params_varargs": [
+            0.526667,
+            0.527125,
+            0.503083,
+            0.495917,
+            0.507083
+          ],
+          "try_catch_hot_guard": [
+            0.124458,
+            0.142208,
+            0.136833,
+            0.1385,
+            0.1355
+          ],
+          "generator_stream": [
+            0.966125,
+            1.029042,
+            0.910625,
+            0.935,
+            0.943875
+          ],
+          "delegate_proxy_props": [
+            0.772125,
+            0.788583,
+            0.754208,
+            0.769042,
+            0.760667
+          ]
+        }
+      },
+      "checksums": {
+        "direct_call": "275743",
+        "branch_call": "39860",
+        "float_call": "3.7637795275590551",
+        "numeric_loop": "438608810",
+        "vector": "0.050859902427624358",
+        "dynamic_member": "1328301",
+        "dynamic_key_get_set": "1878239",
+        "object_member_write_fallback": "744773",
+        "array_append": "1280897",
+        "array_write": "883920",
+        "array_read": "1200000",
+        "array_float": "960000",
+        "math_intrinsic": "362661.37310778757",
+        "math_variable": "47006.964800753223",
+        "matrix": "-0.034189044551569306",
+        "mandelbrot": "266096",
+        "nbody_step": "-275.09862279743322",
+        "sieve_primes": "9369501",
+        "gcd_collatz": "996212",
+        "rk4_oscillator": "-4.823343685070002",
+        "bitwise_crc32": "782070814",
+        "heapsort_small": "1985069980",
+        "fsm_dispatch": "3188971",
+        "biquad_dsp": "3967.5037035545506",
+        "recursive_tak": "56000",
+        "fft_radix2": "1536000",
+        "ray_sphere": "1815.3766550856915",
+        "levenshtein_dp": "224000",
+        "closure_map_reduce": "20159408",
+        "string_hash_parse": "1150374000",
+        "string_concat_build": "5799000",
+        "string_slice_search": "24990000",
+        "string_case_ascii": "7980000",
+        "string_split_join": "8544000",
+        "string_glob_match": "84000",
+        "string_rle_encode": "6078000",
+        "binary_search": "1664000",
+        "hash_table_churn": "1152912000",
+        "bfs_grid_path": "336000",
+        "lu_solve_4x4": "133277.02167979858",
+        "shunting_yard_eval": "882000",
+        "json_mini_parse": "459730288",
+        "ini_config_parse": "26172000",
+        "bytecode_stack_vm": "29904000",
+        "dijkstra_small": "3322500",
+        "knapsack_01_dp": "4398000",
+        "lz77_compress": "63150000",
+        "base64_roundtrip": "8584917",
+        "mergesort_int": "630396216",
+        "regex_nfa_match": "60000",
+        "oo_shapes_polymorphic": "2512.466716723563",
+        "oo_entity_simulation": "576.15148523828543",
+        "oo_expr_ast_eval": "29028750",
+        "oo_bank_ledger": "508094",
+        "oo_ring_queue": "295084355",
+        "oo_state_machine": "883185861",
+        "oo_bst_dynamic": "1140899",
+        "oo_lru_cache": "21423743",
+        "oo_particle_pool": "408.16067864788766",
+        "oo_dynamic_ast": "101256000",
+        "oo_scene_graph": "124.87499999999777",
+        "oo_method_loop": "369.64303999474441",
+        "foreach_array_table": "429136552",
+        "table_nested_index": "13762416",
+        "template_render": "7869000",
+        "closure_stateful_prng": "36769531",
+        "closure_event_bus": "552435648",
+        "array_higher_order": "73531752",
+        "grid_2d_life": "300948",
+        "array_sort_objects": "18132067",
+        "recursive_descent_expr": "1878000",
+        "quicksort_recursive": "197599786",
+        "default_params_varargs": "611790260",
+        "try_catch_hot_guard": "29161066",
+        "generator_stream": "172418944",
+        "delegate_proxy_props": "9070200"
+      },
+      "geomean_baseline_over_candidate": 1.0185699828963881,
+      "candidate_faster": 32,
+      "ties": 3
+    },
+    "apps": {
+      "suite": "applications",
+      "runs": 5,
+      "iterations": 240000,
+      "warmups": 5,
+      "threshold": 1000,
+      "cpu": 4,
+      "seed": 17,
+      "jit": 1,
+      "binary_sha256": {
+        "baseline": "6b184c448829b38d40bd569d2aebf470eb19d73034fa4caeaffef3f8aca80cf6",
+        "candidate": "421a4a316c6acb59adfe2b7ea9406473a672a2aca90dc66cb9f368b4911c06e2"
+      },
+      "script_sha256": "e4f09e52633d4a5bc4ae6c1aafe4b4d73919bfeece799b4ee3a14136dd4060b6",
+      "comparisons": {
+        "route_balanced": {
+          "baseline_us": 0.0551625,
+          "candidate_us": 0.057495833,
+          "speedup": 0.9594173546455097
+        },
+        "route_skewed": {
+          "baseline_us": 0.054,
+          "candidate_us": 0.056320833,
+          "speedup": 0.9587926371756611
+        },
+        "pricing_events": {
+          "baseline_us": 0.081525,
+          "candidate_us": 0.0820875,
+          "speedup": 0.9931475559616264
+        },
+        "filter_stream": {
+          "baseline_us": 0.068308333,
+          "candidate_us": 0.069791667,
+          "speedup": 0.978746259205988
+        },
+        "records_64": {
+          "baseline_us": 0.095241667,
+          "candidate_us": 0.095404167,
+          "speedup": 0.9982967201002867
+        },
+        "records_4096": {
+          "baseline_us": 0.100825,
+          "candidate_us": 0.1013875,
+          "speedup": 0.99445197879423
+        },
+        "word_count": {
+          "baseline_us": 0.07515,
+          "candidate_us": 0.0743,
+          "speedup": 1.0114401076716015
+        },
+        "graph_walk": {
+          "baseline_us": 0.003266667,
+          "candidate_us": 0.0032625,
+          "speedup": 1.0012772413793103
+        }
+      },
+      "samples": {
+        "baseline": {
+          "route_balanced": [
+            0.055579167,
+            0.0546375,
+            0.055291667,
+            0.054625,
+            0.0551625
+          ],
+          "route_skewed": [
+            0.054416667,
+            0.054,
+            0.054175,
+            0.052495833,
+            0.053870833
+          ],
+          "pricing_events": [
+            0.0824625,
+            0.083075,
+            0.081525,
+            0.07995,
+            0.081495833
+          ],
+          "filter_stream": [
+            0.068308333,
+            0.0680875,
+            0.068354167,
+            0.066470833,
+            0.068591667
+          ],
+          "records_64": [
+            0.096425,
+            0.095241667,
+            0.097166667,
+            0.093775,
+            0.0938875
+          ],
+          "records_4096": [
+            0.100075,
+            0.100825,
+            0.103525,
+            0.100729167,
+            0.102483333
+          ],
+          "word_count": [
+            0.073991667,
+            0.07515,
+            0.076458333,
+            0.075204167,
+            0.075141667
+          ],
+          "graph_walk": [
+            0.003191667,
+            0.003266667,
+            0.003266667,
+            0.003275,
+            0.003270833
+          ]
+        },
+        "candidate": {
+          "route_balanced": [
+            0.0571375,
+            0.057495833,
+            0.0582875,
+            0.057425,
+            0.058183333
+          ],
+          "route_skewed": [
+            0.056591667,
+            0.056229167,
+            0.057004167,
+            0.0554875,
+            0.056320833
+          ],
+          "pricing_events": [
+            0.0820875,
+            0.08135,
+            0.081845833,
+            0.083195833,
+            0.0823125
+          ],
+          "filter_stream": [
+            0.07025,
+            0.069525,
+            0.071175,
+            0.069791667,
+            0.069679167
+          ],
+          "records_64": [
+            0.0934875,
+            0.0952875,
+            0.095404167,
+            0.097425,
+            0.0957
+          ],
+          "records_4096": [
+            0.105183333,
+            0.102254167,
+            0.100475,
+            0.101370833,
+            0.1013875
+          ],
+          "word_count": [
+            0.073745833,
+            0.077016667,
+            0.075941667,
+            0.0723625,
+            0.0743
+          ],
+          "graph_walk": [
+            0.0032625,
+            0.003266667,
+            0.003254167,
+            0.0032,
+            0.003270833
+          ]
+        }
+      },
+      "checksums": {
+        "route_balanced": "754221",
+        "route_skewed": "756134",
+        "pricing_events": "15075",
+        "filter_stream": "12828.450201094332",
+        "records_64": "460794",
+        "records_4096": "678728",
+        "word_count": "588645",
+        "graph_walk": "267369"
+      },
+      "geomean_baseline_over_candidate": 0.9867775634464505,
+      "candidate_faster": 2,
+      "ties": 0
+    },
+    "llvm": {
+      "suite": "kernels",
+      "runs": 3,
+      "iterations": 8000,
+      "warmups": 5,
+      "threshold": 1000,
+      "cpu": 4,
+      "seed": 17,
+      "jit": 1,
+      "binary_sha256": {
+        "baseline": "b0c17a747276a125d8565bc57ea5c1ac71b75b96d430cb43080e56ae5152144b",
+        "candidate": "421a4a316c6acb59adfe2b7ea9406473a672a2aca90dc66cb9f368b4911c06e2"
+      },
+      "script_sha256": "0b8949b38f7e0ca28acdd75aeeb397fadf7559a4f6e92b5274317f20fce64723",
+      "comparisons": {
+        "direct_call": {
+          "baseline_us": 0.006425,
+          "candidate_us": 0.003669,
+          "speedup": 1.7511583537748705
+        },
+        "branch_call": {
+          "baseline_us": 0.004394,
+          "candidate_us": 0.003031,
+          "speedup": 1.4496865720884198
+        },
+        "float_call": {
+          "baseline_us": 0.0021,
+          "candidate_us": 0.003387,
+          "speedup": 0.6200177147918512
+        },
+        "numeric_loop": {
+          "baseline_us": 0.009288,
+          "candidate_us": 0.005775,
+          "speedup": 1.6083116883116884
+        },
+        "vector": {
+          "baseline_us": 2.719875,
+          "candidate_us": 3.361875,
+          "speedup": 0.8090351366424986
+        },
+        "dynamic_member": {
+          "baseline_us": 0.256625,
+          "candidate_us": 0.24975,
+          "speedup": 1.0275275275275275
+        },
+        "dynamic_key_get_set": {
+          "baseline_us": 0.047375,
+          "candidate_us": 0.021125,
+          "speedup": 2.2426035502958577
+        },
+        "object_member_write_fallback": {
+          "baseline_us": 0.1345,
+          "candidate_us": 0.032875,
+          "speedup": 4.091254752851711
+        },
+        "array_append": {
+          "baseline_us": 0.00725,
+          "candidate_us": 0.0275,
+          "speedup": 0.26363636363636367
+        },
+        "array_write": {
+          "baseline_us": 0.01475,
+          "candidate_us": 0.005,
+          "speedup": 2.9499999999999997
+        },
+        "array_read": {
+          "baseline_us": 0.008194,
+          "candidate_us": 0.001056,
+          "speedup": 7.759469696969696
+        },
+        "array_float": {
+          "baseline_us": 0.01155,
+          "candidate_us": 0.001681,
+          "speedup": 6.870910172516359
+        },
+        "math_intrinsic": {
+          "baseline_us": 0.013625,
+          "candidate_us": 0.025125,
+          "speedup": 0.5422885572139303
+        },
+        "math_variable": {
+          "baseline_us": 0.03725,
+          "candidate_us": 0.04475,
+          "speedup": 0.8324022346368715
+        },
+        "matrix": {
+          "baseline_us": 0.482625,
+          "candidate_us": 0.046875,
+          "speedup": 10.296000000000001
+        },
+        "mandelbrot": {
+          "baseline_us": 0.036125,
+          "candidate_us": 0.07525,
+          "speedup": 0.48006644518272423
+        },
+        "nbody_step": {
+          "baseline_us": 0.123,
+          "candidate_us": 1.448875,
+          "speedup": 0.0848934518160642
+        },
+        "sieve_primes": {
+          "baseline_us": 0.124125,
+          "candidate_us": 0.491,
+          "speedup": 0.25280040733197556
+        },
+        "gcd_collatz": {
+          "baseline_us": 0.080125,
+          "candidate_us": 0.11975,
+          "speedup": 0.6691022964509395
+        },
+        "rk4_oscillator": {
+          "baseline_us": 0.3365,
+          "candidate_us": 0.4975,
+          "speedup": 0.6763819095477387
+        },
+        "bitwise_crc32": {
+          "baseline_us": 0.040125,
+          "candidate_us": 0.31675,
+          "speedup": 0.12667719021310184
+        },
+        "heapsort_small": {
+          "baseline_us": 0.972625,
+          "candidate_us": 2.241375,
+          "speedup": 0.43394121911772904
+        },
+        "fsm_dispatch": {
+          "baseline_us": 0.066625,
+          "candidate_us": 0.101375,
+          "speedup": 0.657213316892725
+        },
+        "biquad_dsp": {
+          "baseline_us": 0.1025,
+          "candidate_us": 0.255,
+          "speedup": 0.40196078431372545
+        },
+        "recursive_tak": {
+          "baseline_us": 1.019,
+          "candidate_us": 19.645875,
+          "speedup": 0.05186839476480431
+        },
+        "fft_radix2": {
+          "baseline_us": 0.539,
+          "candidate_us": 16.303375,
+          "speedup": 0.033060639284810664
+        },
+        "ray_sphere": {
+          "baseline_us": 0.0165,
+          "candidate_us": 0.443375,
+          "speedup": 0.03721454750493375
+        },
+        "levenshtein_dp": {
+          "baseline_us": 0.428625,
+          "candidate_us": 2.1165,
+          "speedup": 0.20251594613749116
+        },
+        "closure_map_reduce": {
+          "baseline_us": 0.03725,
+          "candidate_us": 0.079125,
+          "speedup": 0.47077409162717215
+        },
+        "string_hash_parse": {
+          "baseline_us": 0.0275,
+          "candidate_us": 0.095875,
+          "speedup": 0.28683181225554105
+        },
+        "string_concat_build": {
+          "baseline_us": 0.074875,
+          "candidate_us": 0.58175,
+          "speedup": 0.12870648904168458
+        },
+        "string_slice_search": {
+          "baseline_us": 0.086,
+          "candidate_us": 0.861125,
+          "speedup": 0.0998693569458557
+        },
+        "string_case_ascii": {
+          "baseline_us": 0.02325,
+          "candidate_us": 0.125125,
+          "speedup": 0.18581418581418582
+        },
+        "string_split_join": {
+          "baseline_us": 0.05775,
+          "candidate_us": 0.322625,
+          "speedup": 0.17900038744672608
+        },
+        "string_glob_match": {
+          "baseline_us": 0.258375,
+          "candidate_us": 3.426625,
+          "speedup": 0.07540218144675884
+        },
+        "string_rle_encode": {
+          "baseline_us": 0.154625,
+          "candidate_us": 1.15575,
+          "speedup": 0.13378758382003028
+        },
+        "binary_search": {
+          "baseline_us": 0.153125,
+          "candidate_us": 0.192125,
+          "speedup": 0.7970071567989591
+        },
+        "hash_table_churn": {
+          "baseline_us": 0.0595,
+          "candidate_us": 0.5115,
+          "speedup": 0.1163245356793744
+        },
+        "bfs_grid_path": {
+          "baseline_us": 0.362125,
+          "candidate_us": 1.31575,
+          "speedup": 0.2752232566977009
+        },
+        "lu_solve_4x4": {
+          "baseline_us": 0.078,
+          "candidate_us": 0.397625,
+          "speedup": 0.19616472807293303
+        },
+        "shunting_yard_eval": {
+          "baseline_us": 0.136625,
+          "candidate_us": 3.10575,
+          "speedup": 0.04399098446430009
+        },
+        "json_mini_parse": {
+          "baseline_us": 0.159,
+          "candidate_us": 4.930625,
+          "speedup": 0.03224743313474458
+        },
+        "ini_config_parse": {
+          "baseline_us": 0.1265,
+          "candidate_us": 1.99325,
+          "speedup": 0.06346419164680799
+        },
+        "bytecode_stack_vm": {
+          "baseline_us": 0.6095,
+          "candidate_us": 1.49925,
+          "speedup": 0.40653660163415045
+        },
+        "dijkstra_small": {
+          "baseline_us": 0.38375,
+          "candidate_us": 0.94875,
+          "speedup": 0.40447957839262183
+        },
+        "knapsack_01_dp": {
+          "baseline_us": 0.9575,
+          "candidate_us": 2.717,
+          "speedup": 0.35241074714758924
+        },
+        "lz77_compress": {
+          "baseline_us": 0.65875,
+          "candidate_us": 0.747,
+          "speedup": 0.8818607764390897
+        },
+        "base64_roundtrip": {
+          "baseline_us": 0.08275,
+          "candidate_us": 0.396875,
+          "speedup": 0.20850393700787404
+        },
+        "mergesort_int": {
+          "baseline_us": 2.6015,
+          "candidate_us": 5.813,
+          "speedup": 0.44753139514880447
+        },
+        "regex_nfa_match": {
+          "baseline_us": 0.572,
+          "candidate_us": 6.64525,
+          "speedup": 0.08607652082314435
+        },
+        "oo_shapes_polymorphic": {
+          "baseline_us": 0.0125,
+          "candidate_us": 0.558625,
+          "speedup": 0.022376370552696354
+        },
+        "oo_entity_simulation": {
+          "baseline_us": 0.142625,
+          "candidate_us": 2.2695,
+          "speedup": 0.06284423881912315
+        },
+        "oo_expr_ast_eval": {
+          "baseline_us": 0.001875,
+          "candidate_us": 1.143625,
+          "speedup": 0.0016395234451852662
+        },
+        "oo_bank_ledger": {
+          "baseline_us": 0.035,
+          "candidate_us": 0.35775,
+          "speedup": 0.09783368273934312
+        },
+        "oo_ring_queue": {
+          "baseline_us": 0.082,
+          "candidate_us": 2.827125,
+          "speedup": 0.02900473095459168
+        },
+        "oo_state_machine": {
+          "baseline_us": 0.002875,
+          "candidate_us": 0.187375,
+          "speedup": 0.01534356237491661
+        },
+        "oo_bst_dynamic": {
+          "baseline_us": 0.00825,
+          "candidate_us": 0.34475,
+          "speedup": 0.023930384336475707
+        },
+        "oo_lru_cache": {
+          "baseline_us": 0.020875,
+          "candidate_us": 0.550125,
+          "speedup": 0.03794592138150421
+        },
+        "oo_particle_pool": {
+          "baseline_us": 0.0465,
+          "candidate_us": 1.1515,
+          "speedup": 0.04038211029092488
+        },
+        "oo_dynamic_ast": {
+          "baseline_us": 0.570625,
+          "candidate_us": 1.016625,
+          "speedup": 0.5612934956350671
+        },
+        "oo_scene_graph": {
+          "baseline_us": 0.87625,
+          "candidate_us": 2.467375,
+          "speedup": 0.3551345052940878
+        },
+        "oo_method_loop": {
+          "baseline_us": 0.238125,
+          "candidate_us": 0.437375,
+          "speedup": 0.5444412689339811
+        },
+        "foreach_array_table": {
+          "baseline_us": 0.0155,
+          "candidate_us": 0.388875,
+          "speedup": 0.03985856637737062
+        },
+        "table_nested_index": {
+          "baseline_us": 0.008875,
+          "candidate_us": 0.13975,
+          "speedup": 0.06350626118067977
+        },
+        "template_render": {
+          "baseline_us": 0.228625,
+          "candidate_us": 1.0725,
+          "speedup": 0.21317016317016316
+        },
+        "closure_stateful_prng": {
+          "baseline_us": 0.00125,
+          "candidate_us": 0.147125,
+          "speedup": 0.008496176720475786
+        },
+        "closure_event_bus": {
+          "baseline_us": 0.00625,
+          "candidate_us": 0.155625,
+          "speedup": 0.040160642570281124
+        },
+        "array_higher_order": {
+          "baseline_us": 0.027875,
+          "candidate_us": 1.57525,
+          "speedup": 0.017695603872401208
+        },
+        "grid_2d_life": {
+          "baseline_us": 0.31625,
+          "candidate_us": 0.7065,
+          "speedup": 0.4476291578202406
+        },
+        "array_sort_objects": {
+          "baseline_us": 0.280125,
+          "candidate_us": 2.94825,
+          "speedup": 0.09501399135080134
+        },
+        "recursive_descent_expr": {
+          "baseline_us": 0.059125,
+          "candidate_us": 2.705875,
+          "speedup": 0.02185060285489906
+        },
+        "quicksort_recursive": {
+          "baseline_us": 0.33875,
+          "candidate_us": 2.8665,
+          "speedup": 0.11817547531833247
+        },
+        "default_params_varargs": {
+          "baseline_us": 0.002875,
+          "candidate_us": 0.49825,
+          "speedup": 0.0057701956848971395
+        },
+        "try_catch_hot_guard": {
+          "baseline_us": 0.002875,
+          "candidate_us": 0.127625,
+          "speedup": 0.022526934378060727
+        },
+        "generator_stream": {
+          "baseline_us": 0.005125,
+          "candidate_us": 0.94925,
+          "speedup": 0.005398999209902554
+        },
+        "delegate_proxy_props": {
+          "baseline_us": 0.001375,
+          "candidate_us": 0.758,
+          "speedup": 0.0018139841688654351
+        }
+      },
+      "samples": {
+        "baseline": {
+          "direct_call": [
+            0.006425,
+            0.006287,
+            0.006437
+          ],
+          "branch_call": [
+            0.0044,
+            0.004256,
+            0.004394
+          ],
+          "float_call": [
+            0.002144,
+            0.002094,
+            0.0021
+          ],
+          "numeric_loop": [
+            0.009487,
+            0.009281,
+            0.009288
+          ],
+          "vector": [
+            2.760375,
+            2.7145,
+            2.719875
+          ],
+          "dynamic_member": [
+            0.2575,
+            0.256625,
+            0.23975
+          ],
+          "dynamic_key_get_set": [
+            0.047625,
+            0.045875,
+            0.047375
+          ],
+          "object_member_write_fallback": [
+            0.137875,
+            0.133,
+            0.1345
+          ],
+          "array_append": [
+            0.0075,
+            0.007125,
+            0.00725
+          ],
+          "array_write": [
+            0.01475,
+            0.014875,
+            0.014125
+          ],
+          "array_read": [
+            0.008194,
+            0.008106,
+            0.008656
+          ],
+          "array_float": [
+            0.011719,
+            0.011531,
+            0.01155
+          ],
+          "math_intrinsic": [
+            0.014,
+            0.013625,
+            0.013625
+          ],
+          "math_variable": [
+            0.037625,
+            0.03725,
+            0.036875
+          ],
+          "matrix": [
+            0.503875,
+            0.482625,
+            0.479125
+          ],
+          "mandelbrot": [
+            0.03675,
+            0.0355,
+            0.036125
+          ],
+          "nbody_step": [
+            0.124375,
+            0.123,
+            0.121625
+          ],
+          "sieve_primes": [
+            0.124625,
+            0.124125,
+            0.12325
+          ],
+          "gcd_collatz": [
+            0.082,
+            0.07975,
+            0.080125
+          ],
+          "rk4_oscillator": [
+            0.34625,
+            0.3365,
+            0.334375
+          ],
+          "bitwise_crc32": [
+            0.0415,
+            0.040125,
+            0.04
+          ],
+          "heapsort_small": [
+            0.9895,
+            0.972,
+            0.972625
+          ],
+          "fsm_dispatch": [
+            0.067875,
+            0.06575,
+            0.066625
+          ],
+          "biquad_dsp": [
+            0.103375,
+            0.1025,
+            0.101375
+          ],
+          "recursive_tak": [
+            1.0315,
+            1.019,
+            1.007
+          ],
+          "fft_radix2": [
+            0.548625,
+            0.537,
+            0.539
+          ],
+          "ray_sphere": [
+            0.0165,
+            0.016125,
+            0.017
+          ],
+          "levenshtein_dp": [
+            0.43275,
+            0.425,
+            0.428625
+          ],
+          "closure_map_reduce": [
+            0.03725,
+            0.035125,
+            0.037875
+          ],
+          "string_hash_parse": [
+            0.0275,
+            0.0275,
+            0.027
+          ],
+          "string_concat_build": [
+            0.08475,
+            0.072125,
+            0.074875
+          ],
+          "string_slice_search": [
+            0.0865,
+            0.086,
+            0.085625
+          ],
+          "string_case_ascii": [
+            0.024625,
+            0.023125,
+            0.02325
+          ],
+          "string_split_join": [
+            0.06,
+            0.05775,
+            0.0575
+          ],
+          "string_glob_match": [
+            0.262875,
+            0.258375,
+            0.254875
+          ],
+          "string_rle_encode": [
+            0.1635,
+            0.154625,
+            0.154375
+          ],
+          "binary_search": [
+            0.156875,
+            0.1515,
+            0.153125
+          ],
+          "hash_table_churn": [
+            0.06575,
+            0.0595,
+            0.05925
+          ],
+          "bfs_grid_path": [
+            0.366125,
+            0.35475,
+            0.362125
+          ],
+          "lu_solve_4x4": [
+            0.080125,
+            0.077875,
+            0.078
+          ],
+          "shunting_yard_eval": [
+            0.1475,
+            0.136625,
+            0.131875
+          ],
+          "json_mini_parse": [
+            0.159,
+            0.16675,
+            0.1565
+          ],
+          "ini_config_parse": [
+            0.1265,
+            0.127625,
+            0.1265
+          ],
+          "bytecode_stack_vm": [
+            0.59725,
+            0.615375,
+            0.6095
+          ],
+          "dijkstra_small": [
+            0.385375,
+            0.38375,
+            0.3675
+          ],
+          "knapsack_01_dp": [
+            0.965875,
+            0.9575,
+            0.950375
+          ],
+          "lz77_compress": [
+            0.669625,
+            0.65875,
+            0.653875
+          ],
+          "base64_roundtrip": [
+            0.085625,
+            0.082125,
+            0.08275
+          ],
+          "mergesort_int": [
+            2.646625,
+            2.580375,
+            2.6015
+          ],
+          "regex_nfa_match": [
+            0.572,
+            0.574125,
+            0.5625
+          ],
+          "oo_shapes_polymorphic": [
+            0.012875,
+            0.012375,
+            0.0125
+          ],
+          "oo_entity_simulation": [
+            0.142625,
+            0.138625,
+            0.1465
+          ],
+          "oo_expr_ast_eval": [
+            0.001875,
+            0.00225,
+            0.001625
+          ],
+          "oo_bank_ledger": [
+            0.035875,
+            0.034625,
+            0.035
+          ],
+          "oo_ring_queue": [
+            0.082,
+            0.081,
+            0.082375
+          ],
+          "oo_state_machine": [
+            0.003,
+            0.002875,
+            0.002875
+          ],
+          "oo_bst_dynamic": [
+            0.0085,
+            0.00825,
+            0.00825
+          ],
+          "oo_lru_cache": [
+            0.020875,
+            0.020625,
+            0.021
+          ],
+          "oo_particle_pool": [
+            0.047,
+            0.045625,
+            0.0465
+          ],
+          "oo_dynamic_ast": [
+            0.571625,
+            0.558,
+            0.570625
+          ],
+          "oo_scene_graph": [
+            0.90825,
+            0.87,
+            0.87625
+          ],
+          "oo_method_loop": [
+            0.237,
+            0.241,
+            0.238125
+          ],
+          "foreach_array_table": [
+            0.01725,
+            0.01425,
+            0.0155
+          ],
+          "table_nested_index": [
+            0.009125,
+            0.008875,
+            0.008875
+          ],
+          "template_render": [
+            0.230625,
+            0.228625,
+            0.22675
+          ],
+          "closure_stateful_prng": [
+            0.0015,
+            0.00125,
+            0.00125
+          ],
+          "closure_event_bus": [
+            0.00625,
+            0.007,
+            0.00625
+          ],
+          "array_higher_order": [
+            0.027875,
+            0.028,
+            0.02725
+          ],
+          "grid_2d_life": [
+            0.334,
+            0.31375,
+            0.31625
+          ],
+          "array_sort_objects": [
+            0.280125,
+            0.264875,
+            0.289
+          ],
+          "recursive_descent_expr": [
+            0.05825,
+            0.061625,
+            0.059125
+          ],
+          "quicksort_recursive": [
+            0.34175,
+            0.33875,
+            0.33125
+          ],
+          "default_params_varargs": [
+            0.002875,
+            0.002875,
+            0.00275
+          ],
+          "try_catch_hot_guard": [
+            0.002875,
+            0.002875,
+            0.002875
+          ],
+          "generator_stream": [
+            0.00525,
+            0.005125,
+            0.005125
+          ],
+          "delegate_proxy_props": [
+            0.0015,
+            0.00125,
+            0.001375
+          ]
+        },
+        "candidate": {
+          "direct_call": [
+            0.003681,
+            0.003581,
+            0.003669
+          ],
+          "branch_call": [
+            0.003044,
+            0.002962,
+            0.003031
+          ],
+          "float_call": [
+            0.003387,
+            0.003325,
+            0.003394
+          ],
+          "numeric_loop": [
+            0.005775,
+            0.00565,
+            0.005788
+          ],
+          "vector": [
+            3.41275,
+            3.361875,
+            3.321625
+          ],
+          "dynamic_member": [
+            0.2515,
+            0.24975,
+            0.2485
+          ],
+          "dynamic_key_get_set": [
+            0.021125,
+            0.020875,
+            0.021375
+          ],
+          "object_member_write_fallback": [
+            0.033875,
+            0.032125,
+            0.032875
+          ],
+          "array_append": [
+            0.028125,
+            0.027125,
+            0.0275
+          ],
+          "array_write": [
+            0.005125,
+            0.005,
+            0.005
+          ],
+          "array_read": [
+            0.001069,
+            0.001056,
+            0.001056
+          ],
+          "array_float": [
+            0.001706,
+            0.001675,
+            0.001681
+          ],
+          "math_intrinsic": [
+            0.02575,
+            0.025125,
+            0.025125
+          ],
+          "math_variable": [
+            0.045,
+            0.04475,
+            0.044125
+          ],
+          "matrix": [
+            0.046875,
+            0.046125,
+            0.047875
+          ],
+          "mandelbrot": [
+            0.07525,
+            0.0735,
+            0.07525
+          ],
+          "nbody_step": [
+            1.47175,
+            1.42325,
+            1.448875
+          ],
+          "sieve_primes": [
+            0.49475,
+            0.467375,
+            0.491
+          ],
+          "gcd_collatz": [
+            0.123,
+            0.11,
+            0.11975
+          ],
+          "rk4_oscillator": [
+            0.500625,
+            0.4975,
+            0.4955
+          ],
+          "bitwise_crc32": [
+            0.321875,
+            0.31675,
+            0.313625
+          ],
+          "heapsort_small": [
+            2.290875,
+            2.239875,
+            2.241375
+          ],
+          "fsm_dispatch": [
+            0.102375,
+            0.09925,
+            0.101375
+          ],
+          "biquad_dsp": [
+            0.260625,
+            0.254875,
+            0.255
+          ],
+          "recursive_tak": [
+            19.828875,
+            19.645875,
+            19.638375
+          ],
+          "fft_radix2": [
+            16.303375,
+            16.07525,
+            16.323
+          ],
+          "ray_sphere": [
+            0.446,
+            0.443375,
+            0.4315
+          ],
+          "levenshtein_dp": [
+            2.26225,
+            2.11525,
+            2.1165
+          ],
+          "closure_map_reduce": [
+            0.079125,
+            0.077,
+            0.084
+          ],
+          "string_hash_parse": [
+            0.095875,
+            0.091375,
+            0.096875
+          ],
+          "string_concat_build": [
+            0.602375,
+            0.58175,
+            0.570875
+          ],
+          "string_slice_search": [
+            0.861125,
+            0.85525,
+            0.877
+          ],
+          "string_case_ascii": [
+            0.105375,
+            0.125125,
+            0.125125
+          ],
+          "string_split_join": [
+            0.32475,
+            0.31675,
+            0.322625
+          ],
+          "string_glob_match": [
+            3.426625,
+            3.4405,
+            3.415
+          ],
+          "string_rle_encode": [
+            1.15575,
+            1.16325,
+            1.137125
+          ],
+          "binary_search": [
+            0.1925,
+            0.191875,
+            0.192125
+          ],
+          "hash_table_churn": [
+            0.53125,
+            0.5115,
+            0.4835
+          ],
+          "bfs_grid_path": [
+            1.31575,
+            1.308875,
+            1.318875
+          ],
+          "lu_solve_4x4": [
+            0.399,
+            0.394,
+            0.397625
+          ],
+          "shunting_yard_eval": [
+            3.10575,
+            3.17275,
+            3.09775
+          ],
+          "json_mini_parse": [
+            4.897625,
+            5.016,
+            4.930625
+          ],
+          "ini_config_parse": [
+            1.976,
+            1.998125,
+            1.99325
+          ],
+          "bytecode_stack_vm": [
+            1.51675,
+            1.491,
+            1.49925
+          ],
+          "dijkstra_small": [
+            0.981,
+            0.94875,
+            0.946375
+          ],
+          "knapsack_01_dp": [
+            2.717,
+            2.78125,
+            2.713125
+          ],
+          "lz77_compress": [
+            0.742875,
+            0.747,
+            0.777875
+          ],
+          "base64_roundtrip": [
+            0.396125,
+            0.40025,
+            0.396875
+          ],
+          "mergesort_int": [
+            5.809625,
+            5.813,
+            5.858
+          ],
+          "regex_nfa_match": [
+            6.64525,
+            6.635625,
+            6.679625
+          ],
+          "oo_shapes_polymorphic": [
+            0.55825,
+            0.56425,
+            0.558625
+          ],
+          "oo_entity_simulation": [
+            2.2695,
+            2.266375,
+            2.29175
+          ],
+          "oo_expr_ast_eval": [
+            1.13925,
+            1.153625,
+            1.143625
+          ],
+          "oo_bank_ledger": [
+            0.3705,
+            0.351125,
+            0.35775
+          ],
+          "oo_ring_queue": [
+            2.828625,
+            2.827125,
+            2.8235
+          ],
+          "oo_state_machine": [
+            0.18325,
+            0.187375,
+            0.1895
+          ],
+          "oo_bst_dynamic": [
+            0.344375,
+            0.34475,
+            0.34825
+          ],
+          "oo_lru_cache": [
+            0.550125,
+            0.544125,
+            0.558
+          ],
+          "oo_particle_pool": [
+            1.1515,
+            1.152,
+            1.144125
+          ],
+          "oo_dynamic_ast": [
+            1.01175,
+            1.016625,
+            1.033125
+          ],
+          "oo_scene_graph": [
+            2.46925,
+            2.467375,
+            2.4355
+          ],
+          "oo_method_loop": [
+            0.437375,
+            0.431375,
+            0.44825
+          ],
+          "foreach_array_table": [
+            0.388875,
+            0.393125,
+            0.378625
+          ],
+          "table_nested_index": [
+            0.13975,
+            0.143375,
+            0.138875
+          ],
+          "template_render": [
+            1.078125,
+            1.0725,
+            1.0615
+          ],
+          "closure_stateful_prng": [
+            0.147125,
+            0.152125,
+            0.14
+          ],
+          "closure_event_bus": [
+            0.152875,
+            0.155625,
+            0.16075
+          ],
+          "array_higher_order": [
+            1.569125,
+            1.576875,
+            1.57525
+          ],
+          "grid_2d_life": [
+            0.758875,
+            0.7065,
+            0.69625
+          ],
+          "array_sort_objects": [
+            2.94825,
+            2.940625,
+            3.017875
+          ],
+          "recursive_descent_expr": [
+            2.673375,
+            2.705875,
+            2.73375
+          ],
+          "quicksort_recursive": [
+            2.8665,
+            2.868125,
+            2.86225
+          ],
+          "default_params_varargs": [
+            0.49825,
+            0.49125,
+            0.5045
+          ],
+          "try_catch_hot_guard": [
+            0.1265,
+            0.132125,
+            0.127625
+          ],
+          "generator_stream": [
+            0.94925,
+            0.979375,
+            0.9465
+          ],
+          "delegate_proxy_props": [
+            0.759375,
+            0.747,
+            0.758
+          ]
+        }
+      },
+      "checksums": {
+        "direct_call": "906539",
+        "branch_call": "679960",
+        "float_call": "5.0551181102362204",
+        "numeric_loop": "476967365",
+        "vector": "0.031420930054158067",
+        "dynamic_member": "468468",
+        "dynamic_key_get_set": "1035873",
+        "object_member_write_fallback": "916932",
+        "array_append": "1089696",
+        "array_write": "300880",
+        "array_read": "400000",
+        "array_float": "320000",
+        "math_intrinsic": "120825.09441420523",
+        "math_variable": "15622.42768469596",
+        "matrix": "-0.4681957443995195",
+        "mandelbrot": "88833",
+        "nbody_step": "-90.657085367556448",
+        "sieve_primes": "3122882",
+        "gcd_collatz": "331309",
+        "rk4_oscillator": "-9.8170577759849671",
+        "bitwise_crc32": "261382314",
+        "heapsort_small": "661412833",
+        "fsm_dispatch": "1062971",
+        "biquad_dsp": "1322.3922802610984",
+        "recursive_tak": "18666",
+        "fft_radix2": "512000",
+        "ray_sphere": "604.09216626556247",
+        "levenshtein_dp": "74667",
+        "closure_map_reduce": "6719168",
+        "string_hash_parse": "383458000",
+        "string_concat_build": "1933000",
+        "string_slice_search": "8330000",
+        "string_case_ascii": "2660000",
+        "string_split_join": "2848000",
+        "string_glob_match": "28000",
+        "string_rle_encode": "2026000",
+        "binary_search": "554670",
+        "hash_table_churn": "128304000",
+        "bfs_grid_path": "112000",
+        "lu_solve_4x4": "44426.233536931089",
+        "shunting_yard_eval": "294000",
+        "json_mini_parse": "869071312",
+        "ini_config_parse": "8724000",
+        "bytecode_stack_vm": "9968000",
+        "dijkstra_small": "1107500",
+        "knapsack_01_dp": "1466000",
+        "lz77_compress": "21050000",
+        "base64_roundtrip": "2861667",
+        "mergesort_int": "210144566",
+        "regex_nfa_match": "20000",
+        "oo_shapes_polymorphic": "837.48890557446782",
+        "oo_entity_simulation": "192.13534193116365",
+        "oo_expr_ast_eval": "9676250",
+        "oo_bank_ledger": "195567",
+        "oo_ring_queue": "98312387",
+        "oo_state_machine": "1010227509",
+        "oo_bst_dynamic": "176520",
+        "oo_lru_cache": "7123311",
+        "oo_particle_pool": "136.17609922826011",
+        "oo_dynamic_ast": "33752000",
+        "oo_scene_graph": "41.625000000000291",
+        "oo_method_loop": "123.08053999473307",
+        "foreach_array_table": "145076024",
+        "table_nested_index": "4583120",
+        "template_render": "2623000",
+        "closure_stateful_prng": "12262351",
+        "closure_event_bus": "158446592",
+        "array_higher_order": "24507752",
+        "grid_2d_life": "100948",
+        "array_sort_objects": "6054781",
+        "recursive_descent_expr": "626000",
+        "quicksort_recursive": "65874560",
+        "default_params_varargs": "203942304",
+        "try_catch_hot_guard": "9718417",
+        "generator_stream": "57467520",
+        "delegate_proxy_props": "3023336"
+      },
+      "geomean_baseline_over_candidate": 0.1715046959602137,
+      "candidate_faster": 10,
+      "ties": 0
+    },
+    "closure": {
+      "suite": "kernels",
+      "runs": 7,
+      "iterations": 64000,
+      "warmups": 5,
+      "threshold": 1000,
+      "cpu": 4,
+      "seed": 17,
+      "jit": 1,
+      "case": "closure_map_reduce",
+      "binary_sha256": {
+        "baseline": "6b184c448829b38d40bd569d2aebf470eb19d73034fa4caeaffef3f8aca80cf6",
+        "candidate": "421a4a316c6acb59adfe2b7ea9406473a672a2aca90dc66cb9f368b4911c06e2"
+      },
+      "script_sha256": "0b8949b38f7e0ca28acdd75aeeb397fadf7559a4f6e92b5274317f20fce64723",
+      "comparisons": {
+        "closure_map_reduce": {
+          "baseline_us": 0.071438,
+          "candidate_us": 0.086844,
+          "speedup": 0.8226014462714752
+        }
+      },
+      "samples": {
+        "baseline": {
+          "closure_map_reduce": [
+            0.071906,
+            0.072891,
+            0.069875,
+            0.071391,
+            0.071438,
+            0.072406,
+            0.069609
+          ]
+        },
+        "candidate": {
+          "closure_map_reduce": [
+            0.085594,
+            0.087344,
+            0.087078,
+            0.086219,
+            0.0865,
+            0.086922,
+            0.086844
+          ]
+        }
+      },
+      "checksums": {
+        "closure_map_reduce": "53759440"
+      },
+      "geomean_baseline_over_candidate": 0.8226014462714752,
+      "candidate_faster": 0,
+      "ties": 0
+    },
+    "v8": {
+      "metadata": {
+        "node": "v26.14.0",
+        "v8": "14.6.202.34-node.58",
+        "runs": 3,
+        "iterations": 8000,
+        "warmups": 5,
+        "threshold": 1000,
+        "cpu": 4,
+        "sqgi_integer_bytes": 8,
+        "sqgi_float_bytes": 8
+      },
+      "medians": {
+        "direct_call": {
+          "sqgi_us": 0.003669,
+          "node_us": 0.004017613,
+          "sqgi_over_node": 0.9132288251755458
+        },
+        "branch_call": {
+          "sqgi_us": 0.00305,
+          "node_us": 0.00298375,
+          "sqgi_over_node": 1.0222036028487642
+        },
+        "float_call": {
+          "sqgi_us": 0.003387,
+          "node_us": 0.001469613,
+          "sqgi_over_node": 2.3046883771441866
+        },
+        "numeric_loop": {
+          "sqgi_us": 0.005662,
+          "node_us": 0.005494394,
+          "sqgi_over_node": 1.0305049110056543
+        },
+        "vector": {
+          "sqgi_us": 3.338875,
+          "node_us": 0.148261375,
+          "sqgi_over_node": 22.520194487606766
+        },
+        "dynamic_member": {
+          "sqgi_us": 0.249125,
+          "node_us": 0.03044525,
+          "sqgi_over_node": 8.182721442589568
+        },
+        "dynamic_key_get_set": {
+          "sqgi_us": 0.020625,
+          "node_us": 0.01956725,
+          "sqgi_over_node": 1.0540571618392978
+        },
+        "object_member_write_fallback": {
+          "sqgi_us": 0.032125,
+          "node_us": 0.00498525,
+          "sqgi_over_node": 6.4440098289955365
+        },
+        "array_append": {
+          "sqgi_us": 0.0275,
+          "node_us": 0.00595075,
+          "sqgi_over_node": 4.621266226946183
+        },
+        "array_write": {
+          "sqgi_us": 0.005,
+          "node_us": 0.002114875,
+          "sqgi_over_node": 2.3642059223358354
+        },
+        "array_read": {
+          "sqgi_us": 0.001063,
+          "node_us": 0.000838188,
+          "sqgi_over_node": 1.2682119047278175
+        },
+        "array_float": {
+          "sqgi_us": 0.001675,
+          "node_us": 0.000473025,
+          "sqgi_over_node": 3.541039057132287
+        },
+        "math_intrinsic": {
+          "sqgi_us": 0.025125,
+          "node_us": 0.009133625,
+          "sqgi_over_node": 2.7508245630842083
+        },
+        "math_variable": {
+          "sqgi_us": 0.04425,
+          "node_us": 0.092252875,
+          "sqgi_over_node": 0.4796598479993171
+        },
+        "matrix": {
+          "sqgi_us": 0.046375,
+          "node_us": 0.007238875,
+          "sqgi_over_node": 6.406382207179983
+        },
+        "mandelbrot": {
+          "sqgi_us": 0.073625,
+          "node_us": 0.025351375,
+          "sqgi_over_node": 2.904181725843273
+        },
+        "nbody_step": {
+          "sqgi_us": 1.429875,
+          "node_us": 0.037975,
+          "sqgi_over_node": 37.6530612244898
+        },
+        "sieve_primes": {
+          "sqgi_us": 0.4865,
+          "node_us": 0.09732975,
+          "sqgi_over_node": 4.998471690310516
+        },
+        "gcd_collatz": {
+          "sqgi_us": 0.111625,
+          "node_us": 0.080829875,
+          "sqgi_over_node": 1.3809869185124932
+        },
+        "rk4_oscillator": {
+          "sqgi_us": 0.478375,
+          "node_us": 0.134986625,
+          "sqgi_over_node": 3.5438696241201675
+        },
+        "bitwise_crc32": {
+          "sqgi_us": 0.315125,
+          "node_us": 0.388517,
+          "sqgi_over_node": 0.8110970691115189
+        },
+        "heapsort_small": {
+          "sqgi_us": 2.2345,
+          "node_us": 0.692611,
+          "sqgi_over_node": 3.2261976780617116
+        },
+        "fsm_dispatch": {
+          "sqgi_us": 0.099625,
+          "node_us": 0.04945625,
+          "sqgi_over_node": 2.014406672564135
+        },
+        "biquad_dsp": {
+          "sqgi_us": 0.2555,
+          "node_us": 0.091793125,
+          "sqgi_over_node": 2.783432855129401
+        },
+        "recursive_tak": {
+          "sqgi_us": 19.732875,
+          "node_us": 0.936670375,
+          "sqgi_over_node": 21.067042928522213
+        },
+        "fft_radix2": {
+          "sqgi_us": 16.120375,
+          "node_us": 0.3417885,
+          "sqgi_over_node": 47.16476710012186
+        },
+        "ray_sphere": {
+          "sqgi_us": 0.439125,
+          "node_us": 0.011599,
+          "sqgi_over_node": 37.85886714371929
+        },
+        "levenshtein_dp": {
+          "sqgi_us": 2.143125,
+          "node_us": 0.348293375,
+          "sqgi_over_node": 6.153217815297233
+        },
+        "closure_map_reduce": {
+          "sqgi_us": 0.078125,
+          "node_us": 0.0142805,
+          "sqgi_over_node": 5.470746822590246
+        },
+        "string_hash_parse": {
+          "sqgi_us": 0.091,
+          "node_us": 0.01397,
+          "sqgi_over_node": 6.513958482462419
+        },
+        "string_concat_build": {
+          "sqgi_us": 0.584875,
+          "node_us": 0.126313125,
+          "sqgi_over_node": 4.630358088282592
+        },
+        "string_slice_search": {
+          "sqgi_us": 0.84875,
+          "node_us": 0.09600025,
+          "sqgi_over_node": 8.841122809576017
+        },
+        "string_case_ascii": {
+          "sqgi_us": 0.12375,
+          "node_us": 0.038027375,
+          "sqgi_over_node": 3.2542346138801324
+        },
+        "string_split_join": {
+          "sqgi_us": 0.31125,
+          "node_us": 0.293955,
+          "sqgi_over_node": 1.0588355360514365
+        },
+        "string_glob_match": {
+          "sqgi_us": 3.426,
+          "node_us": 0.17338175,
+          "sqgi_over_node": 19.759865153051
+        },
+        "string_rle_encode": {
+          "sqgi_us": 1.12975,
+          "node_us": 0.145643875,
+          "sqgi_over_node": 7.756934508917728
+        },
+        "binary_search": {
+          "sqgi_us": 0.193625,
+          "node_us": 0.12253975,
+          "sqgi_over_node": 1.5800995187275964
+        },
+        "hash_table_churn": {
+          "sqgi_us": 0.51675,
+          "node_us": 0.11921925,
+          "sqgi_over_node": 4.334451021961638
+        },
+        "bfs_grid_path": {
+          "sqgi_us": 1.3025,
+          "node_us": 0.48275375,
+          "sqgi_over_node": 2.698062935813549
+        },
+        "lu_solve_4x4": {
+          "sqgi_us": 0.392,
+          "node_us": 0.06297775,
+          "sqgi_over_node": 6.224420529472711
+        },
+        "shunting_yard_eval": {
+          "sqgi_us": 3.097,
+          "node_us": 0.23320825,
+          "sqgi_over_node": 13.279976158647903
+        },
+        "json_mini_parse": {
+          "sqgi_us": 4.884,
+          "node_us": 0.194875125,
+          "sqgi_over_node": 25.062203295571972
+        },
+        "ini_config_parse": {
+          "sqgi_us": 1.999875,
+          "node_us": 0.161301375,
+          "sqgi_over_node": 12.398375401325625
+        },
+        "bytecode_stack_vm": {
+          "sqgi_us": 1.5105,
+          "node_us": 0.405323625,
+          "sqgi_over_node": 3.726651758826049
+        },
+        "dijkstra_small": {
+          "sqgi_us": 0.943375,
+          "node_us": 0.23340525,
+          "sqgi_over_node": 4.041789976874984
+        },
+        "knapsack_01_dp": {
+          "sqgi_us": 2.708375,
+          "node_us": 0.837430375,
+          "sqgi_over_node": 3.23414946585858
+        },
+        "lz77_compress": {
+          "sqgi_us": 0.74275,
+          "node_us": 0.710245875,
+          "sqgi_over_node": 1.0457646093333524
+        },
+        "base64_roundtrip": {
+          "sqgi_us": 0.387375,
+          "node_us": 0.09728125,
+          "sqgi_over_node": 3.9820109219402506
+        },
+        "mergesort_int": {
+          "sqgi_us": 5.802375,
+          "node_us": 1.986911125,
+          "sqgi_over_node": 2.9202992156984373
+        },
+        "regex_nfa_match": {
+          "sqgi_us": 6.640625,
+          "node_us": 0.876655625,
+          "sqgi_over_node": 7.574952821411486
+        },
+        "oo_shapes_polymorphic": {
+          "sqgi_us": 0.54775,
+          "node_us": 0.378334625,
+          "sqgi_over_node": 1.447792413924578
+        },
+        "oo_entity_simulation": {
+          "sqgi_us": 2.273625,
+          "node_us": 0.034639875,
+          "sqgi_over_node": 65.6360624857913
+        },
+        "oo_expr_ast_eval": {
+          "sqgi_us": 1.151,
+          "node_us": 0.016573125,
+          "sqgi_over_node": 69.44978692913979
+        },
+        "oo_bank_ledger": {
+          "sqgi_us": 0.3555,
+          "node_us": 0.007345125,
+          "sqgi_over_node": 48.39944861387655
+        },
+        "oo_ring_queue": {
+          "sqgi_us": 2.83625,
+          "node_us": 0.021592125,
+          "sqgi_over_node": 131.35576049138285
+        },
+        "oo_state_machine": {
+          "sqgi_us": 0.1825,
+          "node_us": 0.004469625,
+          "sqgi_over_node": 40.831165925553044
+        },
+        "oo_bst_dynamic": {
+          "sqgi_us": 0.348,
+          "node_us": 0.00750675,
+          "sqgi_over_node": 46.35827755020481
+        },
+        "oo_lru_cache": {
+          "sqgi_us": 0.557,
+          "node_us": 0.1358955,
+          "sqgi_over_node": 4.098737632960621
+        },
+        "oo_particle_pool": {
+          "sqgi_us": 1.157125,
+          "node_us": 0.229944375,
+          "sqgi_over_node": 5.032195286360016
+        },
+        "oo_dynamic_ast": {
+          "sqgi_us": 1.01775,
+          "node_us": 0.0231005,
+          "sqgi_over_node": 44.05748793316162
+        },
+        "oo_scene_graph": {
+          "sqgi_us": 2.4335,
+          "node_us": 0.143424375,
+          "sqgi_over_node": 16.967129889880994
+        },
+        "oo_method_loop": {
+          "sqgi_us": 0.436875,
+          "node_us": 0.021036125,
+          "sqgi_over_node": 20.76784578908901
+        },
+        "foreach_array_table": {
+          "sqgi_us": 0.373125,
+          "node_us": 0.071128,
+          "sqgi_over_node": 5.245824429198065
+        },
+        "table_nested_index": {
+          "sqgi_us": 0.13925,
+          "node_us": 0.009441125,
+          "sqgi_over_node": 14.749301592765693
+        },
+        "template_render": {
+          "sqgi_us": 1.08275,
+          "node_us": 0.529166875,
+          "sqgi_over_node": 2.0461409267161708
+        },
+        "closure_stateful_prng": {
+          "sqgi_us": 0.14425,
+          "node_us": 0.00582325,
+          "sqgi_over_node": 24.771390546516116
+        },
+        "closure_event_bus": {
+          "sqgi_us": 0.147875,
+          "node_us": 0.007631375,
+          "sqgi_over_node": 19.37724197801838
+        },
+        "array_higher_order": {
+          "sqgi_us": 1.568125,
+          "node_us": 0.289946,
+          "sqgi_over_node": 5.408334655418596
+        },
+        "grid_2d_life": {
+          "sqgi_us": 0.713375,
+          "node_us": 0.40703725,
+          "sqgi_over_node": 1.752603723614976
+        },
+        "array_sort_objects": {
+          "sqgi_us": 2.973125,
+          "node_us": 0.304819875,
+          "sqgi_over_node": 9.753711105616063
+        },
+        "recursive_descent_expr": {
+          "sqgi_us": 2.697375,
+          "node_us": 0.088680625,
+          "sqgi_over_node": 30.41673420772576
+        },
+        "quicksort_recursive": {
+          "sqgi_us": 2.878125,
+          "node_us": 0.343464125,
+          "sqgi_over_node": 8.379696132747489
+        },
+        "default_params_varargs": {
+          "sqgi_us": 0.5065,
+          "node_us": 0.173295,
+          "sqgi_over_node": 2.9227617646210216
+        },
+        "try_catch_hot_guard": {
+          "sqgi_us": 0.137125,
+          "node_us": 0.01037125,
+          "sqgi_over_node": 13.221646378208991
+        },
+        "generator_stream": {
+          "sqgi_us": 0.962125,
+          "node_us": 0.114754375,
+          "sqgi_over_node": 8.384211930917667
+        },
+        "delegate_proxy_props": {
+          "sqgi_us": 0.764625,
+          "node_us": 0.220405875,
+          "sqgi_over_node": 3.4691679611534854
+        }
+      },
+      "samples": {
+        "direct_call": {
+          "sqgi": [
+            0.003737,
+            0.003594,
+            0.003669
+          ],
+          "node": [
+            0.004017613,
+            0.004903256,
+            0.003865469
+          ]
+        },
+        "branch_call": {
+          "sqgi": [
+            0.003069,
+            0.002969,
+            0.00305
+          ],
+          "node": [
+            0.003072806,
+            0.00298375,
+            0.002955363
+          ]
+        },
+        "float_call": {
+          "sqgi": [
+            0.003387,
+            0.003325,
+            0.003387
+          ],
+          "node": [
+            0.001532919,
+            0.001468437,
+            0.001469613
+          ]
+        },
+        "numeric_loop": {
+          "sqgi": [
+            0.005775,
+            0.005662,
+            0.005662
+          ],
+          "node": [
+            0.005719075,
+            0.005494394,
+            0.005471519
+          ]
+        },
+        "vector": {
+          "sqgi": [
+            3.338875,
+            3.31375,
+            3.377125
+          ],
+          "node": [
+            0.148261375,
+            0.2224915,
+            0.147736
+          ]
+        },
+        "dynamic_member": {
+          "sqgi": [
+            0.24775,
+            0.249125,
+            0.252125
+          ],
+          "node": [
+            0.030756375,
+            0.02970375,
+            0.03044525
+          ]
+        },
+        "dynamic_key_get_set": {
+          "sqgi": [
+            0.0205,
+            0.021125,
+            0.020625
+          ],
+          "node": [
+            0.01885775,
+            0.019877625,
+            0.01956725
+          ]
+        },
+        "object_member_write_fallback": {
+          "sqgi": [
+            0.032875,
+            0.03175,
+            0.032125
+          ],
+          "node": [
+            0.00498525,
+            0.006612375,
+            0.00487025
+          ]
+        },
+        "array_append": {
+          "sqgi": [
+            0.0275,
+            0.02725,
+            0.027625
+          ],
+          "node": [
+            0.00606025,
+            0.00595075,
+            0.0059335
+          ]
+        },
+        "array_write": {
+          "sqgi": [
+            0.004875,
+            0.005125,
+            0.005
+          ],
+          "node": [
+            0.002158375,
+            0.002104125,
+            0.002114875
+          ]
+        },
+        "array_read": {
+          "sqgi": [
+            0.001056,
+            0.001063,
+            0.001075
+          ],
+          "node": [
+            0.000861206,
+            0.000837856,
+            0.000838188
+          ]
+        },
+        "array_float": {
+          "sqgi": [
+            0.001675,
+            0.001675,
+            0.001675
+          ],
+          "node": [
+            0.000942406,
+            0.000473025,
+            0.00047245
+          ]
+        },
+        "math_intrinsic": {
+          "sqgi": [
+            0.025125,
+            0.025125,
+            0.025375
+          ],
+          "node": [
+            0.009133625,
+            0.0751895,
+            0.00913325
+          ]
+        },
+        "math_variable": {
+          "sqgi": [
+            0.044125,
+            0.045,
+            0.04425
+          ],
+          "node": [
+            0.09201325,
+            0.0926315,
+            0.092252875
+          ]
+        },
+        "matrix": {
+          "sqgi": [
+            0.0465,
+            0.046375,
+            0.046375
+          ],
+          "node": [
+            0.007222875,
+            0.209485375,
+            0.007238875
+          ]
+        },
+        "mandelbrot": {
+          "sqgi": [
+            0.073625,
+            0.073375,
+            0.074375
+          ],
+          "node": [
+            0.02550925,
+            0.025216125,
+            0.025351375
+          ]
+        },
+        "nbody_step": {
+          "sqgi": [
+            1.429875,
+            1.441625,
+            1.417375
+          ],
+          "node": [
+            0.034827,
+            0.037975,
+            0.03804225
+          ]
+        },
+        "sieve_primes": {
+          "sqgi": [
+            0.4865,
+            0.473125,
+            0.489875
+          ],
+          "node": [
+            0.099299125,
+            0.056242125,
+            0.09732975
+          ]
+        },
+        "gcd_collatz": {
+          "sqgi": [
+            0.111625,
+            0.110125,
+            0.111625
+          ],
+          "node": [
+            0.08030225,
+            0.1546965,
+            0.080829875
+          ]
+        },
+        "rk4_oscillator": {
+          "sqgi": [
+            0.464,
+            0.485625,
+            0.478375
+          ],
+          "node": [
+            0.1351445,
+            0.134986625,
+            0.027774125
+          ]
+        },
+        "bitwise_crc32": {
+          "sqgi": [
+            0.31825,
+            0.314375,
+            0.315125
+          ],
+          "node": [
+            0.40933725,
+            0.180973625,
+            0.388517
+          ]
+        },
+        "heapsort_small": {
+          "sqgi": [
+            2.2345,
+            2.2265,
+            2.235125
+          ],
+          "node": [
+            0.692611,
+            0.68675875,
+            0.69616625
+          ]
+        },
+        "fsm_dispatch": {
+          "sqgi": [
+            0.099,
+            0.099625,
+            0.10075
+          ],
+          "node": [
+            0.048680375,
+            0.049675375,
+            0.04945625
+          ]
+        },
+        "biquad_dsp": {
+          "sqgi": [
+            0.254875,
+            0.2555,
+            0.2555
+          ],
+          "node": [
+            0.091540375,
+            0.091798875,
+            0.091793125
+          ]
+        },
+        "recursive_tak": {
+          "sqgi": [
+            19.760625,
+            19.732875,
+            19.614375
+          ],
+          "node": [
+            0.936670375,
+            0.93293725,
+            0.937245125
+          ]
+        },
+        "fft_radix2": {
+          "sqgi": [
+            15.981375,
+            16.120375,
+            16.201625
+          ],
+          "node": [
+            0.3417885,
+            0.3874605,
+            0.33969125
+          ]
+        },
+        "ray_sphere": {
+          "sqgi": [
+            0.439375,
+            0.439125,
+            0.438875
+          ],
+          "node": [
+            0.011599,
+            0.010895375,
+            0.0124305
+          ]
+        },
+        "levenshtein_dp": {
+          "sqgi": [
+            2.171,
+            2.1265,
+            2.143125
+          ],
+          "node": [
+            0.348293375,
+            0.351467875,
+            0.347300875
+          ]
+        },
+        "closure_map_reduce": {
+          "sqgi": [
+            0.0775,
+            0.078125,
+            0.078125
+          ],
+          "node": [
+            0.0169405,
+            0.0142805,
+            0.01424175
+          ]
+        },
+        "string_hash_parse": {
+          "sqgi": [
+            0.089375,
+            0.092,
+            0.091
+          ],
+          "node": [
+            0.01397,
+            0.013583125,
+            0.015076875
+          ]
+        },
+        "string_concat_build": {
+          "sqgi": [
+            0.577625,
+            0.584875,
+            0.5985
+          ],
+          "node": [
+            0.126313125,
+            0.149034125,
+            0.121523375
+          ]
+        },
+        "string_slice_search": {
+          "sqgi": [
+            0.8415,
+            0.84875,
+            0.860625
+          ],
+          "node": [
+            0.093824125,
+            0.14616525,
+            0.09600025
+          ]
+        },
+        "string_case_ascii": {
+          "sqgi": [
+            0.11325,
+            0.12525,
+            0.12375
+          ],
+          "node": [
+            0.3073275,
+            0.035434,
+            0.038027375
+          ]
+        },
+        "string_split_join": {
+          "sqgi": [
+            0.31125,
+            0.315375,
+            0.311125
+          ],
+          "node": [
+            0.296045875,
+            0.293955,
+            0.289214125
+          ]
+        },
+        "string_glob_match": {
+          "sqgi": [
+            3.43375,
+            3.426,
+            3.400125
+          ],
+          "node": [
+            0.170007,
+            0.17338175,
+            0.174163625
+          ]
+        },
+        "string_rle_encode": {
+          "sqgi": [
+            1.162625,
+            1.12975,
+            1.11375
+          ],
+          "node": [
+            0.145643875,
+            0.15494275,
+            0.144396
+          ]
+        },
+        "binary_search": {
+          "sqgi": [
+            0.193125,
+            0.193625,
+            0.20325
+          ],
+          "node": [
+            0.120193125,
+            0.12274325,
+            0.12253975
+          ]
+        },
+        "hash_table_churn": {
+          "sqgi": [
+            0.536125,
+            0.51675,
+            0.50475
+          ],
+          "node": [
+            0.119276,
+            0.115404125,
+            0.11921925
+          ]
+        },
+        "bfs_grid_path": {
+          "sqgi": [
+            1.30625,
+            1.3025,
+            1.291125
+          ],
+          "node": [
+            0.48362625,
+            0.21002875,
+            0.48275375
+          ]
+        },
+        "lu_solve_4x4": {
+          "sqgi": [
+            0.392,
+            0.391875,
+            0.398
+          ],
+          "node": [
+            0.06165175,
+            0.06297775,
+            0.075121625
+          ]
+        },
+        "shunting_yard_eval": {
+          "sqgi": [
+            3.111875,
+            3.097,
+            3.093
+          ],
+          "node": [
+            0.297308875,
+            0.23222975,
+            0.23320825
+          ]
+        },
+        "json_mini_parse": {
+          "sqgi": [
+            4.919125,
+            4.864375,
+            4.884
+          ],
+          "node": [
+            0.194875125,
+            0.192293625,
+            0.199237
+          ]
+        },
+        "ini_config_parse": {
+          "sqgi": [
+            2.068375,
+            1.9755,
+            1.999875
+          ],
+          "node": [
+            0.162503625,
+            0.161301375,
+            0.1574955
+          ]
+        },
+        "bytecode_stack_vm": {
+          "sqgi": [
+            1.54325,
+            1.504125,
+            1.5105
+          ],
+          "node": [
+            0.405735125,
+            0.405323625,
+            0.402497
+          ]
+        },
+        "dijkstra_small": {
+          "sqgi": [
+            0.943375,
+            0.931875,
+            0.9475
+          ],
+          "node": [
+            0.23340525,
+            0.239355875,
+            0.233349125
+          ]
+        },
+        "knapsack_01_dp": {
+          "sqgi": [
+            2.708375,
+            2.74375,
+            2.706625
+          ],
+          "node": [
+            0.6655855,
+            0.851416125,
+            0.837430375
+          ]
+        },
+        "lz77_compress": {
+          "sqgi": [
+            0.74275,
+            0.738625,
+            0.76325
+          ],
+          "node": [
+            0.711057125,
+            0.702462,
+            0.710245875
+          ]
+        },
+        "base64_roundtrip": {
+          "sqgi": [
+            0.398,
+            0.38625,
+            0.387375
+          ],
+          "node": [
+            0.099432375,
+            0.0930675,
+            0.09728125
+          ]
+        },
+        "mergesort_int": {
+          "sqgi": [
+            5.838875,
+            5.802375,
+            5.80025
+          ],
+          "node": [
+            2.035597375,
+            1.98125225,
+            1.986911125
+          ]
+        },
+        "regex_nfa_match": {
+          "sqgi": [
+            6.716875,
+            6.640625,
+            6.630375
+          ],
+          "node": [
+            0.873799875,
+            0.876655625,
+            0.877967
+          ]
+        },
+        "oo_shapes_polymorphic": {
+          "sqgi": [
+            0.54775,
+            0.549625,
+            0.5455
+          ],
+          "node": [
+            0.047956875,
+            0.42849975,
+            0.378334625
+          ]
+        },
+        "oo_entity_simulation": {
+          "sqgi": [
+            2.276,
+            2.25875,
+            2.273625
+          ],
+          "node": [
+            0.034639875,
+            0.034873,
+            0.03463725
+          ]
+        },
+        "oo_expr_ast_eval": {
+          "sqgi": [
+            1.15525,
+            1.144125,
+            1.151
+          ],
+          "node": [
+            0.01616425,
+            0.016573125,
+            0.027029625
+          ]
+        },
+        "oo_bank_ledger": {
+          "sqgi": [
+            0.359125,
+            0.34775,
+            0.3555
+          ],
+          "node": [
+            0.007310625,
+            0.007345125,
+            0.00769425
+          ]
+        },
+        "oo_ring_queue": {
+          "sqgi": [
+            2.837,
+            2.827375,
+            2.83625
+          ],
+          "node": [
+            0.021955,
+            0.021576125,
+            0.021592125
+          ]
+        },
+        "oo_state_machine": {
+          "sqgi": [
+            0.1825,
+            0.180875,
+            0.189375
+          ],
+          "node": [
+            0.004469625,
+            0.004431875,
+            0.014089625
+          ]
+        },
+        "oo_bst_dynamic": {
+          "sqgi": [
+            0.3695,
+            0.348,
+            0.347
+          ],
+          "node": [
+            0.007598625,
+            0.00552475,
+            0.00750675
+          ]
+        },
+        "oo_lru_cache": {
+          "sqgi": [
+            0.59325,
+            0.554625,
+            0.557
+          ],
+          "node": [
+            0.1358955,
+            0.227569375,
+            0.023422625
+          ]
+        },
+        "oo_particle_pool": {
+          "sqgi": [
+            1.146125,
+            1.175625,
+            1.157125
+          ],
+          "node": [
+            0.0142825,
+            0.238131375,
+            0.229944375
+          ]
+        },
+        "oo_dynamic_ast": {
+          "sqgi": [
+            1.0195,
+            1.01775,
+            1.014
+          ],
+          "node": [
+            0.025225625,
+            0.0231005,
+            0.022013
+          ]
+        },
+        "oo_scene_graph": {
+          "sqgi": [
+            2.44425,
+            2.4335,
+            2.413125
+          ],
+          "node": [
+            0.143424375,
+            0.1399885,
+            0.387236
+          ]
+        },
+        "oo_method_loop": {
+          "sqgi": [
+            0.436875,
+            0.43075,
+            0.440625
+          ],
+          "node": [
+            0.021036125,
+            0.02926975,
+            0.01900475
+          ]
+        },
+        "foreach_array_table": {
+          "sqgi": [
+            0.373125,
+            0.367875,
+            0.422125
+          ],
+          "node": [
+            0.076843,
+            0.069755625,
+            0.071128
+          ]
+        },
+        "table_nested_index": {
+          "sqgi": [
+            0.13925,
+            0.140875,
+            0.13575
+          ],
+          "node": [
+            0.010461375,
+            0.009441125,
+            0.009377
+          ]
+        },
+        "template_render": {
+          "sqgi": [
+            1.08275,
+            1.094375,
+            1.05775
+          ],
+          "node": [
+            0.529166875,
+            0.5249355,
+            0.53462025
+          ]
+        },
+        "closure_stateful_prng": {
+          "sqgi": [
+            0.14425,
+            0.155875,
+            0.140625
+          ],
+          "node": [
+            0.00582325,
+            0.005807625,
+            0.006947375
+          ]
+        },
+        "closure_event_bus": {
+          "sqgi": [
+            0.147875,
+            0.156125,
+            0.136125
+          ],
+          "node": [
+            0.007631375,
+            0.007465375,
+            0.0433945
+          ]
+        },
+        "array_higher_order": {
+          "sqgi": [
+            1.5635,
+            1.568125,
+            1.573
+          ],
+          "node": [
+            0.290792125,
+            0.28567325,
+            0.289946
+          ]
+        },
+        "grid_2d_life": {
+          "sqgi": [
+            0.713375,
+            0.651375,
+            0.758125
+          ],
+          "node": [
+            0.40703725,
+            0.407179125,
+            0.405065
+          ]
+        },
+        "array_sort_objects": {
+          "sqgi": [
+            2.956125,
+            2.9735,
+            2.973125
+          ],
+          "node": [
+            0.304819875,
+            0.310687125,
+            0.303371125
+          ]
+        },
+        "recursive_descent_expr": {
+          "sqgi": [
+            2.75275,
+            2.693875,
+            2.697375
+          ],
+          "node": [
+            0.090666625,
+            0.088501875,
+            0.088680625
+          ]
+        },
+        "quicksort_recursive": {
+          "sqgi": [
+            2.878125,
+            2.8775,
+            2.884625
+          ],
+          "node": [
+            0.342670875,
+            0.34651275,
+            0.343464125
+          ]
+        },
+        "default_params_varargs": {
+          "sqgi": [
+            0.5065,
+            0.513375,
+            0.504
+          ],
+          "node": [
+            0.181999,
+            0.173295,
+            0.0197955
+          ]
+        },
+        "try_catch_hot_guard": {
+          "sqgi": [
+            0.13725,
+            0.126125,
+            0.137125
+          ],
+          "node": [
+            0.01037125,
+            0.009666125,
+            0.11809625
+          ]
+        },
+        "generator_stream": {
+          "sqgi": [
+            0.962125,
+            0.929,
+            0.9685
+          ],
+          "node": [
+            0.113873125,
+            0.116178125,
+            0.114754375
+          ]
+        },
+        "delegate_proxy_props": {
+          "sqgi": [
+            0.765875,
+            0.764625,
+            0.75625
+          ],
+          "node": [
+            0.220405875,
+            0.112696375,
+            0.22145375
+          ]
+        }
+      },
+      "geomean_sqgi_over_node": 6.147970411855466,
+      "node_faster": 73,
+      "ties": 0
+    }
+  },
+  "interpreter_checksums": {
+    "kernels-8000": {
+      "direct_call": [
+        "160000",
+        "906539"
+      ],
+      "branch_call": [
+        "160000",
+        "679960"
+      ],
+      "float_call": [
+        "160000",
+        "5.0551181102362204"
+      ],
+      "numeric_loop": [
+        "160000",
+        "476967365"
+      ],
+      "vector": [
+        "8000",
+        "0.031420930054158067"
+      ],
+      "dynamic_member": [
+        "8000",
+        "468468"
+      ],
+      "dynamic_key_get_set": [
+        "8000",
+        "1035873"
+      ],
+      "object_member_write_fallback": [
+        "8000",
+        "916932"
+      ],
+      "array_append": [
+        "8000",
+        "1089696"
+      ],
+      "array_write": [
+        "8000",
+        "300880"
+      ],
+      "array_read": [
+        "160000",
+        "400000"
+      ],
+      "array_float": [
+        "160000",
+        "320000"
+      ],
+      "math_intrinsic": [
+        "8000",
+        "120825.09441420523"
+      ],
+      "math_variable": [
+        "8000",
+        "15622.42768469596"
+      ],
+      "matrix": [
+        "8000",
+        "-0.4681957443995195"
+      ],
+      "mandelbrot": [
+        "8000",
+        "88833"
+      ],
+      "nbody_step": [
+        "8000",
+        "-90.657085367556448"
+      ],
+      "sieve_primes": [
+        "8000",
+        "3122882"
+      ],
+      "gcd_collatz": [
+        "8000",
+        "331309"
+      ],
+      "rk4_oscillator": [
+        "8000",
+        "-9.8170577759849671"
+      ],
+      "bitwise_crc32": [
+        "8000",
+        "261382314"
+      ],
+      "heapsort_small": [
+        "8000",
+        "661412833"
+      ],
+      "fsm_dispatch": [
+        "8000",
+        "1062971"
+      ],
+      "biquad_dsp": [
+        "8000",
+        "1322.3922802610984"
+      ],
+      "recursive_tak": [
+        "8000",
+        "18666"
+      ],
+      "fft_radix2": [
+        "8000",
+        "512000"
+      ],
+      "ray_sphere": [
+        "8000",
+        "604.09216626556247"
+      ],
+      "levenshtein_dp": [
+        "8000",
+        "74667"
+      ],
+      "closure_map_reduce": [
+        "8000",
+        "6719168"
+      ],
+      "string_hash_parse": [
+        "8000",
+        "383458000"
+      ],
+      "string_concat_build": [
+        "8000",
+        "1933000"
+      ],
+      "string_slice_search": [
+        "8000",
+        "8330000"
+      ],
+      "string_case_ascii": [
+        "8000",
+        "2660000"
+      ],
+      "string_split_join": [
+        "8000",
+        "2848000"
+      ],
+      "string_glob_match": [
+        "8000",
+        "28000"
+      ],
+      "string_rle_encode": [
+        "8000",
+        "2026000"
+      ],
+      "binary_search": [
+        "8000",
+        "554670"
+      ],
+      "hash_table_churn": [
+        "8000",
+        "128304000"
+      ],
+      "bfs_grid_path": [
+        "8000",
+        "112000"
+      ],
+      "lu_solve_4x4": [
+        "8000",
+        "44426.233536931089"
+      ],
+      "shunting_yard_eval": [
+        "8000",
+        "294000"
+      ],
+      "json_mini_parse": [
+        "8000",
+        "869071312"
+      ],
+      "ini_config_parse": [
+        "8000",
+        "8724000"
+      ],
+      "bytecode_stack_vm": [
+        "8000",
+        "9968000"
+      ],
+      "dijkstra_small": [
+        "8000",
+        "1107500"
+      ],
+      "knapsack_01_dp": [
+        "8000",
+        "1466000"
+      ],
+      "lz77_compress": [
+        "8000",
+        "21050000"
+      ],
+      "base64_roundtrip": [
+        "8000",
+        "2861667"
+      ],
+      "mergesort_int": [
+        "8000",
+        "210144566"
+      ],
+      "regex_nfa_match": [
+        "8000",
+        "20000"
+      ],
+      "oo_shapes_polymorphic": [
+        "8000",
+        "837.48890557446782"
+      ],
+      "oo_entity_simulation": [
+        "8000",
+        "192.13534193116365"
+      ],
+      "oo_expr_ast_eval": [
+        "8000",
+        "9676250"
+      ],
+      "oo_bank_ledger": [
+        "8000",
+        "195567"
+      ],
+      "oo_ring_queue": [
+        "8000",
+        "98312387"
+      ],
+      "oo_state_machine": [
+        "8000",
+        "1010227509"
+      ],
+      "oo_bst_dynamic": [
+        "8000",
+        "176520"
+      ],
+      "oo_lru_cache": [
+        "8000",
+        "7123311"
+      ],
+      "oo_particle_pool": [
+        "8000",
+        "136.17609922826011"
+      ],
+      "oo_dynamic_ast": [
+        "8000",
+        "33752000"
+      ],
+      "oo_scene_graph": [
+        "8000",
+        "41.625000000000291"
+      ],
+      "oo_method_loop": [
+        "8000",
+        "123.08053999473307"
+      ],
+      "foreach_array_table": [
+        "8000",
+        "145076024"
+      ],
+      "table_nested_index": [
+        "8000",
+        "4583120"
+      ],
+      "template_render": [
+        "8000",
+        "2623000"
+      ],
+      "closure_stateful_prng": [
+        "8000",
+        "12262351"
+      ],
+      "closure_event_bus": [
+        "8000",
+        "158446592"
+      ],
+      "array_higher_order": [
+        "8000",
+        "24507752"
+      ],
+      "grid_2d_life": [
+        "8000",
+        "100948"
+      ],
+      "array_sort_objects": [
+        "8000",
+        "6054781"
+      ],
+      "recursive_descent_expr": [
+        "8000",
+        "626000"
+      ],
+      "quicksort_recursive": [
+        "8000",
+        "65874560"
+      ],
+      "default_params_varargs": [
+        "8000",
+        "203942304"
+      ],
+      "try_catch_hot_guard": [
+        "8000",
+        "9718417"
+      ],
+      "generator_stream": [
+        "8000",
+        "57467520"
+      ],
+      "delegate_proxy_props": [
+        "8000",
+        "3023336"
+      ]
+    },
+    "kernels-24000": {
+      "direct_call": [
+        "480000",
+        "275743"
+      ],
+      "branch_call": [
+        "480000",
+        "39860"
+      ],
+      "float_call": [
+        "480000",
+        "3.7637795275590551"
+      ],
+      "numeric_loop": [
+        "480000",
+        "438608810"
+      ],
+      "vector": [
+        "24000",
+        "0.050859902427624358"
+      ],
+      "dynamic_member": [
+        "24000",
+        "1328301"
+      ],
+      "dynamic_key_get_set": [
+        "24000",
+        "1878239"
+      ],
+      "object_member_write_fallback": [
+        "24000",
+        "744773"
+      ],
+      "array_append": [
+        "24000",
+        "1280897"
+      ],
+      "array_write": [
+        "24000",
+        "883920"
+      ],
+      "array_read": [
+        "480000",
+        "1200000"
+      ],
+      "array_float": [
+        "480000",
+        "960000"
+      ],
+      "math_intrinsic": [
+        "24000",
+        "362661.37310778757"
+      ],
+      "math_variable": [
+        "24000",
+        "47006.964800753223"
+      ],
+      "matrix": [
+        "24000",
+        "-0.034189044551569306"
+      ],
+      "mandelbrot": [
+        "24000",
+        "266096"
+      ],
+      "nbody_step": [
+        "24000",
+        "-275.09862279743322"
+      ],
+      "sieve_primes": [
+        "24000",
+        "9369501"
+      ],
+      "gcd_collatz": [
+        "24000",
+        "996212"
+      ],
+      "rk4_oscillator": [
+        "24000",
+        "-4.823343685070002"
+      ],
+      "bitwise_crc32": [
+        "24000",
+        "782070814"
+      ],
+      "heapsort_small": [
+        "24000",
+        "1985069980"
+      ],
+      "fsm_dispatch": [
+        "24000",
+        "3188971"
+      ],
+      "biquad_dsp": [
+        "24000",
+        "3967.5037035545506"
+      ],
+      "recursive_tak": [
+        "24000",
+        "56000"
+      ],
+      "fft_radix2": [
+        "24000",
+        "1536000"
+      ],
+      "ray_sphere": [
+        "24000",
+        "1815.3766550856915"
+      ],
+      "levenshtein_dp": [
+        "24000",
+        "224000"
+      ],
+      "closure_map_reduce": [
+        "24000",
+        "20159408"
+      ],
+      "string_hash_parse": [
+        "24000",
+        "1150374000"
+      ],
+      "string_concat_build": [
+        "24000",
+        "5799000"
+      ],
+      "string_slice_search": [
+        "24000",
+        "24990000"
+      ],
+      "string_case_ascii": [
+        "24000",
+        "7980000"
+      ],
+      "string_split_join": [
+        "24000",
+        "8544000"
+      ],
+      "string_glob_match": [
+        "24000",
+        "84000"
+      ],
+      "string_rle_encode": [
+        "24000",
+        "6078000"
+      ],
+      "binary_search": [
+        "24000",
+        "1664000"
+      ],
+      "hash_table_churn": [
+        "24000",
+        "1152912000"
+      ],
+      "bfs_grid_path": [
+        "24000",
+        "336000"
+      ],
+      "lu_solve_4x4": [
+        "24000",
+        "133277.02167979858"
+      ],
+      "shunting_yard_eval": [
+        "24000",
+        "882000"
+      ],
+      "json_mini_parse": [
+        "24000",
+        "459730288"
+      ],
+      "ini_config_parse": [
+        "24000",
+        "26172000"
+      ],
+      "bytecode_stack_vm": [
+        "24000",
+        "29904000"
+      ],
+      "dijkstra_small": [
+        "24000",
+        "3322500"
+      ],
+      "knapsack_01_dp": [
+        "24000",
+        "4398000"
+      ],
+      "lz77_compress": [
+        "24000",
+        "63150000"
+      ],
+      "base64_roundtrip": [
+        "24000",
+        "8584917"
+      ],
+      "mergesort_int": [
+        "24000",
+        "630396216"
+      ],
+      "regex_nfa_match": [
+        "24000",
+        "60000"
+      ],
+      "oo_shapes_polymorphic": [
+        "24000",
+        "2512.466716723563"
+      ],
+      "oo_entity_simulation": [
+        "24000",
+        "576.15148523828543"
+      ],
+      "oo_expr_ast_eval": [
+        "24000",
+        "29028750"
+      ],
+      "oo_bank_ledger": [
+        "24000",
+        "508094"
+      ],
+      "oo_ring_queue": [
+        "24000",
+        "295084355"
+      ],
+      "oo_state_machine": [
+        "24000",
+        "883185861"
+      ],
+      "oo_bst_dynamic": [
+        "24000",
+        "1140899"
+      ],
+      "oo_lru_cache": [
+        "24000",
+        "21423743"
+      ],
+      "oo_particle_pool": [
+        "24000",
+        "408.16067864788766"
+      ],
+      "oo_dynamic_ast": [
+        "24000",
+        "101256000"
+      ],
+      "oo_scene_graph": [
+        "24000",
+        "124.87499999999777"
+      ],
+      "oo_method_loop": [
+        "24000",
+        "369.64303999474441"
+      ],
+      "foreach_array_table": [
+        "24000",
+        "429136552"
+      ],
+      "table_nested_index": [
+        "24000",
+        "13762416"
+      ],
+      "template_render": [
+        "24000",
+        "7869000"
+      ],
+      "closure_stateful_prng": [
+        "24000",
+        "36769531"
+      ],
+      "closure_event_bus": [
+        "24000",
+        "552435648"
+      ],
+      "array_higher_order": [
+        "24000",
+        "73531752"
+      ],
+      "grid_2d_life": [
+        "24000",
+        "300948"
+      ],
+      "array_sort_objects": [
+        "24000",
+        "18132067"
+      ],
+      "recursive_descent_expr": [
+        "24000",
+        "1878000"
+      ],
+      "quicksort_recursive": [
+        "24000",
+        "197599786"
+      ],
+      "default_params_varargs": [
+        "24000",
+        "611790260"
+      ],
+      "try_catch_hot_guard": [
+        "24000",
+        "29161066"
+      ],
+      "generator_stream": [
+        "24000",
+        "172418944"
+      ],
+      "delegate_proxy_props": [
+        "24000",
+        "9070200"
+      ]
+    },
+    "apps-240000": {
+      "route_balanced": [
+        "240000",
+        "754221"
+      ],
+      "route_skewed": [
+        "240000",
+        "756134"
+      ],
+      "pricing_events": [
+        "240000",
+        "15075"
+      ],
+      "filter_stream": [
+        "240000",
+        "12828.450201094332"
+      ],
+      "records_64": [
+        "240000",
+        "460794"
+      ],
+      "records_4096": [
+        "240000",
+        "678728"
+      ],
+      "word_count": [
+        "240000",
+        "588645"
+      ],
+      "graph_walk": [
+        "240000",
+        "267369"
+      ]
+    }
+  },
+  "interpreter_checks": {
+    "seed": 17,
+    "configurations": [
+      {
+        "jit": false
+      },
+      {
+        "jit": true,
+        "threshold": 1
+      },
+      {
+        "jit": true,
+        "threshold": 1000
+      }
+    ],
+    "result": "Every checksum and iteration count matched."
+  },
+  "mandelbrot_trace": {
+    "before": "try=2035 find_fail=12 compile=2 success=0 fail=2 exec=0 exec_success=0 guard_fail=0 side_exits=0",
+    "after": "try=2040 find_fail=12 compile=2 success=1 fail=1 exec=6 exec_success=6 guard_fail=0 side_exits=0"
+  },
+  "coverage": {
+    "changed_implementation_lines": {
+      "Squirrel3/squirrel/jit/sqjit_backend_x64.cpp": {
+        "executable": 171,
+        "covered": 171,
+        "missed": []
+      },
+      "Squirrel3/squirrel/jit/sqjit_backend_x64_emit.cpp": {
+        "executable": 29,
+        "covered": 29,
+        "missed": []
+      },
+      "Squirrel3/squirrel/jit/sqjit_write_log.h": {
+        "executable": 1,
+        "covered": 1,
+        "missed": []
+      },
+      "Squirrel3/squirrel/jit/sqjit_backend_x64_calls.cpp": {
+        "executable": 12,
+        "covered": 12,
+        "missed": []
+      },
+      "Squirrel3/squirrel/jit/sqjit_backend_x64_calls.h": {
+        "executable": 0,
+        "covered": 0,
+        "missed": []
+      },
+      "Squirrel3/squirrel/jit/sqjit_backend_x64_emit.h": {
+        "executable": 0,
+        "covered": 0,
+        "missed": []
+      }
+    },
+    "jit_totals": [
+      "lines: 7242/8229 (88.01%, minimum 0.00%)",
+      "functions: 567/605 (93.72%, minimum 0.00%)",
+      "branches: 10467/17590 (59.51%, minimum 0.00%)"
+    ]
+  },
+  "verification": {
+    "linux_release": 179,
+    "linux_sanitized_jit": 37,
+    "linux_llvm_jit": 46,
+    "win64_mingw_wine": [
+      "sqmembercache",
+      "sqjit_contracts",
+      "sqjit_leaf",
+      "sqjit_x64_emit",
+      "sqjit_member_plan",
+      "sqjit_float_cache"
+    ],
+    "abi_tests": "Native SysV, simulated Win64 and MinGW/Wine checked the page-boundary frame encodings."
+  },
+  "discarded_experiments": {
+    "additional_float_register_caching": {
+      "runs": 7,
+      "iterations": 64000,
+      "cpu": 4,
+      "threshold": 1000,
+      "comparisons": {
+        "mandelbrot": {
+          "baseline_us": 0.073703,
+          "candidate_us": 0.074703,
+          "speedup": 0.9866136567473863
+        }
+      },
+      "samples": {
+        "baseline": {
+          "mandelbrot": [
+            0.072219,
+            0.072297,
+            0.07275,
+            0.073703,
+            0.074984,
+            0.074859,
+            0.074938
+          ]
+        },
+        "candidate": {
+          "mandelbrot": [
+            0.074359,
+            0.074703,
+            0.073766,
+            0.073953,
+            0.075297,
+            0.075594,
+            0.075219
+          ]
+        }
+      },
+      "binary_sha256": {
+        "baseline": "a1237dedf86a50b485377d800fe9256e580b125f58817958017206f610249624",
+        "candidate": "cf77a42892febc413fffd4580ce9a006f77d25b8ef9d4aa9cb441d4cc1a03dab"
+      }
+    },
+    "inline_integer_temp_tag_lookup": {
+      "runs": 7,
+      "iterations": 64000,
+      "cpu": 4,
+      "threshold": 1000,
+      "comparisons": {
+        "closure_map_reduce": {
+          "baseline_us": 0.081453,
+          "candidate_us": 0.081234,
+          "speedup": 1.0026959155033606
+        }
+      },
+      "samples": {
+        "baseline": {
+          "closure_map_reduce": [
+            0.080828,
+            0.081703,
+            0.081453,
+            0.084047,
+            0.080531,
+            0.086016,
+            0.080891
+          ]
+        },
+        "candidate": {
+          "closure_map_reduce": [
+            0.079734,
+            0.081266,
+            0.080344,
+            0.081234,
+            0.080781,
+            0.082891,
+            0.084125
+          ]
+        }
+      },
+      "binary_sha256": {
+        "baseline": "c164a2bec00d9cab0820b866183fa53172c8688b060b62c83889960e5ba8a177",
+        "candidate": "5b2c56a00f106eafdfcc9f5074f6ec345a722f8942e41039527780b27365b72f"
+      }
+    }
+  },
+  "closure_probe": {
+    "iterations": 64000,
+    "warmups": 5,
+    "threshold": 1000,
+    "note": "Counters include warmups and initialization. Timings use the uninstrumented executable.",
+    "counters": {
+      "setups": 384142,
+      "eager": 0,
+      "owners_at_entry": 0,
+      "writes": 0,
+      "created": 0,
+      "parent_bail": 0
+    }
+  },
+  "node_runner_sha256": "dda5548d52bfece1bd68fa6a454564f86d7c193f5e0c6694ee28c7926a493248"
+}

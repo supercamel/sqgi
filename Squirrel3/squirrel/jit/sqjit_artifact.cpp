@@ -8,15 +8,7 @@
 SQJitProto::SQJitProto()
 {
     _entry = NULL;
-    _loop_alternate_attempted = _loop_has_succeeded = _loop_prefer_alternate = false;
-    _loop_header_ip = -1;
-    _loop_exit_ip = -1;
-    _loop_hot_count = 0;
-    _loop_fail_count = 0;
-    _loop_guard_fail_count = 0;
-    _loop_guard_backoff_until = 0;
-    _loop_guard_backoff_delay = 0;
-    _loop_trace_executed = false;
+    _loop_alternate_attempted = _loop_prefer_alternate = false;
     _hot_count = 0;
     _fail_count = 0;
     _guard_fail_count = 0;
@@ -31,6 +23,32 @@ SQJitProto::SQJitProto()
     _loop_backedge_count = 0;
 }
 
+#if SQJIT_HAS_X64_NATIVE
+SQJitLoopState *SQJitProto::FindLoop(SQInteger header)
+{
+    if(_first_loop.header == header) return &_first_loop;
+    for(const auto &loop : _other_loops)
+        if(loop->header == header) return loop.get();
+    return NULL;
+}
+
+SQJitLoopState *SQJitProto::AddLoop(SQInteger header)
+{
+    SQJitLoopState *loop = &_first_loop;
+    if(loop->header >= 0) {
+        try {
+            std::unique_ptr<SQJitLoopState> extra(new SQJitLoopState);
+            _other_loops.push_back(std::move(extra));
+            loop = _other_loops.back().get();
+        } catch(const std::bad_alloc &) {
+            return NULL;
+        }
+    }
+    loop->header = header;
+    return loop;
+}
+#endif
+
 SQJitNative::SQJitNative()
 {
     _object_plan = NULL;
@@ -40,7 +58,7 @@ SQJitNative::SQJitNative()
     _stack_live_slots = -1;
     _stack_storage_slots = -1;
     _direct_entry = NULL;
-    _is_general_tier = false;
+    _general_tier = SQ_JIT_GENERAL_NONE;
     _native_kind = SQ_JIT_NATIVE_RAW_CODE;
     _base_slot = -1;
     _field_literal_index = -1;

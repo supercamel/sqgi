@@ -23,13 +23,18 @@ bool sqjit_loop_header_is_rejected(SQJitProto *jit, SQInteger header_ip)
 
 void sqjit_loop_reject_header(SQJitProto *jit, SQInteger header_ip)
 {
-    if(!jit || header_ip < 0 || sqjit_loop_header_is_rejected(jit, header_ip)) {
-        return;
-    }
+    if(jit) SQJitProto::MarkHeader(jit->_loop_rejected, header_ip);
+}
 
-    const size_t byte = (size_t)(header_ip / 8);
-    if(byte >= jit->_loop_rejected.size()) jit->_loop_rejected.resize(byte + 1, 0);
-    jit->_loop_rejected[byte] |= (unsigned char)(1u << (header_ip % 8));
+void SQJitProto::MarkHeader(std::vector<unsigned char> &bits, SQInteger header)
+{
+    if(header < 0) return;
+    const size_t byte = (size_t)(header / 8);
+    if(byte >= bits.size()) {
+        try { bits.resize(byte + 1, 0); }
+        catch(const std::bad_alloc &) { return; }
+    }
+    bits[byte] |= (unsigned char)(1u << (header % 8));
 }
 
 bool sqjit_proto_backoff_active(SQFunctionProto *proto, SQJitProto *jit)
@@ -92,11 +97,11 @@ void sqjit_proto_note_success(SQJitProto *jit)
     jit->_guard_backoff_delay = 0;
 }
 
-bool sqjit_loop_backoff_active(SQFunctionProto *proto, SQJitProto *jit,
+bool sqjit_loop_backoff_active(SQFunctionProto *proto, SQJitLoopState *loop,
     SQInteger header_ip)
 {
     SQJitContext &ctx = sqjit_context(proto->_sharedstate);
-    if(!jit || jit->_loop_guard_backoff_until <= ctx.loop_tick) {
+    if(!loop || loop->backoff_until <= ctx.loop_tick) {
         return false;
     }
     if(ctx.collect_stats) {
@@ -109,24 +114,24 @@ bool sqjit_loop_backoff_active(SQFunctionProto *proto, SQJitProto *jit,
     return true;
 }
 
-void sqjit_loop_note_guard_fail(SQFunctionProto *proto, SQJitProto *jit,
+void sqjit_loop_note_guard_fail(SQFunctionProto *proto, SQJitLoopState *loop,
     SQInteger header_ip)
 {
     SQJitContext &ctx = sqjit_context(proto->_sharedstate);
-    if(!jit) {
+    if(!loop) {
         return;
     }
-    jit->_loop_guard_fail_count += 2;
-    if(jit->_loop_guard_fail_count < SQ_JIT_LOOP_GUARD_BACKOFF_THRESHOLD) {
+    loop->guard_fail_count += 2;
+    if(loop->guard_fail_count < SQ_JIT_LOOP_GUARD_BACKOFF_THRESHOLD) {
         return;
     }
 
-    jit->_loop_guard_backoff_delay = sqjit_backoff_next_delay(
-        jit->_loop_guard_backoff_delay, SQ_JIT_LOOP_GUARD_BACKOFF_INITIAL,
+    loop->backoff_delay = sqjit_backoff_next_delay(
+        loop->backoff_delay, SQ_JIT_LOOP_GUARD_BACKOFF_INITIAL,
         SQ_JIT_LOOP_GUARD_BACKOFF_MAX);
-    jit->_loop_guard_backoff_until = ctx.loop_tick +
-        jit->_loop_guard_backoff_delay;
-    jit->_loop_guard_fail_count = 0;
+    loop->backoff_until = ctx.loop_tick +
+        loop->backoff_delay;
+    loop->guard_fail_count = 0;
 
     if(ctx.collect_stats) {
         ctx.Diagnostics().total.loop_backoffs++;
@@ -138,20 +143,20 @@ void sqjit_loop_note_guard_fail(SQFunctionProto *proto, SQJitProto *jit,
     if(ctx.trace) {
         scprintf(_SC("[sqjit] backing off native loop in proto '%s' at ip %d for %d attempts after guard churn\n"),
             sqjit_diag_proto_name(proto), (SQInt32)header_ip,
-            (SQInt32)jit->_loop_guard_backoff_delay);
+            (SQInt32)loop->backoff_delay);
     }
 }
 
-void sqjit_loop_note_success(SQJitProto *jit)
+void sqjit_loop_note_success(SQJitLoopState *loop)
 {
-    if(!jit) {
+    if(!loop) {
         return;
     }
-    if(jit->_loop_guard_fail_count > 0) {
-        jit->_loop_guard_fail_count--;
+    if(loop->guard_fail_count > 0) {
+        loop->guard_fail_count--;
     }
-    jit->_loop_guard_backoff_until = 0;
-    if(jit->_loop_guard_fail_count == 0) {
-        jit->_loop_guard_backoff_delay = 0;
+    loop->backoff_until = 0;
+    if(loop->guard_fail_count == 0) {
+        loop->backoff_delay = 0;
     }
 }

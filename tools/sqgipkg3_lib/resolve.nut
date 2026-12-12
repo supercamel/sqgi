@@ -56,27 +56,6 @@ class SqgiPkg3Engine extends Main.SqgiPkg {
         return base.stage_linux_package(opts, appdir, package_name, dependency_package, dependency_libraries)
     }
 
-    function write_icon(appdir, app_id, icon_path) {
-        base.write_icon(appdir, app_id, icon_path)
-        local root_png = GLib.build_filenamev([appdir, app_id + ".png"])
-        if (this.path_exists(root_png)) return
-        // appimagetool requires a PNG/XPM icon (not SVG) to generate a valid .DirIcon.
-        foreach (ext in ["svg", "svgz"]) {
-            local candidate = GLib.build_filenamev([appdir, app_id + "." + ext])
-            if (!this.path_exists(candidate)) continue
-            try {
-                local GdkPixbuf = import("GdkPixbuf")
-                local pixbuf = GdkPixbuf.Pixbuf.new_from_file_at_scale(candidate, 256, 256, true)
-                if (pixbuf != null) {
-                    pixbuf.savev(root_png, "png", null, null)
-                }
-            } catch (e) {
-                // Best-effort SVG rasterization; keep SVG icon if GdkPixbuf/librsvg is unavailable.
-            }
-            break
-        }
-    }
-
     function v3_stage_installed_tree(opts, appdir, destdir, share_dest_rel = null) {
         local share_candidates = [
             GLib.build_filenamev([destdir, "usr", "share"]),

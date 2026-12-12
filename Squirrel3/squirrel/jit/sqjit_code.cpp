@@ -2,6 +2,7 @@
 #include "sqpcheader.h"
 #include "sqjit_code.h"
 #include <limits>
+#include <new>
 #include <string.h>
 #if defined(_WIN32)
 #define WIN32_LEAN_AND_MEAN
@@ -75,6 +76,10 @@ SQJitCode::~SQJitCode() { Reset(); }
 
 void SQJitCode::Reset()
 {
+#if SQJIT_HAS_X64_NATIVE
+    checked_slots.reset();
+    prefer_loop_entry = false;
+#endif
     if(dispose) dispose(owner);
     owner = NULL;
     dispose = NULL;
@@ -83,6 +88,14 @@ void SQJitCode::Reset()
     size = 0;
     for(SQWeakRef *reference : weak_references) { __ObjRelease(reference); }
     weak_references.clear();
+}
+
+SQWeakRef *sqjit_keep_weak_reference(std::vector<SQObjectPtr> &references, SQWeakRef *reference)
+{
+    for(const SQObjectPtr &existing : references)
+        if(_weakref(existing) == reference) return reference;
+    references.push_back(SQObjectPtr(reference));
+    return reference;
 }
 
 void SQJitCode::RetainWeakReference(SQWeakRef *reference)
@@ -95,13 +108,26 @@ void SQJitCode::RetainWeakReference(SQWeakRef *reference)
 
 bool SQJitCode::Install(const unsigned char *bytes, SQInteger length)
 {
+    return Install(bytes, length, {});
+}
+
+bool SQJitCode::Install(const unsigned char *bytes, SQInteger length,
+    const std::vector<SQObjectPtr> &dependencies)
+{
     if(!bytes || length <= 0) return false;
+    for(const SQObjectPtr &ref : dependencies)
+        if(sq_type(ref) != OT_WEAKREF || !_weakref(ref)) return false;
+    // Reserve before replacing the old mapping. Pinning the weak references
+    // used by the new instructions must not allocate after publication.
+    try { weak_references.reserve(dependencies.size()); }
+    catch(const std::bad_alloc &) { return false; }
     SQInteger mapped_size = 0;
     void *mapped = sqjit_code_allocate(bytes, length, &mapped_size);
     if(!mapped) return false;
     Reset();
     entry = mapped;
     size = mapped_size;
+    for(const SQObjectPtr &ref : dependencies) RetainWeakReference(_weakref(ref));
     return true;
 }
 

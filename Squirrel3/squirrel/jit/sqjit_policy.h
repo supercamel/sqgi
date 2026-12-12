@@ -18,9 +18,9 @@ bool sqjit_proto_backoff_active(SQFunctionProto *proto, SQJitProto *jit);
 void sqjit_proto_note_guard_fail(SQFunctionProto *proto, SQJitProto *jit,
     SQInteger weight = 1);
 void sqjit_proto_note_success(SQJitProto *jit);
-bool sqjit_loop_backoff_active(SQFunctionProto *proto, SQJitProto *jit,
+bool sqjit_loop_backoff_active(SQFunctionProto *proto, SQJitLoopState *loop,
     SQInteger header_ip);
-void sqjit_loop_note_guard_fail(SQFunctionProto *proto, SQJitProto *jit,
+void sqjit_loop_note_guard_fail(SQFunctionProto *proto, SQJitLoopState *loop,
     SQInteger header_ip);
-void sqjit_loop_note_success(SQJitProto *jit);
+void sqjit_loop_note_success(SQJitLoopState *loop);
 #endif

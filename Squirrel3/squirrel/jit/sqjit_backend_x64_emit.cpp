@@ -6,19 +6,25 @@
 #include <stddef.h>
 #include <stdint.h>
 #include <string.h>
+#include <new>
 
-static int cached_float(const SQJitNativeCodeBuffer *buf, SQInteger slot)
+static int cached_frame_float(const SQJitNativeCodeBuffer *buf, SQInteger slot)
 {
-    for(int i=0; i<4; ++i) {
+    for(int i=0; i<SQJitNativeCodeBuffer::FLOAT_REGISTERS; ++i) {
         if(buf->float_slots[i] == slot) return i;
         for(SQInteger alias : buf->float_aliases[i]) if(alias == slot) return i;
     }
     return -1;
 }
 
-void sqjit_native_discard_float_slot(SQJitNativeCodeBuffer *buf, SQInteger slot)
+static int cached_float(const SQJitNativeCodeBuffer *buf, SQInteger slot)
 {
-    int i = cached_float(buf, slot);
+    return cached_frame_float(buf,buf->local_base + slot);
+}
+
+static void discard_frame_float(SQJitNativeCodeBuffer *buf, SQInteger slot)
+{
+    int i = cached_frame_float(buf, slot);
     if(i < 0) return;
     auto &aliases = buf->float_aliases[i];
     if(buf->float_slots[i] == slot) {
@@ -30,12 +36,17 @@ void sqjit_native_discard_float_slot(SQJitNativeCodeBuffer *buf, SQInteger slot)
     }
 }
 
+void sqjit_native_discard_float_slot(SQJitNativeCodeBuffer *buf, SQInteger slot)
+{
+    discard_frame_float(buf,buf->local_base + slot);
+}
+
 static bool spill_float_slot(SQJitNativeCodeBuffer *buf, int reg, SQInteger slot)
 {
     if(!sqjit_native_emit_u8(buf, 0xf2) || !sqjit_native_emit_u8(buf, 0x0f) ||
         !sqjit_native_emit_u8(buf, 0x11) || !sqjit_native_emit_u8(buf, 0x85 | ((reg+2)<<3)) ||
-        !sqjit_native_emit_rbp_disp32(buf, slot)) return false;
-    sqjit_native_discard_float_slot(buf, slot);
+        !sqjit_native_emit_i32(buf, sqjit_native_slot_disp(slot))) return false;
+    discard_frame_float(buf, slot);
     return true;
 }
 
@@ -43,9 +54,9 @@ bool sqjit_native_flush_float_cache(SQJitNativeCodeBuffer *buf, SQInteger slot)
 {
     if(slot >= 0) {
         int reg = cached_float(buf, slot);
-        return reg < 0 || spill_float_slot(buf, reg, slot);
+        return reg < 0 || spill_float_slot(buf, reg, buf->local_base + slot);
     }
-    for(int i=0; i<4; ++i) {
+    for(int i=0; i<SQJitNativeCodeBuffer::FLOAT_REGISTERS; ++i) {
         while(buf->float_slots[i] >= 0)
             if(!spill_float_slot(buf, i, buf->float_slots[i])) return false;
     }
@@ -55,26 +66,28 @@ bool sqjit_native_flush_float_cache(SQJitNativeCodeBuffer *buf, SQInteger slot)
 static bool float_register_move(SQJitNativeCodeBuffer *buf, int dst, int src)
 {
     if(dst == src) return true;
-    return sqjit_native_emit_u8(buf, 0xf2) && sqjit_native_emit_u8(buf, 0x0f) &&
-        sqjit_native_emit_u8(buf, 0x10) && sqjit_native_emit_u8(buf, 0xc0 | (dst<<3) | src);
+    // Copy the whole register. MOVSD would preserve the old upper half,
+    // creating a dependency on an unrelated previous use of the destination.
+    return sqjit_native_emit_u8(buf, 0x0f) && sqjit_native_emit_u8(buf, 0x28) &&
+        sqjit_native_emit_u8(buf, 0xc0 | (dst<<3) | src);
 }
 
 bool sqjit_native_reconcile_float_registers(SQJitNativeCodeBuffer *buf, const std::vector<SQInteger> &slots)
 {
-    if(slots.size() > 4) return false;
+    if(slots.size() > SQJitNativeCodeBuffer::FLOAT_REGISTERS) return false;
     // Keep selected values in registers; reconcile all other names to memory.
     auto selected = [&](SQInteger slot) {
-        for(SQInteger value : slots) if(slot == value) return true;
+        for(SQInteger value : slots) if(slot == buf->local_base + value) return true;
         return false;
     };
-    for(int reg=0; reg<4; ++reg) {
+    for(int reg=0; reg<SQJitNativeCodeBuffer::FLOAT_REGISTERS; ++reg) {
         std::vector<SQInteger> names = buf->float_aliases[reg];
         if(buf->float_slots[reg] >= 0) names.push_back(buf->float_slots[reg]);
         for(SQInteger slot : names)
             if(!selected(slot) && !spill_float_slot(buf, reg, slot)) return false;
     }
-    int sources[4] = {-1,-1,-1,-1};
-    bool pending[4] = {};
+    int sources[SQJitNativeCodeBuffer::FLOAT_REGISTERS];
+    bool pending[SQJitNativeCodeBuffer::FLOAT_REGISTERS] = {};
     size_t remaining = slots.size();
     for(size_t n=0; n<slots.size(); ++n) {
         int reg = cached_float(buf, slots[n]);
@@ -104,8 +117,8 @@ bool sqjit_native_reconcile_float_registers(SQJitNativeCodeBuffer *buf, const st
         if(!float_register_move(buf, 0, saved)) return false;
         for(size_t k=0; k<slots.size(); ++k) if(pending[k] && sources[k] == saved) sources[k] = 0;
     }
-    for(int n=0; n<4; ++n) {
-        buf->float_slots[n] = (size_t)n < slots.size() ? slots[n] : -1;
+    for(int n=0; n<SQJitNativeCodeBuffer::FLOAT_REGISTERS; ++n) {
+        buf->float_slots[n] = (size_t)n < slots.size() ? buf->local_base + slots[n] : -1;
         buf->float_aliases[n].clear();
     }
     return true;
@@ -116,60 +129,86 @@ bool sqjit_native_is_int32(SQInteger value)
     return value >= (SQInteger)INT_MIN && value <= (SQInteger)INT_MAX;
 }
 
+bool SQJitNativeCodeBuffer::Reserve(SQInteger width)
+{
+    if(width < 0 || width > MAX_CAPACITY || size < 0 || size > capacity) return false;
+    if(width <= capacity - size) return true;
+    if(width > MAX_CAPACITY - size) return false;
+    SQInteger next = capacity;
+    while(next < size + width) next *= 2;
+    std::unique_ptr<unsigned char[]> storage(new(std::nothrow) unsigned char[next]);
+    if(!storage) return false;
+    memcpy(storage.get(), Bytes(), size);
+    overflow = std::move(storage);
+    capacity = next;
+    return true;
+}
+
 bool sqjit_native_emit_u8(SQJitNativeCodeBuffer *buf, unsigned char value)
 {
-    if(buf->size >= (SQInteger)sizeof(buf->bytes)) {
+    if(!buf->Reserve(1)) {
         return false;
     }
-    buf->bytes[buf->size++] = value;
+    buf->Bytes()[buf->size++] = value;
     return true;
 }
 
 bool sqjit_native_emit_i32(SQJitNativeCodeBuffer *buf, SQInteger value)
 {
-    if(!sqjit_native_is_int32(value) || buf->size + 4 > (SQInteger)sizeof(buf->bytes)) {
+    if(!sqjit_native_is_int32(value) || !buf->Reserve(4)) {
         return false;
     }
     SQInt32 v = (SQInt32)value;
-    memcpy(&buf->bytes[buf->size], &v, sizeof(v));
+    memcpy(&buf->Bytes()[buf->size], &v, sizeof(v));
     buf->size += 4;
     return true;
 }
 
 bool sqjit_native_emit_i64(SQJitNativeCodeBuffer *buf, SQInteger value)
 {
-    if(buf->size + 8 > (SQInteger)sizeof(buf->bytes)) {
+    if(!buf->Reserve(8)) {
         return false;
     }
     int64_t v = value;
-    memcpy(&buf->bytes[buf->size], &v, sizeof(v));
+    memcpy(&buf->Bytes()[buf->size], &v, sizeof(v));
     buf->size += 8;
     return true;
 }
 
 bool sqjit_native_emit_i32_unchecked(SQJitNativeCodeBuffer *buf, SQInt32 value)
 {
-    if(buf->size + 4 > (SQInteger)sizeof(buf->bytes)) {
+    if(!buf->Reserve(4)) {
         return false;
     }
-    memcpy(&buf->bytes[buf->size], &value, sizeof(value));
+    memcpy(&buf->Bytes()[buf->size], &value, sizeof(value));
     buf->size += 4;
     return true;
 }
 
 bool sqjit_native_patch_i32(SQJitNativeCodeBuffer *buf, SQInteger offset, SQInteger value)
 {
-    if(!sqjit_native_is_int32(value) || offset < 0 || offset + 4 > buf->size) {
+    if(!sqjit_native_is_int32(value) || offset < 0 || buf->size < 4 || buf->size > buf->Capacity() || offset > buf->size - 4) {
         return false;
     }
     SQInt32 v = (SQInt32)value;
-    memcpy(&buf->bytes[offset], &v, sizeof(v));
+    memcpy(&buf->Bytes()[offset], &v, sizeof(v));
     return true;
 }
 
 SQInteger sqjit_native_slot_disp(SQInteger reg)
 {
     return -((reg + 1) * (SQInteger)sizeof(SQInteger));
+}
+
+// RAX is an unsigned bounds-checked index. Increasing slot numbers run
+// downwards from RBP. Load RAX or store RCX at [rbp + rax*8 + disp32].
+bool sqjit_native_emit_indexed_cell(SQJitNativeCodeBuffer *buf, SQInteger base, bool store)
+{
+    return sqjit_native_emit_u8(buf,0x48) && sqjit_native_emit_u8(buf,0xf7) &&
+        sqjit_native_emit_u8(buf,0xd8) && // neg rax
+        sqjit_native_emit_u8(buf,0x48) && sqjit_native_emit_u8(buf,store ? 0x89 : 0x8b) &&
+        sqjit_native_emit_u8(buf,store ? 0x8c : 0x84) && sqjit_native_emit_u8(buf,0xc5) &&
+        sqjit_native_emit_rbp_disp32(buf,base);
 }
 
 SQInteger sqjit_native_pinned_slot_reg(SQInteger slot)
@@ -184,6 +223,8 @@ SQInteger sqjit_native_pinned_slot_reg(SQInteger slot)
 
 SQInteger sqjit_native_pinned_slot_reg(const SQJitNativeCodeBuffer *buf, SQInteger slot)
 {
+    if(!buf->integer_registers.empty())
+        return (size_t)slot < buf->integer_registers.size() ? buf->integer_registers[slot] : -1;
     const SQInteger registers[] = {14, 15, 3};
     for(int n = 0; n < 3; ++n) if(buf->pinned_slots[n] == slot) return registers[n];
     return -1;
@@ -213,7 +254,7 @@ SQInteger sqjit_native_stack_value_disp(SQInteger reg)
 
 bool sqjit_native_emit_rbp_disp32(SQJitNativeCodeBuffer *buf, SQInteger reg)
 {
-    return sqjit_native_emit_i32(buf, sqjit_native_slot_disp(reg));
+    return sqjit_native_emit_i32(buf, sqjit_native_slot_disp(buf->local_base + reg));
 }
 
 bool sqjit_native_emit_mov_rax_local_mem(SQJitNativeCodeBuffer *buf, SQInteger src)
@@ -456,6 +497,13 @@ bool sqjit_native_emit_mov_rsi_i64(SQJitNativeCodeBuffer *buf, SQInteger value)
         sqjit_native_emit_i64(buf, value);
 }
 
+bool sqjit_native_emit_mov_rsi_stack_value(SQJitNativeCodeBuffer *buf, SQInteger reg)
+{
+    // mov rsi, [r13 + slot value]
+    return sqjit_native_emit_u8(buf, 0x49) && sqjit_native_emit_u8(buf, 0x8b) &&
+        sqjit_native_emit_u8(buf, 0xb5) && sqjit_native_emit_i32(buf, sqjit_native_stack_value_disp(reg));
+}
+
 bool sqjit_native_emit_mov_rsi_mem(SQJitNativeCodeBuffer *buf, SQInteger src)
 {
     if(!sqjit_native_flush_float_cache(buf, src)) return false;
@@ -627,6 +675,25 @@ bool sqjit_native_emit_sub_rsp_i32(SQJitNativeCodeBuffer *buf, SQInteger value)
         sqjit_native_emit_i32(buf, value);
 }
 
+bool sqjit_native_emit_alloc_frame(SQJitNativeCodeBuffer *buf, SQInteger bytes)
+{
+    if(bytes < 0) return false;
+#if SQJIT_ABI_WIN64
+    // Touch the bottom of each allocation, including the last partial page.
+    // A helper immediately reserves shadow space below the resulting RSP.
+    while(bytes > 0) {
+        const SQInteger step = bytes < 4096 ? bytes : 4096;
+        if(!sqjit_native_emit_sub_rsp_i32(buf, step) ||
+            !sqjit_native_emit_u8(buf, 0x48) || !sqjit_native_emit_u8(buf, 0x85) ||
+            !sqjit_native_emit_u8(buf, 0x04) || !sqjit_native_emit_u8(buf, 0x24)) return false;
+        bytes -= step;
+    }
+    return true;
+#else
+    return sqjit_native_emit_sub_rsp_i32(buf, bytes);
+#endif
+}
+
 bool sqjit_native_emit_mov_mem_rax(SQJitNativeCodeBuffer *buf, SQInteger dst)
 {
     sqjit_native_discard_float_slot(buf, dst);
@@ -715,6 +782,65 @@ bool sqjit_native_emit_mov_mem_imm32(SQJitNativeCodeBuffer *buf, SQInteger dst, 
         sqjit_native_emit_i32(buf, value);
 }
 
+bool sqjit_native_emit_mov_mem_integer(SQJitNativeCodeBuffer *buf, SQInteger dst, SQInteger value)
+{
+    if(sqjit_native_is_int32(value)) return sqjit_native_emit_mov_mem_imm32(buf, dst, value);
+    return sqjit_native_emit_mov_rax_imm64(buf, value) && sqjit_native_emit_mov_mem_rax(buf, dst);
+}
+
+bool sqjit_native_emit_negation(SQJitNativeCodeBuffer *buf, SQInteger dst, SQInteger src, bool floating)
+{
+    if(floating) {
+        // Negation flips only the sign bit, including for zero and NaN payloads.
+        alignas(16) static const uint64_t sign[2] = {
+            sizeof(SQFloat) == 4 ? UINT64_C(0x80000000) : UINT64_C(0x8000000000000000), 0
+        };
+        if(!sqjit_native_emit_mov_xmm0_local_float(buf, src) ||
+            !sqjit_native_emit_mov_rax_ptr(buf, sign) || !sqjit_native_emit_u8(buf, 0x0f) ||
+            !sqjit_native_emit_u8(buf, 0x57) || !sqjit_native_emit_u8(buf, 0x00) || // XORPS xmm0,[rax]
+            !sqjit_native_emit_mov_local_float_xmm0(buf, dst)) return false;
+    } else if(!sqjit_native_emit_mov_rax_mem(buf, src) ||
+        !sqjit_native_emit_u8(buf, 0x48) || !sqjit_native_emit_u8(buf, 0xf7) ||
+        !sqjit_native_emit_u8(buf, 0xd8) || !sqjit_native_emit_mov_mem_rax(buf, dst)) return false;
+    return true;
+}
+
+bool sqjit_native_emit_not_rax(SQJitNativeCodeBuffer *buf)
+{
+    return sqjit_native_emit_u8(buf, 0x48) && sqjit_native_emit_u8(buf, 0xf7) &&
+        sqjit_native_emit_u8(buf, 0xd0);
+}
+
+bool sqjit_native_emit_bitwise_rax(SQJitNativeCodeBuffer *buf, unsigned char op, SQInteger rhs,
+    const SQInteger *immediate)
+{
+    auto byte = [&](unsigned char value) { return sqjit_native_emit_u8(buf, value); };
+    unsigned char reg_op, imm_op;
+    switch(op) {
+        case BW_AND: reg_op = 0x21; imm_op = 0x25; break;
+        case BW_OR:  reg_op = 0x09; imm_op = 0x0d; break;
+        case BW_XOR: reg_op = 0x31; imm_op = 0x35; break;
+        case BW_SHIFTL: case BW_SHIFTR: case BW_USHIFTR: {
+            const unsigned char modrm = op == BW_SHIFTL ? 0xe0 : op == BW_SHIFTR ? 0xf8 : 0xe8;
+            // 64-bit shifts by CL already mask the count to its low six bits.
+            if(immediate) {
+                unsigned char count = (SQUnsignedInteger)*immediate & 63;
+                return count == 0 || (byte(0x48) && byte(0xc1) && byte(modrm) && byte(count));
+            }
+            return sqjit_native_emit_mov_rcx_mem(buf, rhs) && byte(0x48) && byte(0xd3) && byte(modrm);
+        }
+        default: return false;
+    }
+    if(immediate) {
+        if(op == BW_AND && *immediate == UINT32_MAX) return byte(0x89) && byte(0xc0); // mov eax,eax
+        if(sqjit_native_is_int32(*immediate))
+            return byte(0x48) && byte(imm_op) && sqjit_native_emit_i32(buf, *immediate);
+        if(!sqjit_native_emit_mov_rcx_imm64(buf, *immediate)) return false;
+    }
+    else if(!sqjit_native_emit_mov_rcx_mem(buf, rhs)) return false;
+    return byte(0x48) && byte(reg_op) && byte(0xc8);
+}
+
 bool sqjit_native_emit_mov_out_rax(SQJitNativeCodeBuffer *buf)
 {
     return sqjit_native_emit_u8(buf, 0x49) &&
@@ -723,22 +849,22 @@ bool sqjit_native_emit_mov_out_rax(SQJitNativeCodeBuffer *buf)
         sqjit_native_emit_u8(buf, 0x24);
 }
 
-bool sqjit_native_emit_mov_out_value_rax(SQJitNativeCodeBuffer *buf)
+bool sqjit_native_emit_mov_out_value_rax(SQJitNativeCodeBuffer *buf, SQInteger offset)
 {
     return sqjit_native_emit_u8(buf, 0x49) &&
         sqjit_native_emit_u8(buf, 0x89) &&
         sqjit_native_emit_u8(buf, 0x84) &&
         sqjit_native_emit_u8(buf, 0x24) &&
-        sqjit_native_emit_i32(buf, (SQInteger)offsetof(SQObject, _unVal));
+        sqjit_native_emit_i32(buf, offset + (SQInteger)offsetof(SQObject, _unVal));
 }
 
-bool sqjit_native_emit_mov_out_type_i32(SQJitNativeCodeBuffer *buf, SQInteger type)
+bool sqjit_native_emit_mov_out_type_i32(SQJitNativeCodeBuffer *buf, SQInteger type, SQInteger offset)
 {
     return sqjit_native_emit_u8(buf, 0x41) &&
         sqjit_native_emit_u8(buf, 0xC7) &&
         sqjit_native_emit_u8(buf, 0x84) &&
         sqjit_native_emit_u8(buf, 0x24) &&
-        sqjit_native_emit_i32(buf, (SQInteger)offsetof(SQObject, _type)) &&
+        sqjit_native_emit_i32(buf, offset + (SQInteger)offsetof(SQObject, _type)) &&
         sqjit_native_emit_i32(buf, type);
 }
 
@@ -822,7 +948,7 @@ bool sqjit_native_emit_mov_local_float_xmm0(SQJitNativeCodeBuffer *buf, SQIntege
     sqjit_native_discard_float_slot(buf, dst);
     int cached = -1;
     if(cached < 0) {
-        for(int i=0; i<4; ++i) if(buf->float_slots[i] < 0) { cached=i; break; }
+        for(int i=0; i<SQJitNativeCodeBuffer::FLOAT_REGISTERS; ++i) if(buf->float_slots[i] < 0) { cached=i; break; }
         if(cached < 0) {
             cached=0;
             while(buf->float_slots[cached] >= 0)
@@ -830,7 +956,7 @@ bool sqjit_native_emit_mov_local_float_xmm0(SQJitNativeCodeBuffer *buf, SQIntege
         }
     }
     if(!float_register_move(buf, cached+2, 0)) return false;
-    buf->float_slots[cached]=dst;
+    buf->float_slots[cached]=buf->local_base + dst;
     return true;
 }
 
@@ -840,12 +966,12 @@ bool sqjit_native_emit_copy_float(SQJitNativeCodeBuffer *buf, SQInteger dst, SQI
     int cached = cached_float(buf, src);
     sqjit_native_discard_float_slot(buf, dst);
     if(buf->cache_floats && cached >= 0) {
-        buf->float_aliases[cached].push_back(dst);
+        buf->float_aliases[cached].push_back(buf->local_base + dst);
         return true;
     }
     if(!sqjit_native_emit_mov_xmm0_local_float(buf, src) ||
         !sqjit_native_emit_mov_local_float_xmm0(buf, dst)) return false;
-    if(buf->cache_floats) buf->float_aliases[cached_float(buf, dst)].push_back(src);
+    if(buf->cache_floats) buf->float_aliases[cached_float(buf, dst)].push_back(buf->local_base + src);
     return true;
 }
 
@@ -907,8 +1033,11 @@ bool sqjit_native_emit_float_binary(SQJitNativeCodeBuffer *buf, SQOpcode op,
     int reg = cached_float(buf, left);
     bool reusable = reg >= 0 && (consume_left || dst == left);
     if(reusable) {
-        reusable = buf->float_slots[reg] == left || buf->float_slots[reg] == dst;
-        for(SQInteger alias : buf->float_aliases[reg]) reusable &= alias == left || alias == dst;
+        auto available = [&](SQInteger slot) {
+            return slot == buf->local_base + left || slot == buf->local_base + dst;
+        };
+        reusable = available(buf->float_slots[reg]);
+        for(SQInteger alias : buf->float_aliases[reg]) reusable &= available(alias);
     }
     if(!reusable) return sqjit_native_emit_mov_xmm0_local_float(buf, left) &&
         sqjit_native_emit_float_op_xmm0_local(buf, op, right) &&
@@ -933,7 +1062,7 @@ bool sqjit_native_emit_float_binary(SQJitNativeCodeBuffer *buf, SQOpcode op,
     // order is unchanged, including subtraction/division and NaN propagation.
     sqjit_native_discard_float_slot(buf, left);
     sqjit_native_discard_float_slot(buf, dst);
-    buf->float_slots[reg] = dst;
+    buf->float_slots[reg] = buf->local_base + dst;
     return true;
 }
 
@@ -1089,21 +1218,41 @@ bool sqjit_native_emit_setcc_rax(SQJitNativeCodeBuffer *buf, unsigned char setcc
         sqjit_native_emit_u8(buf, 0xC0); // movzbq %al, %rax
 }
 
-bool sqjit_native_emit_add_mem_i32(SQJitNativeCodeBuffer *buf, SQInteger dst, SQInteger value)
+bool sqjit_native_emit_local_increment(SQJitNativeCodeBuffer *buf, const SQInstruction &inst,
+    SQInteger base, bool floating, SQInteger scratch)
 {
-    if(!sqjit_native_flush_float_cache(buf, dst)) return false;
-    SQInteger reg = sqjit_native_pinned_slot_reg(buf, dst);
-    if(reg >= 0) {
-        return sqjit_native_emit_rex_w_rr(buf, 0, reg) &&
-            sqjit_native_emit_u8(buf, 0x81) &&
-            sqjit_native_emit_modrm_rr(buf, 0, reg) &&
-            sqjit_native_emit_i32(buf, value);
+    const SQInteger counter = base + inst._arg1;
+    // INCL only mutates arg1. PINCL first copies the old value to its result.
+    if(inst.op == _OP_PINCL && inst._arg0 != 0xff && inst._arg0 != inst._arg1) {
+        const SQInteger result = base + inst._arg0;
+        if(floating) {
+            if(!sqjit_native_emit_copy_float(buf, result, counter)) return false;
+        }
+        else if(!sqjit_native_emit_mov_rax_mem(buf, counter) ||
+            !sqjit_native_emit_mov_mem_rax(buf, result)) return false;
     }
-    return sqjit_native_emit_u8(buf, 0x48) &&
-        sqjit_native_emit_u8(buf, 0x81) &&
-        sqjit_native_emit_u8(buf, 0x85) &&
-        sqjit_native_emit_rbp_disp32(buf, dst) &&
-        sqjit_native_emit_i32(buf, value);
+    if(floating) {
+        return sqjit_native_emit_mov_local_float_const(buf, scratch, (SQFloat)sqjit_signed_arg3(inst)) &&
+            sqjit_native_emit_float_binary(buf, _OP_ADD, counter, counter, scratch);
+    }
+
+    // ADD r/m64, imm8 sign-extends the bytecode's signed delta and wraps at
+    // the SQInteger width. Use the short frame displacement when it fits.
+    if(!sqjit_native_flush_float_cache(buf, counter)) return false;
+    const SQInteger reg = sqjit_native_pinned_slot_reg(buf, counter);
+    if(reg >= 0) {
+        if(!sqjit_native_emit_rex_w_rr(buf, 0, reg) || !sqjit_native_emit_u8(buf, 0x83) ||
+            !sqjit_native_emit_modrm_rr(buf, 0, reg)) return false;
+    }
+    else {
+        const SQInteger disp = sqjit_native_slot_disp(buf->local_base + counter);
+        if(!sqjit_native_emit_u8(buf, 0x48) || !sqjit_native_emit_u8(buf, 0x83)) return false;
+        if(disp >= -128 && disp <= 127) {
+            if(!sqjit_native_emit_u8(buf, 0x45) || !sqjit_native_emit_u8(buf, (unsigned char)disp)) return false;
+        }
+        else if(!sqjit_native_emit_u8(buf, 0x85) || !sqjit_native_emit_i32(buf, disp)) return false;
+    }
+    return sqjit_native_emit_u8(buf, inst._arg3);
 }
 
 bool sqjit_native_emit_idiv_rcx(SQJitNativeCodeBuffer *buf)
@@ -1193,7 +1342,11 @@ bool sqjit_native_emit_mov_rax_arg3(SQJitNativeCodeBuffer *buf)
 
 bool sqjit_native_emit_jcc_placeholder(SQJitNativeCodeBuffer *buf, SQJitNativeJcc jcc, SQInteger *patch_offset)
 {
-    if(!sqjit_native_flush_float_cache(buf)) return false;
+    return sqjit_native_flush_float_cache(buf) && sqjit_native_emit_jcc_keep_floats(buf, jcc, patch_offset);
+}
+
+bool sqjit_native_emit_jcc_keep_floats(SQJitNativeCodeBuffer *buf, SQJitNativeJcc jcc, SQInteger *patch_offset)
+{
     if(!sqjit_native_emit_u8(buf, 0x0F) || !sqjit_native_emit_u8(buf, (unsigned char)jcc)) {
         return false;
     }
@@ -1243,29 +1396,51 @@ bool sqjit_native_cmp_false_jcc(CmpOP op, SQJitNativeJcc *jcc)
     }
 }
 
-bool sqjit_native_float_cmp_false_jcc(CmpOP op, SQJitNativeJcc *jcc)
+bool sqjit_native_emit_float_compare(SQJitNativeCodeBuffer *buf, CmpOP op, SQInteger left,
+    SQInteger right, bool compare_identity, SQJitNativeJcc *on_false)
 {
+    // Compare right against left. A means ordered left < right, AE means
+    // ordered left <= right. Their inverses include unordered operands.
     switch(op) {
-        case CMP_G:
-            *jcc = SQ_JIT_JCC_BE;
-            return true;
-        case CMP_GE:
-            *jcc = SQ_JIT_JCC_B;
-            return true;
-        case CMP_L:
-            *jcc = SQ_JIT_JCC_BE;
-            return true;
-        case CMP_LE:
-            *jcc = SQ_JIT_JCC_B;
-            return true;
-        default:
-            return false;
+    case CMP_L: *on_false = SQ_JIT_JCC_BE; break;
+    case CMP_GE: *on_false = SQ_JIT_JCC_A; break;
+    case CMP_LE: *on_false = SQ_JIT_JCC_B; break;
+    case CMP_G: *on_false = SQ_JIT_JCC_AE; break;
+    default: return false;
     }
+    if(!sqjit_native_emit_mov_xmm0_local_float(buf, right)) return false;
+    if(!compare_identity) return sqjit_native_emit_ucomi_xmm0_local_float(buf, left);
+
+    // For two floats ObjCmp tests raw identity first, including NaN payloads
+    // and the sign of zero. On distinct bits it returns -1 for ordered less
+    // and +1 otherwise. Take the identity edge before comparing an sNaN.
+    if(!sqjit_native_emit_mov_xmm1_local_float(buf, left) ||
+        !sqjit_native_emit_u8(buf, 0x66) || !sqjit_native_emit_u8(buf, 0x48) ||
+        !sqjit_native_emit_u8(buf, 0x0f) || !sqjit_native_emit_u8(buf, 0x7e) ||
+        !sqjit_native_emit_u8(buf, 0xc0) || // movq rax,xmm0
+        !sqjit_native_emit_u8(buf, 0x66) || !sqjit_native_emit_u8(buf, 0x48) ||
+        !sqjit_native_emit_u8(buf, 0x0f) || !sqjit_native_emit_u8(buf, 0x7e) ||
+        !sqjit_native_emit_u8(buf, 0xc9) || // movq rcx,xmm1
+        !sqjit_native_emit_u8(buf, 0x48) || !sqjit_native_emit_u8(buf, 0x39) ||
+        !sqjit_native_emit_u8(buf, 0xc8) || // cmp rax,rcx
+        !sqjit_native_emit_mov_eax_i32(buf, op == CMP_LE || op == CMP_GE) ||
+        !sqjit_native_emit_u8(buf, 0x74) || !sqjit_native_emit_u8(buf, 7) ||
+        !sqjit_native_emit_u8(buf, 0x66) || !sqjit_native_emit_u8(buf, 0x0f) ||
+        !sqjit_native_emit_u8(buf, 0x2e) || !sqjit_native_emit_u8(buf, 0xc1) || // ucomisd xmm0,xmm1
+        !sqjit_native_emit_u8(buf, 0x0f) ||
+        !sqjit_native_emit_u8(buf, op == CMP_L || op == CMP_LE ? 0x97 : 0x96) ||
+        !sqjit_native_emit_u8(buf, 0xc0)) return false; // seta/setbe al
+    *on_false = SQ_JIT_JCC_E;
+    return sqjit_native_emit_test_rax_rax(buf);
 }
 
 bool sqjit_native_emit_jmp_placeholder(SQJitNativeCodeBuffer *buf, SQInteger *patch_offset)
 {
-    if(!sqjit_native_flush_float_cache(buf)) return false;
+    return sqjit_native_flush_float_cache(buf) && sqjit_native_emit_jmp_keep_floats(buf, patch_offset);
+}
+
+bool sqjit_native_emit_jmp_keep_floats(SQJitNativeCodeBuffer *buf, SQInteger *patch_offset)
+{
     if(!sqjit_native_emit_u8(buf, 0xE9)) {
         return false;
     }

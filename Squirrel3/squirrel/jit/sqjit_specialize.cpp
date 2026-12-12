@@ -321,11 +321,12 @@ static bool sqjit_numeric_compare(CmpOP op, const SQObjectPtr &left,
 
     SQFloat l = tofloat(left);
     SQFloat r = tofloat(right);
+    bool equal = sq_type(left) == sq_type(right) ? _rawval(left) == _rawval(right) : l == r;
     switch(op) {
-        case CMP_G: out = l > r; return true;
-        case CMP_GE: out = l >= r; return true;
+        case CMP_G: out = !equal && !(l < r); return true;
+        case CMP_GE: out = !(l < r); return true;
         case CMP_L: out = l < r; return true;
-        case CMP_LE: out = l <= r; return true;
+        case CMP_LE: out = equal || l < r; return true;
         default: return false;
     }
 }
@@ -630,7 +631,7 @@ static bool sqjit_compile_numeric_select_proto(SQFunctionProto *proto,
     return false;
 }
 
-static bool sqjit_compile_accessor_proto(SQFunctionProto *proto, SQJitNative *native)
+static bool sqjit_compile_accessor_proto(SQFunctionProto *proto, SQObjectPtr *entry, SQJitNative *native)
 {
     if(!proto || !native || proto->_nparameters < 1 || proto->_varparams ||
         proto->_ndefaultparams != 0 || proto->_ninstructions <= 0 ||
@@ -661,6 +662,11 @@ static bool sqjit_compile_accessor_proto(SQFunctionProto *proto, SQJitNative *na
         native->_code.SetStub((void *)sqjit_accessor_entry);
         return true;
     }
+
+    // The remaining stubs require an array field. Give the backend a chance
+    // to lower string indexing when that is the receiver we actually saw.
+    SQObjectPtr *field = entry ? sq_member_raw_slot(entry[field_get._arg2], proto->_literals[field_get._arg1]) : NULL;
+    if(field && sq_type(*field) == OT_STRING) return false;
 
     SQInteger value_slot = -1;
     SQInteger array_index = -1;
@@ -1332,7 +1338,7 @@ bool sqjit_compile_specialized_proto(SQFunctionProto *proto, SQObjectPtr *entry_
     SQJitNative *native)
 {
     bool compiled = sqjit_compile_numeric_select_proto(proto, native) ||
-        sqjit_compile_accessor_proto(proto, native) ||
+        sqjit_compile_accessor_proto(proto, entry_stack, native) ||
         sqjit_compile_guarded_accessor_proto(proto, native) ||
         sqjit_compile_checked_accessor_proto(proto, native) ||
         sqjit_compile_checked_setter_proto(proto, native) ||

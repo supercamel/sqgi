@@ -163,9 +163,12 @@ static SQJitDiagRejectSite *sqjit_diag_get_reject_site(SQFunctionProto *proto,
 
 void sqjit_diag_dump_stats(SQJitContext &ctx)
 {
-    if(!ctx.trace_stats) {
-        return;
-    }
+    if(!ctx.trace_stats && !ctx.trace_compile) return;
+    scprintf(_SC("[sqjit:stats] compile_ns proto=%llu loop=%llu proto_attempts=%llu loop_attempts=%llu checked=%llu checked_attempts=%llu\n"),
+        (unsigned long long)ctx.proto_timing.ns, (unsigned long long)ctx.loop_timing.ns,
+        (unsigned long long)ctx.proto_timing.attempts, (unsigned long long)ctx.loop_timing.attempts,
+        (unsigned long long)ctx.checked_timing.ns, (unsigned long long)ctx.checked_timing.attempts);
+    if(!ctx.trace_stats) return;
 
     scprintf(_SC("[sqjit:stats] proto enters=%d hot=%d compile=%d success=%d fail=%d\n"),
         (SQInt32)ctx.Diagnostics().total.proto_enters,
@@ -184,7 +187,7 @@ void sqjit_diag_dump_stats(SQJitContext &ctx)
         (SQInt32)ctx.Diagnostics().total.direct_call_successes,
         (SQInt32)ctx.Diagnostics().total.direct_call_misses,
         (SQInt32)ctx.Diagnostics().total.direct_call_guard_failures);
-    scprintf(_SC("[sqjit:stats] loops try=%d find_fail=%d compile=%d success=%d fail=%d exec=%d exec_success=%d guard_fail=%d\n"),
+    scprintf(_SC("[sqjit:stats] loops try=%d find_fail=%d compile=%d success=%d fail=%d exec=%d exec_success=%d guard_fail=%d side_exits=%d\n"),
         (SQInt32)ctx.Diagnostics().total.loop_try_attempts,
         (SQInt32)ctx.Diagnostics().total.loop_find_failures,
         (SQInt32)ctx.Diagnostics().total.loop_compile_attempts,
@@ -192,7 +195,8 @@ void sqjit_diag_dump_stats(SQJitContext &ctx)
         (SQInt32)ctx.Diagnostics().total.loop_compile_failures,
         (SQInt32)ctx.Diagnostics().total.loop_exec_attempts,
         (SQInt32)ctx.Diagnostics().total.loop_exec_successes,
-        (SQInt32)ctx.Diagnostics().total.loop_exec_guard_failures);
+        (SQInt32)ctx.Diagnostics().total.loop_exec_guard_failures,
+        (SQInt32)ctx.Diagnostics().total.loop_exec_side_exits);
     scprintf(_SC("[sqjit:stats] rejects=%d unique_reasons=%d\n"),
         (SQInt32)ctx.Diagnostics().total.rejects,
         (SQInt32)ctx.Diagnostics().total.nreasons);

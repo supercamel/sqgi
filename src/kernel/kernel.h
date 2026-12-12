@@ -8,7 +8,8 @@
 
 namespace sqkernel {
 constexpr size_t MaxParameters = 32;
-enum class Type { Void, I64, F64, Bool, Pointer };
+// ByteBuffer is a read-only pointer to packed bytes, distinct from cell pointers.
+enum class Type { Void, I64, F64, Bool, Pointer, ByteBuffer };
 struct Field { std::string name; Type type; };
 struct Record { std::string name; std::vector<Field> fields; bool is_class = false; };
 struct Parameter {
@@ -19,11 +20,13 @@ struct Parameter {
     bool instance = false;
     int length_slot = -1; // hidden ABI argument for runtime-sized arrays
     bool borrowed() const { return extent != 0 || dynamic || instance; }
+    Type slot_type() const { return borrowed() && type!=Type::ByteBuffer ? Type::Pointer : type; }
     bool writable = false;
     size_t stride = 1; // 8-byte cells; prototype records contain i64/f64 only
 };
 enum class Op { Constant, Copy, Add, Sub, Mul, Div, Rem, Math, Neg, Eq, Ne, Lt, Le, Gt, Ge,
-                Call, LocalZero, LocalAddress, ElementAddress, Load, Store, Bounds, Require, Jump, JumpFalse, Tick, Return };
+                Call, LocalZero, LocalAddress, ElementAddress, Load, Store, Bounds, Require, Jump, JumpFalse, Tick, Return,
+                LoadByte };
 struct Instruction {
     Op op;
     Type type;

@@ -40,6 +40,7 @@ struct SQJitDiagStats {
     SQInteger loop_exec_attempts;
     SQInteger loop_exec_successes;
     SQInteger loop_exec_guard_failures;
+    SQInteger loop_exec_side_exits;
     SQInteger proto_backoffs;
     SQInteger proto_backoff_skips;
     SQInteger loop_backoffs;
@@ -84,6 +85,7 @@ struct SQJitDiagLoopStats {
     SQChar source[SQ_JIT_DIAG_SOURCE_SIZE];
     SQInteger line;
     SQInteger try_attempts;
+    SQInteger region_searches;
     SQInteger find_failures;
     SQInteger compile_attempts;
     SQInteger compile_successes;
@@ -91,6 +93,7 @@ struct SQJitDiagLoopStats {
     SQInteger exec_attempts;
     SQInteger exec_successes;
     SQInteger exec_guard_failures;
+    SQInteger exec_side_exits;
     SQInteger backoffs;
     SQInteger backoff_skips;
 };

@@ -204,24 +204,24 @@ class SqgiPkgWindowsNsis extends Base.SqgiPkgWindowsStaging {
             "Target amd64-unicode\n!else\nTarget x86-unicode\n!endif\nUnicode true\n" +
             "!include MUI2.nsh\n!include x64.nsh\n" +
             "Name \"" + this.nsis_escape(opts.name) + "\"\n" +
-            "OutFile \"" + this.nsis_escape(installer) + "\"\n" +
+            "OutFile \"" + this.nsis_escape_keep_vars(installer) + "\"\n" +
             "InstallDir \"" + this.nsis_escape_keep_vars(install_dir) + "\"\n" +
             "RequestExecutionLevel " + level + "\n" +
             "!define MUI_ABORTWARNING\n"
 
         if (has_icon)
-            text += "!define MUI_ICON \"" + this.nsis_escape(icon_abs) + "\"\n" +
-                    "!define MUI_UNICON \"" + this.nsis_escape(icon_abs) + "\"\n"
+            text += "!define MUI_ICON \"" + this.nsis_escape_keep_vars(icon_abs) + "\"\n" +
+                    "!define MUI_UNICON \"" + this.nsis_escape_keep_vars(icon_abs) + "\"\n"
         if (header_image_abs != "")
             text += "!define MUI_HEADERIMAGE\n" +
-                    "!define MUI_HEADERIMAGE_BITMAP \"" + this.nsis_escape(header_image_abs) + "\"\n"
+                    "!define MUI_HEADERIMAGE_BITMAP \"" + this.nsis_escape_keep_vars(header_image_abs) + "\"\n"
         if (welcome_image_abs != "")
-            text += "!define MUI_WELCOMEFINISHPAGE_BITMAP \"" + this.nsis_escape(welcome_image_abs) + "\"\n"
+            text += "!define MUI_WELCOMEFINISHPAGE_BITMAP \"" + this.nsis_escape_keep_vars(welcome_image_abs) + "\"\n"
 
         text += "\n" +
             "!insertmacro MUI_PAGE_WELCOME\n"
         if (has_license)
-            text += "!insertmacro MUI_PAGE_LICENSE \"" + this.nsis_escape(license_abs) + "\"\n"
+            text += "!insertmacro MUI_PAGE_LICENSE \"" + this.nsis_escape_keep_vars(license_abs) + "\"\n"
         text += "!insertmacro MUI_PAGE_DIRECTORY\n" +
             "!insertmacro MUI_PAGE_INSTFILES\n" +
             "!insertmacro MUI_PAGE_FINISH\n" +
@@ -252,11 +252,12 @@ class SqgiPkgWindowsNsis extends Base.SqgiPkgWindowsStaging {
         foreach (entry in payload.files) {
             local parent = GLib.path_get_dirname(entry.path)
             local source = this.abs_path(entry.source)
+            // File reads its source at compile time. Only the installed name needs runtime dollar escaping.
             // Native NSIS splits its source patterns using Windows separators.
             if (this.host_windows()) source = this.windows_path(source)
             text += "  SetOutPath \"$INSTDIR" + (parent == "." ? "" : "\\" + this.nsis_escape(this.windows_path(parent))) + "\"\n" +
                 "  File \"/oname=" + this.nsis_escape(GLib.path_get_basename(entry.path)) + "\" \"" +
-                this.nsis_escape(source) + "\"\n"
+                this.nsis_escape_keep_vars(source) + "\"\n"
         }
         text += "  SetOutPath \"$INSTDIR\"\n"
 

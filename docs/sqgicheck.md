@@ -123,6 +123,8 @@ project graph when its name is a literal string ending in `.nut`:
 local Helpers = import("lib/helpers.nut")
 ```
 
+The checker also resolves literal `.sqk` imports. A missing kernel produces `SQGI110`. The kernel compiler checks the contents of these files.
+
 Relative local imports use SQGI's resolution order:
 
 1. the current working directory;

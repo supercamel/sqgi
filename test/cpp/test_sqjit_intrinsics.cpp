@@ -3,6 +3,8 @@
 #include "sqfuncproto.h"
 #include "sqclosure.h"
 #include "sqtable.h"
+#include "sqstring.h"
+#include "jit/sqjit_intrinsics.h"
 #include <vector>
 #include "sqstdmath.h"
 #include "jit/sqjit_context.h"
@@ -85,10 +87,10 @@ static int native_closure_lifetime_contracts()
         _table(v->_roottable)->Get(SQObjectPtr(SQString::Create(v->_sharedstate,_SC("native_lifetime"))),fixture);
         SQJitProto *jit = _closure(fixture)->_function->_jit;
         bool entry_check = false;
-        if(jit && jit->_loop_code.Entry()) {
-            const uint32_t *words=(const uint32_t *)jit->_loop_code.Entry();
+        if(jit && jit->_first_loop.code.Entry()) {
+            const uint32_t *words=(const uint32_t *)jit->_first_loop.code.Entry();
             SQInteger end=0,last_return=-1;
-            for(SQInteger i=0;i<jit->_loop_code.MappedSize()/4;++i) {
+            for(SQInteger i=0;i<jit->_first_loop.code.MappedSize()/4;++i) {
                 if(words[i]) end=i+1;
                 if(words[i]==0xd65f03c0u) last_return=i;
             }
@@ -327,6 +329,34 @@ static int mutating_builtin_contracts(SQVM *v, bool enabled)
     return rc;
 }
 
+static int helper_contracts(SQVM *v)
+{
+    int rc = 0;
+    SQFloat x = 4, y = 3, result = -1;
+    CHECK(sqjit_math_unary(SQ_NATIVE_MATH_POW, &x, &result) == SQ_JIT_NATIVE_GUARD_FAILED &&
+        sqjit_math_binary(SQ_NATIVE_MATH_SQRT, &x, &y, &result) == SQ_JIT_NATIVE_GUARD_FAILED &&
+        result == -1, "wrong intrinsic arity preserves output");
+    CHECK(sqjit_math_unary(SQ_NATIVE_MATH_SQRT, &x, &result) == SQ_JIT_NATIVE_RETURNED && result == 2,
+        "native unary evaluator");
+    CHECK(sqjit_math_binary(SQ_NATIVE_MATH_POW, &x, &y, &result) == SQ_JIT_NATIVE_RETURNED && result == 64,
+        "native binary evaluator");
+    CHECK(sqjit_integer_to_float(-7, &result) == SQ_JIT_NATIVE_RETURNED && result == -7 &&
+        sqjit_integer_to_float(7, NULL) == SQ_JIT_NATIVE_GUARD_FAILED, "integer conversion output contract");
+
+    SQObjectPtr key(SQString::Create(v->_sharedstate, _SC("sqrt")));
+    SQObjectPtr stack[] = {v->_roottable, SQObjectPtr()};
+    SQMemberCache cache;
+    CHECK(sqjit_math_guard(stack, 0, &key, SQ_NATIVE_MATH_SQRT, &cache) == SQ_JIT_NATIVE_RETURNED &&
+        sqjit_math_guard(stack, 0, &key, SQ_NATIVE_MATH_POW, &cache) == SQ_JIT_NATIVE_GUARD_FAILED,
+        "a cached global slot still checks native function identity");
+    CHECK(sqjit_math_guard(stack, 1, &key, SQ_NATIVE_MATH_SQRT, &cache) == SQ_JIT_NATIVE_GUARD_FAILED,
+        "non-table receiver rejects the intrinsic");
+    SQObjectPtr missing(SQString::Create(v->_sharedstate, _SC("missing_intrinsic")));
+    CHECK(sqjit_math_guard(stack, 0, &missing, SQ_NATIVE_MATH_SQRT, &cache) == SQ_JIT_NATIVE_GUARD_FAILED,
+        "missing member after caching a different key");
+    return rc;
+}
+
 int main()
 {
     int rc = 0;
@@ -362,9 +392,19 @@ int main()
             CHECK(observe(v, _SC("region")).loop.successes > 0, "math loop region executes");
         }
 #endif
+        rc += helper_contracts(v);
         rc += floating_contracts(v, enabled != 0);
         rc += mutating_builtin_contracts(v, enabled != 0);
         {
+            SQObjectPtr probe_key(SQString::Create(v->_sharedstate, _SC("checked_conversion")));
+            SQObjectPtr probe;
+            _table(v->_roottable)->Get(probe_key, probe);
+            SQClosure *closure = sq_type(probe) == OT_CLOSURE ? _closure(probe) : NULL;
+            SQObjectPtr conversion_key(SQString::Create(v->_sharedstate, _SC("tofloat")));
+            CHECK(sqjit_number_conversion_guard(closure, &conversion_key) == SQ_JIT_NATIVE_RETURNED,
+                "standard unbound conversion passes guard");
+            CHECK(sqjit_number_conversion_guard(closure, &probe_key) == SQ_JIT_NATIVE_GUARD_FAILED,
+                "missing conversion fails guard");
             sq_getdefaultdelegate(v, OT_INTEGER);
             sq_pushstring(v, _SC("tofloat"), -1);
             CHECK(SQ_SUCCEEDED(sq_get(v, -2)), "save number conversion delegate");
@@ -387,6 +427,8 @@ int main()
             sq_pop(v, 2);
             sq_pushstring(v, _SC("tofloat"), -1); sq_pushobject(v, bound);
             CHECK(SQ_SUCCEEDED(sq_newslot(v, -3, SQFalse)), "install conversion with bound environment");
+            CHECK(sqjit_number_conversion_guard(closure, &conversion_key) == SQ_JIT_NATIVE_GUARD_FAILED,
+                "a rebound receiver fails the intrinsic guard");
             CHECK(run(v, _SC("if(checked_conversion(7,0)!=null) throw \"conversion bound receiver\";")),
                 "same native function with a bound receiver preserves interpreter semantics");
             sq_pushstring(v, _SC("tofloat"), -1); sq_pushobject(v, saved);

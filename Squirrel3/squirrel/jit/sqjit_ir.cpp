@@ -24,6 +24,8 @@
 #include "sqjit_feedback.h"
 #include "sqjit_intrinsics.h"
 #include "sqjit_ir.h"
+#include "sqjit_llvm_general.h"
+#include "sqjit_llvm_compare.h"
 #include "llvm_jit.h"
 
 #include <cmath>
@@ -125,34 +127,7 @@ static void ir_deref_copy(SQObjectPtr *dst, const SQObjectPtr *src) {
 }
 
 static SQInstance *ir_alloc_inst(SQClass *cls) {
-    if(cls->_instance_freelist && cls->_all_scalar_defaults) {
-        SQInstance *inst = cls->_instance_freelist;
-        cls->_instance_freelist = (SQInstance *)inst->_userpointer;
-        cls->_instance_freelist_count--;
-        inst->_uiRef = 0;
-        inst->_weakref = NULL;
-        inst->_class = cls;
-        cls->_uiRef++;
-        inst->_delegate = cls->_members;
-        inst->_userpointer = NULL;
-        inst->_hook = NULL;
-        SQUnsignedInteger nvalues = cls->_defaultvalues.size();
-        const SQClassMember *defs = &cls->_defaultvalues[0];
-        for(SQUnsignedInteger n = 0; n < nvalues; n++) {
-            inst->_values[n]._type = defs[n].val._type;
-            inst->_values[n]._unVal = defs[n].val._unVal;
-        }
-#ifndef NO_GARBAGE_COLLECTOR
-        SQSharedState *ss = cls->_sharedstate;
-        inst->_sharedstate = ss;
-        inst->_next = ss->_gc_chain;
-        inst->_prev = NULL;
-        if(ss->_gc_chain) ss->_gc_chain->_prev = inst;
-        ss->_gc_chain = inst;
-#endif
-        return inst;
-    }
-    return SQInstance::Create(cls->_sharedstate, cls);
+    return cls->CreateInstance();
 }
 
 static SQTable *ir_alloc_table(SQSharedState *ss, SQInteger ninitialsize) {
@@ -450,12 +425,13 @@ enum IROp : uint8_t {
     IR_ITOF, IR_FTOI,
     IR_ICMP,          // subop = LLVMIntPredicate
     IR_FCMP,          // subop = LLVMRealPredicate
+    IR_FLOAT_ORDER,   // lhs, rhs, both_float. subop = CMP_LE or CMP_G
     IR_NOT,
     IR_SELECT,        // args[0]=cond(T_BOOL), args[1]=tval, args[2]=fval
     IR_MATH1,         // subop = MathOp, args[0]=T_FLOAT -> T_FLOAT
     IR_MATH2,         // subop = MathOp, args[0..1]=T_FLOAT -> T_FLOAT
     IR_FMIN, IR_FMAX,
-    IR_FCLAMP,        // args[0..2]=T_FLOAT -> T_FLOAT
+    IR_ICLAMP, IR_FCLAMP, // three operands and result of the same numeric type
     IR_FLERP,         // args[0..2]=T_FLOAT -> T_FLOAT
     IR_ISFINITE,      // args[0]=T_FLOAT -> T_BOOL
     IR_ISNAN,         // args[0]=T_FLOAT -> T_BOOL
@@ -987,7 +963,7 @@ struct IRBuilder {
         }
         if(ins.op == IR_BOX && ins.imm_i == OT_FLOAT) {
             IRVal c = F.emit(bb, IR_FCMP, T_BOOL, {ins.args[0], emit_k_float(bb, 0.0)});
-            F.insts[c].subop = LLVMRealONE;
+            F.insts[c].subop = LLVMRealUNE;
             return c;
         }
         if(ins.op == IR_BOX && (ins.imm_i == OT_INSTANCE || ins.imm_i == OT_TABLE || ins.imm_i == OT_ARRAY)) {
@@ -1329,7 +1305,9 @@ struct IRBuilder {
             case _OP_INCL: case _OP_PINCL: {
                 int32_t did = snapshot_deopt(cur_bb, ip);
                 IRVal iv = ensure_int(cur_bb, rread(i._arg1), did);
-                IRVal nv = F.emit(cur_bb, IR_IADD, T_INT, {iv, emit_k_int(cur_bb, (SQInteger)(SQInt32)i._arg3)});
+                // The VM reads the increment as a signed byte. Widening the
+                // unsigned operand first turns a decrement into an add of 255.
+                IRVal nv = F.emit(cur_bb, IR_IADD, T_INT, {iv, emit_k_int(cur_bb, (signed char)i._arg3)});
                 IRVal bn = emit_box(cur_bb, nv, OT_INTEGER);
                 if(i.op == _OP_PINCL && i._arg0 != 255) rwrite(i._arg0, emit_box(cur_bb, iv, OT_INTEGER));
                 rwrite(i._arg1, bn);
@@ -1398,6 +1376,14 @@ struct IRBuilder {
                         IRVal nz = F.emit(cur_bb, IR_ICMP, T_BOOL, {ri, emit_k_int(cur_bb, 0)});
                         F.insts[nz].subop = LLVMIntNE;
                         F.emit(cur_bb, IR_GUARD_TRUE, T_VOID, {nz}, did);
+                        // Resume at the bytecode for MIN / -1 (exception) and MIN % -1 (zero).
+                        IRVal min_int = emit_k_int(cur_bb, std::numeric_limits<SQInteger>::min());
+                        IRVal lhs_is_min = F.emit(cur_bb, IR_ICMP, T_BOOL, {li, min_int});
+                        F.insts[lhs_is_min].subop = LLVMIntEQ;
+                        IRVal rhs_safe = F.emit(cur_bb, IR_ICMP, T_BOOL, {ri, emit_k_int(cur_bb, -1)});
+                        F.insts[rhs_safe].subop = LLVMIntNE;
+                        IRVal safe = F.emit(cur_bb, IR_SELECT, T_BOOL, {lhs_is_min, rhs_safe, emit_k_bool(cur_bb, true)});
+                        F.emit(cur_bb, IR_GUARD_TRUE, T_VOID, {safe}, did);
                     }
                     IROp iop = (i.op == _OP_ADD) ? IR_IADD : (i.op == _OP_SUB) ? IR_ISUB
                              : (i.op == _OP_MUL) ? IR_IMUL : (i.op == _OP_DIV) ? IR_IDIV : IR_IMOD;
@@ -1479,9 +1465,22 @@ struct IRBuilder {
                                         : (cmp_op == CMP_G) ? LLVMIntSGT : LLVMIntSGE;
                 } else {
                     auto fp_pair = ensure_float_pair(cur_bb, lv, rv, lt, rt, did);
-                    cond = F.emit(cur_bb, IR_FCMP, T_BOOL, {fp_pair.first, fp_pair.second});
-                    F.insts[cond].subop = (cmp_op == CMP_L) ? LLVMRealOLT : (cmp_op == CMP_LE) ? LLVMRealOLE
-                                        : (cmp_op == CMP_G) ? LLVMRealOGT : LLVMRealOGE;
+                    // Numeric guards convert both values to double. Keep
+                    // the original tags for signed zero and NaN ordering.
+                    if(cmp_op == CMP_L || cmp_op == CMP_GE) {
+                        cond = F.emit(cur_bb, IR_FCMP, T_BOOL, {fp_pair.first, fp_pair.second});
+                        F.insts[cond].subop = cmp_op == CMP_L ? LLVMRealOLT : LLVMRealUGE;
+                    } else {
+                        auto is_float = [&](IRVal value) {
+                            IRVal test = F.emit(cur_bb, IR_TYPEOF_IS, T_BOOL, {value});
+                            F.insts[test].imm_i = OT_FLOAT;
+                            return test;
+                        };
+                        IRVal both = F.emit(cur_bb, IR_SELECT, T_BOOL,
+                                            {is_float(lv), is_float(rv), emit_k_bool(cur_bb, false)});
+                        cond = F.emit(cur_bb, IR_FLOAT_ORDER, T_BOOL, {fp_pair.first, fp_pair.second, both});
+                        F.insts[cond].subop = cmp_op;
+                    }
                 }
                 if(i.op == _OP_CMP) {
                     rwrite(i._arg0, emit_box(cur_bb, cond, OT_BOOL));
@@ -2155,11 +2154,9 @@ struct IRBuilder {
                     } else {
                         // 1=abs, 2=min, 3=max, 4=clamp, 5=lerp, 6=deg2rad, 7=rad2deg, 10=isfinite, 11=isnan
                         IRVal r1 = rread(i._arg2 + 1);
-                        bool all_int = (F.insts[r1].op == IR_BOX && F.insts[r1].imm_i == OT_INTEGER);
-                        if(i._arg3 >= 3) {
-                            IRVal r2 = rread(i._arg2 + 2);
-                            all_int = all_int && (F.insts[r2].op == IR_BOX && F.insts[r2].imm_i == OT_INTEGER);
-                        }
+                        bool all_int = is_known_int(r1);
+                        for(int n = 2; n < i._arg3; ++n)
+                            all_int = all_int && is_known_int(rread(i._arg2 + n));
                         if(mop == 1 && all_int) {
                             IRVal iv = ensure_int(cur_bb, r1, did);
                             IRVal lt0 = F.emit(cur_bb, IR_ICMP, T_BOOL, {iv, emit_k_int(cur_bb, 0)});
@@ -2177,14 +2174,32 @@ struct IRBuilder {
                             F.insts[mv].subop = IRM_FABS;
                             res_v = emit_box(cur_bb, mv, OT_FLOAT);
                         } else if(mop == 2 || mop == 3) {
-                            IRVal a0 = ensure_float(cur_bb, r1, did);
-                            IRVal a1 = ensure_float(cur_bb, rread(i._arg2 + 2), did);
-                            res_v = emit_box(cur_bb, F.emit(cur_bb, mop == 2 ? IR_FMIN : IR_FMAX, T_FLOAT, {a0, a1}), OT_FLOAT);
+                            auto pair = ensure_float_pair(cur_bb, r1, rread(i._arg2 + 2), 0, 0, did);
+                            res_v = emit_box(cur_bb, F.emit(cur_bb, mop == 2 ? IR_FMIN : IR_FMAX,
+                                             T_FLOAT, {pair.first, pair.second}), OT_FLOAT);
                         } else if(mop == 4) {
-                            IRVal a0 = ensure_float(cur_bb, r1, did);
-                            IRVal a1 = ensure_float(cur_bb, rread(i._arg2 + 2), did);
-                            IRVal a2 = ensure_float(cur_bb, rread(i._arg2 + 3), did);
-                            res_v = emit_box(cur_bb, F.emit(cur_bb, IR_FCLAMP, T_FLOAT, {a0, a1, a2}), OT_FLOAT);
+                            IRVal lo = rread(i._arg2 + 2), hi = rread(i._arg2 + 3);
+                            if(all_int) {
+                                auto value = F.emit(cur_bb, IR_ICLAMP, T_INT, {ensure_int(cur_bb, r1, did),
+                                    ensure_int(cur_bb, lo, did), ensure_int(cur_bb, hi, did)});
+                                res_v = emit_box(cur_bb, value, OT_INTEGER);
+                            } else {
+                                // Dynamic all-integer calls must retain their tag and
+                                // full precision, even after floating-point warmup.
+                                if(!is_known_float(r1) && !is_known_float(lo) && !is_known_float(hi)) {
+                                    auto any = emit_k_bool(cur_bb, false);
+                                    for(auto arg : {r1, lo, hi}) {
+                                        if(is_known_int(arg)) continue;
+                                        auto test = F.emit(cur_bb, IR_TYPEOF_IS, T_BOOL, {arg});
+                                        F.insts[test].imm_i = OT_FLOAT;
+                                        any = F.emit(cur_bb, IR_SELECT, T_BOOL, {test, emit_k_bool(cur_bb, true), any});
+                                    }
+                                    F.emit(cur_bb, IR_GUARD_TRUE, T_VOID, {any}, did);
+                                }
+                                auto value = F.emit(cur_bb, IR_FCLAMP, T_FLOAT, {ensure_float(cur_bb, r1, did),
+                                    ensure_float(cur_bb, lo, did), ensure_float(cur_bb, hi, did)});
+                                res_v = emit_box(cur_bb, value, OT_FLOAT);
+                            }
                         } else if(mop == 5) {
                             IRVal a0 = ensure_float(cur_bb, r1, did);
                             IRVal a1 = ensure_float(cur_bb, rread(i._arg2 + 2), did);
@@ -2266,6 +2281,12 @@ struct IRBuilder {
                             cargs[a] = lv;
                         }
                     }
+                    // SQVM publishes the instance before entering the constructor.
+                    // Its return value is discarded, so a deopt inside that frame
+                    // must already have the instance in the caller's destination.
+                    // Read all arguments first in case the destination overlaps.
+                    IRVal res_box = cargs[0];
+                    rwrite(i._arg0, res_box);
                     IRBlockId cont_bb = F.new_block();
                     int32_t dummy_ret = ssa.new_var(T_BOXED);
                     if(!emit_frame(cfp, ctor, emit_k_ptr(cur_bb, (uintptr_t)ctor), cargs,
@@ -2274,7 +2295,6 @@ struct IRBuilder {
                     }
                     cur_bb = cont_bb;
                     ssa.seal_block(cur_bb);
-                    IRVal res_box = emit_box(cur_bb, inst_v, OT_INSTANCE);
                     if(is_tail) {
                         if(stack_frames.size() == 1) {
                             F.emit(cur_bb, IR_RET, T_VOID, {res_box});
@@ -2285,8 +2305,6 @@ struct IRBuilder {
                             IRVal jb = F.emit(cur_bb, IR_BR, T_VOID); F.insts[jb].succ0 = cur_af.ret_bb;
                             F.blocks[cur_bb].terminated = true;
                         }
-                    } else {
-                        rwrite(i._arg0, res_box);
                     }
                     break;
                 }
@@ -2536,6 +2554,7 @@ static void opt_guards_and_fold(IRFunc &F) {
             IRType uty = (common_ot == OT_INTEGER) ? T_INT : (common_ot == OT_FLOAT) ? T_FLOAT
                        : (common_ot == OT_BOOL) ? T_BOOL : T_PTR;
             IRVal uphi = F.emit_phi(b, uty);
+            F.insts[uphi].imm_i = common_ot; // Keep the tag for loop-carried pointer ownership.
             F.insts[uphi].phi_preds = F.insts[id].phi_preds;
             for(IRVal a : F.insts[id].args) {
                 F.insts[uphi].args.push_back(a == id ? uphi : F.insts[a].args[0]);
@@ -3358,6 +3377,8 @@ struct IRToLLVM {
         LLVMBuildCondBr(b, LLVMBuildICmp(b, LLVMIntEQ, rv, integer(0), "rz"), rel_bb, dn_bb);
         LLVMPositionBuilderAtEnd(b, rel_bb);
         helper_call((uintptr_t)&ir_release_ref, void_ty, {old_v});
+        // A final release can run a hook that grows the VM stack.
+        reload_svals();
         LLVMBuildBr(b, dn_bb);
         LLVMPositionBuilderAtEnd(b, dn_bb);
     }
@@ -3367,8 +3388,7 @@ struct IRToLLVM {
         helper_call((uintptr_t)&ir_store_slot, void_ty, {sp, tag_w, val_i64});
     }
 
-    // Write a (tag_v, val_v) pair into a SQObjectPtr slot (with proper AddRef on new & Release on old)!
-    void store_boxed_to_slot(LLVMValueRef sp, LLVMValueRef tag_v, LLVMValueRef val_i64) {
+    void retain_boxed(LLVMValueRef tag_v, LLVMValueRef val_i64) {
         // AddRef new first (handles self-overwrite safely); skip branch completely for compile-time non-refcounted tags!
         bool skip_addref = (LLVMIsAConstantInt(tag_v) != nullptr &&
                             (LLVMConstIntGetZExtValue(tag_v) & (unsigned long long)SQOBJECT_REF_COUNTED) == 0ULL);
@@ -3385,9 +3405,17 @@ struct IRToLLVM {
             LLVMBuildBr(b, cpy_bb);
             LLVMPositionBuilderAtEnd(b, cpy_bb);
         }
+    }
+
+    void store_retained(LLVMValueRef sp, LLVMValueRef tag_v, LLVMValueRef val_i64) {
         null_slot_fast(sp);
         LLVMBuildStore(b, tag_v, slot_type_ptr(sp));
         LLVMBuildStore(b, val_i64, slot_val_ptr(sp));
+    }
+
+    void store_boxed_to_slot(LLVMValueRef sp, LLVMValueRef tag_v, LLVMValueRef val_i64) {
+        retain_boxed(tag_v, val_i64);
+        store_retained(sp, tag_v, val_i64);
     }
 
     // Extract (tag_v, val_i64) for any IRVal (including virtual objects materialized in `vmap`)!
@@ -3416,7 +3444,8 @@ struct IRToLLVM {
         if(ins.ty == T_FLOAT) return {LLVMConstInt(tag_ty, OT_FLOAT, false), LLVMBuildBitCast(b, vals[v], word, "f2i")};
         if(ins.ty == T_BOOL)  return {LLVMConstInt(tag_ty, OT_BOOL, false), LLVMBuildZExt(b, vals[v], word, "b2i")};
         if(ins.ty == T_PTR) {
-            SQObjectType ot = (ins.op == IR_NEW_TABLE) ? OT_TABLE : OT_INSTANCE;
+            SQObjectType ot = ins.op == IR_PHI ? (SQObjectType)ins.imm_i :
+                              ins.op == IR_NEW_TABLE ? OT_TABLE : OT_INSTANCE;
             return {LLVMConstInt(tag_ty, ot, false), LLVMBuildPtrToInt(b, vals[v], word, "p2i")};
         }
         return {LLVMConstInt(tag_ty, OT_NULL, false), integer(0)};
@@ -3512,11 +3541,16 @@ struct IRToLLVM {
             }
         }
         for(IRBlockId bb : rpo) {
+            // In reverse postorder, an unvisited reachable predecessor is a back edge.
+            bool loop_header = false;
+            for(IRBlockId pred : F.blocks[bb].preds)
+                if(F.blocks[pred].reachable && !llvm_bbs[pred]) loop_header = true;
             llvm_bbs[bb] = LLVMAppendBasicBlockInContext(c, fn, ("b" + std::to_string(bb)).c_str());
             for(IRVal id : F.blocks[bb].insns) {
                 const IRInst &ins = F.insts[id];
                 if(ins.dead) continue;
                 bool needs_own = (ins.op == IR_NEW_INST || ins.op == IR_NEW_TABLE) ||
+                    (loop_header && ins.op == IR_PHI && (ins.ty == T_BOXED || ins.ty == T_PTR)) ||
                     (ins.op == IR_CALL_DIRECT && !only_scalar_use[id] && (max_use_mut[id] > def_mut[id] || used_in_deopt[id])) ||
                     ((ins.op == IR_GET_FIELD || ins.op == IR_ARR_GET || ins.op == IR_TABLE_GETK || ins.op == IR_CLASS_GETK) &&
                      !only_scalar_use[id] && max_use_mut[id] > def_mut[id]);
@@ -3581,6 +3615,10 @@ struct IRToLLVM {
                     vals[id] = LLVMBuildPhi(b, tag_ty, "pt");
                     box_vals[id] = LLVMBuildPhi(b, word, "pv");
                 } else {
+                    if(ins.ty == T_PTR && !ISREFCOUNTED(ins.imm_i)) {
+                        fail_msg = "missing reference tag on pointer phi";
+                        return false;
+                    }
                     LLVMTypeRef lt = (ins.ty == T_INT) ? word : (ins.ty == T_FLOAT) ? real
                                    : (ins.ty == T_BOOL) ? i1 : ptr;
                     vals[id] = LLVMBuildPhi(b, lt, "p");
@@ -3589,8 +3627,26 @@ struct IRToLLVM {
         }
 
         // Emit instructions in RPO!
+        struct Incoming { LLVMValueRef slot, tag, bits; };
+        std::vector<Incoming> incoming;
         for(IRBlockId bb : rpo) {
             LLVMPositionBuilderAtEnd(b, llvm_bbs[bb]);
+            // A producer's slot is overwritten when that instruction runs again.
+            // Keep the previous iteration's value live for the body and side exits.
+            // PHIs assign in parallel, so retain all inputs before releasing any
+            // old owners (including when two loop variables trade places).
+            incoming.clear();
+            for(IRVal id : F.blocks[bb].insns) {
+                if(F.insts[id].op != IR_PHI) break;
+                auto slot = owned_alloc_slot.find(id);
+                if(slot != owned_alloc_slot.end()) {
+                    auto bp = get_boxed_pair(id);
+                    retain_boxed(bp.first, bp.second);
+                    incoming.push_back({slot->second, bp.first, bp.second});
+                }
+            }
+            for(const auto &value : incoming)
+                store_retained(value.slot, value.tag, value.bits);
             for(IRVal id : F.blocks[bb].insns) {
                 const IRInst &ins = F.insts[id];
                 if(ins.dead || ins.op == IR_PHI) continue;
@@ -3697,7 +3753,7 @@ struct IRToLLVM {
                     auto is_i_or_b = LLVMBuildOr(b,
                         LLVMBuildICmp(b, LLVMIntEQ, bp.first, LLVMConstInt(tag_ty, OT_INTEGER, false), "zi"),
                         LLVMBuildICmp(b, LLVMIntEQ, bp.first, LLVMConstInt(tag_ty, OT_BOOL, false), "zb"), "zib");
-                    auto f_nz = LLVMBuildFCmp(b, LLVMRealONE, LLVMBuildBitCast(b, bp.second, real, "zfv"), LLVMConstReal(real, 0.0), "zfnz");
+                    auto f_nz = LLVMBuildFCmp(b, LLVMRealUNE, LLVMBuildBitCast(b, bp.second, real, "zfv"), LLVMConstReal(real, 0.0), "zfnz");
                     auto i_nz = LLVMBuildICmp(b, LLVMIntNE, bp.second, integer(0), "zinz");
                     vals[id] = LLVMBuildSelect(b, is_null, LLVMConstInt(i1, 0, false),
                                LLVMBuildSelect(b, is_f, f_nz,
@@ -3718,20 +3774,22 @@ struct IRToLLVM {
                 case IR_ITOF: vals[id] = LLVMBuildSIToFP(b, vals[ins.args[0]], real, "i2f"); break;
                 case IR_FTOI: vals[id] = LLVMBuildFPToSI(b, vals[ins.args[0]], word, "f2i"); break;
                 case IR_ICMP: vals[id] = LLVMBuildICmp(b, (LLVMIntPredicate)ins.subop, vals[ins.args[0]], vals[ins.args[1]], "ic"); break;
+                case IR_FLOAT_ORDER:
+                    vals[id] = sqjit_llvm_float_order(b, word, ins.subop, vals[ins.args[0]],
+                                                       vals[ins.args[1]], vals[ins.args[2]]);
+                    break;
                 case IR_FCMP: vals[id] = LLVMBuildFCmp(b, (LLVMRealPredicate)ins.subop, vals[ins.args[0]], vals[ins.args[1]], "fc"); break;
                 case IR_NOT:  vals[id] = LLVMBuildNot(b, vals[ins.args[0]], "nt"); break;
                 case IR_SELECT: vals[id] = LLVMBuildSelect(b, vals[ins.args[0]], vals[ins.args[1]], vals[ins.args[2]], "sel"); break;
                 case IR_FMIN:
-                    vals[id] = LLVMBuildSelect(b, LLVMBuildFCmp(b, LLVMRealOLT, vals[ins.args[0]], vals[ins.args[1]], "mlt"), vals[ins.args[0]], vals[ins.args[1]], "fmin");
-                    break;
                 case IR_FMAX:
-                    vals[id] = LLVMBuildSelect(b, LLVMBuildFCmp(b, LLVMRealOGT, vals[ins.args[0]], vals[ins.args[1]], "mgt"), vals[ins.args[0]], vals[ins.args[1]], "fmax");
+                    vals[id] = sqjit_llvm_extreme(b, ins.op == IR_FMIN, vals[ins.args[0]], vals[ins.args[1]]);
                     break;
-                case IR_FCLAMP: {
-                    auto hi = LLVMBuildSelect(b, LLVMBuildFCmp(b, LLVMRealOLT, vals[ins.args[0]], vals[ins.args[1]], "c1"), vals[ins.args[1]], vals[ins.args[0]], "clo");
-                    vals[id] = LLVMBuildSelect(b, LLVMBuildFCmp(b, LLVMRealOGT, hi, vals[ins.args[2]], "c2"), vals[ins.args[2]], hi, "chi");
+                case IR_ICLAMP:
+                case IR_FCLAMP:
+                    vals[id] = sqjit_llvm_clamp(b, vals[ins.args[0]], vals[ins.args[1]], vals[ins.args[2]],
+                                              ins.op == IR_ICLAMP);
                     break;
-                }
                 case IR_FLERP:
                     vals[id] = LLVMBuildFAdd(b, vals[ins.args[0]], LLVMBuildFMul(b, LLVMBuildFSub(b, vals[ins.args[1]], vals[ins.args[0]], "ld"), vals[ins.args[2]], "lm"), "lr");
                     break;
@@ -3979,9 +4037,15 @@ struct IRToLLVM {
                     break;
                 }
                 case IR_CALL_DIRECT: {
+                    SQFunctionProto *known_fp = (SQFunctionProto *)ins.imm_ptr;
+                    // The direct call uses scratch arguments and cannot
+                    // keep a coroutine's real call frame across suspension.
+                    if(sqjit_llvm_may_suspend(known_fp)) {
+                        auto root = ptr_const((uintptr_t)_thread(F.root_proto->_sharedstate->_root_vm));
+                        emit_guard(LLVMBuildICmp(b, LLVMIntEQ, vm_p, root, "rootvm"), ins.deopt_id);
+                    }
                     SQInteger nargs = (SQInteger)ins.args.size() - 1;
                     SQInteger tmp_off = F.root_proto->_stacksize;
-                    SQFunctionProto *known_fp = (SQFunctionProto *)ins.imm_ptr;
                     auto clo_ptr = vals[ins.args[0]];
                     auto newbase = LLVMBuildAdd(b, sbase_v, integer(tmp_off), "cnb");
                     auto stk_sz = LLVMBuildLoad2(b, word, byte_gep(vm_p, (SQInteger)offsetof(SQVM, _stack) + SQObjectPtrVec::RawSizeOffset(), "sszp"), "ssz");
@@ -4388,18 +4452,11 @@ static bool compile_ir_impl(SQFunctionProto *p, SQObjectPtr * /*entry_stack*/,
         F.needs_epoch = true;
     }
 
-    LLVMOrcThreadSafeContextRef ts_ctx = LLVMOrcCreateNewThreadSafeContext();
-    LLVMContextRef c = LLVMOrcThreadSafeContextGetContext(ts_ctx);
-    LLVMModuleRef mod = LLVMModuleCreateWithNameInContext("sqjit_ir", c);
-    LLVMBuilderRef b = LLVMCreateBuilderInContext(c);
-    LLVMBuilderRef alloca_b = LLVMCreateBuilderInContext(c);
-
-    auto cleanup_llvm = [&]() {
-        if(alloca_b) LLVMDisposeBuilder(alloca_b);
-        if(b) LLVMDisposeBuilder(b);
-        if(mod) LLVMDisposeModule(mod);
-        if(ts_ctx) LLVMOrcDisposeThreadSafeContext(ts_ctx);
-    };
+    sqgi_llvm::ModuleBuilder ir("sqjit_ir");
+    auto c = ir.c;
+    auto mod = ir.module;
+    auto b = ir.b;
+    auto alloca_b = ir.alloca_b;
 
     LLVMTypeRef word = LLVMInt64TypeInContext(c);
     LLVMTypeRef i32  = LLVMInt32TypeInContext(c);
@@ -4410,10 +4467,8 @@ static bool compile_ir_impl(SQFunctionProto *p, SQObjectPtr * /*entry_stack*/,
     LLVMTypeRef void_ty = LLVMVoidTypeInContext(c);
     LLVMTypeRef tag_ty = (sizeof(SQObjectType) == 4) ? i32 : word;
 
-    static uint64_t ir_fn_counter = 0;
-    uint64_t fid = ++ir_fn_counter;
-    std::string dir_name = "sqjit_ir_dir_" + std::to_string(fid);
-    std::string wrap_name = "sqjit_ir_wrap_" + std::to_string(fid);
+    std::string dir_name = artifact->shared_jit->unique_symbol("sqjit_ir_dir");
+    std::string wrap_name = dir_name + "_wrap";
 
     LLVMTypeRef dir_params[4] = {ptr, ptr, word, ptr};
     LLVMTypeRef dir_fn_ty = LLVMFunctionType(word, dir_params, 4, false);
@@ -4437,7 +4492,7 @@ static bool compile_ir_impl(SQFunctionProto *p, SQObjectPtr * /*entry_stack*/,
     bool ok = lowerer.lower(rpo);
     if(!ok) {
         if(trace_ir) std::fprintf(stderr, "[sqjit-ir] LOWER_FAIL '%s': %s\n", pname, lowerer.fail_msg.c_str());
-        cleanup_llvm(); return false;
+        return false;
     }
 
     // Finish prologue -> entry guards -> branch to llvm_bbs[0]
@@ -4497,7 +4552,6 @@ static bool compile_ir_impl(SQFunctionProto *p, SQObjectPtr * /*entry_stack*/,
             std::fprintf(stderr, "[sqjit-ir] VERIFY_FAIL '%s': %s\n", pname, verr ? verr : "(null)");
         }
         if(verr) LLVMDisposeMessage(verr);
-        cleanup_llvm();
         return false;
     }
     if(trace_ir) {
@@ -4517,11 +4571,7 @@ static bool compile_ir_impl(SQFunctionProto *p, SQObjectPtr * /*entry_stack*/,
     if(verr) LLVMDisposeMessage(verr);
 
     checked_ir(artifact->shared_jit->run_o1_passes(mod));
-    LLVMOrcThreadSafeModuleRef tsm = LLVMOrcCreateNewThreadSafeModule(mod, ts_ctx);
-    mod = nullptr;
-    ts_ctx = nullptr;
-    LLVMDisposeBuilder(alloca_b); alloca_b = nullptr;
-    LLVMDisposeBuilder(b); b = nullptr;
+    auto tsm = ir.take_module();
 
     LLVMOrcExecutorAddress wrap_addr = 0, dir_addr = 0;
     {
@@ -4534,7 +4584,7 @@ static bool compile_ir_impl(SQFunctionProto *p, SQObjectPtr * /*entry_stack*/,
 
     native->_code.SetExternal((void *)(uintptr_t)wrap_addr, artifact.release(), IRArtifact::release);
     native->_direct_entry = (void *)(uintptr_t)dir_addr;
-    native->_is_general_tier = true;
+    native->_general_tier = SQ_JIT_GENERAL_SSA;
     native->_requires_vm_frame = true;
     native->_stack_live_slots = p->_stacksize;
     native->_stack_storage_slots = p->_stacksize;

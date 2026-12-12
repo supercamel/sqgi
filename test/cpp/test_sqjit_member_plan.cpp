@@ -6,18 +6,68 @@
 #include "sqtable.h"
 #include "sqstring.h"
 #include "sqclass.h"
+#include "sqmembercache.h"
+#include "sqmemberslot.h"
 #include "sqstdmath.h"
 #include "jit/sqjit_context.h"
 #include "jit/sqjit_observe.h"
 #include "jit/sqjit_platform.h"
+#if SQJIT_HAS_X64_NATIVE
+#include "jit/sqjit_backend_x64_helpers.h"
+#endif
 #include "jit/sqjit_member_plan.h"
+#include "jit/sqjit_policy.h"
 #include "jit/sqjit_write_log.h"
+#include <algorithm>
 #include <cstdio>
+#include <cmath>
+#include <limits>
 #include <string>
 #include <vector>
 
 static int failures = 0;
 #define CHECK(c,m) do { if(!(c)) { puts("FAIL: " m); ++failures; } } while(0)
+#if SQJIT_HAS_X64_NATIVE
+static void borrowed_integer_keys(SQVM *vm)
+{
+    auto *ss = vm->_sharedstate;
+    const SQChar bytes[] = {'a', 0, 'b'};
+    SQObjectPtr key(SQString::Create(ss, bytes, 3));
+    SQObjectPtr equal(SQString::CreateUninterned(ss, 3));
+    std::copy(bytes, bytes + 3, _string(equal)->_val);
+    SQObjectPtr shorter(SQString::Create(ss, bytes, 1)), cls(SQClass::Create(ss, nullptr));
+    SQObjectPtr table(SQTable::Create(ss, 4));
+    _table(table)->NewSlot(key, SQObjectPtr(SQInteger(37)));
+    _class(cls)->NewSlot(ss, key, SQObjectPtr(SQInteger(-19)), false);
+    SQObjectPtr frame[] = {table, SQObjectPtr(_class(cls)->CreateInstance())};
+    CHECK(_string(key) != _string(equal), "independent equal keys exercise content lookup");
+    const auto refs = _string(equal)->_uiRef;
+    for(int receiver : {0, 1}) {
+        SQInteger out = 0;
+        CHECK(sqjit_helper_table_get_integer_string(frame, receiver, _string(equal), &out) == SQ_JIT_NATIVE_RETURNED &&
+            out == (receiver == 0 ? 37 : -19), "borrowed strings resolve equal table keys and instance field names");
+        CHECK(sqjit_helper_table_get_integer_string(frame, receiver, _string(shorter), &out) == SQ_JIT_NATIVE_GUARD_FAILED &&
+            out == (receiver == 0 ? 37 : -19), "an embedded NUL does not truncate the key, and a miss preserves the output");
+    }
+    _table(table)->Set(key, equal);
+    SQInteger out = 123;
+    CHECK(sqjit_helper_table_get_integer_string(frame, 0, _string(key), &out) == SQ_JIT_NATIVE_GUARD_FAILED &&
+        out == 123 && _string(equal)->_uiRef == refs + 1, "wrong-tagged slots stay owned by the table on guard failure");
+    _table(table)->Set(key, SQObjectPtr(_class(cls)->GetWeakRef(OT_CLASS)));
+    CHECK(sqjit_helper_table_get_integer_string(frame, 0, _string(equal), &out) == SQ_JIT_NATIVE_GUARD_FAILED &&
+        out == 123 && sq_type(*_table(table)->GetRawSlot(key)) == OT_WEAKREF, "a raw read preserves weakref tags");
+    SQObjectPtr delegate(SQTable::Create(ss, 1));
+    _table(delegate)->NewSlot(shorter, SQObjectPtr(SQInteger(42)));
+    _table(table)->SetDelegate(_table(delegate));
+    CHECK(sqjit_helper_table_get_integer_string(frame, 0, _string(shorter), &out) == SQ_JIT_NATIVE_GUARD_FAILED &&
+        out == 123, "a delegated member takes the interpreter lookup path");
+    CHECK(sqjit_helper_table_get_integer_string(frame, -1, _string(key), &out) == SQ_JIT_NATIVE_GUARD_FAILED &&
+        sqjit_helper_table_get_integer_string(frame, 0, nullptr, &out) == SQ_JIT_NATIVE_GUARD_FAILED &&
+        sqjit_helper_table_get_integer(frame, 0, nullptr, &out) == SQ_JIT_NATIVE_GUARD_FAILED && out == 123,
+        "invalid inputs guard before lookup");
+}
+#endif
+
 static bool run(SQVM *v, const char *source)
 {
     SQInteger top = sq_gettop(v);
@@ -45,10 +95,11 @@ static bool requires_frame(SQClosure *callee)
 
 // Keep positive native coverage when an artifact needs a real callee frame.
 // A successful interpreter fallback does not count as a native invocation.
-static bool call_native(SQVM *v, SQClosure *callee, SQObjectPtr *stack,
+template<size_t N>
+static bool call_native(SQVM *v, SQClosure *callee, SQObjectPtr (&stack)[N],
     SQInteger nargs, SQObjectPtr &out)
 {
-    if(!requires_frame(callee)) return sqjit_try_execute_closure(v,callee,stack,nargs,out);
+    if(!requires_frame(callee)) return sqjit_try_execute_closure(v,callee,stack,nargs,out,N);
     SQJitObservation before = {}, after = {};
     sqjit_observe_proto(callee->_function,before);
     SQInteger top = sq_gettop(v);
@@ -830,7 +881,7 @@ static void active_vm_root_stores(SQVM *v, bool enabled)
     _table(v->_roottable)->Set(key, SQObjectPtr(userdata));
     sq_pop(v, 1);
     stack[1] = (SQInteger)53;
-    bool executed = sqjit_try_execute_closure(v, callee, stack, 2, out);
+    bool executed = sqjit_try_execute_closure(v, callee, stack, 2, out, sizeof(stack) / sizeof(stack[0]));
     CHECK(!executed && releases == 0, "last-owner root write exits before any hook runs");
     if(!executed) {
         SQInteger call_top = sq_gettop(v);
@@ -1233,8 +1284,11 @@ static void temporary_release_order(SQVM *v, bool enabled)
         v->temp_reg = v->GetUp(-1);
         sq_pop(v, 1);
 #if SQJIT_HAS_X64_NATIVE
-        SQObjectPtr arguments[1] = {v->_roottable}, out;
-        CHECK(!sqjit_try_execute_closure(v, closure(v, "temporary_release_read"), arguments, 1, out) && calls == 0,
+        SQClosure *reader = closure(v, "temporary_release_read");
+        std::vector<SQObjectPtr> arguments(reader->_function->_stacksize);
+        arguments[0] = v->_roottable;
+        SQObjectPtr out;
+        CHECK(!sqjit_try_execute_closure(v, reader, arguments.data(), 1, out, arguments.size()) && calls == 0,
             "observable temporary rejects direct native entry before effects");
 #endif
         SQInteger actual = -1;
@@ -1356,6 +1410,11 @@ static void reference_assignment_results(SQVM *v, bool enabled)
         function capture_late(t,a,bad) {
             local r=(t.current=a); a=t.empty; local z=bad[0]+1; return r;
         }
+        function store_then_read(t,a) {
+            local r=(t.current=a);
+            t.count=t.count+1;
+            return r[0]+t.count;
+        }
         class AssignmentRecord { current=null; empty=null; }
         for(local j=0;j<8;j++) {
             local t=j%2 ? AssignmentRecord() : {current=null,empty=null};
@@ -1369,6 +1428,12 @@ static void reference_assignment_results(SQVM *v, bool enabled)
             if(capture_call(t,a,b)!=a || t.current!=b) throw "capture survives a nested mutating call";
             if(capture_late(t,a,[1])!=a) throw "late-capture warmup";
         }
+        local state={current=null,count=0};
+        for(local i=0;i<8;i++)
+            if(store_then_read(state,[3])!=i+4) throw "assignment warmup";
+        local reads=0, replacement={}.setdelegate({_get=function(k) { reads++; return 10; }});
+        if(store_then_read(state,replacement)!=19 || state.count!=9 || reads!=1 || state.current!=replacement)
+            throw "replayed heap write or getter";
         foreach(a in [null,false,37,2.5,"text",{},[3],function(){return 1}]) {
             local t={current=[7],empty=null},b=[9];
             if(capture_ref(t,a)!=a || t.current!=a) throw "changed assignment value tag";
@@ -1386,6 +1451,12 @@ static void reference_assignment_results(SQVM *v, bool enabled)
                 name, (int)o.compilation.ip, o.compilation.reason ? o.compilation.reason : "none");
             CHECK(o.frame.successes > 0, "assignment-result cases execute native whole-function stores");
         }
+#if SQJIT_HAS_X64_NATIVE
+        const auto rollback = observe(v, "store_then_read");
+        CHECK(rollback.frame.successes + rollback.direct.successes > 0 &&
+            rollback.frame.guard_failures + rollback.direct.guard_failures > 0,
+            "late getter triggers a native guard after observable heap writes");
+#endif
         if(requires_frame(closure(v,"capture_late")))
             CHECK(observe(v,"capture_late").frame.side_exits > 0,
                 "late guard resumes with the committed reference assignment");
@@ -1524,6 +1595,535 @@ static void native_call_frame_cleanup()
     }
 }
 
+static void metamethod_argument_storage(SQVM *v)
+{
+    CHECK(run(v, R"SQ(
+        class ArgumentStorage {
+            offset = 7
+            seen = 0
+            function _get(key) { local x=this.offset+key; return x*3+5 }
+            function _set(key, value) { this.seen=(this.offset+key)*3+value }
+        }
+        local obj = ArgumentStorage()
+        for(local i=0;i<24;i++) {
+            obj[i] = 2*i
+            if(obj[i]!=(7+i)*3+5 || obj.seen!=(7+i)*3+2*i) throw "metamethod frame"
+        }
+    )SQ"), "getters and setters receive enough storage for their native temporaries");
+}
+
+#if SQJIT_HAS_X64_NATIVE
+static SQInteger float_method_release(SQUserPointer data, SQInteger)
+{
+    ++**static_cast<int **>(data);
+    return 0;
+}
+
+// A GETK cache can be the final owner of another class. Its release hook
+// observes all stores preceding that particular getter.
+static void float_method_cache_replay(SQVM *v, const SQObjectPtr &receiver,
+    SQClosure *root_method, const SQObjectPtr &key)
+{
+    const SQInstruction code[] = {
+        SQInstruction(_OP_GETK, 3, 0, 0), SQInstruction(_OP_LOAD, 2, 0),
+        SQInstruction(_OP_SET, 0xff, 0, 2, 1), SQInstruction(_OP_GETK, 3, 0, 0),
+        SQInstruction(_OP_GETK, 3, 0, 0), SQInstruction(_OP_RETURN, 1, 3)
+    };
+    const SQInteger count = sizeof(code) / sizeof(code[0]);
+    SQObjectPtr owner(SQFunctionProto::Create(v->_sharedstate, count, 1, 2, 0, 0, 0, 0, 0));
+    SQFunctionProto *p = _funcproto(owner);
+    p->_stacksize = 4;
+    p->_varparams = false;
+    p->_literals[0] = key;
+    std::copy(code, code + count, p->_instructions);
+    SQObjectPtr closure_owner(SQClosure::Create(v->_sharedstate, p, root_method->_root));
+    SQInteger base = v->_top;
+    if(!v->EnterFrame(base, base + 4, false)) return;
+    v->ci->_closure = closure_owner;
+    SQObjectPtr *stack = v->_stack._vals + base;
+    stack[0] = receiver;
+    stack[1] = SQFloat(9.5);
+    SQObjectPtr *field = sq_member_raw_slot(receiver, key);
+    *field = SQFloat(1.0);
+    struct Release { SQObjectPtr *field; SQFloat observed; } release{field, -1.0};
+    SQObjectPtr result, weak;
+    SQMemberCache *first = p->MemberCacheAt(0), *last = p->MemberCacheAt(3);
+    sq_member_cache_fill(first, receiver, key, result);
+    {
+        SQObjectPtr klass(SQClass::Create(v->_sharedstate, nullptr));
+        _class(klass)->NewSlot(v->_sharedstate, key, SQObjectPtr(SQFloat(0.0)), false);
+        SQObjectPtr other(_class(klass)->CreateInstance());
+        sq_member_cache_fill(last, other, key, result);
+        sq_member_cache_fill(p->MemberCacheAt(4), other, key, result);
+        weak = _class(klass)->GetWeakRef(OT_CLASS);
+        _class(klass)->_typetag = &release;
+        _class(klass)->_hook = [](SQUserPointer data, SQInteger) -> SQInteger {
+            auto &r = *static_cast<Release *>(data);
+            r.observed = _float(*r.field);
+            *r.field = SQFloat(11.5);
+            return 0;
+        };
+    }
+    SQJitNative native;
+    SQClosure *callee = _closure(closure_owner);
+    if(sqjit_backend_compile_proto(p, stack, callee, &native)) {
+        SQJitContext &ctx = sqjit_context(v->_sharedstate);
+        SQJitExecutionScope scope(ctx, v);
+        auto invoke = (SQJitNativeObjectFn)native._code.Entry();
+        v->temp_reg.Null();
+        first->Clear();
+        CHECK(invoke(stack, &result, callee) == SQ_JIT_NATIVE_GUARD_FAILED &&
+            sq_type(first->_owner) == OT_NULL && release.observed == -1.0,
+            "a late observable eviction leaves an earlier empty getter cache untouched");
+        sq_member_cache_fill(first, receiver, key, result);
+        result = SQInteger(71);
+        CHECK(invoke(stack, &result, callee) == SQ_JIT_NATIVE_GUARD_FAILED &&
+            _float(*field) == 1.0 && sq_type(result) == OT_INTEGER && _integer(result) == 71 &&
+            sq_type(_weakref(weak)->_obj) == OT_CLASS && release.observed == -1.0,
+            "a stale second GETK owner exits before the first native store");
+        const bool enabled = ctx.enabled;
+        ctx.enabled = false;
+        v->Push(receiver);
+        v->Push(SQObjectPtr(SQFloat(9.5)));
+        bool replayed = v->Call(closure_owner, 2, v->_top - 2, result, SQTrue);
+        v->Pop(2);
+        ctx.enabled = enabled;
+        CHECK(replayed && release.observed == 9.5 && sq_type(_weakref(weak)->_obj) == OT_NULL &&
+            _float(*field) == 11.5 && sq_type(result) == OT_FLOAT && _float(result) == 9.5,
+            "the final getter snapshots the field before its cache eviction runs the hook");
+        stack = v->_stack._vals + base;
+        stack[1] = SQFloat(7.5);
+        CHECK(invoke(stack, &result, callee) == SQ_JIT_NATIVE_RETURNED &&
+            sq_type(result) == OT_FLOAT && _float(result) == 7.5 && _float(*field) == 7.5,
+            "the same native entry succeeds after the interpreter refreshes both caches");
+    } else CHECK(false, "compile the duplicate GETK method");
+    last->Clear();
+    p->MemberCacheAt(4)->Clear();
+    *field = SQFloat(1.0);
+    v->LeaveFrame();
+}
+
+// Exercise exact VM register contents at return, including registers the
+// source compiler normally reuses. These are valid straight-line methods.
+static void float_method_publication(SQVM *v, const SQObjectPtr &receiver,
+    SQClosure *method, const SQObjectPtr &field)
+{
+    const SQInteger base = v->_top;
+    if(!v->EnterFrame(base, base + 8, false)) return;
+    v->ci->_closure = method;
+    SQObjectPtr *stack = v->_stack._vals + base;
+    SQJitExecutionScope execution(sqjit_context(v->_sharedstate), v);
+    auto invoke = [&](const std::vector<SQInstruction> &code, SQObjectPtr &result) {
+        SQObjectPtr proto(SQFunctionProto::Create(v->_sharedstate, code.size(), 2, 2, 0, 0, 0, 0, 0));
+        SQFunctionProto *p = _funcproto(proto);
+        p->_stacksize = 8;
+        p->_bgenerator = false;
+        p->_varparams = false;
+        p->_literals[0] = field;
+        p->_literals[1] = SQFloat(1.5);
+        std::copy(code.begin(), code.end(), p->_instructions);
+        SQObjectPtr closure_owner(SQClosure::Create(v->_sharedstate, p, method->_root));
+        SQClosure *callee = _closure(closure_owner);
+        SQJitNative native;
+        if(!sqjit_backend_compile_proto(p, stack, callee, &native) || !native._code.Entry()) return false;
+        return ((SQJitNativeObjectFn)native._code.Entry())(stack, &result, callee) == SQ_JIT_NATIVE_RETURNED &&
+            !native._code.checked_slots;
+    };
+    stack[0] = receiver;
+    stack[1] = SQFloat(3.0);
+    SQObjectPtr result, weak;
+    stack[2] = SQString::Create(v->_sharedstate, _SC("sole-getter-destination"));
+    weak = _string(stack[2])->GetWeakRef(OT_STRING);
+    v->temp_reg.Null();
+    CHECK(invoke({SQInstruction(_OP_GETK, 2, 0, 0), SQInstruction(_OP_RETURN, 1, 2)}, result) &&
+        sq_type(result) == OT_FLOAT && _float(result) == 1.0 &&
+        sq_type(stack[2]) == OT_FLOAT && sq_type(v->temp_reg) == OT_STRING &&
+        _rawval(v->temp_reg) == _rawval(_weakref(weak)->_obj),
+        "a getter transfers the sole string owner from an untouched destination into the VM temporary");
+    stack[5] = SQInteger(83);
+    stack[6] = SQInteger(17);
+    v->_top = base + 6;
+    CHECK(invoke({SQInstruction(_OP_DLOAD, 2, 0, 3, 1),
+        SQInstruction(_OP_ADD, 3, 3, 1), SQInstruction(_OP_SET, 4, 0, 2, 3),
+        SQInstruction(_OP_MUL, 3, 1, 3), SQInstruction(_OP_GETK, 3, 0, 0),
+        SQInstruction(_OP_SUB, 6, 1, 4),
+        SQInstruction(_OP_RETURN, 1, 6)}, result) &&
+        sq_type(result) == OT_FLOAT && _float(result) == 1.5 &&
+        sq_type(stack[2]) == OT_STRING && _string(stack[2]) == _string(field) &&
+        sq_type(stack[3]) == OT_FLOAT && _float(stack[3]) == 4.5 &&
+        sq_type(stack[4]) == OT_FLOAT && _float(stack[4]) == 4.5 &&
+        sq_type(stack[5]) == OT_INTEGER && _integer(stack[5]) == 83 && sq_type(stack[6]) == OT_NULL &&
+        sq_type(v->temp_reg) == OT_FLOAT && _float(v->temp_reg) == 13.5 &&
+        sq_type(_weakref(weak)->_obj) == OT_NULL,
+        "publish the displaced float, reread the store, keep an unwritten slot, and return an above-top result");
+    // Both scratch values initially alias x. Reusing one for arithmetic
+    // leaves the other intact, then the store invalidates both old reads.
+    CHECK(invoke({SQInstruction(_OP_GETK, 2, 0, 0), SQInstruction(_OP_GETK, 3, 0, 0),
+        SQInstruction(_OP_MUL, 2, 1, 2), SQInstruction(_OP_LOAD, 4, 0),
+        SQInstruction(_OP_SET, 0xff, 0, 4, 2), SQInstruction(_OP_GETK, 2, 0, 0),
+        SQInstruction(_OP_SUB, 4, 3, 2), SQInstruction(_OP_RETURN, 1, 4)}, result) &&
+        sq_type(result) == OT_FLOAT && _float(result) == 9.0 &&
+        sq_type(stack[3]) == OT_FLOAT && _float(stack[3]) == 4.5 &&
+        sq_type(v->temp_reg) == OT_FLOAT && _float(v->temp_reg) == 13.5,
+        "a repeated field read preserves its snapshot across arithmetic and a later store");
+    v->temp_reg = receiver;
+    CHECK(invoke({SQInstruction(_OP_LOAD, 2, 0), SQInstruction(_OP_SET, 0xff, 0, 2, 1),
+        SQInstruction(_OP_RETURN, 1, 1)}, result) && sq_type(result) == OT_FLOAT &&
+        _float(result) == 3.0 && sq_type(v->temp_reg) == OT_INSTANCE &&
+        _instance(v->temp_reg) == _instance(receiver), "write-only methods preserve the VM temporary and may return an argument");
+    v->_top = base + 8;
+    v->LeaveFrame();
+}
+
+// Call through the same entry as the interpreter's CALL instruction. Its return
+// value distinguishes a native return from a miss that the VM would replay.
+static void float_vm_call_window(SQVM *v, SQClosure *reader, const SQObjectPtr &receiver, SQFloat expected)
+{
+    SQFunctionProto *proto = reader->_function;
+    SQJitProto *jit = proto->_jit;
+    CHECK(jit && jit->_entry && jit->_entry->_code.Entry(), "the measured reader has a native entry");
+    if(!jit || !jit->_entry) return;
+    SQJitContext &ctx = sqjit_context(v->_sharedstate);
+    const bool saved_stats = ctx.collect_stats;
+    const SQInteger first = v->_stackbase, saved_top = v->_top;
+    const SQInteger nargs = proto->_nparameters, capacity = v->_stack.size();
+    SQObjectPtr *stack = &v->_stack._vals[first];
+    SQObjectPtr result;
+    for(bool observed : {false, true}) {
+        ctx.collect_stats = observed;
+        sqjit_proto_note_success(jit);
+        stack[0] = receiver;
+        stack[1] = SQFloat(2.0);
+        for(SQInteger n = nargs; n < proto->_stacksize; ++n) stack[n].Null();
+        v->temp_reg.Null();
+        v->_top = first + nargs;
+        result = SQInteger(71);
+        CHECK(!sqjit_try_execute_vm_call(nullptr, reader, first, nargs, result) &&
+            !sqjit_try_execute_vm_call(v, nullptr, first, nargs, result),
+            "a VM call needs both an active VM and a callee");
+        SQVM *foreign = sq_open(64);
+        if(foreign) {
+            // A raw buffer is intentionally large enough. Its closure belongs to v.
+            std::vector<SQObjectPtr> args(proto->_stacksize);
+            args[0] = receiver;
+            args[1] = SQFloat(2.0);
+            sqjit_context(foreign->_sharedstate).enabled = true;
+            sqjit_context(foreign->_sharedstate).collect_stats = observed;
+            CHECK(!sqjit_try_execute_closure(foreign, reader, args.data(), nargs, result, proto->_stacksize) &&
+                _integer(result) == 71, "a raw caller cannot enter a different shared state's compiled closure");
+            sq_close(foreign);
+        }
+        auto call = [&]() { return sqjit_try_execute_vm_call(v, reader, first, nargs, result); };
+        CHECK(!sqjit_try_execute_vm_call(v, reader, -1, nargs, result) &&
+            !sqjit_try_execute_vm_call(v, reader, v->_top, nargs, result) &&
+            !sqjit_try_execute_vm_call(v, reader, first + 1, nargs, result) &&
+            !sqjit_try_execute_vm_call(v, reader, first, nargs - 1, result),
+            "an invalid or incomplete VM argument window cannot enter native code");
+        v->_top = capacity;
+        CHECK(!sqjit_try_execute_vm_call(v, reader, capacity - nargs, nargs, result) &&
+            !sqjit_try_execute_vm_call(v, reader, capacity, nargs, result),
+            "the argument slots must leave enough physical capacity for callee scratch");
+        v->_top = first + nargs;
+        CHECK(jit->_guard_fail_count == 0 && _integer(result) == 71,
+            "window misses leave the output and the guard budget untouched");
+        stack[1] = SQInteger(2);
+        for(int n = 0; n < SQ_JIT_GUARD_BACKOFF_THRESHOLD / SQ_JIT_DIRECT_GUARD_BACKOFF_WEIGHT; ++n)
+            CHECK(!call(), "a changed argument misses the native float guard");
+        stack[1] = SQFloat(2.0);
+        CHECK(jit->_guard_backoff_until > ctx.proto_tick && !call() && _integer(result) == 71,
+            "a good receiver waits for guard backoff to expire");
+        ctx.proto_tick = jit->_guard_backoff_until;
+        {
+            SQJitWriteLog journal(8, sq_vm_malloc, &ctx);
+            CHECK(!call() && journal.Size() == 0 && _integer(result) == 71,
+                "an enclosing write log retains its snapshot on a VM-call miss");
+        }
+        SQObjectPtr outer;
+        v->FindOuter(outer, stack + 1);
+        CHECK(!call() && _integer(result) == 71, "a VM call cannot borrow an open outer");
+        v->CloseOuters(stack + 1);
+        const bool saved_trace = ctx.trace;
+        ctx.trace = observed;
+        CHECK(call() && sq_type(result) == OT_FLOAT && _float(result) == expected &&
+            jit->_guard_backoff_until == 0, "a recovered native call returns from a short live window");
+        CHECK(!observed || jit->_entry->_native_trace_executed, "trace records a native direct return");
+        ctx.trace = saved_trace;
+        for(SQInteger n = nargs; n < proto->_stacksize; ++n)
+            CHECK(sq_type(stack[n]) == OT_NULL && _rawval(stack[n]) == 0,
+                "borrowed backing storage is cleared to canonical null");
+        // An output release hook can reenter the VM and inspect or retire this entry.
+        struct OnRelease { SQJitProto *jit; bool *saw_success; };
+        bool saw_success = false;
+        v->_top = saved_top;
+        new (sq_newuserdata(v, sizeof(OnRelease))) OnRelease{jit, &saw_success};
+        sq_setreleasehook(v, -1, [](SQUserPointer data, SQInteger) -> SQInteger {
+            auto *hook = static_cast<OnRelease *>(data);
+            *hook->saw_success = hook->jit->_guard_fail_count == 0;
+            return 0;
+        });
+        SQObjectPtr owned_result = v->GetUp(-1);
+        sq_pop(v, 1);
+        v->_top = first + nargs;
+        jit->_guard_fail_count = 1;
+        CHECK(sqjit_try_execute_vm_call(v, reader, first, nargs, owned_result) && saw_success &&
+            sq_type(owned_result) == OT_FLOAT && _float(owned_result) == expected,
+            "the output release hook runs after native success is recorded");
+
+        // CALL may place its result in a register formerly holding an argument.
+        CHECK(sqjit_try_execute_vm_call(v, reader, first, nargs, stack[0]) &&
+            sq_type(stack[0]) == OT_FLOAT && _float(stack[0]) == expected,
+            "publish an aliased result only after the native reader finishes");
+        v->_top = saved_top;
+    }
+    ctx.collect_stats = saved_stats;
+}
+
+static void float_receiver_methods(SQVM *v, bool enabled)
+{
+    CHECK(run(v, R"SQ(
+        class FloatFields {
+            x=1.0; y=8.0; callback=null; samples=[3,7]
+            function at(i) { return this.samples[i] }
+            function update(dx,dy) { this.x=this.x+dx; this.y=this.y-dy }
+            function value(w) { return this.x*w + this.y*0.5 }
+            function assign(dx) { return (this.x=this.x+dx)*this.y }
+        }
+        local p=FloatFields()
+        ::float_update <- FloatFields.update
+        ::float_value <- FloatFields.value
+        ::window_at <- FloatFields.at
+        for(local i=0;i<8;i++) if(p.at(1)!=7) throw "index warmup"
+        local caught_index=false
+        try { p.at("invalid") } catch(e) { caught_index=true }
+        if(!caught_index || p.at(0)!=3) throw "index guard recovery"
+        ::float_fields <- p
+        for(local i=0;i<8;i++) { p.update(1.0,0.5); if(p.value(2.0)!=6.0+1.75*(i+1)) throw "float method" }
+        class ReorderedFloatFields { y=2.0; x=9.0; update=FloatFields.update; value=FloatFields.value }
+        local q=ReorderedFloatFields(); q.update(-2.0,0.5)
+        if(q.value(2.0)!=14.75) throw "different layout"
+        local other=FloatFields()
+        p.callback=FloatFields.update.bindenv(other)
+        p.callback(2.0,1.0)
+        if(other.x!=3.0 || other.y!=7.0 || p.x!=9.0 || p.y!=4.0) throw "bound receiver"
+        for(local i=0;i<5;i++) if(other.assign(1.0)!=(4.0+i)*7.0) throw "SET result"
+        local events=[]
+        local proxy={update=FloatFields.update}.setdelegate({
+            _get=function(k) { events.append("get "+k); return 10.0 }
+            _set=function(k,v) { events.append("set "+k+" "+v) }
+        })
+        proxy.update(2.0,0.5)
+        if(events.len()!=4 || events[0]!="get x" || events[1]!="set x 12" ||
+            events[2]!="get y" || events[3]!="set y 9.5") throw "method replay order"
+        local weak_source=[]
+        foreach(bad in ["bad",weak_source.weakref()]) {
+            p.x=3.0; p.y=bad
+            local caught=false
+            try { p.update(2.0,0.5) } catch(e) { caught=true }
+            if(!caught || p.x!=5.0 || p.y!=bad) throw "late field mismatch"
+        }
+        p.x=1.0; p.y=8.0
+    )SQ"), "float methods, rebound receivers and late errors match the interpreter");
+    if(!enabled) return;
+    SQClosure *indexer = closure(v, "window_at");
+    CHECK(indexer && indexer->_function->_jit && indexer->_function->_jit->_entry &&
+        indexer->_function->_jit->_entry->_native_kind == SQ_JIT_NATIVE_FIELD_ARRAY_DYNAMIC_ACCESSOR &&
+        observe(v, "window_at").direct.guard_failures > 0 && observe(v, "window_at").direct.successes > 0,
+        "VM calls handle a specialized accessor precheck and recover after a bad index");
+    SQClosure *callee = closure(v, "float_update");
+    SQClosure *reader = closure(v, "float_value");
+    if(!callee || !reader) return;
+    CHECK(reader->_function->_jit && reader->_function->_jit->_entry &&
+        !reader->_function->_jit->_feedback,
+        "the native x64 reader compiles from its live receiver without allocating site profiles");
+    SQSharedState *ss = v->_sharedstate;
+    auto key = [&](const SQChar *s) { return SQObjectPtr(SQString::Create(ss, s)); };
+    SQObjectPtr owner;
+    if(!_table(v->_roottable)->Get(key(_SC("float_fields")), owner)) return;
+    SQObjectPtr &x = *_instance(owner)->_class->_members->GetRawSlot(key(_SC("x")));
+    SQObjectPtr &y = *_instance(owner)->_class->_members->GetRawSlot(key(_SC("y")));
+    SQObjectPtr &first = _instance(owner)->_values[_member_idx(x)];
+    SQObjectPtr &last = _instance(owner)->_values[_member_idx(y)];
+    float_method_cache_replay(v, owner, callee, key(_SC("x")));
+    float_method_publication(v, owner, callee, key(_SC("x")));
+    first = SQFloat(1.0);
+    SQInteger extent = callee->_function->_stacksize, base = v->_top;
+    if(!v->EnterFrame(base, base + std::max(extent, reader->_function->_stacksize), false)) return;
+    v->ci->_closure = callee;
+    SQObjectPtr *stack = v->_stack._vals + base;
+    stack[0] = owner; stack[1] = SQFloat(2.0); stack[2] = SQFloat(0.5);
+    SQJitNative native, read_native;
+    CHECK(sqjit_backend_compile_proto(callee->_function, stack, callee, &native) &&
+        sqjit_backend_compile_proto(reader->_function, stack, reader, &read_native),
+        "compile scalar receiver methods with an actual instance layout");
+    if(native._code.Entry() && read_native._code.Entry()) {
+        SQJitContext &ctx = sqjit_context(ss);
+        SQJitExecutionScope execution(ctx, v);
+        auto invoke = (SQJitNativeObjectFn)native._code.Entry();
+        auto read = (SQJitNativeObjectFn)read_native._code.Entry();
+        SQObjectPtr result, y_key = key(_SC("y"));
+        v->temp_reg = owner;
+        SQUnsignedInteger refs = _instance(owner)->_uiRef;
+        CHECK(invoke(stack, &result, callee) == SQ_JIT_NATIVE_RETURNED && sq_type(result) == OT_NULL &&
+            _float(first) == 3.0 && _float(last) == 7.5 && _instance(owner)->_uiRef + 1 == refs &&
+            sq_type(v->temp_reg) == OT_STRING && _string(v->temp_reg) == _string(y_key) &&
+            !native._code.checked_slots, "native getter swaps the displaced key and releases precisely one receiver");
+        CHECK(read(stack, &result, reader) == SQ_JIT_NATIVE_RETURNED && sq_type(result) == OT_FLOAT &&
+            _float(result) == 9.75 && !read_native._code.checked_slots, "float getter and typed arithmetic run natively");
+        first = SQFloat(-0.0); last = SQFloat(-0.0);
+        CHECK(read(stack, &result, reader) == SQ_JIT_NATIVE_RETURNED && sq_type(result) == OT_FLOAT &&
+            _float(result) == 0 && std::signbit(_float(result)), "float arithmetic preserves negative zero");
+        last = std::numeric_limits<SQFloat>::quiet_NaN();
+        CHECK(read(stack, &result, reader) == SQ_JIT_NATIVE_RETURNED && sq_type(result) == OT_FLOAT &&
+            std::isnan(_float(result)), "NaN remains a float throughout native loads and arithmetic");
+        first = SQFloat(3.0); last = SQFloat(7.5);
+        auto rejects = [&]() {
+            result = SQInteger(17);
+            return invoke(stack, &result, callee) == SQ_JIT_NATIVE_GUARD_FAILED &&
+                sq_type(result) == OT_INTEGER && _integer(result) == 17 && _float(first) == 3.0;
+        };
+        last = key(_SC("different")); v->temp_reg = owner;
+        CHECK(rejects() && _instance(v->temp_reg) == _instance(owner),
+            "all field tags are guarded before the first store or temporary overwrite");
+        last = _instance(owner)->GetWeakRef(OT_INSTANCE);
+        CHECK(rejects() && sq_type(last) == OT_WEAKREF, "field preflight checks the raw weak-reference tag");
+        last = SQFloat(7.5); stack[2] = SQInteger(1);
+        CHECK(rejects(), "changed argument type leaves all fields untouched");
+        stack[2] = SQFloat(0.5);
+        {
+            SQJitWriteLog enclosing(8, sq_vm_malloc, &ctx);
+            CHECK(rejects() && enclosing.Size() == 0, "an outer journal retains rollback authority");
+        }
+        SQObjectPtr outer;
+        v->FindOuter(outer, stack + 1);
+        CHECK(rejects(), "open caller locals prevent an unjournaled frameless write");
+        v->CloseOuters(stack + 1);
+        int releases = 0;
+        *static_cast<int **>(sq_newuserdata(v, sizeof(int *))) = &releases;
+        sq_setreleasehook(v, -1, float_method_release);
+        v->temp_reg = v->GetUp(-1); sq_pop(v, 1);
+        CHECK(rejects() && releases == 0, "a sole temporary owner survives the preflight miss");
+        _Swap(v->temp_reg, stack[3]);
+        CHECK(rejects() && releases == 0, "a sole live scratch owner survives the preflight miss");
+        stack[3].Null();
+        CHECK(releases == 1, "exactly one physical scratch owner was retained");
+        SQInteger saved_top = v->_top;
+        for(SQInteger n = 3; n < extent; ++n) stack[n].Null();
+        v->_top = base + 3;
+        stack[3] = y_key;
+        CHECK(rejects(), "reject an owner outside the live caller frame");
+        stack[3].Null(); v->temp_reg = owner;
+        CHECK(invoke(stack, &result, callee) == SQ_JIT_NATIVE_RETURNED && _float(first) == 5.0,
+            "a frameless native call may use non-owning backing storage above the caller top");
+        for(SQInteger n = 3; n < extent; ++n)
+            CHECK(sq_type(stack[n]) == OT_NULL, "retire each callee temporary above the caller top");
+        v->_top = saved_top;
+        float_vm_call_window(v, reader, owner, _float(first) * 2.0 + _float(last) * 0.5);
+    }
+    v->LeaveFrame();
+}
+
+static void instance_integer_fields(SQVM *v, bool enabled)
+{
+    CHECK(run(v, R"SQ(
+        function read_pair(o) { return o.left * 5 + o.right }
+        function sum_fields(o, n=0) {
+            local total = 0
+            for(local i=0; i<n; i++) total += o.left + i
+            return total
+        }
+        class FieldPair { left=3; right=11 }
+        class ReorderedPair { right=2; left=7 }
+        local first = FieldPair(), reordered = ReorderedPair()
+        for(local i=0; i<8; i++) {
+            if(read_pair(first)!=26 || sum_fields(first,24)!=348) throw "native fields"
+        }
+        local class_gets = 0
+        FieldPair._get <- function(k) { class_gets++; return -1 }
+        if(read_pair(first)!=26 || class_gets!=0) throw "existing fields precede the new class getter"
+        if(read_pair(reordered)!=37 || read_pair({left=1,right=-1})!=4) throw "changed layout"
+        local log = []
+        local fallback = { _get=function(k) { log.append(k); return k=="left" ? 6 : 13 } }
+        local observed = {}.setdelegate(fallback)
+        if(read_pair(observed)!=43 || log.len()!=2 || log[0]!="left" || log[1]!="right")
+            throw "each missing field must invoke its getter once, in bytecode order"
+        first.right = 0.5
+        if(read_pair(first)!=15.5) throw "field changed representation"
+    )SQ"), "integer fields and fallback getters match interpreter semantics");
+    if(!enabled) return;
+    CHECK(observe(v, "read_pair").direct.successes > 0 && observe(v, "sum_fields").loop.successes > 0,
+        "field reads execute in native whole functions and loops");
+    CHECK(run(v, "function cold_read_pair(o) { return o.left * 5 + o.right }"),
+        "define an unwarmed field reader for the raw artifact");
+    SQClosure *callee = closure(v, "cold_read_pair");
+    if(!callee) return;
+    SQSharedState *ss = v->_sharedstate;
+    SQObjectPtr left(SQString::Create(ss, _SC("left"))), right(SQString::Create(ss, _SC("right")));
+    SQObjectPtr klass(SQClass::Create(ss, NULL));
+    _class(klass)->NewSlot(ss, left, SQObjectPtr(SQInteger(3)), false);
+    _class(klass)->NewSlot(ss, right, SQObjectPtr(SQInteger(11)), false);
+    std::vector<SQObjectPtr> frame(callee->_function->_stacksize);
+    frame[0] = v->_roottable;
+    frame[1] = _class(klass)->CreateInstance();
+    SQJitNative native;
+    CHECK(sqjit_backend_compile_proto(callee->_function, frame.data(), callee, &native) &&
+        native._code.Entry(), "compile the field reader before its interpreter caches are populated");
+    if(!native._code.Entry()) return;
+    // A weak reference created by the compiler identifies the specialized layout.
+    CHECK(_class(klass)->_weakref, "generated field reads retain a weak class witness");
+    SQObjectPtr witness(_class(klass)->GetWeakRef(OT_CLASS));
+    SQJitExecutionScope execution(sqjit_context(ss), v);
+    SQJitNativeObjectFn read = (SQJitNativeObjectFn)native._code.Entry();
+    SQObjectPtr result;
+    SQClosure *warm = closure(v, "read_pair");
+    bool needs_scratch = warm && warm->_function->_jit && warm->_function->_jit->_entry &&
+        warm->_function->_jit->_entry->_stack_storage_slots > 2;
+    CHECK(needs_scratch, "warmed whole-function reader requires more than its two arguments");
+    if(needs_scratch) {
+        // The allocation is large enough even for the old dispatcher. Only the
+        // declared capacity changes; the default models a getter's two arguments.
+        result = SQInteger(713);
+        CHECK(!sqjit_try_execute_closure(v, warm, frame.data(), 2, result, 1),
+            "reject a declared frame smaller than the argument list");
+        CHECK(!sqjit_try_execute_closure(v, warm, frame.data(), 2, result) &&
+            _integer(result) == 713, "argument-only call rejects an entry that needs scratch");
+        CHECK(sqjit_try_execute_closure(v, warm, frame.data(), 2, result, frame.size()) &&
+            sq_type(result) == OT_INTEGER && _integer(result) == 26,
+            "the same native entry succeeds with the caller's full frame extent");
+    }
+    auto check_value = [&](SQInteger expected) {
+        CHECK(read(frame.data(), &result, callee) == SQ_JIT_NATIVE_RETURNED &&
+            sq_type(result) == OT_INTEGER && _integer(result) == expected,
+            "native result uses the current receiver and its current field values");
+    };
+    const unsigned char ret = 0xc3;
+    CHECK(!native._code.Install(&ret, 1, {witness, klass}), "reject a non-weak code dependency");
+    check_value(26); // failed replacement preserves the mapping and its witness
+    frame[1] = _class(klass)->CreateInstance();
+    _instance(frame[1])->Set(left, SQObjectPtr(SQInteger(-4)));
+    check_value(-9);
+    _instance(frame[1])->Set(right, SQObjectPtr(SQFloat(1.5)));
+    CHECK(read(frame.data(), &result, callee) == SQ_JIT_NATIVE_GUARD_FAILED && _integer(result) == -9,
+        "a changed live field tag exits before publishing a result");
+
+    frame[1].Null();
+    klass.Null();
+    CHECK(sq_type(_weakref(witness)->_obj) == OT_NULL, "generated code lets the observed class die");
+    SQObjectPtr other(SQClass::Create(ss, NULL));
+    _class(other)->NewSlot(ss, right, SQObjectPtr(SQInteger(8)), false);
+    _class(other)->NewSlot(ss, left, SQObjectPtr(SQInteger(4)), false);
+    frame[1] = _class(other)->CreateInstance();
+    check_value(28); // same field names, opposite offsets
+    frame[1] = SQTable::Create(ss, 2);
+    _table(frame[1])->NewSlot(left, SQObjectPtr(SQInteger(20)));
+    _table(frame[1])->NewSlot(right, SQObjectPtr(SQInteger(1)));
+    check_value(101);
+    SQUnsignedInteger retained = _weakref(witness)->_uiRef;
+    native._code.Reset();
+    CHECK(retained == _weakref(witness)->_uiRef + 1,
+        "resetting the artifact releases its single weak reference for both fields");
+}
+#endif
+
 int main(int argc, char **argv)
 {
     const bool release_only = argc == 2 && !strcmp(argv[1], "--release-order-only");
@@ -1548,6 +2148,12 @@ int main(int argc, char **argv)
         SQVM *v = sq_open(1024); SQJitContext &ctx = sqjit_context(v->_sharedstate);
         ctx.enabled = enabled != 0; ctx.threshold = 1; sqjit_observe_enable(v);
         cells(v); key_flow(v); wide_record(v, enabled != 0); guard_owners(v, enabled != 0);
+#if SQJIT_HAS_X64_NATIVE
+        if(enabled) borrowed_integer_keys(v);
+        instance_integer_fields(v, enabled != 0);
+        float_receiver_methods(v, enabled != 0);
+#endif
+        metamethod_argument_storage(v);
         compound_members(v, enabled != 0);
         numeric_store_release(v, enabled != 0);
         numeric_table_hints(v, enabled != 0);

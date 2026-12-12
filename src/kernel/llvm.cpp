@@ -41,16 +41,6 @@ void checked(LLVMErrorRef error) {
     std::string message=text; LLVMDisposeErrorMessage(text);
     throw std::runtime_error("kernel LLVM: "+message);
 }
-void initialize() {
-    static std::once_flag flag;
-    std::call_once(flag,[] {
-        unsigned major=0,minor=0,patch=0;
-        LLVMGetVersion(&major,&minor,&patch);
-        if(major!=18) throw std::runtime_error("kernel backend requires LLVM 18 runtime");
-        if(LLVMInitializeNativeTarget() || LLVMInitializeNativeAsmPrinter())
-            throw std::runtime_error("kernel LLVM native target unavailable");
-    });
-}
 LLVMBool compiler_runtime_symbol(void *prefix,LLVMOrcSymbolStringPoolEntryRef symbol) {
     const char *name=LLVMOrcSymbolStringPoolEntryStr(symbol);
     if(*(const char*)prefix && name[0]==*(const char*)prefix) ++name;
@@ -251,9 +241,7 @@ struct Lowering {
     LLVMModuleRef module=nullptr;
     LLVMBuilderRef builder=nullptr;
     LLVMTargetMachineRef machine=nullptr;
-    LLVMPassBuilderOptionsRef passes=nullptr;
     ~Lowering() {
-        if(passes) LLVMDisposePassBuilderOptions(passes);
         if(machine) LLVMDisposeTargetMachine(machine);
         if(builder) LLVMDisposeBuilder(builder);
         if(module) LLVMDisposeModule(module);
@@ -287,7 +275,6 @@ bool supported() {
 const char *backend_name() { return "llvm"; }
 void lower(Module &m) {
     static_assert(offsetof(Call,result)==8 && offsetof(Call,fuel)==16 && offsetof(Call,error_line)==24 && offsetof(Call,error_function)==28 && offsetof(Call,cancel)==32 && sizeof(Call)==40,"kernel ABI requires 64-bit pointers");
-    initialize();
     auto owner=std::make_shared<JitOwner>();
     checked(sqgi_llvm::create_jit(&owner->jit));
     LLVMOrcObjectTransformLayerSetTransform(LLVMOrcLLJITGetObjTransformLayer(owner->jit),
@@ -617,6 +604,13 @@ void lower(Module &m) {
                 out=LLVMBuildICmp(b,p,a,c,"compare");
             }
             out=LLVMBuildZExt(b,out,i64,"bool");break;
+        case Op::LoadByte: {
+            auto byte=LLVMInt8TypeInContext(l.context);
+            auto base=LLVMBuildIntToPtr(b,a,ptr,"bytes");
+            auto address=LLVMBuildGEP2(b,byte,base,&c,1,"byte.address");
+            out=LLVMBuildZExt(b,LLVMBuildLoad2(b,byte,address,"byte"),i64,"byte.value");
+            break;
+        }
         case Op::Load:case Op::Store: {
             auto base=LLVMBuildIntToPtr(b,a,ptr,"array");
             auto address=LLVMBuildGEP2(b,i64,base,&c,1,"element");
@@ -663,8 +657,7 @@ void lower(Module &m) {
         LLVMDisposeMessage(message);
     };
     verify();
-    l.passes=LLVMCreatePassBuilderOptions();
-    checked(LLVMRunPasses(l.module,"default<O3>",l.machine,l.passes));
+    checked(sqgi_llvm::run_passes(l.module, "default<O3>", l.machine));
     verify();
     for(auto function=LLVMGetFirstFunction(l.module);function;function=LLVMGetNextFunction(function))
         for(auto block=LLVMGetFirstBasicBlock(function);block;block=LLVMGetNextBasicBlock(block))

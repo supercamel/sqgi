@@ -5,6 +5,7 @@
 #include "sqtable.h"
 #include "sqbytecode.h"
 #include "sqjit_leaf.h"
+#include "sqjit_context.h"
 #include "sqjit_numeric_ops.h"
 #include "sqjit_scalar_inline.h"
 #include <algorithm>
@@ -26,7 +27,7 @@ SQInstruction remap(SQInstruction i, SQInteger base, SQInteger literals) {
     case _OP_LINE: case _OP_JMP: break;
     case _OP_LOAD: i._arg0 += base; i._arg1 += literals; break;
     case _OP_DLOAD: i._arg0 += base; i._arg2 += base; i._arg1 += literals; i._arg3 += literals; break;
-    case _OP_LOADINT: case _OP_LOADBOOL: case _OP_LOADFLOAT: i._arg0 += base; break;
+    case _OP_LOADINT: case _OP_LOADBOOL: case _OP_LOADFLOAT: case _OP_LOADNULLS: i._arg0 += base; break;
     case _OP_MOVE: case _OP_NEG: case _OP_BWNOT: case _OP_NOT: case SQJIT_OP_TOFLOAT: i._arg0 += base; i._arg1 += base; break;
     case _OP_GETOUTER: i._arg0 += base; break;
     case _OP_DMOVE: i._arg0 += base; i._arg1 += base; i._arg2 += base; i._arg3 += base; break;
@@ -132,7 +133,7 @@ bool is_inline_callee_supported(SQFunctionProto *p) {
     return true;
 }
 }
-bool SQJitScalarInlinePlan::Build(SQFunctionProto *p, SQObjectPtr *entry, SQClosure *closure) {
+bool SQJitScalarInlinePlan::Build(SQFunctionProto *p, SQObjectPtr *entry, SQClosure *closure, bool defer_factories) {
     bindings.clear(); numeric_bindings.clear(); temporary_writes.clear(); lowered.Null();
     param_closure = SQJitParamClosureBinding(); has_self_calls = false;
     if(!p || !entry || !closure || closure->_env || p->_bgenerator || p->_varparams ||
@@ -144,6 +145,8 @@ bool SQJitScalarInlinePlan::Build(SQFunctionProto *p, SQObjectPtr *entry, SQClos
     if(!analysis.Build(p->_instructions, p->_ninstructions, p->_stacksize)) return false;
     std::vector<CallSite> sites(p->_ninstructions);
     std::vector<bool> preparations(p->_ninstructions, false);
+    std::vector<bool> factories(p->_ninstructions, false);
+    bool has_factory = false;
     std::vector<SQInstruction> prep_replacements(p->_ninstructions, SQInstruction(_OP_LINE));
     std::vector<SQObjectPtr> lowered_callees;
     for(SQInteger ip = 0; ip < p->_ninstructions; ++ip) {
@@ -254,7 +257,7 @@ bool SQJitScalarInlinePlan::Build(SQFunctionProto *p, SQObjectPtr *entry, SQClos
             if(analysis.facts[prep].writes.test(i._arg2)) return false;
             --prep;
         }
-        if(prep < 0 || preparations[prep]) return false;
+        if(prep < 0 || preparations[prep] || factories[prep]) return false;
         const auto &prepare = p->_instructions[prep];
         if(prepare.op != _OP_PREPCALLK || prepare._arg2 != 0 || prepare._arg3 != i._arg2 ||
            prepare._arg0 == prepare._arg3 || prepare._arg1 < 0 || prepare._arg1 >= p->_nliterals)
@@ -274,6 +277,15 @@ bool SQJitScalarInlinePlan::Build(SQFunctionProto *p, SQObjectPtr *entry, SQClos
         SQClosure *callee = _closure(value);
         if(callee->_env) return false;
         SQFunctionProto *callee_proto = callee->_function;
+        // Expand higher-order helpers first. Keep both halves of a factory
+        // call intact for the closure pass to validate, bind and scalarize.
+        if(defer_factories && callee_proto->_nfunctions && i.op == _OP_CALL &&
+           !callee_proto->_bgenerator && !callee_proto->_noutervalues &&
+           callee_proto != p && i._arg0 != 255) {
+            factories[prep] = true;
+            has_factory = true;
+            continue;
+        }
         if(callee_proto->_varparams) {
             if(callee_proto->_ndefaultparams != 0) return false;
             SQInteger fixed = callee_proto->_nparameters - 1;
@@ -342,6 +354,15 @@ bool SQJitScalarInlinePlan::Build(SQFunctionProto *p, SQObjectPtr *entry, SQClos
             }
             for(SQInteger at = 0; at < callee_proto->_ninstructions; ++at) {
                 const auto &op = callee_proto->_instructions[at];
+                const auto facts = sq_bytecode_facts(op, at, callee_proto->_stacksize);
+                SQInteger target;
+                if(!facts.valid || facts.writes.test(0) ||
+                   (sq_bytecode_branch_target(op, at, target) && (target < 0 || target >= callee_proto->_ninstructions)))
+                    return false;
+                // The private argument window has no copy of the root table.
+                // Only receiver preparations can refer to it directly.
+                if(facts.reads.test(0) && op.op != _OP_PREPCALLK &&
+                   op.op != _OP_MOVE && op.op != _OP_DMOVE) return false;
                 if((op.op == _OP_EQ || op.op == _OP_NE) && op._arg3 &&
                    (op._arg1 < 0 || op._arg1 >= callee_proto->_nliterals)) return false;
             }
@@ -364,7 +385,7 @@ bool SQJitScalarInlinePlan::Build(SQFunctionProto *p, SQObjectPtr *entry, SQClos
     }
     if(bindings.empty() && param_closure.param < 0) return false;
     for(SQInteger ip = 0; ip < p->_ninstructions; ++ip)
-        if(p->_instructions[ip].op == _OP_PREPCALLK && !preparations[ip]) return false;
+        if(p->_instructions[ip].op == _OP_PREPCALLK && !preparations[ip] && !factories[ip]) return false;
     std::vector<SQInstruction> code;
     std::vector<SQObjectPtr> literals(p->_literals, p->_literals + p->_nliterals);
     std::vector<SQInteger> offsets(p->_ninstructions);
@@ -513,7 +534,14 @@ bool SQJitScalarInlinePlan::Build(SQFunctionProto *p, SQObjectPtr *entry, SQClos
             } else {
                 SQInteger target;
                 if(sq_bytecode_branch_target(op, at, target)) leaf_branches.push_back({(SQInteger)code.size(), target});
-                code.push_back(remap(op, base, literal_base));
+                auto mapped = remap(op, base, literal_base);
+                // A root-table helper passes its own receiver to callbacks.
+                // Its private argument window omits that managed operand.
+                if(has_factory) {
+                    if((op.op == _OP_MOVE || op.op == _OP_DMOVE) && op._arg1 == 0) mapped._arg1 = 0;
+                    if(op.op == _OP_DMOVE && op._arg3 == 0) mapped._arg3 = 0;
+                }
+                code.push_back(mapped);
             }
         }
         for(const auto &branch : leaf_branches)
@@ -537,4 +565,113 @@ bool SQJitScalarInlinePlan::Build(SQFunctionProto *p, SQObjectPtr *entry, SQClos
 }
 SQFunctionProto *SQJitScalarInlinePlan::Lowered() const {
     return sq_type(lowered) == OT_FUNCPROTO ? _funcproto(lowered) : nullptr;
+}
+
+// Only pure scalar frames may defer publishing a caught error until return.
+// A prior managed error can run a release hook at the throw site.
+SQInteger sqjit_can_defer_caught_error(SQSharedState *ss)
+{
+    if(!ss || ss->_notifyallexceptions) return 0;
+    auto &ctx = sqjit_context(ss);
+    auto *vm = ctx.active_vm;
+    return vm && !vm->_debughook && !ctx.active_logs && !ISREFCOUNTED(sq_type(vm->_lasterror));
+}
+
+// Track the handler stack at every reachable instruction after inlining.
+// Incompatible stacks at a join or an escaping throw require the interpreter.
+bool sqjit_lower_static_traps(SQFunctionProto *p, std::vector<SQInteger> &temporary_writes,
+                        SQObjectPtr &out_proto, bool &has_throws) {
+    has_throws = false;
+    if(!p || p->_ninstructions <= 0 || p->_ninstructions > 4096) return false;
+    bool has_trap_op = false;
+    for(SQInteger ip = 0; ip < p->_ninstructions; ++ip) {
+        auto op = p->_instructions[ip].op;
+        if(op == _OP_POSTFOREACH || op == _OP_CLOSURE || op == _OP_CLOSE || op == SQJIT_OP_SELF_CALL) return false;
+        if(op == _OP_PUSHTRAP || op == _OP_POPTRAP || op == _OP_THROW) has_trap_op = true;
+    }
+    if(!has_trap_op || p->_bgenerator) return false;
+    SQBytecodeAnalysis analysis;
+    if(!analysis.Build(p->_instructions, p->_ninstructions, p->_stacksize)) return false;
+    using Trap = std::pair<SQInteger, SQInteger>; // (catch_reg, handler_ip)
+    using Stack = std::vector<Trap>;
+    std::vector<Stack> stacks(p->_ninstructions);
+    std::vector<bool> visited(p->_ninstructions, false);
+    std::vector<SQInteger> worklist;
+    visited[0] = true;
+    worklist.push_back(0);
+    auto visit_edge = [&](SQInteger dest, const Stack &st) -> bool {
+        if(dest < 0 || dest >= p->_ninstructions) return false;
+        if(!visited[dest]) {
+            visited[dest] = true;
+            stacks[dest] = st;
+            worklist.push_back(dest);
+            return true;
+        }
+        return stacks[dest] == st;
+    };
+    while(!worklist.empty()) {
+        SQInteger ip = worklist.back(); worklist.pop_back();
+        const auto &i = p->_instructions[ip];
+        const auto &f = analysis.facts[ip];
+        Stack st = stacks[ip];
+        if(i.op == _OP_PUSHTRAP) {
+            if(f.target < 0 || f.target >= p->_ninstructions || st.size() >= 16) return false;
+            st.push_back({i._arg0, f.target});
+            if(!visit_edge(ip + 1, st)) return false;
+        } else if(i.op == _OP_POPTRAP) {
+            if(i._arg0 < 0 || st.size() < (size_t)i._arg0) return false;
+            st.resize(st.size() - (size_t)i._arg0);
+            if(!visit_edge(ip + 1, st)) return false;
+        } else if(i.op == _OP_THROW) {
+            if(st.empty()) return false;
+            has_throws = true;
+            SQInteger handler = st.back().second;
+            st.pop_back();
+            if(!visit_edge(handler, st)) return false;
+        } else {
+            if(f.fallthrough && !visit_edge(ip + 1, st)) return false;
+            if(f.target >= 0 && !visit_edge(f.target, st)) return false;
+        }
+    }
+    std::vector<SQInstruction> code;
+    std::vector<SQInteger> offsets(p->_ninstructions);
+    struct Fixup { SQInteger at, target; };
+    std::vector<Fixup> branches;
+    for(SQInteger ip = 0; ip < p->_ninstructions; ++ip) {
+        offsets[ip] = (SQInteger)code.size();
+        const auto &i = p->_instructions[ip];
+        if(!visited[ip] || i.op == _OP_PUSHTRAP || i.op == _OP_POPTRAP) {
+            code.push_back(SQInstruction(_OP_LINE));
+            continue;
+        }
+        if(i.op == _OP_THROW) {
+            const auto &top = stacks[ip].back();
+            // The last caught value is observable via sq_getlasterror even
+            // when the script never reads its catch variable.
+            code.emplace_back(SQJIT_OP_CAUGHT, i._arg0);
+            if(analysis.live_in[top.second].test(top.first))
+                code.push_back(SQInstruction(_OP_MOVE, top.first, i._arg0));
+            branches.push_back({(SQInteger)code.size(), top.second});
+            code.push_back(SQInstruction(_OP_JMP));
+            continue;
+        }
+        if(analysis.facts[ip].target >= 0) branches.push_back({(SQInteger)code.size(), analysis.facts[ip].target});
+        code.push_back(i);
+    }
+    for(const auto &br : branches) code[br.at]._arg1 = offsets[br.target] - br.at - 1;
+    std::vector<SQInteger> touches;
+    for(auto ip : temporary_writes) {
+        if(ip < 0 || ip >= p->_ninstructions) return false;
+        touches.push_back(offsets[ip]);
+    }
+    auto result = SQFunctionProto::Create(p->_sharedstate, code.size(), p->_nliterals, p->_nparameters,
+        0, p->_noutervalues, 0, 0, 0);
+    if(!result) return false;
+    result->_stacksize = p->_stacksize; result->_bgenerator = false; result->_varparams = 0;
+    result->_name = p->_name; result->_sourcename = p->_sourcename;
+    std::copy(code.begin(), code.end(), result->_instructions);
+    std::copy(p->_literals, p->_literals + p->_nliterals, result->_literals);
+    out_proto = SQObjectPtr(result);
+    temporary_writes = std::move(touches);
+    return true;
 }

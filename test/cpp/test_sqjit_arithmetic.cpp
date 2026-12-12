@@ -28,7 +28,7 @@ int main()
         if(!sqjit_native_emit_mov_rax_local_mem(&b,wanted+4) ||
             !sqjit_native_emit_mov_rsp_rbp(&b) || !sqjit_native_emit_pop_rbp(&b) ||
             !sqjit_native_emit_ret(&b)) return 1;
-        SQJitCode code; if(!code.Install(b.bytes,b.size)) return 1;
+        SQJitCode code; if(!code.Install(b.Bytes(),b.size)) return 1;
         typedef uint64_t (*ReadBits)();
         if(reinterpret_cast<ReadBits>(code.Entry())()!=float_bits[wanted]) {
             puts("FAIL: floating register cache changed value bits"); return 1;
@@ -50,7 +50,7 @@ int main()
             !sqjit_native_emit_mov_xmm0_local_float(&b,4) ||
             !sqjit_native_emit_mov_rsp_rbp(&b) || !sqjit_native_emit_pop_rbp(&b) ||
             !sqjit_native_emit_ret(&b)) return 1;
-        SQJitCode code; if(!code.Install(b.bytes,b.size)) return 1;
+        SQJitCode code; if(!code.Install(b.Bytes(),b.size)) return 1;
         typedef SQFloat (*Branch)(void *,void *,SQInteger);
         Branch f=reinterpret_cast<Branch>(code.Entry());
         if(f(NULL,NULL,0)!=1.5 || f(NULL,NULL,1)!=2.5) {
@@ -66,11 +66,12 @@ int main()
     auto next = [&]() { random ^= random << 13; random ^= random >> 7; random ^= random << 17; return random; };
     for(int i=0; i<150; ++i) divisors.push_back((next() >> 1) | 1);
     for(SQInteger d : divisors) for(int remainder=0; remainder<2; ++remainder) {
+        SQJitCode code;
 #if SQJIT_HAS_X64_NATIVE
         SQJitNativeCodeBuffer buf;
         if(!sqjit_native_emit_mov_rax_arg3(&buf) ||
             !sqjit_native_emit_divmod_constant(&buf,d,remainder != 0) ||
-            !sqjit_native_emit_ret(&buf)) return 1;
+            !sqjit_native_emit_ret(&buf) || !code.Install(buf.Bytes(), buf.size)) return 1;
 #else
         SQJitA64Buffer buf={};
         if(!sqjit_a64_emit_mov_reg(&buf,9,2) ||
@@ -83,9 +84,8 @@ int main()
                 puts("FAIL: constant lowering retained hardware division"); return 1;
             }
         }
-#endif
-        SQJitCode code;
         if(!code.Install(buf.bytes,buf.size)) return 1;
+#endif
         typedef SQInteger (*Function)(void *,void *,SQInteger);
         Function f = reinterpret_cast<Function>(code.Entry());
         std::vector<SQInteger> values = {0,1,-1,d-1,d,-d,-d+1,

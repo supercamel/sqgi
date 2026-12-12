@@ -37,6 +37,7 @@ bool sqjit_observe_proto(SQFunctionProto *proto, SQJitObservation &out)
         out.loop.attempts += p.exec_attempts;
         out.loop.successes += p.exec_successes;
         out.loop.guard_failures += p.exec_guard_failures;
+        out.loop.side_exits += p.exec_side_exits;
     }
     return found;
 }

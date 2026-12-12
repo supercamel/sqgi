@@ -200,6 +200,8 @@ std::shared_ptr<Executable> lower(const Function &f) {
         }
         case Op::Load:
             e.load(i.a); e.load(i.b,1); e.raw({0x48,0x8b,0x04,0xc8}); e.store(i.dst); break;
+        case Op::LoadByte:
+            e.load(i.a); e.load(i.b,1); e.raw({0x0f,0xb6,0x04,0x08}); e.store(i.dst); break; // movzx eax, byte [rax+rcx]
         case Op::Store:
             e.load(i.a); e.load(i.b,1); e.load(i.dst,2); e.raw({0x48,0x89,0x14,0xc8}); break;
         case Op::Bounds:

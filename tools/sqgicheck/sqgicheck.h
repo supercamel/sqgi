@@ -91,6 +91,7 @@ struct Diagnostic {
 };
 
 struct ImportReference {
+    bool kernel = false;
     std::string name;
     int line = 1;
     int column = 1;

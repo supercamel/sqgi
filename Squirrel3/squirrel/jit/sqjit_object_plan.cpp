@@ -8,6 +8,14 @@
 #include "sqstring.h"
 #include "sqbytecode.h"
 #include "sqjit_object_plan.h"
+#include "sqjit_intrinsics.h"
+#if SQJIT_HAS_X64_NATIVE
+#include "sqjit_backend_x64_scalar.h"
+#include "sqjit_numeric_ops.h"
+#include "sqjit_write_log.h"
+#include <xmmintrin.h>
+#include "sqjit_context.h"
+#endif
 #include <algorithm>
 #include <map>
 #include <vector>
@@ -29,20 +37,25 @@ struct SQJitObjectPlan::Impl {
     struct Class {
         SQObjectPtr weak, constructor;
         std::vector<SQObjectPtr> defaults;
+        bool mutated = false, carried = false;
     };
     struct Binding { SQObjectPtr key, weak; };
     struct Method { SQInteger klass, metamethod; SQObjectPtr key, weak; };
     struct RootFallback { SQInteger klass; SQObjectPtr key; };
-    struct Prepared { SQClosure *closure; Value self; SQInteger klass; bool conversion; };
+    struct Prepared { SQClosure *closure; Value self; SQInteger klass; bool conversion; const SQNativeMathSpec *math; };
     struct Frame {
         SQFunctionProto *proto;
         std::vector<Value> values;
         std::vector<SQInteger> registers;
-        bool root;
+        SQInteger constructing;
     };
     SQJitObjectPlan &owner;
     SQSharedState *shared;
     SQObjectPtr root, lowered;
+#if SQJIT_HAS_X64_NATIVE
+    std::unique_ptr<SQJitX64ScalarPlan> expanded;
+    std::vector<SQJitNumericBinding> numbers;
+#endif
     std::vector<Class> classes;
     std::vector<Binding> bindings;
     std::vector<Method> methods;
@@ -111,9 +124,11 @@ struct SQJitObjectPlan::Impl {
         // Retry after an interpreted call has performed the first construction.
         if(!c->_locked) { owner.retryable=true; return Fail("object class awaits first construction"),-1; }
         SQObjectPtr ctor;
-        if(!c->GetConstructor(ctor) || sq_type(ctor)!=OT_CLOSURE) return -1;
         Class spec; spec.weak=SQObjectPtr(c->GetWeakRef(OT_CLASS));
-        spec.constructor=SQObjectPtr(_closure(ctor)->GetWeakRef(OT_CLOSURE));
+        if(c->GetConstructor(ctor)) {
+            if(sq_type(ctor)!=OT_CLOSURE) return -1;
+            spec.constructor=SQObjectPtr(_closure(ctor)->GetWeakRef(OT_CLOSURE));
+        } else if(!SQJIT_HAS_X64_NATIVE) return -1;
         for(SQUnsignedInteger n=0;n<c->_defaultvalues.size();++n) {
             const SQObjectPtr &v=c->_defaultvalues[n].val;
             if(sq_type(v)!=OT_NULL && !sq_isnumeric(v) && sq_type(v)!=OT_BOOL) return -1;
@@ -211,6 +226,7 @@ struct SQJitObjectPlan::Impl {
         if(base.kind==ARRAY) return Element(f,dst,base,key,&value);
         if(base.kind!=INSTANCE || key.kind!=LITERAL) return false;
         SQInteger field=Field(base.index,key.literal); if(field<0) return false;
+        if(base.index!=f.constructing) classes[objects[base.index].klass].mutated=true;
         Value &old=objects[base.index].fields[field];
         // A field created only in the body does not exist on the zero-trip
         // path. Existing loop objects must keep their incoming field layout;
@@ -218,21 +234,44 @@ struct SQJitObjectPlan::Impl {
         if(base.index<loop_entry_objects && old.kind!=value.kind)
             return Fail("virtual field layout changes across loop");
         if(value.kind==SCALAR) { if(!StoreScalar(old,value)) return false; }
-        else if(old.kind==LITERAL && sq_type(old.literal)==OT_NULL && value.kind==ARRAY) old=value;
+        else if(old.kind==LITERAL && sq_type(old.literal)==OT_NULL && (value.kind==ARRAY ||
+                (SQJIT_HAS_X64_NATIVE && value.kind==INSTANCE && base.index==f.constructing))) old=value;
         else return Fail("changing virtual object layout");
         return Copy(f,dst,value);
     }
+    bool PrepareRoot(const SQObjectPtr &key,Prepared &p) {
+#if SQJIT_HAS_X64_NATIVE
+        SQObjectPtr value;
+        if(_table(_weakref(root)->_obj)->GetRaw(key,value) && sq_type(value)==OT_NATIVECLOSURE) {
+            if(_nativeclosure(value)->_env || !(p.math=sqjit_math_spec(_nativeclosure(value)))) return false;
+            for(const auto &binding:numbers) if(_rawval(binding.key)==_rawval(key)) return true;
+            numbers.push_back({key,p.math->kind});
+            return true;
+        }
+#endif
+        Value klass;
+        if(!RootClass(key,klass)) return false;
+        p.klass=klass.index;
+        return true;
+    }
     bool Prepare(Frame &f,const SQInstruction &i) {
-        if(i._arg1<0 || i._arg1>=f.proto->_nliterals) return false;
-        SQObjectPtr key=f.proto->_literals[i._arg1];
-        Value source=f.values[i._arg2]; Prepared p={NULL,source,-1,false};
+        SQObjectPtr key;
+        if(i.op==_OP_PREPCALL) {
+            if(!SQJIT_HAS_X64_NATIVE || f.values[i._arg1].kind!=LITERAL) return false;
+            key=f.values[i._arg1].literal;
+        } else {
+            if(i._arg1<0 || i._arg1>=f.proto->_nliterals) return false;
+            key=f.proto->_literals[i._arg1];
+        }
+        if(sq_type(key)!=OT_STRING) return false;
+        Value source=f.values[i._arg2]; Prepared p={NULL,source,-1,false,NULL};
         if(source.kind==SCALAR && sq_type(key)==OT_STRING && scstrcmp(_stringval(key),_SC("tofloat"))==0) {
             p.conversion=true;
             SQInteger target=Register(f,i._arg0),receiver=Register(f,i._arg3);
             if(target<0 || receiver<0 || !Emit(_OP_PREPCALLK,target,Literal(key),source.index,receiver)) return false;
         }
         else if(source.kind==ROOT) {
-            Value klass; if(!RootClass(key,klass)) return false; p.klass=klass.index;
+            if(!PrepareRoot(key,p)) return false;
         }
         else if(source.kind==INSTANCE) {
             p.closure=MethodClosure(objects[source.index].klass,key);
@@ -240,9 +279,9 @@ struct SQJitObjectPlan::Impl {
                 // An unqualified global is resolved only after the instance.
                 SQObjectPtr shadow;
                 SQClass *c=Klass(objects[source.index].klass);
-                if(c->Get(key,shadow) || sq_type(c->_metamethods[MT_GET])!=OT_NULL ||
+                if(i._arg2!=0 || c->Get(key,shadow) || sq_type(c->_metamethods[MT_GET])!=OT_NULL ||
                     _table(shared->_instance_default_delegate)->Get(key,shadow)) return false;
-                Value klass; if(!RootClass(key,klass)) return false; p.klass=klass.index;
+                if(!PrepareRoot(key,p)) return false;
                 RootFallback fallback; fallback.klass=objects[source.index].klass; fallback.key=key;
                 bool found=false;
                 for(const RootFallback &old:root_fallbacks)
@@ -265,8 +304,20 @@ struct SQJitObjectPlan::Impl {
     bool Call(Frame &f,const SQInstruction &i) {
         Value callable=f.values[i._arg1];
         if(callable.kind!=CALL && callable.kind!=CLASS) return false;
-        Prepared p={NULL,Value(ROOT),-1,false};
+        Prepared p={NULL,Value(ROOT),-1,false,NULL};
         if(callable.kind==CALL) p=prepared[callable.index]; else p.klass=callable.index;
+#if SQJIT_HAS_X64_NATIVE
+        if(p.math) {
+            if(i._arg3!=p.math->nargs+1 || i._arg0==255) return false;
+            Value a=f.values[i._arg2+1], b=f.values[i._arg2+p.math->nargs];
+            SQInteger dst=Register(f,i._arg0);
+            if(a.kind!=SCALAR || b.kind!=SCALAR || dst<0 ||
+               !Emit(SQJIT_OP_MATH,dst,a.index,b.index,p.math->kind)) return false;
+            f.values[i._arg0]=Value(SCALAR,dst);
+            ++owner.calls_inlined;
+            return true;
+        }
+#endif
         if(p.conversion) {
             if(i._arg3!=1 || i._arg0==255) return false;
             SQInteger dst=Register(f,i._arg0);
@@ -280,10 +331,12 @@ struct SQJitObjectPlan::Impl {
             Value instance;
             if(!NewInstance(p.klass,instance)) return false;
             args[0]=instance;
-            SQClosure *ctor=_closure(_weakref(classes[p.klass].constructor)->_obj);
-            Value ignored;
-            if(!Inline(ctor,args,ignored,false)) return false;
-            ++owner.calls_inlined;
+            const auto &constructor=classes[p.klass].constructor;
+            if(sq_type(constructor)!=OT_NULL) {
+                Value ignored;
+                if(!Inline(_closure(_weakref(constructor)->_obj),args,ignored,false,instance.index)) return false;
+                ++owner.calls_inlined;
+            } else if(args.size()!=1) return false;
             return Copy(f,i._arg0,instance);
         }
         args[0]=p.self;
@@ -319,7 +372,26 @@ struct SQJitObjectPlan::Impl {
         f.values=header;
         return true;
     }
-    bool Inline(SQClosure *closure,const std::vector<Value> &arguments,Value &out,bool isroot) {
+    // A loop may start with an alias of a caller's point, then advance to
+    // fresh values. Give the induction variable independent field slots.
+    // Only scalar fields of classes with no post-construction writes qualify.
+    // Identity comparisons and escaping instances are not lowered here.
+    bool Snapshot(Value &v) {
+        const Object &source=objects[v.index];
+        if(objects.size()>=64 || source.kind!=INSTANCE) return false;
+        classes[source.klass].carried=true;
+        Object copy; copy.kind=INSTANCE; copy.klass=source.klass;
+        for(const auto &field:source.fields) {
+            Value dst;
+            if(!StoreScalar(dst,field)) return false;
+            copy.fields.push_back(dst);
+        }
+        v.index=objects.size();
+        objects.push_back(std::move(copy));
+        return true;
+    }
+    bool Inline(SQClosure *closure,const std::vector<Value> &arguments,Value &out,bool isroot,
+                SQInteger constructing=-1) {
         if(!closure || closure->_env || !closure->_root ||
             _rawval(closure->_root->_obj)!=_rawval(_weakref(root)->_obj)) return Fail("bound or foreign-root method");
         SQFunctionProto *p=closure->_function;
@@ -333,15 +405,28 @@ struct SQJitObjectPlan::Impl {
             if(analysis.facts[ip].writes.test(0)) return Fail("method replaces receiver");
             SQInteger target=analysis.facts[ip].target;
             if(target>=0 && target<=ip) {
-                if(!isroot || header>=0 || p->_instructions[ip].op!=_OP_JMP) return false;
+                if((!isroot && !SQJIT_HAS_X64_NATIVE) || header>=0 || p->_instructions[ip].op!=_OP_JMP) return false;
                 header=target; backedge=ip;
             }
         }
+        const SQInteger outer_loop=loop_entry_objects;
+        SQInteger test=header;
+        if(SQJIT_HAS_X64_NATIVE && header>=0 && p->_instructions[header].op==_OP_LOADINT) ++test;
+        if(test!=header && analysis.live_in[backedge+1].test(p->_instructions[header]._arg0)) return false;
+        if(header>=0 && (test>=backedge || p->_instructions[test].op!=_OP_JCMP ||
+           analysis.facts[test].target!=backedge+1)) return false;
         for(SQInteger ip=0;ip<p->_ninstructions;++ip) if(analysis.facts[ip].target>=0 && ip!=backedge) {
-            if(ip!=header || p->_instructions[ip].op!=_OP_JCMP || analysis.facts[ip].target!=backedge+1)
-                return Fail("object inlining supports straight-line methods and one counted loop");
+            if(ip==test) continue;
+            // Both arms assign one scalar literal to the same destination.
+            // No virtual field or alias may change on either path.
+            if(!SQJIT_HAS_X64_NATIVE || ip+4>=p->_ninstructions || p->_instructions[ip].op!=_OP_JCMP ||
+               analysis.facts[ip].target!=ip+3 || p->_instructions[ip+1].op!=_OP_LOAD ||
+               p->_instructions[ip+2].op!=_OP_JMP || analysis.facts[ip+2].target!=ip+4 ||
+               p->_instructions[ip+3].op!=_OP_LOAD || p->_instructions[ip+1]._arg0!=p->_instructions[ip+3]._arg0)
+                return Fail("object inlining requires a counted loop or a scalar selection");
+            ip+=3;
         }
-        Frame f; f.proto=p; f.root=isroot; f.values.resize(p->_stacksize); f.registers.resize(p->_stacksize,-1);
+        Frame f; f.proto=p; f.constructing=constructing; f.values.resize(p->_stacksize); f.registers.resize(p->_stacksize,-1);
         if(isroot) for(SQInteger n=0;n<p->_nparameters;++n) f.registers[n]=n;
         for(SQInteger n=0;n<p->_nparameters;++n) {
             if(n<(SQInteger)arguments.size()) { if(!Copy(f,n,arguments[n])) return false; }
@@ -354,14 +439,18 @@ struct SQJitObjectPlan::Impl {
             if(++visits>4096) return Fail("object inlining work limit");
             const SQInstruction &i=p->_instructions[ip];
             if(ip==header) {
+                for(SQInteger n=0;n<p->_stacksize;++n) if(analysis.loop_written[ip].test(n)) {
+                    f.values[n].constant=false;
+                    if(!isroot && analysis.live_in[ip].test(n) && f.values[n].kind==INSTANCE &&
+                       !Snapshot(f.values[n])) return false;
+                }
                 loop_entry_objects=objects.size();
-                for(SQInteger n=0;n<p->_stacksize;++n) if(analysis.loop_written[ip].test(n)) f.values[n].constant=false;
                 for(Object &o:objects) for(Value &v:o.fields) v.constant=false;
                 header_values=f.values; header_offset=code.size();
             }
             if(ip==backedge+1 && exit_jump>=0) {
                 code[exit_jump]._arg1=code.size()-exit_jump-1;
-                loop_entry_objects=-1;
+                loop_entry_objects=outer_loop;
             }
             switch(i.op) {
             case _OP_LINE: break;
@@ -379,7 +468,7 @@ struct SQJitObjectPlan::Impl {
                 if(!Copy(f,i._arg0,f.values[i._arg1]) || !Copy(f,i._arg2,f.values[i._arg3])) return false;
                 break;
             case _OP_LOADROOT: f.values[i._arg0]=Value(ROOT); break;
-            case _OP_PREPCALLK: if(!Prepare(f,i)) return Fail("unsupported inlined receiver or callee"); break;
+            case _OP_PREPCALL: case _OP_PREPCALLK: if(!Prepare(f,i)) return Fail("unsupported inlined receiver or callee"); break;
             case _OP_CALL: case _OP_TAILCALL: if(!Call(f,i)) return false; break;
             case _OP_GETK: { Value key(LITERAL); key.literal=p->_literals[i._arg1]; if(!Get(f,i._arg0,f.values[i._arg2],key)) return false; break; }
             case _OP_GET: if(!Get(f,i._arg0,f.values[i._arg1],f.values[i._arg2])) return false; break;
@@ -397,6 +486,29 @@ struct SQJitObjectPlan::Impl {
                 Value field; if(!StoreScalar(field,v)) return false;
                 objects[a.index].fields.push_back(field); break;
             }
+#if SQJIT_HAS_X64_NATIVE
+            case _OP_COMPARITH: {
+                Value obj=f.values[(uint32_t)i._arg1>>16], key=f.values[i._arg2], rhs=f.values[i._arg1&0xffff];
+                if(obj.kind!=INSTANCE || key.kind!=LITERAL || rhs.kind!=SCALAR ||
+                    (i._arg3!='+' && i._arg3!='-' && i._arg3!='*')) return false;
+                SQInteger field=Field(obj.index,key.literal); if(field<0) return false;
+                if(obj.index!=f.constructing) classes[objects[obj.index].klass].mutated=true;
+                Value &lhs=objects[obj.index].fields[field];
+                if(lhs.kind!=SCALAR || !Emit(i._arg3=='+'?_OP_ADD:i._arg3=='-'?_OP_SUB:_OP_MUL,
+                    lhs.index,rhs.index,lhs.index)) return false;
+                lhs.constant=false;
+                if(!Copy(f,i._arg0,lhs)) return false;
+                break;
+            }
+            case _OP_BITW: {
+                Value left=f.values[i._arg2],right=f.values[i._arg1];
+                SQInteger reg=Register(f,i._arg0);
+                if(left.kind!=SCALAR || right.kind!=SCALAR || reg<0 ||
+                   !Emit(_OP_BITW,reg,right.index,left.index,i._arg3)) return false;
+                f.values[i._arg0]=Value(SCALAR,reg);
+                break;
+            }
+#endif
             case _OP_ADD: case _OP_SUB: case _OP_MUL: case _OP_DIV: case _OP_MOD: {
                 Value left=f.values[i._arg2],right=f.values[i._arg1];
                 if(left.kind==INSTANCE) {
@@ -429,7 +541,18 @@ struct SQJitObjectPlan::Impl {
             }
             case _OP_JCMP: {
                 Value left=f.values[i._arg2],right=f.values[i._arg0];
-                if(left.kind!=SCALAR || right.kind!=SCALAR || ip!=header) return false;
+                if(left.kind!=SCALAR || right.kind!=SCALAR) return false;
+                if(ip!=test) {
+                    const auto &a=p->_instructions[ip+1], &b=p->_instructions[ip+3];
+                    if(a._arg1<0 || a._arg1>=p->_nliterals || b._arg1<0 || b._arg1>=p->_nliterals) return false;
+                    const auto &yes=p->_literals[a._arg1], &no=p->_literals[b._arg1];
+                    if(!sq_isnumeric(yes) || sq_type(yes)!=sq_type(no) ||
+                       !Emit(_OP_JCMP,right.index,2,left.index,i._arg3) ||
+                       !Load(f,a._arg0,yes) || !Emit(_OP_JMP,0,1) || !Load(f,b._arg0,no)) return false;
+                    f.values[a._arg0].constant=false;
+                    ip+=3;
+                    break;
+                }
                 exit_jump=code.size(); if(!Emit(_OP_JCMP,right.index,0,left.index,i._arg3)) return false; break;
             }
             case _OP_JMP:
@@ -444,6 +567,7 @@ struct SQJitObjectPlan::Impl {
         }
         if(!returned) return false;
         for(SQInteger r:f.registers) if(r>=parameters) used.reset(r);
+        loop_entry_objects=outer_loop;
         --depth; return true;
     }
 };
@@ -469,6 +593,20 @@ bool SQJitObjectPlan::Build(SQFunctionProto *proto,SQObjectPtr *entry,SQClosure 
     Impl::Value result;
     if(!impl->Inline(closure,args,result,true) || !allocations_removed || !calls_inlined ||
         result.kind!=Impl::SCALAR || !impl->Emit(_OP_RETURN,1,result.index)) return false;
+    for(const auto &klass:impl->classes) if(klass.carried && klass.mutated)
+        return impl->Fail("loop-carried value has observable writes");
+#if SQJIT_HAS_X64_NATIVE
+    sqjit_x64_simplify_object_copies(impl->code,impl->slots);
+    for(SQInteger ip=0;ip<proto->_ninstructions;++ip) {
+        const auto &i=proto->_instructions[ip];
+        if(i.op==_OP_PREPCALLK || i.op==_OP_PREPCALL || i.op==_OP_JCMP) {
+            clear_temporary=true;
+            break;
+        }
+        SQInteger target;
+        if(!sq_bytecode_fallthrough(i) || sq_bytecode_branch_target(i,ip,target)) break;
+    }
+#endif
     SQFunctionProto *p=SQFunctionProto::Create(proto->_sharedstate,impl->code.size(),impl->literals.size(),
         proto->_nparameters,0,0,0,0,0);
     if(!p) return false;
@@ -484,8 +622,31 @@ bool SQJitObjectPlan::Build(SQFunctionProto *proto,SQObjectPtr *entry,SQClosure 
 }
 SQFunctionProto *SQJitObjectPlan::Lowered() const
 { return sq_type(impl->lowered)==OT_FUNCPROTO?_funcproto(impl->lowered):NULL; }
+#if SQJIT_HAS_X64_NATIVE
+bool SQJitObjectPlan::BuildExpanded(SQFunctionProto *proto, SQObjectPtr *entry, SQClosure *closure)
+{
+    impl->expanded.reset(new SQJitX64ScalarPlan());
+    if(!impl->expanded->Build(proto, entry, closure, impl->lowered, allocations_removed, calls_inlined)) {
+        retryable = impl->expanded->retry;
+        return false;
+    }
+    clear_temporary = impl->expanded->replaces_temporary;
+    body._caught_output = impl->expanded->catches;
+    return true;
+}
+#endif
 bool SQJitObjectPlan::Guard(SQObjectPtr *entry,SQClosure *closure) const
 {
+#if SQJIT_HAS_X64_NATIVE
+    if(impl->expanded) return impl->expanded->Guard(entry, closure);
+    if(!closure || closure->_env) return false;
+    auto &ctx=sqjit_context(closure->_function->_sharedstate);
+    auto *vm=ctx.active_vm;
+    if(vm && ISREFCOUNTED(sq_type(vm->temp_reg)) &&
+       (!clear_temporary || ctx.active_logs || !SQJitWriteLog::CanReleaseInContext(ctx,vm->temp_reg))) return false;
+    if(!impl->numbers.empty() && (sq_type(entry[0])!=OT_TABLE || (_mm_getcsr() & 0xffc0)!=0x1f80 ||
+        !sqjit_x64_numbers_match(impl->numbers,entry,closure))) return false;
+#endif
     const SQObject &root=_weakref(impl->root)->_obj;
     if(sq_type(root)!=OT_TABLE || sq_type(entry[0])!=OT_TABLE || _table(entry[0])!=_table(root) ||
         !closure->_root || _rawval(closure->_root->_obj)!=_rawval(root)) return false;
@@ -499,12 +660,14 @@ bool SQJitObjectPlan::Guard(SQObjectPtr *entry,SQClosure *closure) const
         if(sq_type(object)!=OT_CLASS) return false;
         SQClass *klass=_class(object); SQObjectPtr constructor;
         if(!klass->_locked || klass->_base || klass->_udsize || klass->_hook || klass->_typetag ||
-            !klass->GetConstructor(constructor) || sq_type(constructor)!=OT_CLOSURE ||
-            _rawval(constructor)!=_rawval(_weakref(c.constructor)->_obj) ||
             klass->_defaultvalues.size()!=c.defaults.size()) return false;
-        SQClosure *ctor=_closure(constructor);
-        if(ctor->_env || !ctor->_root || sq_type(ctor->_root->_obj)!=OT_TABLE ||
-            _rawval(ctor->_root->_obj)!=_rawval(root)) return false;
+        if(klass->GetConstructor(constructor)) {
+            if(sq_type(c.constructor)==OT_NULL || sq_type(constructor)!=OT_CLOSURE ||
+               _rawval(constructor)!=_rawval(_weakref(c.constructor)->_obj)) return false;
+            SQClosure *ctor=_closure(constructor);
+            if(ctor->_env || !ctor->_root || sq_type(ctor->_root->_obj)!=OT_TABLE ||
+                _rawval(ctor->_root->_obj)!=_rawval(root)) return false;
+        } else if(sq_type(c.constructor)!=OT_NULL) return false;
         for(size_t n=0;n<c.defaults.size();++n) {
             const SQObjectPtr &value=klass->_defaultvalues[n].val;
             if(sq_type(value)!=sq_type(c.defaults[n]) || _rawval(value)!=_rawval(c.defaults[n])) return false;
@@ -539,5 +702,25 @@ SQInteger sqjit_object_plan_entry(SQObjectPtr *stack,SQObjectPtr *out,SQClosure 
     SQJitNative *native=closure->_function->_jit->_entry;
     SQJitObjectPlan *plan=native->_object_plan;
     if(!plan || !plan->Guard(stack,closure)) return SQ_JIT_NATIVE_GUARD_FAILED;
-    return ((SQJitNativeObjectFn)plan->body._code.Entry())(stack,out,closure);
+#if SQJIT_HAS_X64_NATIVE
+    if(plan->body._caught_output) {
+        SQObjectPtr results[2];
+        SQInteger status = ((SQJitNativeObjectFn)plan->body._code.Entry())(stack,results,closure);
+        if(status == SQ_JIT_NATIVE_RETURNED) {
+            SQVM *vm = sqjit_context(closure->_function->_sharedstate).active_vm;
+            if(sq_type(results[1]) != OT_NULL) vm->_lasterror = results[1];
+            if(plan->clear_temporary) vm->temp_reg.Null();
+            *out = results[0];
+        }
+        return status;
+    }
+#endif
+    SQInteger status = ((SQJitNativeObjectFn)plan->body._code.Entry())(stack,out,closure);
+#if SQJIT_HAS_X64_NATIVE
+    if(status == SQ_JIT_NATIVE_RETURNED && plan->clear_temporary) {
+        SQVM *vm = sqjit_context(closure->_function->_sharedstate).active_vm;
+        if(vm) vm->temp_reg.Null();
+    }
+#endif
+    return status;
 }

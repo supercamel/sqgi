@@ -6,7 +6,7 @@
 
 // No delegation, weakref dereference, allocation or user callback. Callers
 // must not retain this address across structural mutations or callbacks.
-static inline SQObjectPtr *sq_member_raw_slot(const SQObjectPtr &owner, const SQObjectPtr &key)
+static inline SQObjectPtr *sq_member_raw_slot(const SQObjectPtr &owner, const SQObject &key)
 {
     if(sq_type(owner) == OT_TABLE) return _table(owner)->GetRawSlot(key);
     if(sq_type(owner) != OT_INSTANCE) return NULL;

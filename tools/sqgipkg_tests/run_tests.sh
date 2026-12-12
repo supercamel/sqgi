@@ -317,6 +317,11 @@ APPIMAGE="${OUT_DIR}/Squrl.AppImage"
 
 assert_executable "${APPIMAGETOOL}"
 assert_executable "${APPDIR}/AppRun"
+python3 - "${APPDIR}/squrl.png" <<'PY_ICON'
+from pathlib import Path
+import sys
+assert Path(sys.argv[1]).read_bytes().startswith(b"\x89PNG\r\n\x1a\n")
+PY_ICON
 assert_executable "${APPIMAGE}"
 assert_elf_arch "${APPIMAGE}" "${HOST_APPIMAGE_ARCH}"
 assert_appdir_elf_arches "${APPDIR}" "${HOST_APPIMAGE_ARCH}"
@@ -1024,8 +1029,8 @@ assert_contains "${WIN_NSIS_OUT}/WinSqurl.nsi" "!include MUI2.nsh"
 assert_contains "${WIN_NSIS_OUT}/WinSqurl.nsi" "!insertmacro MUI_PAGE_WELCOME"
 assert_contains "${WIN_NSIS_OUT}/WinSqurl.nsi" "!insertmacro MUI_PAGE_DIRECTORY"
 assert_contains "${WIN_NSIS_OUT}/WinSqurl.nsi" "!insertmacro MUI_PAGE_FINISH"
-assert_contains "${WIN_NSIS_OUT}/WinSqurl.nsi" "File /r"
-assert_contains "${WIN_NSIS_OUT}/WinSqurl.nsi" "WinSqurl/*"
+assert_contains "${WIN_NSIS_OUT}/WinSqurl.nsi" 'File "/oname=WinSqurl.exe"'
+assert_contains "${WIN_NSIS_OUT}/WinSqurl.nsi" 'Delete "$INSTDIR\WinSqurl.exe"'
 assert_contains "${WIN_NSIS_OUT}/WinSqurl.nsi" "CreateShortcut"
 assert_contains "${WIN_NSIS_OUT}/WinSqurl.nsi" "WinSqurl.exe"
 assert_not_contains "${WIN_NSIS_OUT}/WinSqurl.nsi" "WinSqurl.vbs"

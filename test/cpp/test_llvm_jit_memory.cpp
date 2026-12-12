@@ -2,6 +2,8 @@
 #include <llvm-c/Core.h>
 #include <llvm-c/IRReader.h>
 #include <llvm-c/Target.h>
+#include <atomic>
+#include <thread>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -132,7 +134,37 @@ define double @entry_float(double %n) uwtable {
     return jit;
 }
 
-int main() {
+static void concurrent_passes() {
+    std::atomic<unsigned> ready{0};
+    std::vector<std::thread> workers;
+    for(unsigned i = 0; i < 4; ++i) {
+        workers.emplace_back([&, i] {
+            sqgi_llvm::ModuleBuilder ir("concurrent-passes");
+            auto word = LLVMInt64TypeInContext(ir.c);
+            auto fn = LLVMAddFunction(ir.module, "identity", LLVMFunctionType(word, &word, 1, false));
+            auto block = LLVMAppendBasicBlockInContext(ir.c, fn, "entry");
+            LLVMPositionBuilderAtEnd(ir.b, block);
+            auto slot = LLVMBuildAlloca(ir.b, word, "slot");
+            auto argument = LLVMGetParam(fn, 0);
+            LLVMBuildStore(ir.b, argument, slot);
+            LLVMBuildRet(ir.b, LLVMBuildLoad2(ir.b, word, slot, "value"));
+
+            ++ready;
+            while(ready.load() != 4) std::this_thread::yield();
+            checked(i % 2 ? sqgi_llvm::run_o1_passes(ir.module) : sqgi_llvm::run_o2_passes(ir.module));
+            auto result = LLVMGetFirstInstruction(block);
+            check(LLVMGetInstructionOpcode(result) == LLVMRet && LLVMGetOperand(result, 0) == argument,
+                  "each concurrent pass pipeline must promote its own stack slot");
+        });
+    }
+    for(auto &worker : workers) worker.join();
+}
+
+int main(int argc, char **argv) {
+    if(argc == 2 && std::strcmp(argv[1], "--concurrent-passes") == 0) {
+        concurrent_passes();
+        return 0;
+    }
     check(!LLVMInitializeNativeTarget() && !LLVMInitializeNativeAsmPrinter(), "LLVM native target unavailable");
     // Keep some objects live while repeatedly removing/replacing others. This
     // creates address-space holes that exposed LLVM 18's default allocator bug.

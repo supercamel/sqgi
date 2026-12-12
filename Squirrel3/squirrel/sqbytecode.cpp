@@ -34,8 +34,18 @@ SQBytecodeFacts sq_bytecode_facts(const SQInstruction &i, SQInteger ip, SQIntege
     const unsigned dynamic = SQ_BC_THROW | SQ_BC_CALL | SQ_BC_ALLOCATE;
     switch(i.op) {
     case _OP_LINE: case _OP_JMP: case _OP_POPTRAP: break;
+    case SQJIT_OP_CAUGHT: read(i._arg0); break;
     case SQJIT_OP_TOFLOAT: read(i._arg1); write(i._arg0); break;
     case SQJIT_OP_MATH: read(i._arg1); read(i._arg2); write(i._arg0); break;
+    case SQJIT_OP_CELL_GET: case SQJIT_OP_CELL_SET:
+        if(!i._arg3 || i._arg2+i._arg3>slots) { f.valid=false; break; }
+        read(i._arg1);
+        if(i.op==SQJIT_OP_CELL_GET) write(i._arg0); else read(i._arg0);
+        for(SQInteger n=i._arg2;n<i._arg2+i._arg3;++n) {
+            read(n);
+            if(i.op==SQJIT_OP_CELL_SET) write(n);
+        }
+        break;
     case SQJIT_OP_VECTOR_APPEND: read(i._arg1); write(i._arg0); break;
     case SQJIT_OP_VECTOR_GET: if(!i._arg3)read(i._arg1); write(i._arg0); break;
     case SQJIT_OP_VECTOR_LEN: write(i._arg0); break;
@@ -141,7 +151,8 @@ SQBytecodeFacts sq_bytecode_facts(const SQInstruction &i, SQInteger ip, SQIntege
     default: f.valid = false; break;
     }
     f.kills = f.writes;
-    if(i.op == _OP_AND || i.op == _OP_OR || i.op == _OP_FOREACH || i.op == _OP_PUSHTRAP) f.kills.reset();
+    if(i.op == _OP_AND || i.op == _OP_OR || i.op == _OP_FOREACH || i.op == _OP_PUSHTRAP ||
+       i.op == SQJIT_OP_CELL_SET) f.kills.reset();
     if(f.writes.any()) f.effects |= SQ_BC_RELEASE;
     return f;
 }

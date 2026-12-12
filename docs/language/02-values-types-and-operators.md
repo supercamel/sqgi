@@ -75,6 +75,8 @@ Three rules to follow:
 
 **Note on division**: if *both* operands are integers, the result is also an integer (truncated toward zero). To force float division, write at least one operand as a float: `7 / 2.0` gives `3.5`.
 
+Integer shifts use the low six bits of the shift count. For example, `1 << 64` produces `1` and `1 << -1` sets bit 63. The `>>` operator extends the sign bit and `>>>` fills with zeros.
+
 Increment and decrement operators exist, postfix only:
 
 ```squirrel

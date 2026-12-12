@@ -97,7 +97,7 @@ static inline bool sq_member_cache_fill(SQMemberCache *cache,
             return false;
         }
         if(cache) {
-            cache->_owner.Null();
+            cache->SetOwner(NULL);
             cache->_kind = SQ_MEMBER_CACHE_TABLE_SLOT;
             cache->_index = index;
         }
@@ -109,7 +109,7 @@ static inline bool sq_member_cache_fill(SQMemberCache *cache,
             return false;
         }
         if(cache) {
-            cache->_owner.Null();
+            cache->SetOwner(NULL);
             cache->_kind = SQ_MEMBER_CACHE_STRING_DELEGATE_SLOT;
             cache->_index = index;
         }
@@ -121,7 +121,7 @@ static inline bool sq_member_cache_fill(SQMemberCache *cache,
             return false;
         }
         if(cache) {
-            cache->_owner.Null();
+            cache->SetOwner(NULL);
             cache->_kind = SQ_MEMBER_CACHE_NUMBER_DELEGATE_SLOT;
             cache->_index = index;
         }
@@ -133,7 +133,7 @@ static inline bool sq_member_cache_fill(SQMemberCache *cache,
             return false;
         }
         if(cache) {
-            cache->_owner.Null();
+            cache->SetOwner(NULL);
             cache->_kind = SQ_MEMBER_CACHE_ARRAY_DELEGATE_SLOT;
             cache->_index = index;
         }
@@ -156,7 +156,7 @@ static inline bool sq_member_cache_fill(SQMemberCache *cache,
         dest = instance ? _realval(_instance(self)->_values[member_idx]) :
             _realval(klass->_defaultvalues[member_idx].val);
         if(cache) {
-            cache->_owner = klass;
+            cache->SetOwner(klass);
             cache->_kind = instance ? SQ_MEMBER_CACHE_INSTANCE_FIELD :
                 SQ_MEMBER_CACHE_CLASS_FIELD;
             cache->_index = member_idx;
@@ -169,7 +169,7 @@ static inline bool sq_member_cache_fill(SQMemberCache *cache,
     }
     dest = klass->_methods[member_idx].val;
     if(cache) {
-        cache->_owner = klass;
+        cache->SetOwner(klass);
         cache->_kind = instance ? SQ_MEMBER_CACHE_INSTANCE_METHOD :
             SQ_MEMBER_CACHE_CLASS_METHOD;
         cache->_index = member_idx;

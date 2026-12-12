@@ -1,4 +1,14 @@
 {
+  "sets": {
+    "classic": ["core", "extended"],
+    "prior": ["core", "extended", "steps"],
+    "records104": ["core", "extended", "steps", "records"],
+    "indexed106": ["core", "extended", "steps", "records", "indexed"],
+    "trees108": ["core", "extended", "steps", "records", "indexed", "trees"],
+    "graphs110": ["core", "extended", "steps", "records", "indexed", "trees", "graphs"],
+    "pools112": ["core", "extended", "steps", "records", "indexed", "trees", "graphs", "pools"],
+    "keys114": ["core", "extended", "steps", "records", "indexed", "trees", "graphs", "pools", "keys"]
+  },
   "cases": [
     {
       "name": "direct_call",
@@ -34,6 +44,7 @@
     },
     {
       "name": "vector",
+      "cpp": "vector_kernel",
       "scale": 1,
       "check_n": 120,
       "expected": 0.021712587807413163,
@@ -605,6 +616,388 @@
       "scale": 1,
       "check_n": 200,
       "expected": 75131,
+      "epsilon": 0,
+      "float": false
+    },
+    {
+      "name": "pointer_chase",
+      "group": "extended",
+      "scale": 4,
+      "check_n": 4097,
+      "expected": 67559871,
+      "epsilon": 0,
+      "float": false
+    },
+    {
+      "name": "sparse_matvec",
+      "group": "extended",
+      "scale": 1,
+      "check_n": 1041,
+      "expected": 3031.171875,
+      "epsilon": 1e-10,
+      "float": true
+    },
+    {
+      "name": "window_distinct",
+      "group": "extended",
+      "scale": 1,
+      "check_n": 3073,
+      "expected": 2135882,
+      "epsilon": 0,
+      "float": false
+    },
+    {
+      "name": "heat_stencil",
+      "group": "extended",
+      "scale": 1,
+      "check_n": 513,
+      "expected": 130242.23689730652,
+      "epsilon": 1e-10,
+      "float": true
+    },
+    {
+      "name": "word_freq_index",
+      "group": "extended",
+      "scale": 1,
+      "check_n": 1031,
+      "expected": 18263,
+      "epsilon": 0,
+      "float": false
+    },
+    {
+      "name": "csv_quoted",
+      "group": "extended",
+      "scale": 1,
+      "check_n": 513,
+      "expected": 706292,
+      "epsilon": 0,
+      "float": false
+    },
+    {
+      "name": "varint_delta",
+      "group": "extended",
+      "scale": 1,
+      "check_n": 513,
+      "expected": 786165650,
+      "epsilon": 0,
+      "float": false
+    },
+    {
+      "name": "path_normalize",
+      "group": "extended",
+      "scale": 1,
+      "check_n": 513,
+      "expected": 160686,
+      "epsilon": 0,
+      "float": false
+    },
+    {
+      "name": "record_shapes",
+      "group": "extended",
+      "scale": 1,
+      "check_n": 513,
+      "expected": 252163,
+      "epsilon": 0,
+      "float": false
+    },
+    {
+      "name": "mixed_samples",
+      "group": "extended",
+      "scale": 1,
+      "check_n": 513,
+      "expected": 53454.75,
+      "epsilon": 1e-10,
+      "float": true
+    },
+    {
+      "name": "closure_pipeline",
+      "group": "extended",
+      "scale": 1,
+      "check_n": 513,
+      "expected": 1031282,
+      "epsilon": 0,
+      "float": false
+    },
+    {
+      "name": "undo_history",
+      "group": "extended",
+      "scale": 1,
+      "check_n": 513,
+      "expected": 16118720,
+      "epsilon": 0,
+      "float": false
+    },
+    {
+      "name": "union_find",
+      "group": "extended",
+      "scale": 1,
+      "check_n": 1187,
+      "expected": 674833,
+      "epsilon": 0,
+      "float": false
+    },
+    {
+      "name": "timer_heap",
+      "group": "extended",
+      "scale": 1,
+      "check_n": 513,
+      "expected": 2770753,
+      "epsilon": 0,
+      "float": false
+    },
+    {
+      "name": "spatial_grid",
+      "group": "extended",
+      "scale": 1,
+      "check_n": 513,
+      "expected": 25993,
+      "epsilon": 0,
+      "float": false
+    },
+    {
+      "name": "sheet_recalc",
+      "group": "extended",
+      "scale": 1,
+      "check_n": 513,
+      "expected": 8132952,
+      "epsilon": 0,
+      "float": false
+    },
+    {
+      "name": "stereo_dynamics",
+      "group": "steps",
+      "trace_method": "renderStereo",
+      "scale": 1,
+      "check_n": 513,
+      "expected": 349.3314242142206,
+      "epsilon": 1e-10,
+      "float": true
+    },
+    {
+      "name": "brush_history",
+      "group": "steps",
+      "trace_method": "sampleBrush",
+      "scale": 1,
+      "check_n": 513,
+      "expected": 2008.6783855372378,
+      "epsilon": 1e-10,
+      "float": true
+    },
+    {
+      "name": "sensor_bank",
+      "group": "steps",
+      "trace_method": "scanChannels",
+      "scale": 1,
+      "check_n": 513,
+      "expected": 2469.6865623304366,
+      "epsilon": 1e-10,
+      "float": true
+    },
+    {
+      "name": "tariff_switch",
+      "group": "steps",
+      "trace_method": "chargeUsage",
+      "scale": 1,
+      "check_n": 513,
+      "expected": 3571.3125,
+      "epsilon": 1e-10,
+      "float": true
+    },
+    {
+      "name": "curve_length",
+      "group": "steps",
+      "trace_method": "measureArc",
+      "scale": 1,
+      "check_n": 513,
+      "expected": 4763.966013776859,
+      "epsilon": 1e-10,
+      "float": true
+    },
+    {
+      "name": "spring_ring",
+      "group": "steps",
+      "trace_method": "coupleNodes",
+      "scale": 1,
+      "check_n": 513,
+      "expected": 64.38361040972781,
+      "epsilon": 1e-10,
+      "float": true
+    },
+    {
+      "name": "kinematic_arm",
+      "group": "steps",
+      "trace_method": "stepPose",
+      "scale": 1,
+      "check_n": 513,
+      "expected": 2079.9066278869745,
+      "epsilon": 1e-10,
+      "float": true
+    },
+    {
+      "name": "parcel_batches",
+      "group": "steps",
+      "trace_method": "packBatch",
+      "scale": 1,
+      "check_n": 513,
+      "expected": 7343.90234375,
+      "epsilon": 1e-10,
+      "float": true
+    },
+    {
+      "name": "drift_monitor",
+      "group": "steps",
+      "trace_method": null,
+      "scale": 1,
+      "check_n": 513,
+      "expected": 426.5287952583105,
+      "epsilon": 1e-10,
+      "float": true
+    },
+    {
+      "name": "ray_reflect",
+      "group": "steps",
+      "trace_method": "reflectRay",
+      "scale": 1,
+      "check_n": 513,
+      "expected": -1140.2127265107977,
+      "epsilon": 1e-10,
+      "float": true
+    },
+    {
+      "name": "histogram_decay",
+      "group": "records",
+      "native_loop": "accumulate_bins",
+      "scale": 1,
+      "check_n": 513,
+      "expected": 13950,
+      "epsilon": 0,
+      "float": false
+    },
+    {
+      "name": "phase_wheel",
+      "group": "records",
+      "native_loop": "drive_voices",
+      "scale": 1,
+      "check_n": 513,
+      "expected": 357082749,
+      "epsilon": 0,
+      "float": false
+    },
+    {
+      "name": "quota_refill",
+      "group": "indexed",
+      "native_loop": "refill_rows",
+      "scale": 1,
+      "check_n": 513,
+      "expected": 228454,
+      "epsilon": 0,
+      "float": false
+    },
+    {
+      "name": "bin_transfer",
+      "group": "indexed",
+      "native_loop": "transfer_units",
+      "scale": 1,
+      "check_n": 513,
+      "expected": 554962,
+      "epsilon": 0,
+      "float": false
+    },
+    {
+      "name": "signal_path",
+      "group": "trees",
+      "native_loop": "mix_signals",
+      "scale": 1,
+      "check_n": 513,
+      "expected": 5525404,
+      "epsilon": 0,
+      "float": false
+    },
+    {
+      "name": "shared_meters",
+      "group": "trees",
+      "native_loop": "poll_meters",
+      "scale": 1,
+      "check_n": 513,
+      "expected": 65598084,
+      "epsilon": 0,
+      "float": false
+    },
+    {
+      "name": "decision_dag",
+      "group": "graphs",
+      "native_loop": "classify_values",
+      "scale": 1,
+      "check_n": 513,
+      "expected": 531470,
+      "epsilon": 0,
+      "float": false
+    },
+    {
+      "name": "job_splice",
+      "group": "graphs",
+      "native_loop": "share_slices",
+      "scale": 1,
+      "check_n": 513,
+      "expected": 121380,
+      "epsilon": 0,
+      "float": false
+    },
+    {
+      "name": "envelope_bank",
+      "group": "pools",
+      "native_loop": "monitor_levels",
+      "scale": 1,
+      "check_n": 513,
+      "expected": 330.03470785060915,
+      "epsilon": 1e-09,
+      "float": true
+    },
+    {
+      "name": "stock_blend",
+      "group": "pools",
+      "native_loop": "value_sales",
+      "scale": 1,
+      "check_n": 513,
+      "expected": 10288.587317233456,
+      "epsilon": 1e-09,
+      "float": true
+    },
+    {
+      "name": "trigram_rank",
+      "group": "keys",
+      "scale": 1,
+      "check_n": 4099,
+      "expected": 8302353,
+      "epsilon": 0,
+      "float": false
+    },
+    {
+      "name": "session_expiry",
+      "group": "keys",
+      "scale": 1,
+      "check_n": 4099,
+      "expected": 99410,
+      "epsilon": 0,
+      "float": false
+    },
+    {
+      "name": "shock_absorber",
+      "group": "cycles",
+      "native_loop": "run_absorber",
+      "scale": 1,
+      "check_n": 4099,
+      "expected": 329340.89834173716,
+      "epsilon": 1e-09,
+      "float": true
+    },
+    {
+      "name": "cycle_offsets",
+      "group": "cycles",
+      "native_loop": "score_cycle",
+      "scale": 1,
+      "check_n": 4099,
+      "expected": 1163700,
       "epsilon": 0,
       "float": false
     }

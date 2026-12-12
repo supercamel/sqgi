@@ -183,6 +183,8 @@ static SQInteger base_assert(HSQUIRRELVM v)
     return 0;
 }
 
+SQFUNCTION sq_native_base_assert() { return base_assert; }
+
 static SQInteger get_slice_params(HSQUIRRELVM v,SQInteger &sidx,SQInteger &eidx,SQObjectPtr &o)
 {
     SQInteger top = sq_gettop(v);
@@ -501,6 +503,9 @@ static SQInteger default_delegate_tofloat(HSQUIRRELVM v)
 #ifdef SQ_ENABLE_JIT
 SQFUNCTION sq_native_number_tofloat() { return default_delegate_tofloat; }
 #endif
+
+static SQInteger default_delegate_tointeger(HSQUIRRELVM v);
+SQFUNCTION sq_native_number_tointeger() { return default_delegate_tointeger; }
 
 static SQInteger default_delegate_tointeger(HSQUIRRELVM v)
 {
@@ -1015,35 +1020,35 @@ static SQInteger array_find(HSQUIRRELVM v)
 }
 
 
-static bool _sort_compare(HSQUIRRELVM v, SQArray *arr, SQObjectPtr &a,SQObjectPtr &b,SQInteger func,SQInteger &ret)
+static bool _sort_compare(HSQUIRRELVM v, SQArray *arr, SQObjectPtr &a, SQObjectPtr &b, SQInteger func, SQInteger &ret)
 {
-    if(func < 0) {
-        if(!v->ObjCmp(a,b,ret)) return false;
+    if(func < 0) return v->ObjCmp(a, b, ret);
+
+    // Stage the callback directly in the same owning VM slots used by sq_call.
+    const SQInteger top = sq_gettop(v);
+    v->_stack[v->_top++] = stack_get(v, func);
+    v->_stack[v->_top++] = v->_roottable;
+    v->_stack[v->_top++] = a;
+    v->_stack[v->_top++] = b;
+    SQObjectPtr *values = arr->_values._vals;
+    const SQUnsignedInteger size = arr->_values.size();
+    if(SQ_FAILED(sq_call(v, 3, SQTrue, SQFalse))) {
+        if(!sq_isstring(v->_lasterror)) v->Raise_Error(_SC("compare func failed"));
+        return false;
     }
-    else {
-        SQInteger top = sq_gettop(v);
-        sq_push(v, func);
-        sq_pushroottable(v);
-        v->Push(a);
-        v->Push(b);
-		SQObjectPtr *valptr = arr->_values._vals;
-		SQUnsignedInteger precallsize = arr->_values.size();
-        if(SQ_FAILED(sq_call(v, 3, SQTrue, SQFalse))) {
-            if(!sq_isstring( v->_lasterror))
-                v->Raise_Error(_SC("compare func failed"));
-            return false;
-        }
-		if(SQ_FAILED(sq_getinteger(v, -1, &ret))) {
-            v->Raise_Error(_SC("numeric value expected as return value of the compare function"));
-            return false;
-        }
-		if (precallsize != arr->_values.size() || valptr != arr->_values._vals) {
-			v->Raise_Error(_SC("array resized during sort operation"));
-			return false;
-		}
-        sq_settop(v, top);
-        return true;
+    const SQObjectPtr &result = v->_stack[v->_top - 1];
+    if(sq_type(result) == OT_INTEGER) ret = _integer(result);
+    else if(SQ_FAILED(sq_getinteger(v, -1, &ret))) {
+        v->Raise_Error(_SC("numeric value expected as return value of the compare function"));
+        return false;
     }
+    if(size != arr->_values.size() || values != arr->_values._vals) {
+        v->Raise_Error(_SC("array resized during sort operation"));
+        return false;
+    }
+    // A normal comparator returns with just its closure and result on the stack.
+    if(v->_top - v->_stackbase == top + 2) v->Pop(2);
+    else sq_settop(v, top);
     return true;
 }
 
@@ -2424,4 +2429,9 @@ bool sq_nativeclosure_is_array_reduce(SQNativeClosure *nclosure)
 bool sq_nativeclosure_is_array_sort(SQNativeClosure *nclosure)
 {
     return nclosure && nclosure->_function == array_sort;
+}
+
+bool sq_nativeclosure_is_array_pop(SQNativeClosure *nclosure)
+{
+    return nclosure && nclosure->_function == array_pop;
 }

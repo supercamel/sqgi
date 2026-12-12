@@ -508,6 +508,10 @@ Default CMake builds include the LLVM JIT and typed kernels, using LLVM 18
 headers and its matching library. JIT execution is enabled without environment
 settings. Set `SQGI_JIT=0` when running a script to use the interpreter for
 ordinary Squirrel; typed kernels remain available.
+Existing builds using `SQGI_BYTECODE_JIT_BACKEND=AUTO` on x86-64 or Linux
+AArch64 select a deprecated handwritten backend. Set
+`-DSQGI_BYTECODE_JIT_BACKEND=LLVM` to migrate or `-DSQ_ENABLE_JIT=OFF` for
+interpreted bytecode.
 
 Install system-wide:
 

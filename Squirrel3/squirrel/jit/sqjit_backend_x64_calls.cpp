@@ -1,6 +1,7 @@
 #include "sqpcheader.h"
 #include <stdint.h>
 #include <stddef.h>
+#include <string.h>
 #include "sqvm.h"
 #include "sqfuncproto.h"
 #include "sqclosure.h"
@@ -8,10 +9,13 @@
 #include "sqstring.h"
 #include "sqbytecode.h"
 #include "sqjit_backend.h"
+#include "sqjit_context.h"
 #include "sqjit_backend_x64_calls.h"
-#include "sqjit_backend_x64_leaf.h"
 #include "sqjit_code.h"
+#include "sqjit_backend_x64_leaf.h"
 #include "sqjit_member_plan.h"
+#include "sqjit_virtual_array.h"
+#include "sqjit_write_log.h"
 
 extern bool sq_nativeclosure_is_default_len(SQNativeClosure *closure);
 static SQInteger string_length_guard(SQClosure *closure, const SQObjectPtr *key)
@@ -24,21 +28,78 @@ static SQInteger string_length_guard(SQClosure *closure, const SQObjectPtr *key)
         c->_typecheck.size() == 1 && c->_typecheck[0] == _RT_STRING;
 }
 
-SQJitX64Calls::SQJitX64Calls(SQFunctionProto *proto, SQObjectPtr *entry, SQJitNativeCodeBuffer &buf,
+SQJitX64Calls::SQJitX64Calls(SQFunctionProto *proto, SQObjectPtr *entry, SQJitNativeCodeBuffer &buf, std::vector<SQObjectPtr> &dependencies,
     SQJitSlotState *slots, SQInteger closure_slot, bool loop, Ensure ensure_int,
-    Ensure ensure_float, std::function<bool()> guard, SQInteger leaf_scratch_slots)
+    Ensure ensure_float, std::function<bool()> guard, SQInteger leaf_scratch_slots, SQInteger closure_parameter)
     : _leaf_scratch_slots(leaf_scratch_slots), _inlined_instructions(0),
-      _hoisted_conversion(false), _hoisted_string_length(false), _stable_heap(false), _proto(proto), _entry(entry), _buf(buf), _slots(slots), _closure_slot(closure_slot),
+      _closure_parameter(closure_parameter),
+      _hoisted_conversion(false), _hoisted_string_length(false), _stable_heap(false), _proto(proto), _entry(entry), _buf(buf), _dependencies(dependencies), _slots(slots), _closure_slot(closure_slot),
       _loop(loop), _analysis(NULL), _ensure_int(ensure_int), _ensure_float(ensure_float), _guard(guard)
 {
 }
 
-SQInteger SQJitX64Calls::LeafScratchSlots(SQFunctionProto *proto, SQObjectPtr *entry, SQInteger first, SQInteger last)
+static bool invariant_callback(SQFunctionProto *proto, const SQBytecodeAnalysis &analysis, SQInteger first,
+    SQInteger last, SQInteger param)
 {
+    // A private capture snapshot remains current while this region executes
+    // only scalar operations and calls the same read-only, bounded leaf.
     for(SQInteger ip = first; ip <= last; ++ip) {
         const SQInstruction &i = proto->_instructions[ip];
-        if(i.op != _OP_PREPCALLK || i._arg1 < 0 || i._arg1 >= proto->_nliterals ||
-            sq_type(entry[i._arg2]) != OT_TABLE) continue;
+        if(analysis.facts[ip].writes.test(param)) return false;
+        if(i.op == _OP_CALL || i.op == _OP_TAILCALL) {
+            if(i._arg1 != param) return false;
+        }
+        else if(!sqjit_native_scalar_opcode((SQOpcode)i.op) && i.op != _OP_RETURN &&
+            i.op != _OP_JCMP && i.op != _OP_JMP && i.op != _OP_JZ && i.op != _OP_AND && i.op != _OP_OR)
+            return false;
+    }
+    return true;
+}
+
+// Calling a function stored in an array supplies that array as 'this'.
+// A string lookup on it tries the default delegate before the closure root.
+// Only an unshadowed, direct root binding to a receiver-free leaf is pure.
+static SQFunctionProto *array_root_leaf(SQClosure *caller, const SQObjectPtr &key)
+{
+    if(!caller || !caller->_root || sq_type(caller->_root->_obj) != OT_TABLE ||
+       sq_type(key) != OT_STRING) return nullptr;
+    auto *ss = _opt_ss(caller);
+    SQObjectPtr value;
+    if(_string(key) == _string(ss->_array_len_key) || _string(key) == _string(ss->_array_push_key) ||
+       _string(key) == _string(ss->_array_append_key) ||
+       _table(ss->_array_default_delegate)->GetRaw(key,value) ||
+       !_table(caller->_root->_obj)->GetRaw(key,value) || sq_type(value) != OT_CLOSURE ||
+       _closure(value)->_env) return nullptr;
+    return _closure(value)->_function;
+}
+
+static SQInteger array_root_guard(SQObjectPtr *stack, SQClosure *caller, const SQObjectPtr *key, SQWeakRef *expected)
+{
+    return stack && sq_type(stack[0]) == OT_ARRAY && sq_type(expected->_obj) == OT_FUNCPROTO &&
+        array_root_leaf(caller,*key) == _funcproto(expected->_obj)
+        ? SQ_JIT_NATIVE_RETURNED : SQ_JIT_NATIVE_GUARD_FAILED;
+}
+
+SQInteger SQJitX64Calls::LeafScratchSlots(SQFunctionProto *proto, SQObjectPtr *entry,
+    const SQBytecodeAnalysis &analysis, SQInteger first, SQInteger last, SQInteger &closure_parameter, SQClosure *caller)
+{
+    closure_parameter = -1;
+    for(SQInteger ip = first; ip <= last; ++ip) {
+        const SQInstruction &i = proto->_instructions[ip];
+        if((i.op == _OP_CALL || i.op == _OP_TAILCALL) && i._arg1 > 0 && i._arg1 < proto->_nparameters &&
+            sq_type(entry[i._arg1]) == OT_CLOSURE) {
+            SQClosure *c = _closure(entry[i._arg1]);
+            if(!c->_env && SQJitLeafPlan::Eligible(c->_function, false, true) &&
+                invariant_callback(proto, analysis, first, last, i._arg1)) {
+                closure_parameter = i._arg1;
+                return SQJitLeafPlan::MAX_SLOTS + 2 + c->_function->_noutervalues;
+            }
+        }
+        if(i.op != _OP_PREPCALLK || i._arg1 < 0 || i._arg1 >= proto->_nliterals) continue;
+        if(i._arg2 == 0 && sq_type(entry[0]) == OT_ARRAY &&
+           SQJitLeafPlan::Eligible(array_root_leaf(caller,proto->_literals[i._arg1])))
+            return SQJitLeafPlan::MAX_SLOTS + 2;
+        if(sq_type(entry[i._arg2]) != OT_TABLE) continue;
         SQObjectPtr value;
         if(_table(entry[i._arg2])->Get(proto->_literals[i._arg1], value) &&
             sq_type(value) == OT_CLOSURE && !_closure(value)->_env &&
@@ -47,18 +108,51 @@ SQInteger SQJitX64Calls::LeafScratchSlots(SQFunctionProto *proto, SQObjectPtr *e
     return 0;
 }
 
-SQWeakRef *SQJitX64Calls::LeafReference(SQFunctionProto *proto)
+static SQJitSlotKind capture_kind(const SQObjectPtr &outer)
 {
-    for(const SQObjectPtr &ref : _leaf_references)
-        if(sq_type(_weakref(ref)->_obj) == OT_FUNCPROTO && _funcproto(_weakref(ref)->_obj) == proto) return _weakref(ref);
-    SQWeakRef *reference = proto->GetWeakRef(OT_FUNCPROTO);
-    _leaf_references.push_back(SQObjectPtr(reference));
-    return reference;
+    if(sq_type(outer) != OT_OUTER || !_outer(outer) || _outer(outer)->_valptr != &_outer(outer)->_value)
+        return SQ_JIT_SLOT_UNKNOWN;
+    switch(sq_type(_outer(outer)->_value)) {
+    case OT_INTEGER: return SQ_JIT_SLOT_INT;
+    case OT_FLOAT: return SQ_JIT_SLOT_FLOAT;
+    case OT_BOOL: return SQ_JIT_SLOT_BOOL;
+    default: return SQ_JIT_SLOT_UNKNOWN;
+    }
 }
 
-void SQJitX64Calls::RetainDependencies(SQJitCode &code) const
+static SQInteger load_callback_captures(SQObjectPtr *stack, SQInteger parameter, SQWeakRef *expected,
+    SQInteger *captures, SQUnsignedInteger kinds)
 {
-    for(const SQObjectPtr &ref : _leaf_references) code.RetainWeakReference(_weakref(ref));
+    if(sq_type(expected->_obj) != OT_FUNCPROTO || sq_type(stack[parameter]) != OT_CLOSURE) return 0;
+    SQClosure *c = _closure(stack[parameter]);
+    if(c->_env || c->_function != _funcproto(expected->_obj)) return 0;
+    for(SQInteger n = 0; n < c->_function->_noutervalues; ++n, kinds >>= 4) {
+        const SQObjectPtr &outer = c->_outervalues[n];
+        // An open cell can point at a local the native caller is changing.
+        if(capture_kind(outer) != (SQJitSlotKind)(kinds & 15)) return 0;
+        memcpy(&captures[n], &_outer(outer)->_value._unVal, sizeof(SQInteger));
+    }
+    return SQ_JIT_NATIVE_RETURNED;
+}
+
+bool SQJitX64Calls::HoistClosureParameter()
+{
+    SQClosure *c = _closure(_entry[_closure_parameter]);
+    SQUnsignedInteger kinds = 0;
+    for(SQInteger n = 0; n < c->_function->_noutervalues; ++n) {
+        SQJitSlotKind kind = capture_kind(c->_outervalues[n]);
+        if(kind == SQ_JIT_SLOT_UNKNOWN) return false;
+        _capture_kinds.push_back(kind);
+        kinds |= (SQUnsignedInteger)kind << (4 * n);
+    }
+    // Frame slots grow down. The helper writes upward from the deepest slot.
+    return sqjit_native_emit_mov_rdi_r13(&_buf) &&
+        sqjit_native_emit_mov_rsi_i64(&_buf, _closure_parameter) &&
+        sqjit_native_emit_mov_rdx_i64(&_buf, (SQInteger)(intptr_t)sqjit_keep_weak_reference(_dependencies, c->_function->GetWeakRef(OT_FUNCPROTO))) &&
+        sqjit_native_emit_lea_rcx_mem(&_buf, _closure_slot + 3 + _leaf_scratch_slots) &&
+        sqjit_native_emit_mov_r8_i64(&_buf, kinds) &&
+        sqjit_native_emit_mov_rax_ptr(&_buf, (const void *)load_callback_captures) &&
+        sqjit_native_emit_call_rax(&_buf) && GuardResult();
 }
 
 static SQInteger leaf_guard(SQObjectPtr *stack, SQInteger base, const SQObjectPtr *key, SQWeakRef *expected)
@@ -86,12 +180,14 @@ bool SQJitX64Calls::MathGuard(SQInteger base, SQInteger literal, const SQNativeM
 {
     // Replacing an old class cache owner can run a release hook. When a
     // delegate guard is hoisted, use an uncached lookup to keep this call pure.
+    SQMemberCache *cache = NULL;
+    if(ip >= 0 && !_stable_heap && !_hoisted_conversion && !_hoisted_string_length &&
+        _proto->_instructions[ip].op == _OP_PREPCALLK) cache = _proto->MemberCacheAt(ip);
     return sqjit_native_emit_mov_rdi_r13(&_buf) &&
         sqjit_native_emit_mov_rsi_i64(&_buf, base) &&
         sqjit_native_emit_mov_rdx_i64(&_buf, (SQInteger)(intptr_t)&_proto->_literals[literal]) &&
         sqjit_native_emit_mov_rcx_imm64(&_buf, spec->kind) &&
-        sqjit_native_emit_mov_r8_i64(&_buf, (SQInteger)(intptr_t)
-            ((_stable_heap || _hoisted_conversion || _hoisted_string_length) ? NULL : _proto->MemberCacheAt(ip))) &&
+        sqjit_native_emit_mov_r8_i64(&_buf, (SQInteger)(intptr_t)cache) &&
         sqjit_native_emit_mov_rax_ptr(&_buf, (const void *)sqjit_math_guard) &&
         sqjit_native_emit_call_rax(&_buf) && GuardResult();
 }
@@ -104,9 +200,10 @@ bool SQJitX64Calls::ConversionGuard(const SQObjectPtr &key)
         sqjit_native_emit_call_rax(&_buf) && GuardResult();
 }
 
-bool SQJitX64Calls::HoistGuards(const SQBytecodeAnalysis &analysis, SQInteger first, SQInteger last)
+bool SQJitX64Calls::HoistGuards(const SQBytecodeAnalysis &analysis, SQInteger first, SQInteger last, SQClosure *caller)
 {
     _analysis = &analysis;
+    if(_closure_parameter >= 0 && !HoistClosureParameter()) return false;
     bool pure = true, conversion_stable = true, string_length_stable = true;
     SQJitKeyFlow keys;
     bool needs_keys = false;
@@ -145,7 +242,21 @@ bool SQJitX64Calls::HoistGuards(const SQBytecodeAnalysis &analysis, SQInteger fi
                 !sqjit_native_emit_call_rax(&_buf) || !GuardResult()) return false;
             _hoisted_string_length = true;
         }
-        if(!pure || i._arg2 != 0 || sq_type(_entry[0]) != OT_TABLE) continue;
+        if(!pure || i._arg2 != 0) continue;
+        if(_loop && _leaf_scratch_slots && sq_type(_entry[0]) == OT_ARRAY) {
+            auto *leaf = array_root_leaf(caller,key);
+            if(!SQJitLeafPlan::Eligible(leaf)) continue;
+            auto *ref = sqjit_keep_weak_reference(_dependencies,leaf->GetWeakRef(OT_FUNCPROTO));
+            if(!sqjit_native_emit_mov_rdi_r13(&_buf) ||
+               !sqjit_native_emit_mov_rsi_local_mem(&_buf,_closure_slot) ||
+               !sqjit_native_emit_mov_rdx_i64(&_buf,(SQInteger)(intptr_t)&key) ||
+               !sqjit_native_emit_mov_rcx_imm64(&_buf,(SQInteger)(intptr_t)ref) ||
+               !sqjit_native_emit_mov_rax_ptr(&_buf,(const void *)array_root_guard) ||
+               !sqjit_native_emit_call_rax(&_buf) || !GuardResult()) return false;
+            _hoisted_leaf.push_back({i._arg1,ref});
+            continue;
+        }
+        if(sq_type(_entry[0]) != OT_TABLE) continue;
         SQObjectPtr value;
         if(!_table(_entry[0])->Get(key, value)) continue;
         if(_leaf_scratch_slots && sq_type(value) == OT_CLOSURE && !_closure(value)->_env &&
@@ -153,7 +264,7 @@ bool SQJitX64Calls::HoistGuards(const SQBytecodeAnalysis &analysis, SQInteger fi
             bool found = false;
             for(const HoistedLeaf &guard : _hoisted_leaf) found |= guard.literal == i._arg1;
             if(!found) {
-                SQWeakRef *reference = LeafReference(_closure(value)->_function);
+                SQWeakRef *reference = sqjit_keep_weak_reference(_dependencies, _closure(value)->_function->GetWeakRef(OT_FUNCPROTO));
                 if(!LeafGuard(0, i._arg1, reference)) return false;
                 HoistedLeaf guard = {i._arg1, reference};
                 _hoisted_leaf.push_back(guard);
@@ -223,12 +334,71 @@ bool SQJitX64Calls::CopyScalar(SQInteger target, SQInteger source)
     return true;
 }
 
-bool SQJitX64Calls::Prepare(const SQInstruction &i)
+// PREPCALL swaps the prepared callee into its target. When that same
+// target held the literal key, the key becomes the VM temporary.
+static SQInteger publish_prepared_key(SQJitContext *ctx, const SQObjectPtr *key)
 {
-    if(i._arg1 < 0 || i._arg1 >= _proto->_nliterals || i._arg0 >= _proto->_stacksize ||
+    if(!ctx->active_vm) return SQ_JIT_NATIVE_RETURNED;
+    SQJitWriteLog *log = ctx->active_logs;
+    return log && !log->HasParent() && log->PublishStackWrite(&ctx->active_vm->temp_reg, *key, false)
+        ? SQ_JIT_NATIVE_RETURNED : SQ_JIT_NATIVE_GUARD_FAILED;
+}
+
+SQSlotSet sqjit_x64_captured_locals(SQFunctionProto *proto)
+{
+    SQSlotSet captured;
+    for(SQInteger n = 0; n < proto->_nfunctions; ++n) {
+        if(sq_type(proto->_functions[n]) != OT_FUNCPROTO) return captured.set();
+        SQFunctionProto *child = _funcproto(proto->_functions[n]);
+        for(SQInteger k = 0; k < child->_noutervalues; ++k) {
+            const SQOuterVar &outer = child->_outervalues[k];
+            if(outer._type != otLOCAL) continue;
+            if(sq_type(outer._src) != OT_INTEGER || _integer(outer._src) < 0 ||
+                _integer(outer._src) >= proto->_stacksize) return captured.set();
+            captured.set(_integer(outer._src));
+        }
+    }
+    return captured;
+}
+
+// Both call temporaries stay private until CALL consumes them. A side exit
+// before CALL rolls back the entire native entry and replays PREPCALL.
+static SQInteger register_math_literal(SQFunctionProto *proto, const SQBytecodeAnalysis &analysis,
+    SQInteger ip, SQInteger first, SQInteger last)
+{
+    const SQInstruction &prep = proto->_instructions[ip];
+    const SQInteger callee = prep._arg0, receiver = prep._arg3;
+    if(ip <= first || analysis.leaders[ip] || callee != prep._arg1 || callee < proto->_nparameters ||
+        receiver != callee + 1 || receiver >= proto->_stacksize) return -1;
+    const SQInstruction &load = proto->_instructions[ip - 1];
+    SQInteger literal;
+    if(load.op == _OP_LOAD && load._arg0 == callee) literal = load._arg1;
+    else if(load.op == _OP_DLOAD && load._arg2 == callee) literal = load._arg3;
+    else return -1;
+    const SQSlotSet captured = sqjit_x64_captured_locals(proto);
+    if(captured.test(callee) || captured.test(receiver)) return -1;
+    for(++ip; ip <= last && !analysis.leaders[ip]; ++ip) {
+        const SQInstruction &i = proto->_instructions[ip];
+        if(i.op == _OP_CALL && i._arg1 == callee && i._arg2 == receiver && i._arg0 == callee &&
+            !analysis.live_in[ip + 1].test(receiver)) return literal;
+        const SQBytecodeFacts &f = analysis.facts[ip];
+        if(!sqjit_native_scalar_opcode((SQOpcode)i.op) || f.reads.test(callee) || f.writes.test(callee) ||
+            f.reads.test(receiver) || f.writes.test(receiver)) break;
+    }
+    return -1;
+}
+
+bool SQJitX64Calls::Prepare(const SQInstruction &i, SQInteger first, SQInteger last)
+{
+    const SQInteger ip = &i - _proto->_instructions;
+    const bool register_key = i.op == _OP_PREPCALL;
+    const SQInteger literal = register_key ? register_math_literal(_proto, *_analysis, ip, first, last) : i._arg1;
+    if(literal < 0 || literal >= _proto->_nliterals || i._arg0 >= _proto->_stacksize ||
         i._arg2 >= _proto->_stacksize || i._arg3 >= _proto->_stacksize) return false;
-    const SQObjectPtr &key = _proto->_literals[i._arg1];
+    const SQObjectPtr &key = _proto->_literals[literal];
     SQJitSlotState source = _slots[i._arg2];
+    if(register_key && (sq_type(key) != OT_STRING || source.kind != SQ_JIT_SLOT_STACK_OBJECT ||
+        source.stack_object_reg < 0 || sq_type(_entry[source.stack_object_reg]) != OT_TABLE)) return false;
     Prepared prepared;
     prepared.receiver = i._arg3;
     if(_loop && source.kind == SQ_JIT_SLOT_STRING_PTR && sq_type(key) == OT_STRING &&
@@ -255,30 +425,42 @@ bool SQJitX64Calls::Prepare(const SQInstruction &i)
         _slots[i._arg3].entry_loaded = _loop;
         prepared.conversion = true;
     }
+    else if(_loop && !register_key && i._arg2 == 0 && source.kind == SQ_JIT_SLOT_STACK_OBJECT &&
+            source.stack_object_reg == 0 && sq_type(_entry[0]) == OT_ARRAY) {
+        for(const auto &guard : _hoisted_leaf)
+            if(guard.literal == literal && sq_type(guard.prototype->_obj) == OT_FUNCPROTO)
+                prepared.leaf = _funcproto(guard.prototype->_obj);
+        if(!prepared.leaf) return false;
+        _slots[i._arg3] = source;
+    }
     else if(source.kind == SQ_JIT_SLOT_STACK_OBJECT && source.stack_object_reg >= 0 &&
         sq_type(_entry[source.stack_object_reg]) == OT_TABLE) {
         SQObjectPtr value;
         if(!_table(_entry[source.stack_object_reg])->Get(key, value)) return false;
         bool hoisted = false;
-        if(_leaf_scratch_slots && sq_type(value) == OT_CLOSURE && !_closure(value)->_env &&
+        if(!register_key && _leaf_scratch_slots && sq_type(value) == OT_CLOSURE && !_closure(value)->_env &&
             SQJitLeafPlan::Eligible(_closure(value)->_function)) {
             prepared.leaf = _closure(value)->_function;
-            SQWeakRef *reference = LeafReference(prepared.leaf);
+            SQWeakRef *reference = sqjit_keep_weak_reference(_dependencies, prepared.leaf->GetWeakRef(OT_FUNCPROTO));
             if(i._arg2 == 0 && source.stack_object_reg == 0)
                 for(const HoistedLeaf &guard : _hoisted_leaf)
-                    hoisted |= guard.literal == i._arg1 && guard.prototype == reference;
-            if(!hoisted && !LeafGuard(source.stack_object_reg, i._arg1, reference)) return false;
+                    hoisted |= guard.literal == literal && guard.prototype == reference;
+            if(!hoisted && !LeafGuard(source.stack_object_reg, literal, reference)) return false;
         }
         else {
             if(sq_type(value) != OT_NATIVECLOSURE || !(prepared.math = sqjit_math_spec(_nativeclosure(value)))) return false;
             if(i._arg2 == 0 && source.stack_object_reg == 0)
                 for(const HoistedMath &guard : _hoisted_math)
-                    hoisted |= guard.literal == i._arg1 && guard.spec == prepared.math;
-            if(!hoisted && !MathGuard(source.stack_object_reg, i._arg1, prepared.math, &i - _proto->_instructions)) return false;
+                    hoisted |= guard.literal == literal && guard.spec == prepared.math;
+            if(!hoisted && !MathGuard(source.stack_object_reg, literal, prepared.math, ip)) return false;
         }
         _slots[i._arg3] = source;
     }
     else return false;
+    if(register_key && (!sqjit_native_emit_mov_rdi_i64(&_buf, (SQInteger)(intptr_t)&sqjit_context(_proto->_sharedstate)) ||
+        !sqjit_native_emit_mov_rsi_i64(&_buf, (SQInteger)(intptr_t)&key) ||
+        !sqjit_native_emit_mov_rax_ptr(&_buf, (const void *)publish_prepared_key) ||
+        !sqjit_native_emit_call_rax(&_buf) || !GuardResult())) return false;
     _slots[i._arg0].Reset();
     _prepared[i._arg0] = prepared;
     return true;
@@ -298,13 +480,15 @@ SQInteger SQJitX64Calls::FloatArgument(SQInteger slot, SQInteger scratch)
     return ConvertInteger(slot, scratch) ? scratch : -1;
 }
 
-bool SQJitX64Calls::Call(const SQInstruction &i)
+bool SQJitX64Calls::Call(const SQInstruction &i, bool scalar_temp, SQInteger temp_type)
 {
     if(i._arg0 == 0xFF || i._arg1 < 0 || i._arg1 >= _proto->_stacksize ||
         i._arg2 + i._arg3 > _proto->_stacksize) return false;
     Prepared prepared = _prepared[i._arg1];
     _prepared[i._arg1] = Prepared();
     _prepared[i._arg0] = Prepared();
+    if(i._arg1 == _closure_parameter)
+        return InlineLeaf(_closure(_entry[_closure_parameter])->_function, i, scalar_temp, temp_type, _capture_kinds);
     if(prepared.receiver != i._arg2) return false;
     if(prepared.string_length && i._arg3 == 1) {
         // The receiver is retained by the heap, a literal or the loop undo log.
@@ -317,7 +501,7 @@ bool SQJitX64Calls::Call(const SQInstruction &i)
         _slots[i._arg0].entry_loaded = _loop;
         return true;
     }
-    if(prepared.leaf) return InlineLeaf(prepared.leaf, i);
+    if(prepared.leaf) return InlineLeaf(prepared.leaf, i, scalar_temp, temp_type);
     if(prepared.conversion && i._arg3 == 1) {
         if(_slots[i._arg2].kind == SQ_JIT_SLOT_FLOAT) {
             if(!_ensure_float(i._arg2) || !sqjit_native_emit_mov_xmm0_local_float(&_buf, i._arg2) ||
@@ -346,10 +530,16 @@ bool SQJitX64Calls::Call(const SQInstruction &i)
     return true;
 }
 
-bool SQJitX64Calls::InlineLeaf(SQFunctionProto *callee, const SQInstruction &call)
+static SQInteger leaf_temp_is_scalar(SQJitContext *ctx)
+{
+    return !ctx->active_vm || !ISREFCOUNTED(sq_type(ctx->active_vm->temp_reg));
+}
+
+bool SQJitX64Calls::InlineLeaf(SQFunctionProto *callee, const SQInstruction &call, bool scalar_temp, SQInteger temp_type,
+    const std::vector<SQJitSlotKind> &captures)
 {
     if(call._arg3 != callee->_nparameters || _inlined_instructions + callee->_ninstructions > 256 ||
-        _leaf_scratch_slots < SQJitLeafPlan::MAX_SLOTS + 2) return false;
+        _leaf_scratch_slots < SQJitLeafPlan::MAX_SLOTS + 2 + (SQInteger)captures.size()) return false;
     std::vector<SQJitSlotKind> arguments(call._arg3, SQ_JIT_SLOT_UNKNOWN);
     for(SQInteger n = 1; n < call._arg3; ++n) {
         SQInteger slot = call._arg2 + n;
@@ -357,7 +547,26 @@ bool SQJitX64Calls::InlineLeaf(SQFunctionProto *callee, const SQInstruction &cal
         arguments[n] = _slots[slot].kind;
     }
     SQJitLeafPlan plan;
-    if(!plan.Build(callee, arguments)) return false;
+    if(!plan.Build(callee, arguments, false, captures)) return false;
+    // Inlined leaves have no journal of their own. A conditional jump may
+    // release an owner in the VM temporary. Replay before entering the leaf
+    // unless the caller already established that the temporary is scalar.
+    if(!scalar_temp) for(SQInteger ip = 0; ip < callee->_ninstructions; ++ip) {
+        if(callee->_instructions[ip].op != _OP_JCMP || !plan.instructions[ip].reachable) continue;
+        // The comparison journal already holds the address of the current
+        // temporary's tag. Test it in place, even when the previous
+        // bytecode may have replaced the temporary since loop entry.
+        if(temp_type >= 0) {
+            if(!sqjit_native_emit_mov_rcx_mem(&_buf, temp_type) ||
+               !sqjit_native_emit_u8(&_buf, 0xf7) || !sqjit_native_emit_u8(&_buf, 0x01) ||
+               !sqjit_native_emit_i32(&_buf, SQOBJECT_REF_COUNTED) || !_guard()) return false;
+            break;
+        }
+        if(!sqjit_native_emit_mov_rdi_i64(&_buf, (SQInteger)(intptr_t)&sqjit_context(_proto->_sharedstate)) ||
+            !sqjit_native_emit_mov_rax_ptr(&_buf, (const void *)leaf_temp_is_scalar) ||
+            !sqjit_native_emit_call_rax(&_buf) || !sqjit_native_emit_cmp_rax_i32(&_buf, 1) || !_guard()) return false;
+        break;
+    }
     const SQInteger scratch = _closure_slot + 4;
     // Private copies preserve pass-by-value parameters and prevent a callee's
     // temporaries from overwriting caller arguments or an outer prepared call.
@@ -376,7 +585,8 @@ bool SQJitX64Calls::InlineLeaf(SQFunctionProto *callee, const SQInstruction &cal
         for(SQInteger n=0; n<_proto->_stacksize; ++n)
             if(!_analysis->live_in[next].test(n)) sqjit_native_discard_float_slot(&_buf, n);
     }
-    if(!sqjit_x64_inline_leaf(_buf, callee, plan, scratch, call._arg0, _guard)) return false;
+    if(!sqjit_x64_inline_leaf(_buf, callee, plan, scratch, call._arg0, _guard,
+        _closure_slot + 3 + _leaf_scratch_slots)) return false;
     _slots[call._arg0].MarkScalar(plan.return_kind, _loop);
     _slots[call._arg0].entry_loaded = _loop;
     _inlined_instructions += callee->_ninstructions;

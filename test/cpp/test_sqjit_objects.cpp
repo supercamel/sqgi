@@ -1,5 +1,7 @@
 #include "sqpcheader.h"
 #include "sqvm.h"
+#include "sqstdmath.h"
+#include "sqstdstring.h"
 #include "sqfuncproto.h"
 #include "sqclosure.h"
 #include "jit/sqjit_context.h"
@@ -36,6 +38,7 @@ static SQJitObservation observe_method(SQVM *v, const SQChar *cls, const SQChar 
     sq_settop(v,top); return o;
 }
 static SQInteger fake_length(HSQUIRRELVM v) { sq_pushinteger(v,9); return 1; }
+static SQInteger fake_join(HSQUIRRELVM v) { sq_pushstring(v,_SC("changed"),-1); return 1; }
 int main()
 {
     int failures=0;
@@ -352,6 +355,29 @@ int main()
         SQVM *v2=sq_open(1024); SQJitContext &ctx2=sqjit_context(v2->_sharedstate);
         ctx2.enabled=enabled!=0; ctx2.threshold=1; sqjit_observe_enable(v2);
         CHECK(run(v2,_SC(R"SQ(
+            function caught(n) { try { if(n) throw n; return 1 } catch(e) { return e+1 } }
+            function nested(n) {
+                try { try { throw n } catch(e) { throw e+10 } } catch(e) { return e*2 }
+            }
+            function caught_flag() { try { throw false } catch(e) { return 17 } }
+            function caught_number() { try { throw 3.5 } catch(e) { return 19 } }
+            if(caught(41)!=42 || caught(0)!=1) throw "caught return"
+        )SQ")),"caught scalar returned and no-throw path");
+        sq_getlasterror(v2);
+        SQInteger last=0;
+        CHECK(SQ_SUCCEEDED(sq_getinteger(v2,-1,&last)) && last==41,"sq_getlasterror survives a native catch and no-throw call");
+        sq_pop(v2,1);
+        CHECK(run(v2,_SC("if(nested(5)!=30) throw 1;")) && sq_type(v2->_lasterror)==OT_INTEGER &&
+            _integer(v2->_lasterror)==15,"nested handlers publish only the last throw");
+        CHECK(run(v2,_SC("if(caught_flag()!=17) throw 2;")) && sq_type(v2->_lasterror)==OT_BOOL &&
+            !_integer(v2->_lasterror),"dead catch variable still updates the boolean error");
+        CHECK(run(v2,_SC("if(caught_number()!=19) throw 3;")) && sq_type(v2->_lasterror)==OT_FLOAT &&
+            _float(v2->_lasterror)==3.5,"dead catch variable preserves a floating point error");
+#ifdef SQJIT_BACKEND_LLVM
+        if(enabled) for(const char *name:{"caught","nested","caught_flag","caught_number"})
+            CHECK(observe(v2,name).frame.successes>0,"caught scalar must be tested on LLVM machine code");
+#endif
+        CHECK(run(v2,_SC(R"SQ(
             // 1. Default parameters & varargs inlining + rebinding guard.
             function def_add(a, b = 10, c = 5) { return a + b * 2 + c }
             function var_sum(b0, ...) {
@@ -581,6 +607,12 @@ int main()
                     return s
                 }
             }
+            function test_arena_truth(x) {
+                local r = TScene(x)
+                r.add(TScene(1.0))
+                local value = r.w || 0.5
+                return (r.w ? 1 : 0) + (value == 0.5 ? 10 : 0)
+            }
             function test_arena_scene(n) {
                 local r = TScene(2.0)
                 for (local i = 0; i < 3; i++) r.add(TScene((i + 1).tofloat()))
@@ -633,6 +665,8 @@ int main()
             for (local k = 0; k < 4; k++) {
                 if (test_arena_bst(11) != 54) throw "test_arena_bst";
                 if (test_arena_ast(5) != 110) throw "test_arena_ast";
+                if (test_arena_truth(1.0) != 1 || test_arena_truth(-0.0) != 10 ||
+                    test_arena_truth(0.0 / 0.0) != 1) throw "arena float truth";
                 if (test_arena_scene(4) != 20.0) throw "test_arena_scene";
                 if (test_arena_table(10) != 197) throw "test_arena_table";
                 if (test_arena_sort(6) != 14) throw "test_arena_sort";
@@ -648,19 +682,703 @@ int main()
             t_cmp <- old_cmp
             if (desc_res == test_arena_sort(2)) throw "test_arena_sort cmp guard";
         )SQ")),"Wave 1-3 JIT passes and guard invalidation");
-#ifdef SQJIT_BACKEND_LLVM
+        CHECK(run(v2,_SC(R"SQ(
+            // Cross all three inline capacities. Early references must survive
+            // relocation, and array length and table membership must be exact.
+            function test_arena_growth(n) {
+                local nodes = []
+                local by_id = {}
+                for (local i = 0; i < n; ++i) {
+                    local node = TScene(i.tofloat())
+                    nodes.append(node)
+                    by_id[i] <- node
+                    if (i != 0) nodes[0].add(node)
+                }
+                for (local i = 0; i < n; ++i) {
+                    by_id[i] = nodes[n-1-i]
+                    if (i % 2 == 0) delete by_id[i]
+                }
+                local sum = nodes[0].total(2.0)
+                for (local i = 0; i < n; ++i) if (i in by_id) sum = sum + by_id[i].w
+                return sum
+            }
+            class TChain {
+                next = null
+                constructor(prev) { this.next = prev }
+                function count() { return this.next == null ? 1 : this.next.count()+1 }
+            }
+            function test_arena_depth(n) {
+                local chain = TChain(null)
+                for (local i = 1; i < n; ++i) chain = TChain(chain)
+                return chain.count()
+            }
+            function test_arena_cast(x) {
+                local items = []
+                items.append(TScene(x))
+                return items[0].w.tointeger()
+            }
+            function read_score(obj) { return obj.val }
+            read_alias <- read_score
+            function test_arena_alias(n) {
+                local items = []
+                for (local i = 0; i < n; ++i) items.append(TEntry(i, i+1))
+                return read_score(items[0]) + read_alias(items[n-1])
+            }
+            TAlias <- TEntry
+            function test_arena_classes(n) {
+                local items = []
+                for (local i = 0; i < n; ++i) items.append(TEntry(i, i+1))
+                items.append(TAlias(3, 7))
+                return items[0].val + items[n].val
+            }
+            for (local k = 0; k < 4; ++k) {
+                if (test_arena_growth(900) != 606600.0) throw "arena growth"
+                if (test_arena_depth(7) != 7) throw "recursive arena"
+                if (test_arena_cast(-3.75) != -3 || test_arena_cast(9.25) != 9) throw "arena conversion"
+                if (test_arena_alias(10) != 11 || test_arena_classes(5) != 8) throw "arena aliases"
+            }
+            if (test_arena_depth(90) != 90) throw "depth replay"
+            read_alias <- function(o) { return 41 }
+            if (test_arena_alias(10) != 42) throw "second function key not guarded"
+            class TOtherEntry { val = 90; constructor(k,v) {} }
+            TAlias <- TOtherEntry
+            if (test_arena_classes(5) != 91) throw "second class key not guarded"
+        )SQ")), "arena relocation, recursion limits and independent root bindings");
+        CHECK(run(v2,_SC(R"SQ(
+            function test_seq_walk(n) {
+                local data = {a = 1, ba = 2, bba = 3, bbba = 4, aa = 5}
+                local keys = ["a","ba","bba","bbba","aa"]
+                local total = 0
+                for (local i = 0; i < n; ++i) {
+                    foreach (k, v in data) {
+                        total = (total*31 + k.len()*17 + v) & 65535
+                        local q = keys[i % 5]
+                        data[q] = data[q]+1
+                    }
+                }
+                return total
+            }
+            function test_seq_shape(change) {
+                local data = {a = 1, aa = 2}
+                local alias = data
+                local total = 0
+                foreach (k, v in alias) total += v
+                if (change) {
+                    delete alias["a"]
+                    alias["aaa"] <- 8
+                }
+                foreach (k, v in data) total += k.len()*v
+                return total
+            }
+            // The reference walks a real VM table, including colliding keys.
+            local reference = {a = 1, ba = 2, bba = 3, bbba = 4, aa = 5}
+            local expected = 0
+            for (local i = 0; i < 8; ++i) {
+                foreach (k, v in reference) {
+                    expected = (expected*31 + k.len()*17 + v) & 65535
+                    local q = ["a","ba","bba","bbba","aa"][i % 5]
+                    reference[q]++
+                }
+            }
+            for (local j = 0; j < 5; ++j) {
+                if (test_seq_walk(8) != expected || test_seq_walk(0) != 0) throw "table traversal order"
+                if (test_seq_shape(0) != 8 || test_seq_shape(1) != 31) throw "table shape changed through alias"
+            }
+        )SQ")), "foreach preserves VM key order and observes value updates");
+#if SQJIT_HAS_X64_NATIVE
+        sq_pushroottable(v2); sqstd_register_mathlib(v2); sq_pop(v2, 1);
+        CHECK(run(v2,_SC(R"SQ(
+            class TDefault { weight = 2.75 }
+            function test_arena_tables(n) {
+                local tables = []
+                local total = 0
+                for (local k = 0; k < n; ++k) {
+                    local t = {}
+                    for (local i = 0; i < 80; ++i) {
+                        t[i] <- i
+                        t[i] <- i + 1
+                        total = total + (delete t[i])
+                    }
+                    t[k] <- ~k
+                    tables.append(t)
+                }
+                for (local k = 0; k < n; ++k) total = total + tables[k][k]
+                return total
+            }
+            function test_arena_length(n) {
+                local names = ["abc","d"]
+                local entries = []
+                entries.append(TDefault())
+                if (!n) return entries[0].weight.tointeger()
+                return names[n&1].len()
+            }
+            class TBase {
+                x = 0
+                constructor(n) { this.x = n }
+                function get() { return this.x }
+            }
+            class TDerived extends TBase {
+                constructor(n) { base.constructor(n+1) }
+                function get() { return base.get()+2 }
+            }
+            function test_arena_base(n) {
+                local items = []
+                for (local k = 0; k < n; ++k) items.append(TDerived(k))
+                return items[n-1].get()
+            }
+            function test_arena_math(n) {
+                local a = [1.0, 4.0], b = [3, 5]
+                for (local i = 0; i < n; ++i) {
+                    a[0] += sqrt(a[1])
+                    a[0] -= 0.25
+                    a[0] *= 2.0
+                    b[0] += b[1]
+                    b[0] -= 1
+                    b[0] *= 3
+                }
+                return a[0]+b[0]
+            }
+            for (local k = 0; k < 4; ++k) {
+                if (test_arena_tables(20) != 64590) throw "table growth and tombstones"
+                if (test_arena_length(0) != 2 || test_arena_length(1) != 1) throw "guarded delegates"
+                if (test_arena_base(8) != 10 || test_arena_math(2) != 89.5) throw "base calls and array arithmetic"
+            }
+            function test_seq_nested(n) {
+                local keys = ["red", "blue", "green"]
+                local buckets = {}
+                foreach (i, key in keys) {
+                    local a = []
+                    for (local j = 0; j < n; ++j) a.append(i * 10 + j)
+                    buckets[key] <- a
+                }
+                local sum = 0
+                for (local i = 0; i < 3; ++i) {
+                    foreach (j, x in buckets[keys[i]]) sum += x + j
+                }
+                return sum
+            }
+            function test_seq_churn(n) {
+                local names = ["a","b","c","len"]
+                local data = {}
+                for (local i = 0; i < n; ++i) data[names[i]] <- i+1
+                if ("a" in data) delete data[names[0]]
+                return data.len()
+            }
+            function test_seq_mutate(n) {
+                local a = [1,2]
+                local sum = 0
+                foreach (i,v in a) {
+                    if (i < n) a.append(i)
+                    sum += v
+                }
+                return sum
+            }
+            function test_seq_structural() {
+                local t = {a=3,b=7}
+                local k = "a"
+                delete t[k]
+                local result = 0
+                foreach (key,v in t) result += v
+                return result
+            }
+            function test_seq_mixed() {
+                local t = {}
+                t[1] <- 3
+                local name = "1"
+                t[name] <- 5
+                return t[1] + t[name]
+            }
+            function seq_power(x, y) { return pow(x, y) + sin(0) + y.tofloat() }
+            function test_seq_pow(n) {
+                local sum = 0.0
+                for (local i = 0; i < n; ++i) sum += seq_power(i, 3)
+                return sum
+            }
+            class SeqWindow {
+                samples = null
+                constructor(n) { this.samples = array(n, 2) }
+                function eval(i) { return pow(this.samples[i], 3) + sin(0.0) }
+            }
+            function test_seq_window(n) {
+                local window = SeqWindow(n)
+                return window.eval(n-1)
+            }
+            function test_seq_binary(n) {
+                local a = [n]
+                return pow(2.0, a[0]) + pow(n, 2.0) + pow(3.0, 2.0)
+            }
+            for (local j = 0; j < 5; ++j) {
+                if (test_seq_nested(0) != 0 || test_seq_nested(4) != 156) throw "nested foreach"
+                if (test_seq_churn(3) != 2 || test_seq_churn(0) != 0) throw "table length"
+                if (test_seq_mutate(40) != 783) throw "foreach reallocation"
+                if (test_seq_mixed() != 8 || test_seq_structural() != 7) throw "fallback table shape"
+                if (test_seq_pow(4) != 48.0 || test_seq_window(4) != 8.0 || test_seq_binary(3) != 26.0)
+                    throw "pure math calls"
+            }
+            local shadowed = false
+            try { test_seq_churn(4) } catch(e) { shadowed = true }
+            if (!shadowed) throw "len shadow"
+            local saved_pow = pow, saved_array = array
+            pow <- function(a,b) { return 4.0 }
+            if (test_seq_pow(4) != 28.0 || test_seq_window(4) != 4.0 || test_seq_binary(3) != 12.0)
+                throw "math identity"
+            pow <- saved_pow
+            array <- function(n, x) { return [1,1,1,3] }
+            if (test_seq_window(4) != 27.0) throw "constructor fallback"
+            array <- saved_array
+            seq_other_array <- array
+            function test_seq_alias(n) {
+                local a = array(n, 2)
+                local b = seq_other_array(n, 5)
+                return a[n-1] + b[0]
+            }
+            if (test_seq_alias(4) != 7) throw "second array binding"
+            seq_other_array <- function(n, x) { return [9] }
+            if (test_seq_alias(4) != 11) throw "independent array rebinding"
+            seq_not_callable <- 7
+            function test_seq_target(n) {
+                local a = [n]
+                return seq_not_callable(a[0]) + 1
+            }
+            local failed_call = false
+            try { test_seq_target(2) } catch(e) { failed_call = true }
+            if (!failed_call) throw "noncallable root"
+            TBase.get <- function() { return 40 }
+            if (test_arena_base(8) != 42) throw "base method guard"
+            sqrt <- function(x) { return 0.25 }
+            if (test_arena_math(1) != 23.0) throw "sqrt guard"
+            function scan_bytes(s, cursor) {
+                local p = cursor[0]
+                if (p >= s.len()) return 0
+                cursor[0] = p+1
+                return s[p] + scan_bytes(s, cursor)
+            }
+            function test_arena_string(i, pos) {
+                local names = ["a","bc","def"]
+                local cursor = [pos]
+                return scan_bytes(names[i], cursor)
+            }
+            function work(buf, n) {
+                local t = array(48, n)
+                t[47] = buf[0] + t[3]
+                buf[0] = t[47]
+            }
+            function test_arena_frames(n) {
+                local buf = [0]
+                for (local i = 0; i < n; ++i) work(buf, i)
+                return buf[0]
+            }
+            function make_buffer(x) { return array(42, x) }
+            function test_arena_escape(n) {
+                local items = []
+                for (local i = 0; i < n; ++i) items.append(make_buffer(i))
+                return items[0][0] + items[n-1][41]
+            }
+            function scale_value(x) { return x * 2.0 + 0.5 }
+            function test_arena_float_live(n, flag) {
+                local a = [1.25, 2.0, 3.5]
+                local total = 0.0
+                for (local i = 0; i < n; ++i) {
+                    local x = a[i % 3]
+                    local y = x * x
+                    if ((i + flag) & 1) y = x + 0.25
+                    a[i % 3] = scale_value(y)
+                    total += y + x + a[i % 3]
+                }
+                return total
+            }
+            function test_arena_fault(n) {
+                local values = []
+                for (local i = 0; i < 42; ++i) values.append(TEntry(i, i+1))
+                values[1].val = values[0].val + 8
+                return values[n].val
+            }
+            for (local k = 0; k < 4; ++k) {
+                if (test_arena_string(0,0) != 97 || test_arena_string(1,0) != 197 ||
+                    test_arena_string(2,1) != 203) throw "string views"
+                if (test_arena_frames(250) != 31125 || test_arena_escape(90) != 89) throw "array lifetime"
+                if (test_arena_fault(1) != 9) throw "field assignment"
+                if (test_arena_float_live(11, 0) != 40386.875 ||
+                    test_arena_float_live(11, 1) != 12369.25) throw "live floats across branches and calls"
+            }
+            if (test_arena_string(1,-1) != 296) throw "negative string index"
+            local caught = false
+            try { test_arena_fault(42) } catch(e) { caught = true }
+            if (!caught) throw "bounds replay"
+            work <- function(buf, n) { buf[0] = 71 }
+            if (test_arena_frames(10) != 71) throw "helper guard"
+        )SQ")), "read-only strings, scratch reuse, escaping arrays and guarded replay");
+        CHECK(run(v2, _SC(R"SQ(
+            function offset_value(x) {
+                if (x < 0) return 0
+                while (x > 2) --x
+                return x
+            }
+            class WindowA {
+                data = null
+                constructor(n) { this.data = [n, n+1, n+2] }
+                function read(j) {
+                    if (j == 4) return this.data[j]
+                    return this.data[offset_value(j)] + j
+                }
+            }
+            class WindowB {
+                function read(j) {
+                    if (j < 0) return 3
+                    return offset_value(j)
+                }
+            }
+            function test_method_window(index, x) {
+                local items = [WindowA(17), WindowB()]
+                local keep = x * 11
+                local value = items[index].read(x)
+                return keep + value + x
+            }
+            function test_table_slots(n) {
+                local names = ["key", "key\x00x", "other"]
+                local first = {}, alias = first
+                for (local i = 0; i < 3; ++i) first[names[i]] <- i + 1
+                alias[names[1]] <- 5
+                local value = delete first[names[0]]
+                if (names[0] in alias) return -1
+                local saved = alias.len()
+                for (local i = 0; i < n; ++i) {
+                    local t = {}
+                    t[names[1]] <- i
+                    value += t[names[1]]
+                }
+                alias[names[0]] <- value
+                alias[names[2]] = first[names[1]] + 1
+                return saved*1000 + first.len()*100 + first[names[0]] + alias[names[2]]
+            }
+            function test_table_32(k) {
+                local names = ["a","b","c","d","e","f","g","h","i","j","k","l","m","n","o","p",
+                               "q","r","s","t","u","v","w","x","y","z","0","1","2","3","4","5"]
+                local t = {}
+                for (local i = 0; i < 32; ++i) t[names[i]] <- i+1
+                return t[names[k]]
+            }
+            function test_table_33(k) {
+                local names = ["a","b","c","d","e","f","g","h","i","j","k","l","m","n","o","p",
+                               "q","r","s","t","u","v","w","x","y","z","0","1","2","3","4","5","6"]
+                local t = {}
+                for (local i = 0; i < 33; ++i) t[names[i]] <- i+1
+                local pair = { a = 9, b = 24 }
+                local sum = 0
+                foreach (name, value in pair) sum += value
+                return t[names[k]] + sum - t.len()
+            }
+            for (local i = 0; i < 5; ++i) {
+                if (test_method_window(0,7) != 110 || test_method_window(0,-1) != 4 ||
+                    test_method_window(1,7) != 86 || test_method_window(1,-1) != -9)
+                    throw "caller locals and early returns"
+                if (test_table_slots(40) != 3087 || test_table_slots(0) != 2307)
+                    throw "table count or value after growth and reinsertion"
+                if (test_table_32(31) != 32 || test_table_33(32) != 33 ||
+                    test_table_32(0) != 1 || test_table_33(0) != 1) throw "literal table capacity"
+            }
+            local failed = false
+            try { test_method_window(0,4) } catch (e) { failed = true }
+            if (!failed || test_method_window(1,4) != 50) throw "nested guard replay"
+        )SQ")), "nested methods, parameter mutation and literal table capacity");
+        sq_pushroottable(v2); sqstd_register_stringlib(v2); sq_pop(v2, 1);
+        CHECK(run(v2, _SC(R"SQ(
+            function text_find(s, needle, start) {
+                local at = s.find(needle, start)
+                if (at == null) return 123
+                at--
+                if (at == null) return 99
+                return at
+            }
+            function text_derived(s) {
+                local at = s.find("a")
+                if (at == null) return 5
+                local a = [0]
+                local delta = (a[0] -= at)
+                if (delta == null || a[0] == null) return 6
+                local negated = -at
+                local inverted = ~at
+                if (negated == null || inverted == null) return 7
+                return delta + negated + inverted
+            }
+            function text_range(s, a, b) {
+                local v = s.slice(a,b)
+                local p = v.find("b")
+                return (p == null ? 10 : p) + v.len()
+            }
+            function text_case(s) {
+                local a = s.tolower(1, -1)
+                local b = a.toupper()
+                return (a == "Za\x00bY" ? 1 : 0) + (b == s ? 2 : 0) + b[2]
+            }
+            function text_copy(n) {
+                local saved = []
+                local s = "abc"
+                for (local i=0; i<n; i++) {
+                    local t = s.slice(1) + i.tostring()
+                    saved.append(t)
+                    s = t + "x"
+                }
+                return saved[0] == "bc0" ? saved[n-1].len() : -1
+            }
+            function joined_keys(s) {
+                local parts = ["A", s.slice(1), "B"]
+                local key = parts.join(":")
+                local t = {}
+                t[key] <- 17
+                local again = "A:" + s.slice(1) + ":B"
+                return t[again] + parts.join().len()
+            }
+            function empty_join() { local a = []; return a.join().len() }
+            function anchored_text(s, n) {
+                local prefix = s.slice(1) + "?"
+                local sum = 0
+                for (local i = 0; i < n; ++i) {
+                    local tmp = prefix + i.tostring()
+                    sum += tmp[0] + tmp[prefix.len()-1]
+                }
+                return sum
+            }
+            local big = "a"
+            for (local i = 0; i < 14; ++i) big += big
+            // Over 64 MiB of temporary bytes. The prefix must survive when
+            // the loop reuses its pages and its calls must stay native.
+            for (local i = 0; i < 4; ++i)
+                if (anchored_text(big, 2) != 320) throw "anchored text warmup"
+            if (anchored_text(big, 4200) != 672000) throw "anchored text rewind"
+            function held_values(s, n) {
+                local t = {}
+                local prefix = s.slice(1)
+                for (local i = 0; i < n; ++i) {
+                    local suffix = i.tostring()
+                    t[suffix] <- prefix + suffix
+                }
+                return t["0"] == "v0" && t["10"] == "v10" && t["511"] == "v511" ? t.len() : -1
+            }
+            function separate_keys(s) {
+                local fixed = {a=3,b=7}
+                local strings = {}
+                local numbers = {}
+                local key = s.slice(1)
+                strings[key] <- 11
+                numbers[1] <- 17
+                local sum = 0
+                foreach (name, value in fixed) sum += (name in strings) ? value * strings[name] : value
+                return sum + numbers[1]
+            }
+            function recycle_keys(s) {
+                local t = {}
+                local total = 0
+                for (local i=0; i<256; ++i) {
+                    local key = s.slice(0, i)
+                    if (key in t) return -1
+                    t[key] <- i
+                    total += (delete t[key])
+                }
+                return total + t.len()
+            }
+            function alias_keys(name) {
+                local t = {a = 2}
+                local alias = t
+                local key = name.slice(1)
+                alias[key] <- 4
+                local before = t.a
+                local gone = delete t[key]
+                if (key in alias) return -1
+                alias[key] <- gone + 5
+                t[key] = t[key] + 1
+                return 100 * before + 10 * alias.len() + t[key]
+            }
+            function binary_keys(s) {
+                local t = {}
+                t[s.slice(0,3)] <- 11
+                t[s.slice(3,6)] <- 23
+                t[s.slice(0,0)] <- 5
+                return 1000 * t.len() + 10 * t["a\x00x"] + t["a\x00y"] + t[""]
+            }
+            function churn_keys(n) {
+                local t = {}
+                for (local i = 0; i < n; ++i) t["group/" + i.tostring()] <- i
+                local sum = 0
+                for (local i = n - 1; i >= 0; --i) {
+                    local key = "group/" + i.tostring()
+                    if (!(key in t)) return -1
+                    local item = delete t[key]
+                    sum += item
+                    t[key] <- item + 1
+                }
+                return sum + t.len() + t["group/0"] + t["group/511"]
+            }
+            function shadow_len(s) {
+                local t = {}
+                t[s.slice(1)] <- 3
+                return t.len()
+            }
+            function must_exist(s, mode) {
+                local t = {a = 7}
+                local k = s.slice(1)
+                if (mode == 0) return t[k]
+                if (mode == 1) { t[k] = 13; return t.a }
+                return delete t[k]
+            }
+            for (local j = 0; j < 5; ++j) {
+                if (joined_keys("!b") != 22 || joined_keys("!a\x00c") != 24 || empty_join() != 0)
+                    throw "array joins or a recomputed key"
+                if (held_values("!v", 512) != 512) throw "table lost a retained view"
+                if (separate_keys("!a") != 57 || separate_keys("!b") != 97)
+                    throw "literal iteration or separate integer table"
+                if (recycle_keys(big) != 32640) throw "deleted key storage"
+                if (alias_keys("!a") != 420 || alias_keys("!z") != 230 || alias_keys("!") != 230)
+                    throw "key overwrite, deletion or alias"
+                if (binary_keys("a\x00xa\x00y") != 3138) throw "key length or embedded NUL"
+                if (churn_keys(512) != 131841) throw "key growth or scratch reset"
+                if (shadow_len("!size") != 1 || must_exist("!a",0) != 7 ||
+                    must_exist("!a",1) != 13 || must_exist("!a",2) != 7) throw "existing key"
+            }
+            local missed = 0
+            try { shadow_len("!len") } catch(e) { ++missed }
+            for (local mode = 0; mode < 3; ++mode) {
+                try { must_exist("!not_here",mode) } catch(e) { ++missed }
+            }
+            if (missed != 4) throw "missing key or len shadow must fail"
+            function text_keys(key) {
+                local t = {["a\x00x"]=47, ["a\x00y"]=83, a=19}
+                local v = key.slice(1)
+                if (v in t) return t[v]
+                return -1
+            }
+            function text_parts(s, skip) {
+                local a = split(s, ",;", skip)
+                local b = a.join("::")
+                return a.len()*100 + b.len()*10 + a[0].len()
+            }
+            function text_default_join(s) {
+                local parts = split(s, ",")
+                return parts.join().len()
+            }
+            function text_pages(n) {
+                local total = 0
+                for (local i=0; i<n; ++i) {
+                    local s = "a,b,"
+                    for (local j=0; j<9; ++j) s = s + s
+                    local parts = split(s, ",")
+                    total += parts.join(",").len()
+                }
+                return total
+            }
+            function text_loop(n) {
+                local total = 0
+                local cases = ["Abc","xyz"]
+                for (local i=0; i<n; ++i) {
+                    local p = cases[i&1].slice(1,3)
+                    local q = p + p.toupper()
+                    total += q[0] + q[3]
+                }
+                return total
+            }
+            function text_signed(n) {
+                local v = n.tostring()
+                return v == "-9223372036854775808" ? v.len() : 0
+            }
+            for (local j=0; j<4; ++j) {
+                if (text_find("abc","a",0) != -1 || text_find("ba","a",0) != 0 ||
+                    text_find("abc","",3) != 123 || text_find("abc","x",-1) != 123 ||
+                    text_find("a\x00bx","bx",0) != 123 || text_find("a\x00bx","bx",2) != 1 ||
+                    text_find("abc","b\x00x",0) != 0 || text_find("abc","",1) != 0 ||
+                    text_find("aabc","ab",0) != 0 || text_derived("a") != -1 ||
+                    text_derived("ba") != -4 || text_derived("b") != 5)
+                    throw "string search and null index"
+                if (text_range("aab",0,2) != 12 || text_range("abb",-2,-1) != 1 ||
+                    text_range("aab",1,1) != 10) throw "slice boundaries"
+                if (text_case("ZA\x00BY") != 3 || text_signed(-9223372036854775807-1) != 20)
+                    throw "byte case conversion or signed minimum"
+                if (text_copy(120) != 252) throw "string alias across allocation"
+                if (text_keys("-a\x00x") != 47 || text_keys("-a\x00y") != 83 ||
+                    text_keys("-a") != 19 || text_keys("-z") != -1) throw "dynamic table key"
+                if (text_parts(",a;;b,\x00c", false) != 480 || text_parts(",a;;b,", true) != 241 ||
+                    text_default_join("a,b,") != 3 || text_default_join("") != 0) throw "split semantics"
+                if (text_loop(500) != 94000) throw "reused string storage"
+            }
+            if (text_pages(1600) != 3275200 || text_pages(1600) != 3275200)
+                throw "multi-page string rewind"
+            local caught = 0
+            try { text_range("aa",2,1) } catch(e) { if (e == "wrong indexes") caught++ }
+            try { text_range("aa",-3,1) } catch(e) { if (e == "slice out of range") caught++ }
+            if (caught != 2) throw "slice errors"
+            split <- function(s, sep) { return ["restored"] }
+            if (text_default_join("a,b,") != 8) throw "split binding"
+        )SQ")), "private string views, search, keys, case conversion, split and join");
+        sq_getdefaultdelegate(v2, OT_STRING);
+        sq_pushstring(v2, _SC("find"), -1); sq_newclosure(v2, fake_length, 0); sq_rawset(v2, -3); sq_pop(v2, 1);
+        CHECK(run(v2, _SC("if (text_find(\"abc\",\"a\",0) != 8) throw 1")), "rebound string find");
+        if(enabled) {
+            for(const char *name : {"joined_keys","empty_join","anchored_text","alias_keys","binary_keys",
+                                    "held_values","separate_keys","recycle_keys","churn_keys","shadow_len","must_exist",
+                                    "text_find","text_range","text_case","text_copy","text_keys",
+                                    "text_parts","text_default_join","text_loop","text_signed",
+                                    "text_derived","text_pages"}) {
+                auto o = observe(v2,name);
+                if(o.compilation.backend != SQ_JIT_BACKEND_X64 || o.frame.successes == 0) {
+                    scprintf(_SC("FAIL: %s never ran on x64\n"), name);
+                    ++failures;
+                }
+            }
+            for(const char *name : {"text_find","text_range","text_default_join","shadow_len","must_exist"})
+                CHECK(observe(v2,name).frame.guard_failures > 0, "string guard must replay");
+            CHECK(observe(v2,"anchored_text").frame.guard_failures == 0, "temporary text exhausted arena");
+        }
+        sq_getdefaultdelegate(v2, OT_ARRAY);
+        sq_pushstring(v2, _SC("join"), -1); sq_newclosure(v2, fake_join, 0); sq_rawset(v2, -3); sq_pop(v2, 1);
+        CHECK(run(v2, _SC("if (empty_join() != 7) throw \"stale join delegate\"")), "rebound array join");
+        if(enabled) CHECK(observe(v2,"empty_join").frame.guard_failures > 0, "join guard must replay");
+        sq_getdefaultdelegate(v2, OT_STRING);
+        sq_pushstring(v2, _SC("len"), -1); sq_newclosure(v2, fake_length, 0); sq_rawset(v2, -3); sq_pop(v2, 1);
+        CHECK(run(v2, _SC("if (test_arena_length(1) != 9) throw 1")), "rebound string length");
+        sq_getdefaultdelegate(v2, OT_FLOAT);
+        sq_pushstring(v2, _SC("tointeger"), -1); sq_newclosure(v2, fake_length, 0); sq_rawset(v2, -3); sq_pop(v2, 1);
+        CHECK(run(v2, _SC("if (test_arena_cast(3.5) != 9) throw 1")), "rebound numeric conversion");
+        if(enabled) {
+            for(const char *name : {"test_seq_nested","test_seq_mutate","test_seq_binary",
+                                    "test_method_window","test_table_slots","test_table_32","test_table_33",
+                                    "test_seq_window","test_seq_pow","test_seq_churn",
+                                    "test_arena_tables","test_arena_length","test_arena_string","test_arena_frames","test_arena_escape","test_arena_fault",
+                                    "test_arena_base","test_arena_math","test_arena_float_live",
+                                    "test_arena_depth","test_arena_alias","test_mutual_rec","test_void_rec_arr"}) {
+                const auto o = observe(v2, name);
+                if(o.compilation.backend != SQ_JIT_BACKEND_X64 || o.frame.successes == 0) {
+                    scprintf(_SC("FAIL: %s never ran on x64\n"), name);
+                    ++failures;
+                }
+            }
+            for(const char *name : {"test_seq_window","test_seq_pow","test_seq_churn","test_seq_binary",
+                                    "test_method_window",
+                                    "test_arena_cast","test_arena_length","test_arena_string","test_arena_frames","test_arena_fault",
+                                    "test_arena_base","test_arena_math",
+                                    "test_arena_depth","test_arena_alias"}) {
+                if(observe(v2, name).frame.guard_failures == 0) {
+                    scprintf(_SC("FAIL: %s never took its expected guard\n"), name);
+                    ++failures;
+                }
+            }
+        }
+#endif
+#if SQJIT_HAS_X64_NATIVE || defined(SQJIT_BACKEND_LLVM)
         if(enabled) {
             const SQChar *native_fns[] = {
+                _SC("test_seq_walk"),
+#ifdef SQJIT_BACKEND_LLVM
                 _SC("test_def_var"), _SC("test_try_catch"), _SC("test_mutual_rec"),
                 _SC("test_void_rec_arr"), _SC("test_foreach_tables_2d"), _SC("test_proxy_delegate"),
                 _SC("test_gen_stream"), _SC("test_array_ho"), _SC("test_closures"),
+#endif
+                _SC("test_arena_growth"), _SC("test_arena_cast"),
                 _SC("test_arena_bst"), _SC("test_arena_ast"), _SC("test_arena_scene"),
-                _SC("test_arena_table"), _SC("test_arena_sort")
+                _SC("test_arena_table"), _SC("test_arena_sort"), _SC("test_arena_truth")
             };
             for(size_t fi = 0; fi < sizeof(native_fns) / sizeof(native_fns[0]); ++fi) {
                 auto o = observe(v2, native_fns[fi]);
-                if(!(o.compilation.compiled && o.compilation.backend == SQ_JIT_BACKEND_LLVM && o.frame.successes > 0)) {
-                    scprintf(_SC("FAIL: %s did not compile/run natively via LLVM (compiled=%d backend=%d succ=%lld)\n"),
+                if(!(o.compilation.compiled && o.compilation.backend == (SQJIT_HAS_X64_NATIVE ? SQ_JIT_BACKEND_X64 : SQ_JIT_BACKEND_LLVM) && o.frame.successes > 0)) {
+                    scprintf(_SC("FAIL: %s did not compile/run natively (compiled=%d backend=%d succ=%lld)\n"),
                              native_fns[fi], (int)o.compilation.compiled, (int)o.compilation.backend, (long long)o.frame.successes);
                     ++failures;
                 }

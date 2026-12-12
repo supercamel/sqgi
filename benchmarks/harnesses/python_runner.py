@@ -23,10 +23,13 @@ def main():
     bench_root = Path(__file__).resolve().parent.parent
     manifest = json.loads((bench_root / 'manifest.json').read_text(encoding='utf-8'))
     only_case = ''
+    kernel_set = 'all'
     positional = []
     for arg in sys.argv[1:]:
         if arg.startswith('--case='):
             only_case = arg[len('--case='):]
+        elif arg.startswith('--kernel-set='):
+            kernel_set = arg[len('--kernel-set='):]
         else:
             positional.append(arg)
     iterations = int(positional[0]) if len(positional) > 0 else 80000
@@ -34,9 +37,12 @@ def main():
     if iterations <= 0 or warmups < 0:
         raise ValueError('iterations must be positive and warmups nonnegative')
 
-    selected = [c for c in manifest['cases'] if not only_case or c['name'] == only_case]
+    groups = manifest['sets'].get(kernel_set, [kernel_set])
+    selected = [c for c in manifest['cases']
+                if (kernel_set == 'all' or c.get('group', 'core') in groups)
+                and (not only_case or c['name'] == only_case)]
     if not selected:
-        raise ValueError(f'unknown benchmark case: {only_case}')
+        raise ValueError(f'no matching benchmark in {kernel_set}: {only_case}')
 
     cases = []
     for c in selected:

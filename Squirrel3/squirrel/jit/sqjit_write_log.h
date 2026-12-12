@@ -15,6 +15,8 @@ public:
     SQJitWriteLog &operator=(const SQJitWriteLog &) = delete;
 
     bool RecordArray(const SQObjectPtr &target, SQInteger index);
+    // Returns the checked destination for an immediate store, or null on failure.
+    SQObjectPtr *RecordArraySlot(SQArray *array, SQInteger index);
     bool RecordArraySize(const SQObjectPtr &target, SQInteger size);
     // old_value is the raw slot value, including an undereferenced weakref.
     bool RecordMember(const SQObjectPtr &target, const SQObjectPtr &key, const SQObjectPtr &old_value);
@@ -32,6 +34,7 @@ public:
     // A result computed without changing the destination needs no pending
     // owner or restore step. Snapshot and publish it with identical semantics.
     bool PublishStackWrite(SQObjectPtr *slot, const SQObject &value, bool getter);
+    bool HasParent() const { return _previous_log != NULL; }
     // Test a real reference drop, excluding pins in this and enclosing logs.
     // drops includes other aliases discarded by the same atomic instruction.
     // False means replay in the VM before observable destruction/weak death.
@@ -79,8 +82,14 @@ private:
     const void *_last_array;
     SQInteger _last_index;
     bool _ordered;
-    const void *_small_array;
-    uint64_t _small_indices;
+    // The journal has at most 65,536 entries. This hint fits beside _ordered
+    // without increasing the size of native frames on 64-bit targets.
+    uint32_t _next_array_entry;
+    struct SmallArray {
+        SQArray *array;
+        uint64_t indices;
+    };
+    SmallArray _small[2];
     SQJitContext *_context;
     SQJitWriteLog *_previous_log;
     struct PinBucket { SQRefCounted *owner; SQUnsignedInteger count; };
@@ -110,13 +119,21 @@ private:
     SQUnsignedInteger Bucket(const SQObjectPtr &target, SQInteger index) const;
     SQUnsignedInteger OwnerBucket(const SQObjectPtr &target, const SQObjectPtr &key,
         const SQObjectPtr &old_value) const;
-    bool Contains(const SQObjectPtr &target, SQInteger index) const;
+    void AdvanceArrayEntry(SQUnsignedInteger entry);
+    bool MatchNextArray(SQArray *array, SQInteger index);
+    bool RecordArrayMiss(SQArray *array, SQInteger index, const SQObjectPtr &old_value, uint64_t bit);
+    bool Contains(const SQObjectPtr &target, SQInteger index);
     template<bool Retain> bool ContainsMember(const SQObjectPtr &target, const SQObjectPtr &key, const SQObjectPtr &old_value) const;
     void Index(SQUnsignedInteger entry);
     Entry *Append(Kind kind, const SQObjectPtr &target, SQInteger index);
 };
 
-SQJitWriteLog *sqjit_write_log_ensure(SQInteger *slot);
+SQJitWriteLog *sqjit_write_log_create(SQInteger *slot);
+inline SQJitWriteLog *sqjit_write_log_ensure(SQInteger *slot)
+{
+    if(!slot) return NULL;
+    return *slot ? (SQJitWriteLog *)(intptr_t)*slot : sqjit_write_log_create(slot);
+}
 // Caller provides aligned storage that outlives release(..., false).
 // Native x64/AArch64 frames use this; other callers keep lazy heap allocation.
 void sqjit_write_log_init_frame(SQInteger *slot, void *storage, SQJitContext *context = NULL);

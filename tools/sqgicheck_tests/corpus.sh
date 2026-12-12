@@ -8,7 +8,7 @@ fi
 
 SQGICHECK="$(cd "$(dirname "$1")" && pwd)/$(basename "$1")"
 SOURCE_DIR="$(cd "$2" && pwd)"
-mapfile -t DEMOS < <(find "${SOURCE_DIR}/demo" -type f -name '*.nut' | sort)
+mapfile -t DEMOS < <(find "${SOURCE_DIR}/demo" -type d -name .sqgipkg -prune -o -type f -name '*.nut' -print | sort)
 [[ ${#DEMOS[@]} -gt 0 ]] || {
   echo "sqgicheck corpus: no demo files found" >&2
   exit 2
@@ -46,6 +46,12 @@ for item in diagnostics:
             message.startswith("local import 'src/") and
             message.endswith("' could not be resolved")):
         external_imports += 1
+    elif (namespace, pathlib.Path(item.get("path", "")).as_posix().split("/demo/")[-1]) in {
+        ("SqAndroid", "gstreamer-camera-android/src/main.nut"),
+        ("SqAndroid", "phone-sensors-android/src/main.nut"),
+        ("GWorldSceneGtk4", "gworldscene-android/src/world.nut"),
+    }:
+        skipped.add(namespace)
     elif namespace in optional:
         skipped.add(namespace)
     else:

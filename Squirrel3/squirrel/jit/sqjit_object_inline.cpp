@@ -9,6 +9,7 @@
 #include "sqjit_leaf.h"
 #include "sqjit_numeric_ops.h"
 #include "sqjit_object_inline.h"
+#include "sqjit_platform.h"
 #include <algorithm>
 #include <map>
 #include <set>
@@ -230,7 +231,8 @@ bool sqjit_class_bindings_match(const std::vector<SQJitClassBinding> &bindings,S
     return true;
 }
 
-bool SQJitObjectInlinePlan::Build(SQFunctionProto *original,SQObjectPtr *entry,SQClosure *closure,const std::vector<SQInteger> &incoming){
+bool SQJitObjectInlinePlan::Build(SQFunctionProto *original,SQObjectPtr *entry,SQClosure *closure,
+    const std::vector<SQInteger> &incoming,bool indexed_cells){
     lowered.Null();bindings.clear();array_ctor_key.Null();temporary_writes=incoming;retry=false;
     if(!original || !entry || !closure || closure->_env || sq_type(entry[0])!=OT_TABLE || original->_bgenerator ||
        original->_varparams || original->_noutervalues || original->_ndefaultparams || original->_ninstructions<=0 || original->_ninstructions>4096)return false;
@@ -249,6 +251,10 @@ bool SQJitObjectInlinePlan::Build(SQFunctionProto *original,SQObjectPtr *entry,S
         bindings.push_back(b);return (SQInteger)bindings.size()-1;
     };
     enum CallKind { CALL_NONE, CALL_META, CALL_META_GET, CALL_META_SET, CALL_ARRAY, CALL_CTOR, CALL_BASE, CALL_METHOD };
+    // A directly recursive method can keep introducing new allocations and
+    // new call sites on every round. Preserve the immediate caller through
+    // bytecode expansion so x64 can switch to native recursive arena calls.
+    std::map<SQInteger, SQFunctionProto *> callers;
     for(unsigned round=0;round<256;++round){
         SQBytecodeAnalysis analysis;if(!analysis.Build(p->_instructions,p->_ninstructions,p->_stacksize))return false;
         std::vector<std::vector<Refs>> states;std::vector<Object> objects;
@@ -304,7 +310,15 @@ bool SQJitObjectInlinePlan::Build(SQFunctionProto *original,SQObjectPtr *entry,S
                 }
                 continue;
             }
-            if(i.op!=_OP_CALL || i._arg3<1)continue;
+            // The compiler leaves an ordinary return after a tail call for
+            // targets that cannot reuse the frame. Keep that return when
+            // expanding a proven synchronous method into private slots.
+            if(i.op==_OP_TAILCALL){
+                if(ip+1>=p->_ninstructions || i._arg0==255)continue;
+                const auto &ret=p->_instructions[ip+1];
+                if(ret.op!=_OP_RETURN || ret._arg0==255 || ret._arg1!=i._arg0)continue;
+            }else if(i.op!=_OP_CALL)continue;
+            if(i._arg3<1)continue;
             // Scan backwards for matching _OP_PREPCALLK or SQJIT_OP_BASE_METHOD in an acyclic SESE region [at, ip].
             SQInteger at=ip-1;
             while(at>=0){
@@ -382,10 +396,11 @@ bool SQJitObjectInlinePlan::Build(SQFunctionProto *original,SQObjectPtr *entry,S
                     }
                     kind=CALL_CTOR;call=ip;prepare=at;klass=candidate;break;
                 }
-                if(!bindings.empty() && (i._arg3==2 || i._arg3==3) && sq_type(target)==OT_NATIVECLOSURE && !_nativeclosure(target)->_env &&
+                if((!bindings.empty() || (indexed_cells && i._arg3==3)) &&
+                   (i._arg3==2 || i._arg3==3) && sq_type(target)==OT_NATIVECLOSURE && !_nativeclosure(target)->_env &&
                    sq_nativeclosure_is_base_array(_nativeclosure(target))){
                     SQInteger len=0;
-                    if(const_int(p,analysis,ip,i._arg2+1,len) && len>=1 && len<=32 &&
+                    if(const_int(p,analysis,ip,i._arg2+1,len) && len>=1 && len<=(indexed_cells?128:32) &&
                        (sq_type(array_ctor_key)==OT_NULL || same(array_ctor_key,key))){
                         array_ctor_key=key;
                         kind=CALL_ARRAY;call=ip;prepare=at;arr_len=len;break;
@@ -431,6 +446,7 @@ bool SQJitObjectInlinePlan::Build(SQFunctionProto *original,SQObjectPtr *entry,S
             return true;
         }
         const auto &i=p->_instructions[call];
+        std::map<SQInteger, SQFunctionProto *> next_callers;
         const auto &prep=p->_instructions[prepare>=0?prepare:call];
         std::vector<SQObjectPtr> literals(p->_literals,p->_literals+p->_nliterals);
         auto lit=[&](const SQObjectPtr &v){for(size_t n=0;n<literals.size();++n)if(same(v,literals[n]))return (SQInteger)n;literals.push_back(v);return (SQInteger)literals.size()-1;};
@@ -482,6 +498,8 @@ bool SQJitObjectInlinePlan::Build(SQFunctionProto *original,SQObjectPtr *entry,S
             SQInteger keyreg=base+max_body_stack,valuereg=keyreg+1,cmpreg=valuereg+1;
             auto inline_body=[&](SQClosure *body_closure,SQInteger concrete_klass,bool is_ctor,std::vector<SQInteger> &out_returns)->bool {
                 auto body=body_closure->_function;
+                auto caller=callers.find(call);
+                if(caller!=callers.end() && caller->second==body)return false;
                 SQBytecodeAnalysis ba;if(!ba.Build(body->_instructions,body->_ninstructions,body->_stacksize))return false;
                 std::vector<SQInteger> lm(body->_nliterals);
                 for(SQInteger n=0;n<body->_nliterals;++n)lm[n]=lit(body->_literals[n]);
@@ -588,6 +606,7 @@ bool SQJitObjectInlinePlan::Build(SQFunctionProto *original,SQObjectPtr *entry,S
                     case _OP_INCL:case _OP_PINCL:if(op._arg0!=255)op._arg0+=base;op._arg1+=base;break;
                     default:op._arg0+=base;op._arg1+=base;op._arg2+=base;break;
                     }
+                    if(SQJIT_HAS_X64_NATIVE && op.op==_OP_CALL)next_callers[code.size()]=body;
                     code.push_back(op);
                 }
                 for(auto b:inner_branches)code[b.at]._arg1=inner_offsets[b.target]-b.at-1;
@@ -618,6 +637,8 @@ bool SQJitObjectInlinePlan::Build(SQFunctionProto *original,SQObjectPtr *entry,S
                     }
                     // Residual fallback if later inlining introduces additional classes for this receiver.
                     emit(_OP_PREPCALLK,prep._arg0,call_key_lit,i._arg2,prep._arg3);
+                    auto caller=callers.find(call);
+                    if(caller!=callers.end())next_callers[code.size()]=caller->second;
                     emit(_OP_CALL,i._arg0,i._arg1,i._arg2,i._arg3);
                     for(auto at:done){
                         code[at]._arg1=code.size()-at-1;
@@ -661,8 +682,17 @@ bool SQJitObjectInlinePlan::Build(SQFunctionProto *original,SQObjectPtr *entry,S
             }
         }
         if(code.size()>4096)return false;
+        for(const auto &caller:callers)
+            if(caller.first!=call)next_callers[offsets[caller.first]]=caller.second;
+        callers.swap(next_callers);
         for(auto b:branches)code[b.at]._arg1=offsets[b.target]-b.at-1;
-        std::vector<SQInteger> touches;for(auto ip:temporary_writes){if(ip<0 || ip>=p->_ninstructions)return false;touches.push_back(offsets[ip]);}if(prepare>=0)touches.push_back(offsets[prepare]);
+        std::vector<SQInteger> touches;
+        for(auto ip:temporary_writes){
+            if(ip<0 || ip>=p->_ninstructions)return false;
+            touches.push_back(offsets[ip]);
+        }
+        if(prepare>=0)touches.push_back(offsets[prepare]);
+        if(kind==CALL_META_GET)touches.push_back(offsets[call]);
         auto result=SQFunctionProto::Create(p->_sharedstate,code.size(),literals.size(),p->_nparameters,0,0,0,0,0);if(!result)return false;
         result->_stacksize=slots;result->_bgenerator=false;result->_varparams=0;result->_name=p->_name;result->_sourcename=p->_sourcename;
         std::copy(code.begin(),code.end(),result->_instructions);std::copy(literals.begin(),literals.end(),result->_literals);

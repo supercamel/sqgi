@@ -50,13 +50,19 @@ SQInteger sqjit_math_guard(SQObjectPtr *stack, SQInteger base, const SQObjectPtr
 }
 SQInteger sqjit_number_conversion_guard(SQClosure *closure, const SQObjectPtr *key)
 {
+    return sqjit_number_delegate_guard(closure, key, sq_native_number_tofloat());
+}
+
+SQInteger sqjit_number_delegate_guard(SQClosure *closure, const SQObjectPtr *key, SQFUNCTION expected)
+{
     if(!closure || !key) return SQ_JIT_NATIVE_GUARD_FAILED;
     SQObjectPtr value;
     if(!_table(_opt_ss(closure)->_number_default_delegate)->Get(*key, value) || sq_type(value) != OT_NATIVECLOSURE)
         return SQ_JIT_NATIVE_GUARD_FAILED;
     SQNativeClosure *callee = _nativeclosure(value);
     // A bound native closure replaces the numeric receiver before executing.
-    return !callee->_env && callee->_function == sq_native_number_tofloat() && callee->_nparamscheck == 1 &&
+    return !callee->_env && !callee->_leaf && !callee->_noutervalues &&
+        callee->_function == expected && callee->_nparamscheck == 1 &&
         callee->_typecheck.size() == 1 && callee->_typecheck[0] == (_RT_INTEGER | _RT_FLOAT | _RT_BOOL) ?
         SQ_JIT_NATIVE_RETURNED : SQ_JIT_NATIVE_GUARD_FAILED;
 }

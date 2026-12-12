@@ -38,14 +38,15 @@ public:
                     state[n].kind == SQ_JIT_SLOT_VIRTUAL_ARRAY ? 64 : Tag(sqjit_scalar_type(state[n].kind));
     }
 
-    bool Validate(SQFunctionProto *proto, SQObjectPtr *entry) const {
+    bool Validate(SQFunctionProto *proto, SQObjectPtr *entry, SQInteger exit_ip = -1,
+        const SQSlotSet &published = {}) const {
         const SQInteger count = _last - _first + 1;
         if(_definitions.empty()) return true;
         std::vector<Types> incoming(count + 1, Types(_slots, 0));
         std::vector<bool> reached(count + 1, false), queued(count + 1, false);
         std::vector<SQInteger> work;
         for(SQInteger n = 0; n < _slots; ++n)
-            incoming[0][n] = _first || n < proto->_nparameters ? Tag(sq_type(entry[n])) : 8;
+            incoming[0][n] = exit_ip >= 0 || _first || n < proto->_nparameters ? Tag(sq_type(entry[n])) : 8;
         reached[0] = queued[0] = true;
         work.push_back(_first);
         auto merge = [&](SQInteger target, const Types &out) {
@@ -79,13 +80,17 @@ public:
             if(i.op == _OP_DMOVE)
                 out[i._arg2] = i._arg3 == i._arg0 ? out[i._arg0] : in[i._arg3];
             if(f.fallthrough) merge(ip + 1, out);
-            if(f.target >= 0) merge(f.target, out);
+            // Region exits share one epilogue. A taken branch may skip
+            // intervening bytecodes between the backedge and the VM resume IP.
+            if(f.target >= 0) merge(f.target == exit_ip ? _last + 1 : f.target, out);
         }
         for(SQInteger index = 0; index <= count; ++index) {
             if(!reached[index]) continue;
             for(SQInteger n = 0; n < _slots; ++n) {
                 unsigned char t = incoming[index][n];
-                if(_analysis.live_in[_first + index].test(n) && (t & (t - 1)) != 0) return false;
+                const bool at_exit = index == count && exit_ip >= 0;
+                if((t & (t - 1)) != 0 && (at_exit ? published.test(n) :
+                    _analysis.live_in[_first + index].test(n))) return false;
             }
         }
         return true;

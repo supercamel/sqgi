@@ -43,6 +43,8 @@ int main(){
             class State {
                 i64 count;
                 f64 half(f64 x){this.count+=1;return x*0.5;}
+                i64 tally(i64 n){local s=0;for(local i=0;i<n;i++){s+=i;}return s;}
+                async i64 background(i64 n){return this.tally(n);}
                 f64 fail(f64 x){this.count+=1;require(x>0.0);return x;}
             };");
         state <- module.State();
@@ -50,6 +52,10 @@ int main(){
         fail <- sqgi.llvm.compile(function(c,n,x){local r=0.0;for(local i=0;i<n;i++)r=c.fail(x);return r;});
         for(local i=0;i<3;i++){loop(state,100,2.0);fail(state,100,2.0);}
         if(sqgi.llvm.info(loop).prepared_calls==0 || sqgi.llvm.info(fail).prepared_calls==0)throw "not prepared";
+        // The async caller makes tally poll for cancellation. Synchronous prepared calls pass a null flag.
+        local sync = sqgi.llvm.compile(function(c,n,x){local r=0;for(local i=0;i<n;i++)r=c.tally(x);return r;});
+        for(local i=0;i<3;i++) if(sync(state,10,6)!=15) throw "synchronous cancellable method";
+        if(sqgi.llvm.info(sync).prepared_calls==0) throw "tally was never prepared";
         state.count=0;
     )SQ");
     const FloatingState saved;

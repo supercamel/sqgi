@@ -1053,6 +1053,16 @@ void test_projects()
     CHECK(has_code(checker.check({"/missing-main.nut"}).diagnostics, "SQGI110"),
           "missing local import diagnosed");
 
+    files.files["/kernels/main.nut"] = "local k = import(\"compute.sqk\")\nk.compute()\n";
+    files.files["/kernels/compute.sqk"] = "export function compute(): i64 { return 1 }";
+    checked = checker.check({"/kernels/main.nut"});
+    CHECK(checked.diagnostics.empty() && checked.checked_files.size() == 1,
+          "kernel resolved relative to importer and excluded from Squirrel analysis");
+    files.files.erase("/kernels/compute.sqk");
+    checked = checker.check({"/kernels/main.nut"});
+    CHECK(checked.diagnostics.size() == 1 && has_code(checked.diagnostics, "SQGI110"),
+          "missing kernel reported as unresolved local import");
+
     files.files["/cycle/a.nut"] = "import(\"b.nut\")\n";
     files.files["/cycle/b.nut"] = "import(\"a.nut\")\n";
     CHECK(has_code(checker.check({"/cycle/a.nut"}).diagnostics, "SQGI111"),

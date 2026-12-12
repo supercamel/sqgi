@@ -68,6 +68,22 @@ int main() {
         auto two=compile("i64 h(i64 x){return x+2;} export i64 f(i64 x){return h(x);}","same.sqk");
         auto entry=prepare(*two,1); one.reset(); uint64_t arg=40; Call call{&arg,0,100,0,0};
         check(execute(entry,call)==Success && call.result==42,"shared module code lifetime");
+        auto bytes=compile(R"(
+            function at(data: u8[], i: i64): i64 { return data[i]; }
+            export function read(data: u8[256], i: i64): i64 { return at(data,i); }
+        )","bytes.sqk");
+        unsigned char input[257]={};
+        for(int i=0;i<256;++i) input[i+1]=(unsigned char)i;
+        for(int i=-1;i<=256;++i) {
+            uint64_t args[]={(uint64_t)(uintptr_t)(input+1),(uint64_t)i};
+            Call native{args,0,100,0,99},oracle=native;
+            auto result=execute(*bytes,1,native);
+            check(result==interpret(*bytes,1,oracle) && native.result==oracle.result &&
+                  native.error_line==oracle.error_line && native.error_function==oracle.error_function,"byte helper differential");
+            if(i<0 || i>=256) check(result==BoundsError && native.error_function==0,"byte helper bounds");
+            else check(result==Success && native.result==(uint64_t)i,"byte sign extension or indexing");
+            ++cases;
+        }
         reject("export i64 f(){return f();}","recursion");
         reject("void h(inout i64 a[],in i64 b[]){} export void f(inout i64 a[]){h(a,a);}","overlapping");
         reject("export void f(){i64 a[8193];}","storage limit");
@@ -133,6 +149,10 @@ int main() {
         unterminated.back()={Op::Jump,Type::Void,-1,-1,-1,unterminated.size(),1,0};
         rejected=false;try{verify(invalid);}catch(const std::exception &){rejected=true;}
         check(rejected,"IR return-path verification missing");
+        invalid=*bytes;
+        for(auto &ins:invalid.functions[0].code) if(ins.op==Op::LoadByte) ins.op=Op::Load;
+        rejected=false;try{verify(invalid);}catch(const std::exception &){rejected=true;}
+        check(rejected,"byte pointer accepted by a cell load");
         std::cout<<"module calls: "<<cases<<" differential cases, limits, FP and lifetime passed\n";
         return 0;
     } catch(const std::exception &e) {std::cerr<<e.what()<<"\n";return 1;}

@@ -3,36 +3,6 @@
 // according to benchmarks/manifest.json.
 local GLib = import("GLib", "2.0")
 
-local function path_dirname(p) {
-    local i = p.len() - 1
-    while (i >= 0 && p[i] != '/' && p[i] != '\\') i--
-    return i >= 0 ? p.slice(0, i) : "."
-}
-
-local function load_manifest() {
-    local script = getstackinfos(1).src
-    local dir = path_dirname(script)
-    local candidates = [
-        dir + "/..",
-        "benchmarks",
-        "../benchmarks"
-    ]
-    foreach (c in candidates) {
-        try {
-            local raw = GLib.file_get_contents(c + "/manifest.json")
-            local text = typeof raw == "array" ? raw[1] : raw
-            if (typeof text == "string" && text.len() > 0) {
-                return { root = c, manifest = sqgi.json.parse(text) }
-            }
-        } catch (e) {}
-    }
-    throw "unable to locate benchmarks/manifest.json"
-}
-
-local loaded = load_manifest()
-local bench_root = loaded.root
-local manifest = loaded.manifest
-
 function check_eq(actual, expected, label) {
     if (actual != expected) {
         throw format("[FAIL] %s got %s expected %s", label, actual.tostring(), expected.tostring())
@@ -44,7 +14,7 @@ function absf(x) {
 }
 
 function approx(actual, expected, epsilon, label) {
-    if (absf(actual - expected) > epsilon) {
+    if (!(absf(actual - expected) <= epsilon)) {
         throw format("[FAIL] %s got %.10g expected %.10g", label, actual, expected)
     }
 }
@@ -75,14 +45,10 @@ function has_arg(name) {
 }
 
 local only_case = parse_arg_str("--case=", "")
-local selected = []
-foreach (c in manifest.cases) {
-    if (only_case == "" || only_case == c.name) {
-        dofile(bench_root + "/cases/" + c.name + "/" + c.name + ".nut")
-        selected.append(c)
-    }
-}
-if (selected.len() == 0) throw "unknown benchmark case: " + only_case
+local kernel_set = parse_arg_str("--kernel-set=", "all")
+local dir = GLib.path_get_dirname(getstackinfos(1).src)
+local load_cases = dofile(dir + "/load_cases.nut")
+local selected = load_cases(dir + "/..", only_case, kernel_set)
 
 function run_correctness() {
     local root = getroottable()

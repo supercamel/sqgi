@@ -253,6 +253,7 @@ SQUIRREL_API void sq_newarray(HSQUIRRELVM v,SQInteger size);
 SQUIRREL_API void sq_newclosure(HSQUIRRELVM v,SQFUNCTION func,SQUnsignedInteger nfreevars);
 SQUIRREL_API SQRESULT sq_setnativeleaf(HSQUIRRELVM v,SQInteger idx,SQLEAFFUNCTION function,SQUserPointer context);
 // Object-only inspection; safe inside a leaf, with no VM access or allocation.
+SQUIRREL_API SQRESULT sq_getobjstringandsize(const HSQOBJECT *object,const SQChar **data,SQInteger *size);
 SQUIRREL_API SQRESULT sq_getobjuserdata(const HSQOBJECT *object,SQUserPointer *data,SQUserPointer *tag);
 SQUIRREL_API SQRESULT sq_setparamscheck(HSQUIRRELVM v,SQInteger nparamscheck,const SQChar *typemask);
 SQUIRREL_API SQRESULT sq_bindenv(HSQUIRRELVM v,SQInteger idx);

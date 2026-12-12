@@ -32,8 +32,9 @@ class Parser {
     std::vector<std::map<std::string, Variable>> scopes;
     std::vector<std::map<std::string, ConstVal>> const_scopes;
     std::set<std::string> module_user_consts;
-    // Parameter and local storage descriptors; only actual parameters enter the ABI.
-    std::vector<Parameter> storage;
+    // Calls inside subscripts append descriptors for borrowed struct elements.
+    // Keep references to the enclosing arrays stable during recursive parsing.
+    std::deque<Parameter> storage;
     int depth = 0;
     struct Depth {
         Parser &p;
@@ -62,7 +63,7 @@ class Parser {
         if(peek().is_string) fail("expected identifier");
         const std::string s = peek().text;
         if(s.empty() || !(isalpha((unsigned char)s[0]) || s[0]=='_')) fail("expected identifier");
-        static const char *reserved[] = {"export","import","const","struct","class","in","inout","if","else","for","while","return","require","true","false","i64","f64","bool","void"};
+        static const char *reserved[] = {"export","import","const","struct","class","in","inout","if","else","for","while","return","require","true","false","i64","f64","bool","void","u8"};
         for(auto r:reserved) if(s==r) fail("reserved identifier: " + s);
         ++pos; return s;
     }
@@ -541,7 +542,12 @@ class Parser {
                 if(at_method_tail()) return call_element_method(v,idx);
                 Address a=address_from_index(v,idx); int s=slot(); emit(Op::Load,a.type,s,a.pointer,a.index); return {s,a.type};
             }
-            Address a=address(v); int s=slot(); emit(Op::Load,a.type,s,a.pointer,a.index); return {s,a.type};
+            Address a=address(v); int s=slot();
+            if(a.type==Type::ByteBuffer) {
+                emit(Op::LoadByte,Type::I64,s,a.pointer,a.index);
+                return {s,Type::I64};
+            }
+            emit(Op::Load,a.type,s,a.pointer,a.index); return {s,a.type};
         }
         // Snapshot a value: later assignments must not alter earlier operands.
         int s=slot(); emit(Op::Copy,v.value.type,s,v.value.slot); return {s,v.value.type};
@@ -739,15 +745,12 @@ class Parser {
         if(!at(")")) do {
             Parameter p; bool borrow=false;
             if(take("in")) borrow=true; else if(take("inout")) { borrow=true; p.writable=true; }
-            if(is_ident_token(pos) && pos+1<tokens.size() && !tokens[pos+1].is_string && tokens[pos+1].text==":") {
-                p.name=name(); need(":");
-                if(record(peek().text)) { p.record=peek().text; ++pos; p.stride=record(p.record)->fields.size(); }
-                else { p.type=type(); if(p.type==Type::Void) fail("void parameter"); }
-            } else {
-                if(record(peek().text)) { p.record=peek().text; ++pos; p.stride=record(p.record)->fields.size(); }
-                else { p.type=type(); if(p.type==Type::Void) fail("void parameter"); }
-                p.name=name();
-            }
+            bool name_first=is_ident_token(pos) && pos+1<tokens.size() && !tokens[pos+1].is_string && tokens[pos+1].text==":";
+            if(name_first) { p.name=name(); need(":"); }
+            if(take("u8")) p.type=Type::ByteBuffer;
+            else if(record(peek().text)) { p.record=peek().text; ++pos; p.stride=record(p.record)->fields.size(); }
+            else { p.type=type(); if(p.type==Type::Void) fail("void parameter"); }
+            if(!name_first) p.name=name();
             if(take("[")) {
                 if(take("]")) p.dynamic=true;
                 else {
@@ -764,15 +767,17 @@ class Parser {
                     p.instance=true; p.extent=1;
                 }
             }
+            if(p.type==Type::ByteBuffer && (p.writable || !p.borrowed()))
+                fail("u8 requires a read-only array parameter (u8[] or u8[N])");
             if(borrow && !p.borrowed()) fail("scalar parameters are by value; in/inout only applies to arrays, structs, and classes");
             if(p.borrowed() && p.type==Type::Bool) fail("prototype bool arrays are unsupported");
-            int s=slot(p.borrowed()?Type::Pointer:p.type); bind(p.name,{{s,p.type},(int)f.parameters.size()}); f.parameters.push_back(p);
+            int s=slot(p.slot_type()); bind(p.name,{{s,p.type},(int)f.parameters.size()}); f.parameters.push_back(p);
             if(f.parameters.size()>MaxParameters) fail("parameter limit exceeded");
         } while(take(","));
         need(")");
         if(parse_return_type) f.result = take(":") ? type() : Type::Void;
         for(auto &p:f.parameters) if(p.dynamic) p.length_slot=slot(Type::I64);
-        storage=f.parameters;
+        storage.assign(f.parameters.begin(),f.parameters.end());
         if(!at("{")) fail("expected function body"); bool returns=statement();
         if(!returns) { if(f.result!=Type::Void) fail("function must return on every path"); emit(Op::Return); }
         const_scopes.pop_back();
@@ -1022,6 +1027,12 @@ void verify(const Module &m) {
         auto expect=[&](int slot,Type type) {
             if(slot<0 || slot>=f.slots || f.slot_types[slot]!=type) fail("operand type mismatch");
         };
+        for(size_t a=0;a<f.parameters.size();++a) {
+            const auto &p=f.parameters[a];
+            if(p.type==Type::ByteBuffer && (p.writable || !p.borrowed() || p.instance || !p.record.empty()))
+                fail("invalid byte buffer");
+            expect((int)a,p.slot_type());
+        }
         std::vector<std::vector<int>> reads(f.code.size());
         std::vector<int> writes(f.code.size(),-1);
         for(size_t pc=0;pc<f.code.size();++pc) {
@@ -1049,6 +1060,10 @@ void verify(const Module &m) {
             case Op::ElementAddress:read(i.a,Type::Pointer);read(i.b,Type::I64);result=Type::Pointer;break;
             case Op::LocalZero:case Op::Jump:case Op::Tick:produces=false;break;
             case Op::Load:read(i.a,Type::Pointer);read(i.b,Type::I64);break;
+            case Op::LoadByte:
+                read(i.a,Type::ByteBuffer);read(i.b,Type::I64);
+                if(i.type!=Type::I64) fail("byte load result type");
+                break;
             case Op::Store:read(i.a,Type::Pointer);read(i.b,Type::I64);read(i.dst,i.type);produces=false;break;
             case Op::Bounds:read(i.a,Type::I64);if(i.b>=0) read(i.b,Type::I64);produces=false;break;
             case Op::Require:case Op::JumpFalse:read(i.a,Type::Bool);produces=false;break;
@@ -1059,8 +1074,7 @@ void verify(const Module &m) {
             case Op::Call: {
                 const auto &site=f.calls.at(i.immediate);const auto &callee=m.functions[site.function];
                 for(size_t a=0;a<site.arguments.size();++a) {
-                    Type type=a>=callee.parameters.size()?Type::I64:
-                        callee.parameters[a].borrowed()?Type::Pointer:callee.parameters[a].type;
+                    Type type=a>=callee.parameters.size()?Type::I64:callee.parameters[a].slot_type();
                     read(site.arguments[a],type);
                 }
                 produces=i.type!=Type::Void;break;

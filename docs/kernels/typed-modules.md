@@ -68,6 +68,8 @@ assert(counter.value == 28);
   `values.len()` is an `i64` value; indexing checks the actual length. This is
   runtime-sized storage, not a resizable list. Allocation remains in Squirrel.
   Struct arrays also support runtime lengths; class-reference arrays do not yet.
+- Methods and helpers also accept [read-only string bytes](README.md#parsing-squirrel-strings)
+  through `u8[]` and `u8[N]`. Accessing an element yields an `i64` in `0..255`.
 - Helpers accept borrowed arrays, struct elements, and class instances. Fixed
   arrays can be passed to runtime-sized helper parameters. A runtime-sized
   parameter cannot be passed to a fixed-extent helper, even if a runtime check
@@ -149,4 +151,5 @@ shows call-local state.
 Typed classes cannot contain strings, tables or other managed fields. Reference
 returns, closures, inheritance, forward or recursive calls, managed allocation
 and arbitrary Squirrel library calls are unsupported. Use ordinary Squirrel to
-manage those parts of your application and pass numerical data to the module.
+manage those parts of your application and pass numerical data or read-only
+string bytes to the module.

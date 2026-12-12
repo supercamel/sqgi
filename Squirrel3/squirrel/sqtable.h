@@ -79,7 +79,7 @@ public:
     void Mark(SQCollectable **chain);
     SQObjectType GetType() {return OT_TABLE;}
 #endif
-    inline _HashNode *_Get(const SQObjectPtr &key,SQHash hash)
+    inline _HashNode *_Get(const SQObject &key,SQHash hash)
     {
         _HashNode *n = &_nodes[hash];
         do{
@@ -118,7 +118,7 @@ public:
     bool GetRaw(const SQObjectPtr &key,SQObjectPtr &val);
     // Borrowed storage: valid only until a structural mutation or callback.
     // Unlike Get(), this preserves weakref tags and does not retain the value.
-    SQObjectPtr *GetRawSlot(const SQObjectPtr &key)
+    SQObjectPtr *GetRawSlot(const SQObject &key)
     {
         if(sq_type(key) == OT_NULL) return NULL;
         _HashNode *n = _Get(key, HashObj(key) & (_numofnodes - 1));

@@ -5292,5 +5292,5 @@ SQJitCompileResult sqjit_backend_compile_loop(SQFunctionProto *proto,
     if(destination && destination->Entry())
         return attempt.Finish(attempt.Reject(-1, SQ_JIT_REJECT_INVALID_BYTECODE, "loop destination must be empty"));
     return attempt.Finish(compile_loop(proto, stack, closure, start, header,
-        end, exit, jit ? (destination ? destination : &jit->_loop_code) : NULL, attempt));
+        end, exit, jit ? (destination ? destination : &jit->_first_loop.code) : NULL, attempt));
 }

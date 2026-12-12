@@ -362,10 +362,11 @@ struct Scalars {
         LLVMBuildStore(b,call_arguments,member(offsetof(Call,arguments)));
         LLVMBuildStore(b,number(0),member(offsetof(Call,result)));
         LLVMBuildStore(b,number(1000000),member(offsetof(Call,fuel)));
-        static_assert(sizeof(Call) == 32 && offsetof(Call, error_line) == 24 && offsetof(Call, error_function) == 28,
+        static_assert(sizeof(Call) == 40 && offsetof(Call, cancel) == 32 && offsetof(Call, error_line) == 24 && offsetof(Call, error_function) == 28,
             "sqkernel::Call layout mismatch");
         LLVMBuildStore(b,tag(0),member(offsetof(Call,error_line)));
         LLVMBuildStore(b,tag(0),member(offsetof(Call,error_function)));
+        LLVMBuildStore(b,LLVMConstNull(ptr),member(offsetof(Call,cancel)));
         LLVMTypeRef arguments[]={ptr,ptr};auto ft=LLVMFunctionType(i32,arguments,2,false);
         auto descriptor=LLVMConstIntToPtr(number(reinterpret_cast<uintptr_t>(&o.kernel)),ptr);
         LLVMValueRef args[]={descriptor,call_storage};
@@ -535,8 +536,6 @@ struct Scalars {
 };
 
 std::unique_ptr<Code> lower(SQFunctionProto *p,const std::vector<Observation> *observed=nullptr){
-    static std::once_flag once;
-    std::call_once(once,[]{if(LLVMInitializeNativeTarget()||LLVMInitializeNativeAsmPrinter())throw std::runtime_error("LLVM native target unavailable");});
     std::unique_ptr<Code> code(new Code);
     checked(sqgi_llvm::create_jit(&code->jit));
     if(observed)code->observed=*observed;

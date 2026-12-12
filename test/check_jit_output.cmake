@@ -1,0 +1,10 @@
+execute_process(COMMAND ${SQGI_EMULATOR} "${SQGI_BIN}" "${SCRIPT}"
+    RESULT_VARIABLE status OUTPUT_VARIABLE output ERROR_VARIABLE errors)
+get_filename_component(script_name "${SCRIPT}" NAME)
+string(FIND "${output}" "${script_name} passed" completion)
+if(NOT status STREQUAL "0" OR completion EQUAL -1)
+    message(FATAL_ERROR "${script_name} failed (${status})\n${output}\n${errors}")
+endif()
+if(NOT "${output}\n${errors}" MATCHES "${EXPECT}")
+    message(FATAL_ERROR "Missing ${EXPECT}\n${output}\n${errors}")
+endif()
