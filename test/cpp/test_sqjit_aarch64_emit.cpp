@@ -18,23 +18,61 @@
 static uint32_t word_at(const SQJitA64Buffer &buf, SQInteger index)
 {
     uint32_t value = 0;
-    memcpy(&value, &buf.bytes[index * 4], sizeof(value));
+    memcpy(&value, buf.data() + index * 4, sizeof(value));
     return value;
 }
 
 #if defined(__aarch64__) && defined(__linux__)
 static void *executable_copy(const SQJitA64Buffer &code)
 {
-    void *mapping = mmap(NULL, sizeof(code.bytes), PROT_READ | PROT_WRITE,
+    void *mapping = mmap(NULL, (size_t)code.capacity(), PROT_READ | PROT_WRITE,
         MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
     if(mapping == MAP_FAILED) return MAP_FAILED;
-    memcpy(mapping, code.bytes, (size_t)code.size);
+    memcpy(mapping, code.data(), (size_t)code.size);
     __builtin___clear_cache((char *)mapping, (char *)mapping + code.size);
-    if(mprotect(mapping, sizeof(code.bytes), PROT_READ | PROT_EXEC) == 0) return mapping;
-    munmap(mapping, sizeof(code.bytes));
+    if(mprotect(mapping, (size_t)code.capacity(), PROT_READ | PROT_EXEC) == 0) return mapping;
+    munmap(mapping, (size_t)code.capacity());
     return MAP_FAILED;
 }
 #endif
+
+static int trace_buffer_tests()
+{
+    int rc = 0;
+    SQJitA64Buffer buf = {};
+    buf.enableTraceGrowth();
+    SQInteger guard = -1;
+    CHECK(sqjit_a64_emit_cmp_imm(&buf, 0, 0) &&
+          sqjit_a64_emit_bcond_placeholder(&buf, SQ_JIT_A64_EQ, &guard) &&
+          sqjit_a64_emit_mov_imm_x(&buf, 0, 7) && sqjit_a64_emit_u32(&buf, 0xd65f03c0u),
+          "emit a guard and fallthrough before growing");
+    CHECK(buf.data() == buf.bytes, "small traces stay inline");
+    const SQInteger end = SQJitA64Buffer::TraceLimit;
+    while(buf.size < end - 8) {
+        if(!sqjit_a64_emit_u32(&buf, 0xd503201fu)) {
+            CHECK(false, "trace grows up to its limit");
+            return rc;
+        }
+    }
+    CHECK(buf.data() != buf.bytes && buf.capacity() == end, "trace storage is bounded");
+    CHECK(sqjit_a64_patch_branch(&buf, guard, buf.size, true, SQ_JIT_A64_EQ) &&
+          sqjit_a64_emit_mov_imm_x(&buf, 0, 42) && sqjit_a64_emit_u32(&buf, 0xd65f03c0u),
+          "patch the early guard to the final two instructions");
+    CHECK(word_at(buf, guard / 4) == (0x54000000u | ((uint32_t)((end - 8 - guard) / 4) << 5)),
+          "patch uses the relocated code");
+    CHECK(buf.size == end && !sqjit_a64_emit_u32(&buf, 0) && buf.size == end &&
+          word_at(buf, end / 4 - 1) == 0xd65f03c0u, "overflow preserves the last instruction");
+#if defined(__aarch64__) && defined(__linux__)
+    void *mapping = executable_copy(buf);
+    CHECK(mapping != MAP_FAILED, "map expanded body");
+    if(mapping != MAP_FAILED) {
+        auto call = reinterpret_cast<SQInteger (*)(SQInteger)>(mapping);
+        CHECK(call(0) == 42 && call(1) == 7, "both paths through the relocated guard execute");
+        munmap(mapping, (size_t)buf.capacity());
+    }
+#endif
+    return rc;
+}
 
 static int float_immediate_tests()
 {
@@ -201,41 +239,44 @@ static int forwarding_encoding_tests()
         "dirty private slot materializes before return");
     SQJitA64Buffer bad={};sqjit_a64_emit_u32(&bad,0x14000010u);
     SQJitA64Buffer old=bad;
-    CHECK(!sqjit_a64_forward_local_slots(&bad,1) && memcmp(&old,&bad,sizeof(bad))==0,
+    auto unchanged = [&]() {
+        return old.size == bad.size && !memcmp(old.data(), bad.data(), (size_t)old.size);
+    };
+    CHECK(!sqjit_a64_forward_local_slots(&bad,1) && unchanged(),
         "out-of-range branch refuses transaction without changing bytes");
     bad={};sqjit_a64_emit_u32(&bad,0x1e702800u);old=bad; // fadd d0,d0,d16
-    CHECK(!sqjit_a64_forward_local_slots(&bad,1) && memcmp(&old,&bad,sizeof(bad))==0,
+    CHECK(!sqjit_a64_forward_local_slots(&bad,1) && unchanged(),
         "input scratch-FP use refuses forwarding");
     bad={};sqjit_a64_emit_mov_imm_x(&bad,9,42);sqjit_a64_emit_str_x(&bad,9,31,0);
     sqjit_a64_emit_ldr_x(&bad,10,31,0);
     while(bad.size<(SQInteger)sizeof(bad.bytes)) sqjit_a64_emit_u32(&bad,0xd503201fu);
     old=bad;
-    CHECK(!sqjit_a64_forward_local_slots(&bad,1) && memcmp(&old,&bad,sizeof(bad))==0,
+    CHECK(!sqjit_a64_forward_local_slots(&bad,1) && unchanged(),
         "forwarding buffer exhaustion preserves the complete prior artifact");
     // Recorded GP copies must survive refusal, including a late output overflow.
     bad={};sqjit_a64_emit_ldr_x(&bad,9,31,0);sqjit_a64_emit_str_x(&bad,9,31,8);
     sqjit_a64_emit_u32(&bad,0xd65f03c0u);old=bad;SQInteger copy=0;
-    CHECK(!sqjit_a64_forward_local_slots(&bad,2,&copy,1) && memcmp(&old,&bad,sizeof(bad))==0,
+    CHECK(!sqjit_a64_forward_local_slots(&bad,2,&copy,1) && unchanged(),
         "no forwarding benefit leaves recorded GP copies intact");
     copy=2;
-    CHECK(!sqjit_a64_forward_local_slots(&bad,2,&copy,1) && memcmp(&old,&bad,sizeof(bad))==0,
+    CHECK(!sqjit_a64_forward_local_slots(&bad,2,&copy,1) && unchanged(),
         "misaligned typed-copy metadata refuses without changes");
     copy=4;
-    CHECK(!sqjit_a64_forward_local_slots(&bad,2,&copy,1) && memcmp(&old,&bad,sizeof(bad))==0,
+    CHECK(!sqjit_a64_forward_local_slots(&bad,2,&copy,1) && unchanged(),
         "non-copy typed metadata refuses without changes");
     copy=0;
-    CHECK(!sqjit_a64_forward_local_slots(&bad,1,&copy,1) && memcmp(&old,&bad,sizeof(bad))==0,
+    CHECK(!sqjit_a64_forward_local_slots(&bad,1,&copy,1) && unchanged(),
         "typed-copy metadata cannot name slots outside the private region");
     bad={};sqjit_a64_emit_ldr_x(&bad,9,31,0);sqjit_a64_emit_str_x(&bad,9,31,8);
     sqjit_a64_emit_ldr_x(&bad,10,31,8);
     while(bad.size<(SQInteger)sizeof(bad.bytes)) sqjit_a64_emit_u32(&bad,0xd503201fu);
     old=bad;
-    CHECK(!sqjit_a64_forward_local_slots(&bad,2,&copy,1) && memcmp(&old,&bad,sizeof(bad))==0,
+    CHECK(!sqjit_a64_forward_local_slots(&bad,2,&copy,1) && unchanged(),
         "late typed-forwarding overflow restores complete GP artifact");
     bad={};sqjit_a64_emit_u32(&bad,0x14000002u);
     sqjit_a64_emit_ldr_x(&bad,9,31,0);sqjit_a64_emit_str_x(&bad,9,31,8);
     sqjit_a64_emit_ldr_x(&bad,10,31,8);sqjit_a64_emit_u32(&bad,0xd65f03c0u);old=bad;copy=4;
-    CHECK(!sqjit_a64_forward_local_slots(&bad,2,&copy,1) && memcmp(&old,&bad,sizeof(bad))==0,
+    CHECK(!sqjit_a64_forward_local_slots(&bad,2,&copy,1) && unchanged(),
         "a branch into the second copy instruction refuses typed conversion");
     return rc;
 }
@@ -364,7 +405,7 @@ static int forwarding_native_tests()
 
 int main(void)
 {
-    int rc = 0;
+    int rc = trace_buffer_tests();
 
     SQJitA64Buffer buf = {};
     CHECK(sqjit_a64_emit_mov_reg(&buf, 1, 2), "mov register emits");

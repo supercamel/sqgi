@@ -13,6 +13,7 @@ struct Emitter : TracePlan {
     std::vector<int> uses;
     explicit Emitter(Trace &t) : TracePlan(t)
     {
+        buf.enableTraceGrowth();
         for(int &cell : held) cell = -1;
     }
     void spill(int r)
@@ -305,7 +306,7 @@ struct Emitter : TracePlan {
         flush();
     }
 
-    bool install(SQJitCode &code)
+    bool finish()
     {
         if(!ok) return false;
         imm(0, 1);
@@ -317,7 +318,17 @@ struct Emitter : TracePlan {
         word(0xa94153f3u); // ldp x19,x20,[sp,#16]
         word(0xa8c37bfdu); // ldp x29,x30,[sp],#48
         word(0xd65f03c0u); // ret
-        return ok && code.Install(buf.bytes, buf.size);
+        return ok;
+    }
+
+    bool install(SQJitCode &code)
+    {
+        if(finish()) return code.Install(buf.data(), buf.size);
+        auto *p = trace.entry->_function;
+        if(buf.size == SQJitA64Buffer::TraceLimit && sqjit_context(p->_sharedstate).trace)
+            scprintf(_SC("[sqjit] trace code limit %s/%d bytes=%d\n"), sqjit_diag_proto_name(p),
+                     (int)p->_ninstructions, (int)buf.size);
+        return false;
     }
 };
 

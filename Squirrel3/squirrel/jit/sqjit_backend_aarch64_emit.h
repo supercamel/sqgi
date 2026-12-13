@@ -6,10 +6,24 @@
 #include "sqobject.h"
 #include "sqopcodes.h"
 #include <stdint.h>
+#include <vector>
 
 struct SQJitA64Buffer {
+    // Only method bodies opt in. Other emitters use exhaustion of the
+    // inline buffer to select a different lowering or fall back to the VM.
+    enum { TraceLimit = 128 * 1024 };
     unsigned char bytes[8192];
-    SQInteger size;
+    SQInteger size = 0;
+
+    void enableTraceGrowth() { trace = true; }
+    SQInteger capacity() const { return expanded.empty() ? sizeof(bytes) : expanded.size(); }
+    unsigned char *data() { return expanded.empty() ? bytes : expanded.data(); }
+    const unsigned char *data() const { return expanded.empty() ? bytes : expanded.data(); }
+    bool grow();
+
+private:
+    bool trace = false;
+    std::vector<unsigned char> expanded;
 };
 
 struct SQJitA64Reloc {

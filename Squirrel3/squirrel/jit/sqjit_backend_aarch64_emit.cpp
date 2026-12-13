@@ -12,22 +12,31 @@ static bool sqjit_a64_is_i12(SQInteger value)
     return value >= 0 && value <= 4095;
 }
 
+bool SQJitA64Buffer::grow()
+{
+    if(!trace || size != capacity() || size >= TraceLimit) return false;
+    // Patch sites are byte offsets, so they survive relocation. The trace
+    // recorder catches allocation failure and discards the unfinished path.
+    const bool first = expanded.empty();
+    expanded.resize((size_t)std::min<SQInteger>(size * 2, TraceLimit));
+    if(first) memcpy(expanded.data(), bytes, sizeof(bytes));
+    return true;
+}
+
 bool sqjit_a64_emit_u32(SQJitA64Buffer *buf, uint32_t value)
 {
-    if(buf->size + 4 > (SQInteger)sizeof(buf->bytes)) {
-        return false;
-    }
-    memcpy(&buf->bytes[buf->size], &value, sizeof(value));
+    if(buf->size < 0 || (buf->size > buf->capacity() - 4 && !buf->grow())) return false;
+    memcpy(buf->data() + buf->size, &value, sizeof(value));
     buf->size += 4;
     return true;
 }
 
 static bool sqjit_a64_patch_u32(SQJitA64Buffer *buf, SQInteger offset, uint32_t value)
 {
-    if(offset < 0 || offset + 4 > buf->size) {
+    if(offset < 0 || buf->size < 4 || buf->size > buf->capacity() || offset > buf->size - 4) {
         return false;
     }
-    memcpy(&buf->bytes[offset], &value, sizeof(value));
+    memcpy(buf->data() + offset, &value, sizeof(value));
     return true;
 }
 
@@ -393,7 +402,7 @@ bool sqjit_a64_emit_test_branch(SQJitA64Buffer *buf, unsigned rt, unsigned bit,
     bool nonzero, SQInteger *patch_offset)
 {
     if(!buf || !patch_offset || rt > 31 || bit > 63 || buf->size < 0 ||
-        (buf->size & 3) || buf->size > (SQInteger)sizeof(buf->bytes) - 4) return false;
+        (buf->size & 3)) return false;
     SQInteger offset = buf->size;
     uint32_t word = 0x36000000u | (nonzero ? 0x01000000u : 0) |
         ((bit & 32u) << 26) | ((bit & 31u) << 19) | rt;
@@ -405,14 +414,14 @@ bool sqjit_a64_emit_test_branch(SQJitA64Buffer *buf, unsigned rt, unsigned bit,
 bool sqjit_a64_patch_test_branch(SQJitA64Buffer *buf, SQInteger patch_offset,
     SQInteger target_offset)
 {
-    if(!buf || buf->size < 4 || buf->size > (SQInteger)sizeof(buf->bytes) ||
+    if(!buf || buf->size < 4 || buf->size > buf->capacity() ||
         patch_offset < 0 || patch_offset > buf->size - 4 || (patch_offset & 3) ||
         target_offset < patch_offset - 32768 || target_offset > patch_offset + 32764)
         return false;
     SQInteger rel = target_offset - patch_offset;
     if(rel & 3) return false;
     uint32_t word;
-    memcpy(&word, &buf->bytes[patch_offset], sizeof(word));
+    memcpy(&word, buf->data() + patch_offset, sizeof(word));
     if((word & 0x7E000000u) != 0x36000000u) return false;
     word = (word & ~(0x3FFFu << 5)) | (((uint32_t)(rel / 4) & 0x3FFFu) << 5);
     return sqjit_a64_patch_u32(buf, patch_offset, word);
@@ -421,7 +430,7 @@ bool sqjit_a64_patch_test_branch(SQJitA64Buffer *buf, SQInteger patch_offset,
 bool sqjit_a64_emit_scalar_get_skip(SQJitA64Buffer *buf, SQInteger slot,
     SQInteger active_vm_address, SQInteger temp_type_offset, SQInteger *skip)
 {
-    if(!buf || !skip || buf->size < 0 || buf->size > (SQInteger)sizeof(buf->bytes) ||
+    if(!buf || !skip || buf->size < 0 || buf->size > buf->capacity() ||
         (buf->size & 3) || slot < 0 || slot >= MAX_FUNC_STACKSIZE || !active_vm_address ||
         temp_type_offset < 0 || temp_type_offset >= 16384 || (temp_type_offset & 3)) return false;
     SQInteger no_vm = -1, owning_slot = -1;
@@ -549,7 +558,7 @@ bool sqjit_a64_forward_local_slots(SQJitA64Buffer *buf, SQInteger slots,
 {
     if(!buf || sizeof(SQInteger)!=8 || sizeof(SQFloat)!=8 || slots<=0 ||
         slots>MAX_FUNC_STACKSIZE || buf->size<=0 || buf->size%4 ||
-        buf->size>(SQInteger)sizeof(buf->bytes)) return false;
+        buf->data()!=buf->bytes || buf->size>(SQInteger)sizeof(buf->bytes)) return false;
     const SQInteger count=buf->size/4;
     if(nfloat_copies<0 || nfloat_copies>count/2 || (nfloat_copies && !float_copies)) return false;
     std::vector<uint32_t> input((size_t)count);

@@ -2,6 +2,7 @@
 import os
 from pathlib import Path
 import random
+import re
 import subprocess
 import sys
 import tempfile
@@ -43,6 +44,48 @@ def record_keys():
                       f"for (local i = 0; i < {2 * n}; ++i)",
                       f'    print("VALUE " + keys{n}(i) + "\\n")'])
     return "\n".join(lines)
+
+
+def wide_methods():
+    # Repeated guarded updates keep the bytecode of each method small.
+    # The inlined trace crosses several buffer boundaries.
+    updates = "\n".join("        x += delta; if (x < 0.0) x = -x" for _ in range(48))
+
+    def method(name, count):
+        calls = "\n".join("        x = this.advance(x, delta)" for _ in range(count))
+        return f"""
+    function {name}(delta, flip) {{
+        local x = this.total
+        this.visits += 1
+{calls}
+        this.total = x
+        if (flip) this.total = -x
+        return this.total
+    }}"""
+
+    # Flip only after the writes to exercise late guard failure and replay.
+    # The visit count detects accidental double publication.
+    return f"""
+class Counter {{
+    total = 0.5
+    visits = 0
+    function advance(x, delta) {{
+{updates}
+        return x
+    }}
+{method("large_update", 16)}
+{method("over_budget", 70)}
+}}
+local c = Counter()
+for (local i = 0; i < 12; ++i) {{
+    local result = c.large_update(0.125, i == 5)
+    printf("VALUE %.17g %.17g %d\\n", result, c.total, c.visits)
+}}
+for (local i = 0; i < 4; ++i) {{
+    local result = c.over_budget(0.25, i == 2)
+    printf("VALUE %.17g %.17g %d\\n", result, c.total, c.visits)
+}}
+"""
 
 
 def numeric_calls():
@@ -169,7 +212,7 @@ def generate():
 
 def run(command, source, enabled, trace, methods, rows, loops=(), graphs=(), callbacks=(), *,
         threshold=1, ir=1, native=(), native_loops=(), arenas=(), objects=(), scalars=(), rejected_objects=(),
-        rejected_graphs=(), records=(), rejected_records=()):
+        rejected_graphs=(), records=(), rejected_records=(), wide_traces=(), limited_traces=()):
     env = {k: v for k, v in os.environ.items() if not k.startswith("SQGI_JIT")}
     env.update(SQGI_JIT=str(enabled), SQGI_JIT_TRACE=str(trace), SQGI_JIT_THRESHOLD=str(threshold),
                SQGI_JIT_IR=str(ir))
@@ -197,6 +240,13 @@ def run(command, source, enabled, trace, methods, rows, loops=(), graphs=(), cal
         for method in methods:
             assert f"trace built {method}/" in output, method
             assert f"executed native proto '{method}' by direct call" in output, method
+        for method in wide_traces:
+            info = re.search(rf"trace built {method}/.*? bytes=(\d+)", output)
+            assert info and int(info.group(1)) > 8192, method
+            assert f"trace miss {method}/" in output, method
+        for method in limited_traces:
+            assert f"trace code limit {method}/" in output, method
+            assert f"trace built {method}/" not in output, method
         for compiler, names in (('record', loops), ('graph', graphs)):
             for loop in names:
                 assert f"{compiler} loop {loop} " in output, loop
@@ -263,6 +313,11 @@ def main(command):
         compare(runner, source, [], 134, records=("keys2", "keys32") if is_arm else (),
                 native=("keys2", "keys32") if is_x64 else (),
                 rejected_records=("keys33",) if is_arm else ())
+        if is_arm:
+            source = Path(folder) / "wide_methods.nut"
+            source.write_text(wide_methods(), encoding="utf-8")
+            compare(runner, source, ["large_update"], 16,
+                    wide_traces=["large_update"], limited_traces=["over_budget"])
         source = Path(folder) / "numeric_calls.nut"
         source.write_text(numeric_calls(), encoding="utf-8")
         compare(runner, source, [], 6, native=("readings",) if is_x64 else ())
