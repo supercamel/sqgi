@@ -146,12 +146,7 @@ void check_constructor_shadow(SQVM *vm, bool enabled)
     if(enabled) {
         SQJitObservation obs{};
         CHECK(sqjit_observe_proto(_closure(loop)->_function, obs));
-#if SQJIT_HAS_EXTERNAL_NATIVE
-        // The ARM graph compiler must leave allocating loops to the VM.
-        CHECK(obs.loop_compile_attempts > 0 && !obs.loop.successes);
-#else
         CHECK(obs.loop.successes > 0);
-#endif
     }
     // A class on the instance delegate wins over the previously resolved
     // global, even if SampleBox was already locked before compilation.

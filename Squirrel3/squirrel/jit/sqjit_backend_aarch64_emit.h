@@ -98,6 +98,7 @@ SQInteger sqjit_a64_stack_value_disp(SQInteger slot);
 SQInteger sqjit_a64_local_disp(SQInteger slot);
 
 bool sqjit_a64_emit_prologue(SQJitA64Buffer *buf, SQInteger frame_size);
+bool sqjit_a64_emit_restore(SQJitA64Buffer *buf, SQInteger frame_size);
 bool sqjit_a64_emit_epilogue(SQJitA64Buffer *buf, SQInteger frame_size, SQInteger status);
 bool sqjit_a64_emit_type_guard(SQJitA64Buffer *buf, SQInteger stack_slot, SQObjectType type,
     SQJitA64Reloc *guard_relocs, SQInteger *nguard_relocs,

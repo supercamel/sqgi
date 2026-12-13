@@ -295,6 +295,19 @@ struct A64ArenaArtifact {
     }
 };
 
+// AAPCS64 returns the comparison in X0 and its guard status in X1.
+struct A64SortResult { SQInteger order, failed; };
+using A64Compare = A64SortResult (*)(SQInteger, SQInteger);
+static SQJitArenaArr *arena_sort(A64ArenaStorage *, SQJitArenaArr *arr, A64Compare compare)
+{
+    auto cmp = [&](SQInteger left, SQInteger right, SQInteger &order) {
+        auto result = compare(left, right);
+        order = result.order;
+        return !result.failed;
+    };
+    return arena_heap_sort(*arr, cmp) ? arr : nullptr;
+}
+
 struct A64ArenaOptions { static constexpr bool extended = true; };
 
 struct A64ArenaCompiler : SQJitArenaPlan<A64ArenaOptions> {
@@ -666,6 +679,7 @@ struct A64ArenaCompiler : SQJitArenaPlan<A64ArenaOptions> {
     bool emit(const ArenaUnit &u, int ip);
     int planCalls();
     bool emitCallees();
+    bool comparator(const ArenaUnit &u);
     bool body(const ArenaUnit &u);
     bool expand(const ArenaUnit &u, int ip, int uid, bool ctor = false);
     bool invoke(const ArenaUnit &u, int ip);
@@ -784,6 +798,13 @@ bool A64ArenaCompiler::expand(const ArenaUnit &u, int ip, int uid, bool ctor)
         if(!callee.analysis.live_in[0].test(k)) continue;
         if(!k && ctor) { put(k, 0); continue; }
         int src = base+k;
+        // An inlined method may have several callers with different
+        // scalar types. Pass its tag even if the payload stays pinned.
+        if(callee.state[0][k].kind == AK_MIXED) {
+            const auto &arg = u.state[ip][src];
+            if((arg.kind != AK_INT && arg.kind != AK_FLOAT) || arg.nullable) return false;
+            setTag(k, arg.kind);
+        }
         // A read-only parameter can borrow its pinned caller register.
         // The callee can still use its own spill area across helper calls.
         bool written = false;
@@ -823,7 +844,7 @@ bool A64ArenaCompiler::invoke(const ArenaUnit &u, int ip)
     switch(fn.kind) {
     case AK_PREP_CTOR: {
         const auto &ci = classes[fn.ref_id];
-        const int words = 1 + (optional_fields ? max_fields*2 : ci.binding.defaults.size());
+        const int words = 1 + ((optional_fields || mixed_members) ? max_fields*2 : ci.binding.defaults.size());
         objectStorage(u, ip, words);
         imm(9, fn.ref_id);
         str(9, 0, 0);
@@ -838,8 +859,10 @@ bool A64ArenaCompiler::invoke(const ArenaUnit &u, int ip)
             auto v = bits(ci.binding.defaults[k-1]);
             if(v) imm(9, v);
             str(v ? 9 : 31, 0, k*8);
-            if(optional_number(ci.field_types[k-1])) {
-                imm(9, sq_type(ci.binding.defaults[k-1]) == OT_NULL ? AK_NULL : AK_FLOAT);
+            if(tagged_field(ci.field_types[k-1])) {
+                const auto type = sq_type(ci.binding.defaults[k-1]);
+                if(type != OT_NULL && type != OT_INTEGER && type != OT_FLOAT) return false;
+                imm(9, type == OT_NULL ? AK_NULL : type == OT_INTEGER ? AK_INT : AK_FLOAT);
                 str(9, 0, (max_fields+k)*8);
             }
         }
@@ -980,8 +1003,8 @@ bool A64ArenaCompiler::field(const ArenaUnit &u, int ip, int receiver, SQString 
         if(it == classes[k].field_map.end()) return false;
         int at = (1+it->second)*8;
         const auto &type = classes[k].field_types[it->second];
-        if(off != -1 && (off != at || tagged != optional_number(type))) return false;
-        tagged = optional_number(type);
+        if(off != -1 && (off != at || tagged != tagged_field(type))) return false;
+        tagged = tagged_field(type);
         off = at;
     }
     if(off < 0) return false;
@@ -1012,7 +1035,7 @@ bool A64ArenaCompiler::field(const ArenaUnit &u, int ip, int receiver, SQString 
         // across a field access, a move or a join of control-flow paths.
         int kindOffset = off + max_fields*8;
         if(i.op == _OP_SET) {
-            if(optional_number(st[i._arg3])) ldr(10, 20, tag(i._arg3));
+            if(tagged_field(st[i._arg3])) ldr(10, 20, tag(i._arg3));
             else imm(10, st[i._arg3].kind);
             str(10, ptr, kindOffset);
         } else ldr(10, ptr, kindOffset);
@@ -1374,6 +1397,13 @@ bool A64ArenaCompiler::emit(const ArenaUnit &u, int ip)
                 append(u, ip, d);
             } else if(st[a].ref_id == 1) {
                 if(d != 255) { ldr(10, ptr, offsetof(SQJitArenaArr,len)); put(d, 10); }
+            } else if(st[a].ref_id == 2) {
+                const auto &fn = st[b+1];
+                if(fn.kind != AK_FUNC_REF || (size_t)fn.ref_id >= units.size()) return false;
+                mov(1, ptr);
+                if(!comparator(units[fn.ref_id])) return false;
+                call((const void *)arena_sort, u, ip);
+                if(d != 255) put(d, 0);
             } else if(st[a].ref_id == 3) {
                 ldr(10, ptr, offsetof(SQJitArenaArr,len));
                 zero(10);
@@ -1397,7 +1427,9 @@ bool A64ArenaCompiler::emit(const ArenaUnit &u, int ip)
             SQString *key = op == _OP_GETK ? _string(u.proto->_literals[a]) : st[b].str_lit;
             return field(u, ip, receiver, key);
         }
-        if(op == _OP_GETK && st[b].kind == AK_BASE) { put(d, 31); break; }
+        // Root functions and base methods are resolved and guarded by the plan.
+        if((op == _OP_GETK && st[b].kind == AK_BASE) ||
+           (op != _OP_SET && st[receiver].kind == AK_ROOT)) { put(d, 31); break; }
         if(st[receiver].kind == AK_PARTS) return false;
         if(op == _OP_GET && is_text(st[a].kind)) {
             if(sizeof(SQChar) != 1 || st[a].nullable) return false;
@@ -1478,6 +1510,66 @@ bool A64ArenaCompiler::emit(const ArenaUnit &u, int ip)
         break;
     default: return false;
     }
+    return ok;
+}
+
+// The comparator is entered from the heap sort helper. It has its own
+// return address and guard exit. A miss discards the private array and
+// replays the outer function, never jumping out of a C++ stack frame.
+bool A64ArenaCompiler::comparator(const ArenaUnit &u)
+{
+    const auto *p = u.proto;
+    const int pool[] = {4,5,6,7,8,12,13,14,15};
+    if(p->_nparameters != 3 || p->_stacksize > (SQInteger)(sizeof(pool)/sizeof(*pool)) ||
+       u.analysis.live_in[0].test(0) || u.ret_type.kind != AK_INT || u.ret_type.nullable ||
+       optional_fields || mixed_values || mixed_members || !u.promotions.empty()) return false;
+    for(int ip = 0; ip < p->_ninstructions; ++ip) {
+        if(u.state[ip].empty()) continue;
+        const auto &i = p->_instructions[ip];
+        switch(i.op) {
+        case _OP_LINE: case _OP_LOADINT: case _OP_LOADBOOL: case _OP_LOADNULLS:
+        case _OP_LOAD: case _OP_DLOAD: case _OP_MOVE: case _OP_DMOVE:
+        case _OP_NEG: case _OP_ADD: case _OP_SUB: case _OP_MUL:
+        case _OP_JZ: case _OP_JCMP: case _OP_JMP: case _OP_CMP:
+        case _OP_EQ: case _OP_NE: case _OP_NOT: case _OP_RETURN:
+            break;
+        case _OP_GETK: case _OP_GET: {
+            auto kind = u.state[ip][i.op == _OP_GETK ? i._arg2 : i._arg1].kind;
+            if(kind != AK_OBJ && !(kind == AK_TBL && !record_fields.empty())) return false;
+            break;
+        }
+        default: return false;
+        }
+        for(int k = 0; k < p->_stacksize; ++k)
+            if(u.analysis.facts[ip].reads.test(k) && is_text(u.state[ip][k].kind)) return false;
+    }
+    // All locals fit in volatile registers. No spills, storage access or
+    // helper calls are permitted inside this separate leaf function.
+    word(0x10000042u); // adr x2, .+8
+    const auto skip = jump(-1);
+    const auto firstGuard = failures.size();
+    auto callerRegs = std::move(regs), callerFP = std::move(fpRegs);
+    const int callerBase = slotBase;
+    slotBase = 1;
+    regs.assign(pool, pool + p->_stacksize);
+    fpRegs.assign(p->_stacksize, -1);
+    put(1, 0);
+    put(2, 1);
+    if(!body(u)) return false;
+    regs = std::move(callerRegs);
+    fpRegs = std::move(callerFP);
+    slotBase = callerBase;
+    mov(1, 31);
+    word(0xd65f03c0u); // ret
+    if(failures.size() > firstGuard) {
+        for(size_t k = firstGuard; k < failures.size(); ++k)
+            bind(failures[k].patch_offset, failures[k].cond);
+        failures.resize(firstGuard);
+        mov(0, 31);
+        imm(1, 1);
+        word(0xd65f03c0u);
+    }
+    bind(skip, -1);
     return ok;
 }
 
@@ -1568,8 +1660,8 @@ bool A64ArenaCompiler::build(SQFunctionProto *p, SQObjectPtr *stack, SQClosure *
     // Inlining may introduce private arrays, for example for varargs.
     // Such a body must pass the ordinary container analysis and use storage.
     const bool scalar = scalarCalls || sqjit_a64_scalar_body(p, original != nullptr);
-    if(!Analyze(p, stack, cl, native, analysis, scalar, /*record_arrays_and_literals=*/true) ||
-       (arr_del_flags & 4)) return false;
+    if(!Analyze(p, stack, cl, native, analysis, scalar, /*record_arrays_and_literals=*/true,
+                /*tag_members=*/true)) return false;
     // Restrict borrowed strings to one private frame. No VM string
     // argument, class field or nested call can outlive a cursor reset.
     if((text_methods || text_storage) && (scalar || units.size() != 1 || !classes.empty() ||
@@ -1589,7 +1681,7 @@ bool A64ArenaCompiler::build(SQFunctionProto *p, SQObjectPtr *stack, SQClosure *
            !array_methods_match(p->_sharedstate, arrayStages)) return false;
     }
     const int reserve = planCalls();
-    if(reserve >= 512 || (recursive && (optional_fields || mixed_values))) return false;
+    if(reserve >= 512 || (recursive && (optional_fields || mixed_values || mixed_members))) return false;
     // A scalar caller can reach an allocating helper. Require a closed
     // recursive graph without any storage sites before passing a null arena.
     if(scalarCalls && (!recursive || !classes.empty() || !arr_elem_types.empty() ||

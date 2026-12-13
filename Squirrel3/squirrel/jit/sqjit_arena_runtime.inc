@@ -365,6 +365,39 @@ static inline bool arena_length_matches(const SQObjectPtr &delegate, SQInteger k
         fn->_typecheck.size() == 1 && fn->_typecheck[0] == kind;
 }
 
+// Match sqbaselib's heap order, including ties and inconsistent comparators.
+// Both emitters restrict comparison to read-only leaves, so neither the
+// descriptor nor its payload can move during the sort.
+template<class Compare>
+static bool arena_heap_sort(SQJitArenaArr &arr, Compare compare)
+{
+    auto *data = arr.data;
+    auto sift = [&](SQInteger parent, SQInteger bottom) {
+        while(parent * 2 <= bottom) {
+            SQInteger child = parent * 2, order;
+            if(child != bottom) {
+                if(!compare(data[child], data[child + 1], order)) return false;
+                if(order <= 0) ++child;
+            }
+            if(!compare(data[parent], data[child], order)) return false;
+            if(order >= 0) break;
+            if(parent == child) return false;
+            std::swap(data[parent], data[child]);
+            parent = child;
+        }
+        return true;
+    };
+    if(arr.len > 1) {
+        for(SQInteger i = arr.len / 2; i >= 0; --i)
+            if(!sift(i, arr.len - 1)) return false;
+        for(SQInteger i = arr.len - 1; i >= 1; --i) {
+            std::swap(data[0], data[i]);
+            if(!sift(0, i - 1)) return false;
+        }
+    }
+    return true;
+}
+
 static SQInteger arena_delegates_match(SQSharedState *ss, SQInteger flags) {
     auto check_arr_del = [&](const SQChar *name, bool (*pred)(SQNativeClosure *)) -> bool {
         if(sq_type(ss->_array_default_delegate) != OT_TABLE) return false;

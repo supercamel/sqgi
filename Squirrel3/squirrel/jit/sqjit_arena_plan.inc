@@ -212,7 +212,9 @@ struct SQJitArenaPlan {
     bool uses_float = false;
     bool mixed_values = false;
     bool optional_fields = false;
+    bool mixed_members = false;
     static bool optional_number(const AType &t) { return t.kind == AK_FLOAT && t.nullable; }
+    static bool tagged_field(const AType &t) { return t.kind == AK_MIXED || optional_number(t); }
     bool analyzeTemporary(bool &overwritten) const {
         overwritten = true;
         // A private loop can precede the first guaranteed overwrite. Follow
@@ -243,7 +245,7 @@ struct SQJitArenaPlan {
     SQInteger text_checkpoint(const ArenaUnit &unit) const;
     bool Analyze(SQFunctionProto *p, SQObjectPtr *stack, SQClosure *closure,
                  SQJitNative *native, SQJitCompileAttempt &attempt, bool scalar = false,
-                 bool record_arrays_and_literals = false);
+                 bool record_arrays_and_literals = false, bool tag_members = false);
 };
 
 // One checkpoint per invocation. Choose the last loop, with no backedge
@@ -314,7 +316,7 @@ void SQJitArenaPlan<UnitCode>::find_initializers()
             if(i.op!=_OP_SET || i._arg0!=255 || i._arg1!=0 || i._arg3==0 || i._arg3>=p->_nparameters) break;
             auto key=u.state[ip][i._arg2].str_lit;
             auto it=ci.field_map.find(key);
-            if(!key || it==ci.field_map.end() || optional_number(ci.field_types[it->second])) break;
+            if(!key || it==ci.field_map.end() || tagged_field(ci.field_types[it->second])) break;
             fields[it->second]=i._arg3;
         }
     }
@@ -323,7 +325,7 @@ void SQJitArenaPlan<UnitCode>::find_initializers()
 template<class UnitCode>
 bool SQJitArenaPlan<UnitCode>::Analyze(SQFunctionProto *p, SQObjectPtr *stack, SQClosure *closure,
                                      SQJitNative *native, SQJitCompileAttempt &attempt, bool scalar,
-                                     bool record_arrays_and_literals)
+                                     bool record_arrays_and_literals, bool tag_members)
 {
     if(!p || !stack || !native || !closure || closure->_env || sq_type(stack[0]) != OT_TABLE) return false;
     if(p->_bgenerator || p->_varparams || p->_ndefaultparams || p->_noutervalues) return false;
@@ -395,6 +397,7 @@ bool SQJitArenaPlan<UnitCode>::Analyze(SQFunctionProto *p, SQObjectPtr *stack, S
     auto make_tbl = [](uint32_t m, bool nul = false) -> AType { AType t; t.kind = AK_TBL; t.mask = m; t.nullable = nul; return t; };
 
     const bool allow_optional = UnitCode::extended && saw_class_ref;
+    const bool allow_members = tag_members && allow_optional;
     auto merge_type = [&](AType &dst, const AType &src) -> bool {
         if(src.kind == AK_UNSET) return false;
         if(dst.kind == AK_UNSET) { dst = src; return true; }
@@ -413,6 +416,15 @@ bool SQJitArenaPlan<UnitCode>::Analyze(SQFunctionProto *p, SQObjectPtr *stack, S
         }
         if(src.kind == AK_CONFLICT) { dst.kind = AK_CONFLICT; return true; }
         auto number = [](AKind k) { return k == AK_INT || k == AK_FLOAT || k == AK_NULL || k == AK_MIXED; };
+        // A tagged parameter or field can propagate to its consumers. Do
+        // not invent a tag when two ordinary numeric paths meet at a join.
+        if(allow_members && (dst.kind == AK_MIXED || src.kind == AK_MIXED) &&
+           number(dst.kind) && number(src.kind) && dst.kind != AK_NULL && src.kind != AK_NULL &&
+           !dst.nullable && !src.nullable) {
+            if(dst.kind == AK_MIXED) return false;
+            dst = make_scalar(AK_MIXED);
+            return true;
+        }
         if(allow_mixed && number(dst.kind) && number(src.kind) && !dst.nullable && !src.nullable) {
             if(dst.kind == AK_MIXED) return false;
             dst = make_scalar(AK_MIXED);
@@ -457,6 +469,20 @@ bool SQJitArenaPlan<UnitCode>::Analyze(SQFunctionProto *p, SQObjectPtr *stack, S
         }
         dst.kind = AK_CONFLICT;
         return true;
+    };
+
+    // Only assignments to private fields and calls to known methods
+    // introduce a new tagged representation. A mixed return would need
+    // another result register, so it is rejected after convergence.
+    auto merge_member = [&](AType &dst, const AType &src) {
+        if(allow_members && !dst.nullable && !src.nullable &&
+           ((dst.kind == AK_INT && src.kind == AK_FLOAT) ||
+            (dst.kind == AK_FLOAT && src.kind == AK_INT))) {
+            dst = make_scalar(AK_MIXED);
+            mixed_members = true;
+            return true;
+        }
+        return merge_type(dst, src);
     };
 
     // Validate entry arguments are scalar.
@@ -1038,7 +1064,7 @@ bool SQJitArenaPlan<UnitCode>::Analyze(SQFunctionProto *p, SQObjectPtr *stack, S
                             if(!(recv.mask & (1u << k))) continue;
                             auto it = classes[k].field_map.find(key.str_lit);
                             if(it == classes[k].field_map.end()) { hard_fail = true; break; }
-                            if(merge_type(classes[k].field_types[it->second], val)) changed = true;
+                            if(merge_member(classes[k].field_types[it->second], val)) changed = true;
                         }
                     } else if(recv.kind == AK_ARR && key.kind == AK_INT) {
                         for(size_t s = 0; s < arr_elem_types.size(); ++s) {
@@ -1323,7 +1349,7 @@ bool SQJitArenaPlan<UnitCode>::Analyze(SQFunctionProto *p, SQObjectPtr *stack, S
                             SQInteger muid = it->second;
                             if(units[muid].proto->_nparameters != i._arg3) { hard_fail = true; break; }
                             for(SQInteger a = 1; a < i._arg3; ++a) {
-                                if(merge_type(units[muid].param_types[a], operand(i._arg2 + a))) changed = true;
+                                if(merge_member(units[muid].param_types[a], operand(i._arg2 + a))) changed = true;
                             }
                             merge_type(res_t, units[muid].ret_type);
                         }
@@ -1407,7 +1433,7 @@ bool SQJitArenaPlan<UnitCode>::Analyze(SQFunctionProto *p, SQObjectPtr *stack, S
                     for(SQInteger r = 0; r < up->_stacksize; ++r) {
                         if(merge_type(u.state[dest][r], out[r])) changed = true;
                         const auto &merged = u.state[dest][r];
-                        if(((allow_mixed && merged.kind == AK_MIXED && out[r].kind != AK_MIXED) ||
+                        if((((allow_mixed || allow_members) && merged.kind == AK_MIXED && out[r].kind != AK_MIXED) ||
                             (optional_number(merged) && !optional_number(out[r]))) && u.analysis.live_in[dest].test(r))
                             u.promotions[ip].emplace_back(r, out[r].kind);
                     }
@@ -1445,6 +1471,9 @@ bool SQJitArenaPlan<UnitCode>::Analyze(SQFunctionProto *p, SQObjectPtr *stack, S
             if(optional_number(ft)) optional_fields = true;
         }
     }
+    // Private member tags share the optional field storage. Keep them
+    // separate from nullable numbers and from mixed-index containers.
+    if(mixed_members && (optional_fields || !tbl_val_types.empty())) return false;
     for(const auto &et : arr_elem_types) {
         if(et.kind == AK_CONFLICT || optional_number(et)) return false;
         if(et.kind == AK_MIXED) mixed_values = true;
@@ -1464,7 +1493,8 @@ bool SQJitArenaPlan<UnitCode>::Analyze(SQFunctionProto *p, SQObjectPtr *stack, S
             if(u.analysis.live_in[0].test(r)) return false;
         if(u.kind == U_ROOT && u.ret_type.kind == AK_VOID) return false;
         for(const auto &pt : u.param_types) if(pt.kind == AK_CONFLICT || optional_number(pt)) return false;
-        if(optional_number(u.ret_type)) return false;
+        if(optional_number(u.ret_type) || (mixed_members && u.ret_type.kind == AK_MIXED)) return false;
+        if(mixed_members && !u.promotions.empty()) return false;
         if(allow_optional) for(const auto &edge : u.promotions) {
             const auto &f = u.analysis.facts[edge.first];
             for(const auto &def : edge.second)
@@ -1496,7 +1526,19 @@ bool SQJitArenaPlan<UnitCode>::Analyze(SQFunctionProto *p, SQObjectPtr *stack, S
                         default: return false;
                         }
                     }
-                    if(rk == AK_MIXED) {
+                    if(rk == AK_MIXED && mixed_members) {
+                        // A callee only accepts statically typed arguments.
+                        // A field value cannot escape into a container or an
+                        // untagged call, or reach an unsupported opcode.
+                        switch(i.op) {
+                        case _OP_SET:
+                            if(i._arg3 != r || u.state[ip][i._arg1].kind != AK_OBJ) return false;
+                            break;
+                        case _OP_MOVE: case _OP_DMOVE:
+                        case _OP_ADD: case _OP_SUB: case _OP_MUL: break;
+                        default: return false;
+                        }
+                    } else if(rk == AK_MIXED) {
                         mixed_values = true;
                         switch(i.op) {
                         case _OP_MOVE: case _OP_DMOVE: case _OP_SET:

@@ -252,6 +252,12 @@ int main()
                     local text = parts.join("-").tolower().toupper(0, n)
                     return parts.len()*1000 + text[key]
                 }
+                function join_fields(n, key) {
+                    local rows = ["", "ab", "", "xy", ""]
+                    local seps = ["", "/", "::"]
+                    local line = rows.join(seps[n])
+                    return line.len()*1000 + line[key]
+                }
                 function text_hold(n, key) {
                     local rows = []
                     for (local i=0; i<n; ++i) rows.append("r"+i.tostring())
@@ -502,7 +508,7 @@ int main()
                                     "private_descent","split_count","depth_score","tail_steps",
                                     "private_stages","private_fold","table_rows","table_chain",
                                     "table_changes","table_size","text_search","text_missing",
-                                    "text_keys","text_slots","text_parts","text_hold"}) {
+                                    "text_keys","text_slots","text_parts","join_fields","text_hold"}) {
                 auto *fn = closure(v,name);
                 if(!fn) { CHECK(false,"private arena closure"); continue; }
                 SQObjectPtr frame[MAX_FUNC_STACKSIZE];
@@ -779,6 +785,14 @@ int main()
                     probe(8,0,false);
                     probe(1,7,false);
                     probe(1,2,true,3000+'-');
+                } else if(std::string(name)=="join_fields") {
+                    probe(0,2,true,4000+'x');
+                    probe(1,0,true,8000+'/');
+                    probe(1,3,true,8000+'/');
+                    probe(1,4,true,8000+'/');
+                    probe(1,7,true,8000+'/');
+                    probe(2,9,true,12000+'y');
+                    probe(2,12,false);
                 } else if(std::string(name)=="text_hold") {
                     probe(0,0,false);
                     probe(1,0,true,2);

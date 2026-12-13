@@ -157,7 +157,7 @@ class BenchmarkKernels(unittest.TestCase):
 
     def test_private_containers(self):
         for name in ('dynamic_key_get_set', 'hash_table_churn', 'table_nested_index', 'oo_lru_cache',
-                     'regex_nfa_match', 'shunting_yard_eval'):
+                     'array_sort_objects', 'regex_nfa_match', 'shunting_yard_eval'):
             with self.subTest(name=name):
                 self.compare('core', name)
 
@@ -219,7 +219,8 @@ class BenchmarkKernels(unittest.TestCase):
                             'table_nested_index', 'hash_table_churn', 'order_amendments', 'station_totals',
                             'template_render', 'word_freq_index', 'trigram_rank', 'session_expiry'):
                         self.assertIn(f"executed native table arena '{name}_kernel'", output)
-                    if trace == '1' and backend == 'aarch64' and name in ('subtree_score', 'oo_lru_cache'):
+                    if trace == '1' and backend == 'aarch64' and name in (
+                            'subtree_score', 'oo_lru_cache', 'channel_mix', 'rollup_tree', 'array_sort_objects'):
                         self.assertIn(f"executed native object arena '{name}_kernel'", output)
                     if trace == '1' and backend == 'aarch64' and name in (
                             'undo_history', 'brush_history', 'record_shapes', 'object_member_write_fallback',
@@ -242,8 +243,7 @@ class BenchmarkKernels(unittest.TestCase):
                         if backend == 'aarch64':
                             self.assertNotIn(f"executed native object arena '{loop}'", output)
                     if trace == '1' and (group in ('records', 'indexed', 'trees', 'graphs', 'links', 'thresholds', 'pools', 'ranges', 'updates') or
-                                         (group == 'persistent' and name != 'persist_scene_graph' and
-                                          (backend == 'x64' or name != 'persist_lru_cache'))):
+                                         (group == 'persistent' and name != 'persist_scene_graph')):
                         if group == 'persistent':
                             loop = 'run_persist_float_loop' if name in floats else 'run_persist_int_loop'
                         else:

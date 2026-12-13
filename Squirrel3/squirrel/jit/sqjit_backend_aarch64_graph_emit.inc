@@ -1,13 +1,51 @@
+// prepare() checks every key and value, and excludes delegates and epoch
+// guards. No slot address may survive a call that can rehash the table.
+static SQInstance *gl_table_lookup_int(SQTable *table, SQInteger key)
+{
+    SQObjectPtr *slot = table->GetRawSlot(SQObjectPtr(key));
+    return slot ? _instance(*slot) : nullptr;
+}
+
+static SQInstance *gl_table_replace_int(SQTable *table, SQInteger key, SQInstance *value)
+{
+    SQObjectPtr k(key);
+    if(SQObjectPtr *slot = table->GetRawSlot(k)) {
+        SQInstance *old = _instance(*slot);
+        __ObjAddRef(value);
+        _instance(*slot) = value; // Transfer the old reference to the caller.
+        return old;
+    }
+    table->NewSlot(k, SQObjectPtr(value));
+    return nullptr;
+}
+
+static void gl_release_edges(SQInteger *first, SQInteger *last)
+{
+    while(first != last) {
+        auto *inst = reinterpret_cast<SQInstance *>(*first++);
+        __ObjRelease(inst);
+    }
+}
+
 // The shared plan guards the type and identity of each method and field.
 // Plain instances may exchange links without changing the owners until
 // publishLinks(). A failed receiver or index check can replay a trip only
 // before its first store.
 bool GraphLoop::lower()
 {
-    if(hasAlloc || hasTableOps ||
-       sizeof(SQObjectPtr) != 16 || sizeof(SQFloat) != 8) return false;
+    if(sizeof(SQObjectPtr) != 16 || sizeof(SQFloat) != 8) return false;
     SQJitA64Buffer buf = {};
-    // X0 is the frame and X1 the exit context. X9-X11 and D0-D1 are scratch.
+    // Leaf loops use volatile registers. Across helpers, keep the frame,
+    // exit context and hot integer slots in AAPCS64 nonvolatile registers.
+    const bool helpers = hasAlloc || hasTableOps;
+    const int frameReg = helpers ? 19 : 0, ctxReg = helpers ? 20 : 1;
+    const int saveBytes = 6 * 8;
+    if(helpers) {
+        if(!sqjit_a64_emit_prologue(&buf, saveBytes)) return false;
+        for(int r = 23; r <= 28; ++r)
+            if(!sqjit_a64_emit_str_x(&buf, r, 31, (r - 23) * 8)) return false;
+    }
+    // X9-X11 and D0-D1 are scratch.
     // Each slot has a fixed location per representation across all edges.
     // Unassigned slots spill to the private frame, never to the live VM.
     struct Slot { int gp = -1, fp = -1, ints = 0, floats = 0; };
@@ -28,14 +66,14 @@ bool GraphLoop::lower()
     slots[counterSlot].ints += 4;
     slots[boundSlot].ints += 4;
     std::stable_sort(order.begin(), order.end(), [&](int a, int b) { return slots[a].ints > slots[b].ints; });
-    int next = 2;
+    int next = helpers ? 23 : 2;
     for(int k : order) {
         if(next == 9) next = 12;
-        if(!slots[k].ints || next >= 18) break;
+        if(!slots[k].ints || next >= (helpers ? 29 : 18)) break;
         slots[k].gp = next++;
     }
     std::stable_sort(order.begin(), order.end(), [&](int a, int b) { return slots[a].floats > slots[b].floats; });
-    next = 2;
+    next = helpers ? 32 : 2;
     for(int k : order) {
         if(next == 8) next = 16;
         if(!slots[k].floats || next >= 32) break;
@@ -46,17 +84,17 @@ bool GraphLoop::lower()
     bool ok = true;
     auto gp = [&](int k, int tmp) {
         if(slots[k].gp >= 0) return slots[k].gp;
-        ok &= sqjit_a64_emit_ldr_x(&buf, tmp, 0, k * 8);
+        ok &= sqjit_a64_emit_ldr_x(&buf, tmp, frameReg, k * 8);
         return tmp;
     };
     auto put = [&](int k, int src) {
         const int r = slots[k].gp;
-        return r < 0 ? sqjit_a64_emit_str_x(&buf, src, 0, k * 8) :
+        return r < 0 ? sqjit_a64_emit_str_x(&buf, src, frameReg, k * 8) :
             r == src || sqjit_a64_emit_mov_reg(&buf, r, src);
     };
     auto fp = [&](int k, int tmp) {
         if(slots[k].fp >= 0) return slots[k].fp;
-        ok &= sqjit_a64_emit_ldr_float(&buf, tmp, 0, k * 8);
+        ok &= sqjit_a64_emit_ldr_float(&buf, tmp, frameReg, k * 8);
         return tmp;
     };
     auto moveFp = [&](int dst, int src) {
@@ -64,23 +102,50 @@ bool GraphLoop::lower()
     };
     auto putFp = [&](int k, int src) {
         const int r = slots[k].fp;
-        return r < 0 ? sqjit_a64_emit_str_float(&buf, src, 0, k * 8) : moveFp(r, src);
+        return r < 0 ? sqjit_a64_emit_str_float(&buf, src, frameReg, k * 8) : moveFp(r, src);
     };
     auto copy = [&](int dst, int src, GKind kind) {
         if(kind == GT_FLOAT) return putFp(dst, fp(src, 0));
         if(kind == GT_NULL) return put(dst, 31);
-        if(kind == GT_KEY || kind == GT_CLOSURE || kind == GT_BORROWED ||
+        if(kind == GT_KEY || kind == GT_CLASS || kind == GT_CLOSURE || kind == GT_BORROWED ||
            kind == GT_LENGTH || kind == GT_TOFLOAT) return true; // Resolved statically.
-        return (kind == GT_INT || kind == GT_BOOL || kind == GT_INST || kind == GT_ARRAY) &&
+        return (kind == GT_INT || kind == GT_BOOL || kind == GT_INST || kind == GT_ARRAY || kind == GT_TABLE) &&
             put(dst, gp(src, 9));
     };
+    auto call = [&](uintptr_t fn) {
+        return sqjit_a64_emit_mov_imm_x(&buf, 16, fn) && sqjit_a64_emit_blr_x16(&buf);
+    };
+    // A borrowed local can outlive the last heap link to its target. Keep
+    // each displaced reference and each new allocation until the trip ends.
+    // Only scalar values and invariant roots survive a backedge. prepare()
+    // excludes observable finalizers and weak references in these graphs.
+    const bool retain = hasAlloc || hasTableWrites || (hasPtrWrites && !batchLinks());
+    int holds = 0;
+    auto hold = [&](int reg, bool nullable) {
+        if(!retain) return false;
+        ++holds;
+        // Skip null links so they never enter the release loop.
+        if(nullable && !sqjit_a64_emit_u32(&buf, 0xb4000040u | reg)) return false; // cbz Xt, +8
+        return sqjit_a64_emit_u32(&buf, 0xf8008400u | (21 << 5) | reg); // str Xt, [x21], #8
+    };
+    auto drain = [&]() {
+        if(!holds) return true;
+        SQInteger empty;
+        return sqjit_a64_emit_cmp_reg(&buf, 21, 22) &&
+            sqjit_a64_emit_bcond_placeholder(&buf, SQ_JIT_A64_EQ, &empty) &&
+            sqjit_a64_emit_mov_reg(&buf, 0, 22) && sqjit_a64_emit_mov_reg(&buf, 1, 21) &&
+            call((uintptr_t)gl_release_edges) && sqjit_a64_emit_mov_reg(&buf, 21, 22) &&
+            sqjit_a64_patch_branch(&buf, empty, buf.size, true, SQ_JIT_A64_EQ);
+    };
+    if(retain && (!sqjit_a64_emit_add_imm(&buf, 22, frameReg, totalFrameSlots * 8) ||
+                  !sqjit_a64_emit_mov_reg(&buf, 21, 22))) return false;
     const auto &entry = units[0].entryArgs;
     for(int k = 0; k < root->_stacksize; ++k) {
         const auto &s = slots[k];
         if(entry[k].kind == GT_FLOAT) {
-            if(s.fp >= 0 && !sqjit_a64_emit_ldr_float(&buf, s.fp, 0, k * 8)) return false;
+            if(s.fp >= 0 && !sqjit_a64_emit_ldr_float(&buf, s.fp, frameReg, k * 8)) return false;
         } else if(s.gp >= 0 && entry[k].kind != GT_UNKNOWN &&
-                  !sqjit_a64_emit_ldr_x(&buf, s.gp, 0, k * 8)) return false;
+                  !sqjit_a64_emit_ldr_x(&buf, s.gp, frameReg, k * 8)) return false;
     }
     // Fields occupy a contiguous range. Starting below D8 could cross
     // into the callee-saved D8-D15 range when several fields are live.
@@ -115,17 +180,20 @@ bool GraphLoop::lower()
     };
     auto flag = [&](unsigned reg) {
         static_assert(offsetof(ExecCtx, didMutate) < 4096, "STRB offset");
-        return sqjit_a64_emit_u32(&buf, 0x39000020u | (offsetof(ExecCtx, didMutate) << 10) | reg);
+        return sqjit_a64_emit_u32(&buf, 0x39000000u | (ctxReg << 5) | (offsetof(ExecCtx, didMutate) << 10) | reg);
+    };
+    auto mutated = [&]() {
+        return !hasSideExit || (sqjit_a64_emit_mov_imm_x(&buf, 10, 1) && flag(10));
     };
     if(hasSideExit) {
-        if(!flag(31) || !sqjit_a64_emit_str_x(&buf, gp(counterSlot, 9), 1,
+        if(!flag(31) || !sqjit_a64_emit_str_x(&buf, gp(counterSlot, 9), ctxReg,
                                               offsetof(ExecCtx, savedCounter))) return false;
         for(size_t n = 0; n < carrySlots.size(); ++n) {
             int k = carrySlots[n];
             int off = offsetof(ExecCtx, savedCarry) + n * 8;
             if(entry[k].kind == GT_FLOAT) {
-                if(!sqjit_a64_emit_str_float(&buf, fp(k, 0), 1, off)) return false;
-            } else if(!sqjit_a64_emit_str_x(&buf, gp(k, 9), 1, off)) return false;
+                if(!sqjit_a64_emit_str_float(&buf, fp(k, 0), ctxReg, off)) return false;
+            } else if(!sqjit_a64_emit_str_x(&buf, gp(k, 9), ctxReg, off)) return false;
         }
     }
     std::function<bool(int,int)> emitUnit = [&](int uid, int result) {
@@ -160,6 +228,9 @@ bool GraphLoop::lower()
             const int d = i._arg0, a = i._arg1, b = i._arg2, c = i._arg3;
             const int dst = base + d;
             const SQOpcode op = (SQOpcode)i.op;
+            // Inlined units may contain loops. A finite release buffer
+            // requires every emitted store to run at most once per trip.
+            if(retain && (op == _OP_JMP || op == _OP_JZ || op == _OP_JCMP) && a < 0) return false;
             auto number = [&](int k, int tmp) {
                 if(st[k].kind == GT_FLOAT) return fp(base + k, tmp);
                 int src = gp(base + k, 9 + tmp);
@@ -296,12 +367,34 @@ bool GraphLoop::lower()
                 }
                 if(!copy(base + c, base + b, st[b].kind)) return false;
                 break;
+            case _OP_EXISTS: case _OP_NEWSLOT: case _OP_DELETE:
             case _OP_GET: case _OP_GETK: case _OP_SET: {
                 int recv = op == _OP_GETK ? b : a;
                 const GType &self = st[recv];
                 const int ptr = gp(base + recv, 11);
                 SQInteger offset = offsetof(SQObjectPtr, _unVal);
                 GKind kind;
+                if(self.kind == GT_TABLE) {
+                    if(!helpers || !sqjit_a64_emit_mov_reg(&buf, 0, ptr)) return false;
+                    if(op == _OP_GETK) {
+                        if(!sqjit_a64_emit_mov_imm_x(&buf, 1, _integer(p->_literals[a]))) return false;
+                    } else if(!sqjit_a64_emit_mov_reg(&buf, 1, gp(base + b, 9))) return false;
+                    if(op == _OP_NEWSLOT) {
+                        if(!sqjit_a64_emit_mov_reg(&buf, 2, gp(base + c, 9)) ||
+                           !call((uintptr_t)gl_table_replace_int) || !hold(0, true) || !mutated() ||
+                           (d != 255 && !copy(dst, base + c, GT_INST))) return false;
+                    } else if(op == _OP_EXISTS) {
+                        if(!call((uintptr_t)gl_table_lookup_int) || !sqjit_a64_emit_cmp_imm(&buf, 0, 0) ||
+                           !sqjit_a64_emit_cset(&buf, 9, SQ_JIT_A64_NE) || !put(dst, 9)) return false;
+                    } else {
+                        const bool remove = op == _OP_DELETE;
+                        if(!sqjit_a64_emit_str_x(&buf, 1, ctxReg, offsetof(ExecCtx, errKey)) ||
+                           !call((uintptr_t)(remove ? gl_table_delete_int : gl_table_lookup_int)) ||
+                           !present(0, ERR_INT_KEY, nullptr) ||
+                           (remove && (!hold(0, false) || !mutated())) || (d != 255 && !put(dst, 0))) return false;
+                    }
+                    break;
+                }
                 if(self.kind == GT_ARRAY) {
                     SQInteger limit = indexLimit(u, pc);
                     int index = 9;
@@ -310,7 +403,7 @@ bool GraphLoop::lower()
                     } else index = gp(base + b, 9);
                     if(limit < 0 || limit >= requiredLength) {
                         if(!sqjit_a64_emit_ldr_x(&buf, 10, ptr, SQArray::RawSizeOffset()) ||
-                           !sqjit_a64_emit_str_x(&buf, index, 1, offsetof(ExecCtx, errKey)) ||
+                           !sqjit_a64_emit_str_x(&buf, index, ctxReg, offsetof(ExecCtx, errKey)) ||
                            !sqjit_a64_emit_cmp_reg(&buf, index, 10) ||
                            !fault(ERR_INT_KEY, nullptr, SQ_JIT_A64_HS)) return false;
                     }
@@ -344,10 +437,22 @@ bool GraphLoop::lower()
                 if(op == _OP_SET) {
                     const auto &value = st[c];
                     if(value.isPtrVal()) {
-                        if(!batchLinks() || (kind != GT_INST && kind != GT_NULL)) return false;
-                        // The original edge keeps its target alive. Store both
-                        // parts of the new value so every exit sees a valid slot.
+                        if(kind != GT_INST && kind != GT_NULL) return false;
                         const int src = value.kind == GT_NULL ? 31 : gp(base + c, 9);
+                        if(!batchLinks()) {
+                            if(!sqjit_a64_emit_ldr_x(&buf, 10, ptr, offset) || !hold(10, true)) return false;
+                            if(value.kind == GT_INST) {
+                                SQInteger skip;
+                                const int refs = offsetof(SQInstance, _uiRef);
+                                if(value.nullable && (!sqjit_a64_emit_cmp_imm(&buf, src, 0) ||
+                                   !sqjit_a64_emit_bcond_placeholder(&buf, SQ_JIT_A64_EQ, &skip))) return false;
+                                if(!sqjit_a64_emit_ldr_x(&buf, 10, src, refs) ||
+                                   !sqjit_a64_emit_add_imm(&buf, 10, 10, 1) ||
+                                   !sqjit_a64_emit_str_x(&buf, 10, src, refs)) return false;
+                                if(value.nullable &&
+                                   !sqjit_a64_patch_branch(&buf, skip, buf.size, true, SQ_JIT_A64_EQ)) return false;
+                            }
+                        }
                         if(!sqjit_a64_emit_mov_imm_w(&buf, 10, value.kind == GT_NULL ? OT_NULL : OT_INSTANCE))
                             return false;
                         if(value.kind == GT_INST && value.nullable) {
@@ -366,7 +471,7 @@ bool GraphLoop::lower()
                             if(!sqjit_a64_emit_str_float(&buf, fp(base + c, 0), ptr, offset)) return false;
                         } else if(!sqjit_a64_emit_str_x(&buf, gp(base + c, 9), ptr, offset)) return false;
                     }
-                    if(hasSideExit && (!sqjit_a64_emit_mov_imm_x(&buf, 10, 1) || !flag(10))) return false;
+                    if(!mutated()) return false;
                     if(d != 255 && !copy(dst, base + c, value.kind)) return false;
                 } else {
                     const int addr = self.kind == GT_ARRAY ? 11 : ptr;
@@ -378,7 +483,19 @@ bool GraphLoop::lower()
             }
             case _OP_CALL: case _OP_TAILCALL: {
                 int target = op == _OP_TAILCALL ? result : d == 255 ? -1 : dst;
-                if(st[a].kind == GT_TOFLOAT) {
+                if(st[a].kind == GT_CLASS) {
+                    if(!hasAlloc || op == _OP_TAILCALL) return false;
+                    const int ctor = u.ctorUnit.at(pc);
+                    if(ctor >= 0) {
+                        const auto &child = units[ctor];
+                        for(int k = 1; k < c; ++k)
+                            if(!copy(child.baseSlot + k, base + b + k, st[b+k].kind)) return false;
+                    }
+                    if(!sqjit_a64_emit_mov_imm_x(&buf, 0, (uintptr_t)u.ctorClass.at(pc)) ||
+                       !call((uintptr_t)gl_create_instance) || !hold(0, false) ||
+                       (target >= 0 && !put(target, 0))) return false;
+                    if(ctor >= 0 && (!put(units[ctor].baseSlot, 0) || !emitUnit(ctor, -1))) return false;
+                } else if(st[a].kind == GT_TOFLOAT) {
                     if(target >= 0 && !putFp(target, number(b, 0))) return false;
                 } else if(st[a].kind == GT_LENGTH) {
                     if(target >= 0 && (!sqjit_a64_emit_ldr_x(&buf, 9, gp(base + b, 9), SQArray::RawSizeOffset()) ||
@@ -410,7 +527,7 @@ bool GraphLoop::lower()
         return true;
     };
 
-    if(!emitUnit(0, -1)) return false;
+    if(!emitUnit(0, -1) || !drain()) return false;
     int count = gp(counterSlot, 9), bound = gp(boundSlot, 10);
     SQInteger back;
     if(!ok || !sqjit_a64_emit_cmp_reg(&buf, count, bound) ||
@@ -423,8 +540,19 @@ bool GraphLoop::lower()
         if(k < 0) continue;
         const auto &s = slots[k];
         if(out.kind == GT_FLOAT) {
-            if(s.fp >= 0 && !sqjit_a64_emit_str_float(&buf, s.fp, 0, k * 8)) return false;
-        } else if(s.gp >= 0 && !sqjit_a64_emit_str_x(&buf, s.gp, 0, k * 8)) return false;
+            if(s.fp >= 0 && !sqjit_a64_emit_str_float(&buf, s.fp, frameReg, k * 8)) return false;
+        } else if(s.gp >= 0 && !sqjit_a64_emit_str_x(&buf, s.gp, frameReg, k * 8)) return false;
+    }
+    if(helpers) {
+        // After publishing the outputs X23 is free to hold the exit code
+        // across cleanup. The success path already drained at the backedge.
+        if(holds && !faults.empty()) {
+            if(!sqjit_a64_emit_mov_reg(&buf, 23, 11) || !drain() ||
+               !sqjit_a64_emit_mov_reg(&buf, 11, 23)) return false;
+        }
+        for(int r = 23; r <= 28; ++r)
+            if(!sqjit_a64_emit_ldr_x(&buf, r, 31, (r - 23) * 8)) return false;
+        if(!sqjit_a64_emit_restore(&buf, saveBytes)) return false;
     }
     if(!sqjit_a64_emit_mov_reg(&buf, 0, 11) ||
        !sqjit_a64_emit_u32(&buf, 0xd65f03c0u)) return false;
@@ -435,7 +563,7 @@ bool GraphLoop::lower()
            !sqjit_a64_emit_b_placeholder(&buf, &done) ||
            !sqjit_a64_patch_branch(&buf, done, finish, false, 0)) return false;
     }
-    frame.assign(totalFrameSlots, 0);
+    frame.assign(totalFrameSlots + holds, 0);
     bodyBytes = buf.size;
     return body.Install(buf.bytes, buf.size);
 }

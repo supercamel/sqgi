@@ -135,41 +135,16 @@ struct ArenaArtifact {
     }
 };
 
-// Preserve sqbaselib's heap order, including tie breaks. The comparator is a
-// read-only leaf, so the backing store cannot move while this pointer is live.
 static SQInteger arena_sort(ArenaExecution *exec, SQInteger index, ArenaBody compare)
 {
     auto &a = exec->storage;
     if(index <= 0 || index >= a.arr_len) return 0;
-    auto &arr = a.arrs[index];
-    auto *data = arr.data;
-    auto cmp = [&](SQInteger i, SQInteger j) {
-        SQInteger args[3] = {data[j], data[i], 0};
-        return compare(exec, args + 2);
+    auto cmp = [&](SQInteger left, SQInteger right, SQInteger &order) {
+        SQInteger args[3] = {right, left, 0};
+        order = compare(exec, args + 2);
+        return !exec->failed;
     };
-    auto sift = [&](SQInteger parent, SQInteger bottom) {
-        while(parent * 2 <= bottom) {
-            SQInteger child = parent * 2;
-            if(child != bottom && cmp(child, child + 1) <= 0) ++child;
-            if(exec->failed) return false;
-            auto order = cmp(parent, child);
-            if(exec->failed) return false;
-            if(order >= 0) break;
-            if(parent == child) return false;
-            std::swap(data[parent], data[child]);
-            parent = child;
-        }
-        return true;
-    };
-    if(arr.len > 1) {
-        for(SQInteger i = arr.len / 2; i >= 0; --i)
-            if(!sift(i, arr.len - 1)) return 0;
-        for(SQInteger i = arr.len - 1; i >= 1; --i) {
-            std::swap(data[0], data[i]);
-            if(!sift(0, i - 1)) return 0;
-        }
-    }
-    return index;
+    return arena_heap_sort(a.arrs[index], cmp) ? index : 0;
 }
 
 // Allocate the payload and its type tags together so cleanup and the

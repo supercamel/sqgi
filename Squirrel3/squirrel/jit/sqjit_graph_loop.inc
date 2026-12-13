@@ -1771,6 +1771,24 @@ struct GraphLoop {
     }
 };
 
+static SQInstance *gl_create_instance(SQClass *cls)
+{
+    SQInstance *inst = cls->CreateInstance();
+    if(inst) inst->_uiRef = 1; // The compiled body owns the initial reference.
+    return inst;
+}
+
+static SQInstance *gl_table_delete_int(SQTable *tbl, SQInteger key)
+{
+    SQObjectPtr k(key);
+    SQObjectPtr *slot = tbl->GetRawSlot(k);
+    if(!slot || sq_type(*slot) != OT_INSTANCE) return nullptr;
+    SQInstance *inst = _instance(*slot);
+    __ObjAddRef(inst); // Keep the result alive across removal.
+    tbl->Remove(k);
+    return inst;
+}
+
 #if SQJIT_HAS_X64_NATIVE
 #include "sqjit_backend_x64_graph_emit.inc"
 #else

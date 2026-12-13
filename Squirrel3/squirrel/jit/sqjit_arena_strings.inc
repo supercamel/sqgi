@@ -289,7 +289,9 @@ static const ArenaString *arena_join(ArenaExecution *exec, SQInteger length, con
     if(!bytes) return nullptr;
     auto *p = bytes;
     for(SQInteger i = 0; i < length; ++i) {
-        if(i && separator->length) {
+        if(i && separator->length == 1) {
+            *p++ = separator->bytes[0];
+        } else if(i && separator->length) {
             std::memcpy(p, separator->bytes, separator->length);
             p += separator->length;
         }

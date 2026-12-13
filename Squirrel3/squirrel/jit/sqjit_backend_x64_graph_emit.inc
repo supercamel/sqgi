@@ -3,27 +3,10 @@ static void gl_release_instance(SQInstance *inst)
     if(inst) inst->Release();
 }
 
-static SQInstance *gl_create_instance(SQClass *cls)
-{
-    SQInstance *inst = cls->CreateInstance();
-    if(inst) inst->_uiRef = 1; // Owned by destination local slot.
-    return inst;
-}
-
 static void gl_table_newslot_int(SQTable *tbl, SQInteger key, SQInstance *val)
 {
     SQObjectPtr k(key), v(val);
     tbl->NewSlot(k, v);
-}
-
-static SQInstance *gl_table_delete_int(SQTable *tbl, SQInteger key)
-{
-    SQObjectPtr k(key), tmp;
-    if(!tbl->Get(k, tmp) || sq_type(tmp) != OT_INSTANCE) return nullptr;
-    SQInstance *inst = _instance(tmp);
-    __ObjAddRef(inst); // Ownership transfers to _OP_DELETE destination slot.
-    tbl->Remove(k);
-    return inst;
 }
 
 static SQInteger gl_table_remove_int_void(SQTable *tbl, SQInteger key)

@@ -513,12 +513,17 @@ bool sqjit_a64_emit_prologue(SQJitA64Buffer *buf, SQInteger frame_size)
         sqjit_a64_emit_mov_reg(buf, 21, 2);
 }
 
-bool sqjit_a64_emit_epilogue(SQJitA64Buffer *buf, SQInteger frame_size, SQInteger status)
+bool sqjit_a64_emit_restore(SQJitA64Buffer *buf, SQInteger frame_size)
 {
     return sqjit_a64_emit_add_imm(buf, 31, 31, frame_size) &&
         sqjit_a64_emit_u32(buf, 0xA8C15BF5u) && // ldp x21, x22, [sp], #16
         sqjit_a64_emit_u32(buf, 0xA8C153F3u) && // ldp x19, x20, [sp], #16
-        sqjit_a64_emit_u32(buf, 0xA8C17BFDu) && // ldp x29, x30, [sp], #16
+        sqjit_a64_emit_u32(buf, 0xA8C17BFDu);   // ldp x29, x30, [sp], #16
+}
+
+bool sqjit_a64_emit_epilogue(SQJitA64Buffer *buf, SQInteger frame_size, SQInteger status)
+{
+    return sqjit_a64_emit_restore(buf, frame_size) &&
         sqjit_a64_emit_mov_imm_x(buf, 0, status) &&
         sqjit_a64_emit_u32(buf, 0xD65F03C0u);
 }

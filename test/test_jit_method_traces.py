@@ -90,7 +90,8 @@ def generate():
 
 
 def run(command, source, enabled, trace, methods, rows, loops=(), graphs=(), callbacks=(), *,
-        threshold=1, ir=1, native=(), native_loops=(), arenas=(), objects=(), scalars=()):
+        threshold=1, ir=1, native=(), native_loops=(), arenas=(), objects=(), scalars=(), rejected_objects=(),
+        rejected_graphs=()):
     env = {k: v for k, v in os.environ.items() if not k.startswith("SQGI_JIT")}
     env.update(SQGI_JIT=str(enabled), SQGI_JIT_TRACE=str(trace), SQGI_JIT_THRESHOLD=str(threshold),
                SQGI_JIT_IR=str(ir))
@@ -103,6 +104,8 @@ def run(command, source, enabled, trace, methods, rows, loops=(), graphs=(), cal
             assert f"executed native array arena '{name}'" in output, name
         for name in objects:
             assert f"executed native object arena '{name}'" in output, name
+        for name in rejected_objects:
+            assert f"executed native object arena '{name}'" not in output, name
         for name in scalars:
             assert f"executed native scalar arena '{name}'" in output, name
         for name in native:
@@ -116,6 +119,8 @@ def run(command, source, enabled, trace, methods, rows, loops=(), graphs=(), cal
             for loop in names:
                 assert f"{compiler} loop {loop} " in output, loop
                 assert f"executed native loop in proto '{loop}'" in output, loop
+        for name in rejected_graphs:
+            assert f"graph loop {name} " not in output, name
         for name in callbacks:
             assert f"executed graph callback {name}" in output, name
     values = [line for line in output.splitlines() if line.startswith("VALUE ")]
@@ -141,9 +146,17 @@ def main(command):
     arrays = ["retain_previous", "resize_alias", "switch_buffers", "signed_updates",
               "read_after_pop", "empty_pop", "previous_fill", "array_order"]
     compare(runner, fixtures / "array_arena.nut", [], 123, arenas=arrays if is_arm else ())
+    compare(runner, fixtures / "arena_sort.nut", [], 19,
+            objects=["sort_ranked", "sort_rows"] if is_arm else (),
+            arenas=["sort_values"] if is_arm else (),
+            rejected_objects=["sort_mutating"] if is_arm else ())
     objects = ["meter_total", "pair_total", "reading_total", "counter_total"]
     compare(runner, fixtures / "object_arena.nut", [], 72, objects=objects if is_arm else ())
     for threshold in ((1, 1000) if is_arm else (1,)):
+        compare(runner, fixtures / "mixed_members.nut", [], 20, threshold=threshold,
+                objects=["sample_cells", "numeric_fields", "numeric_difference"] if is_arm else (),
+                rejected_objects=("branching_cell", "returning_cell", "bitwise_cell", "nullable_cell")
+                if is_arm else ())
         compare(runner, fixtures / "closure_arena.nut", [], 14, threshold=threshold,
                 scalars=("meter_pair", "shared_meter", "streamed_meter") if is_arm else (),
                 arenas=("meter_batch",) if is_arm else ())
@@ -156,9 +169,8 @@ def main(command):
         source.write_text(nested_spills(), encoding="utf-8")
         compare(runner, source, [], 7, objects=["nested_spills"] if is_arm else ())
     if command[0] != "--llvm-graphs":
-        graphs = ["alternating_readings", "conditional_reads", "join_field", "join_alias", "wide_values"]
-        if not is_arm:
-            graphs.extend(["bill_items", "issue_tickets"])
+        graphs = ["alternating_readings", "conditional_reads", "join_field", "join_alias", "wide_values",
+                  "bill_items", "issue_tickets"]
         for threshold in (1, 1000):
             compare(runner, fixtures / "graph_modulo.nut", [], 12, threshold=threshold,
                     graphs=["sum_residues", "process_readings"] if is_arm else ())
@@ -179,19 +191,28 @@ def main(command):
         compare(runner, fixtures / "trace_integers.nut",
                 ["shiftTrace", "clampTrace", "mixedTrace", "orderTrace", "divisionTrace"], 32)
         compare(runner, fixtures / "trace_bindings.nut", ["publishSample", "callSelected"], 192)
-    if command[0] == "--aarch64-floats":
-        # Boxed nulls and native instance pointers meet in the same live
-        # temporary in T10 and R11. Both paths must stay safe even
-        # when compiling the callback separately from its enclosing loop.
+        # The ARM emitter reserves space for each displaced reference once
+        # per outer iteration. A nested allocating loop must stay out of it.
+        for threshold in (1, 1000):
+            compare(runner, fixtures / "graph_ownership.nut", [], 5, threshold=threshold,
+                    graphs=["sum_history"] if is_arm else ["sum_history", "rotate_history"],
+                    rejected_graphs=["rotate_history"] if is_arm else ())
         compare(runner, fixtures / "graph_loops.nut", [], 16,
-                graphs=["run_shared_loop", "run_t10_get", "run_t10_set",
-                        "run_t12_loop", "run_t12_same_frame_try"])
+                graphs=["run_shared_loop", "run_direct_uid0_owned", "run_t10_get", "run_t10_set",
+                        "run_t11_get", "run_t11_del", "run_t12_loop", "run_t12_same_frame_try",
+                        "run_t13_loop", "run_t15_loop"],
+                callbacks=["t01_step", "t03_step_dead", "t03_step_live", "t04_step",
+                           "t06_self_assign", "t06_self_cycle"])
         compare(runner, fixtures / "graph_bindings.nut", [], 12,
                 graphs=["run_pair", "run_moved_before", "run_moved_inside", "run_local_selected",
-                        "run_temp_lifetime", "run_mixed_hub", "examine_items"])
-        compare(runner, fixtures / "graph_values.nut", [], 8, graphs=["sum_mix", "sum_watched", "combine"])
-        compare(command[1:], fixtures / "graph_floats.nut", [], 91, native=["update"],
+                        "run_make_with_ctor", "run_make_no_ctor", "run_shadow", "run_mtget",
+                        "run_scalar_def", "run_temp_lifetime", "run_mixed_hub", "examine_items", "sum_readings"],
+                callbacks=["gr_pre_fail", "gr_post_fail"])
+        compare(runner, fixtures / "graph_values.nut", [], 8,
+                graphs=["sum_mix", "sum_index", "sum_watched", "combine", "visit_both"], callbacks=["adjust"])
+        compare(runner, fixtures / "graph_floats.nut", [], 91, native=["update"] if is_arm else (),
                 graphs=["probe_pairs", "sum_samples", "sum_windows", "run_selections"])
+    if is_arm:
         compare(command[1:], order, [], 81, native=invalid, native_loops=["select_pair", "count_steps"])
         return
     if command[0] == "--llvm-graphs":
@@ -200,7 +221,8 @@ def main(command):
             compare(command[1:], order, [], 81, native=invalid, ir=ir)
         # Compiling the caller before the constructor has full feedback can
         # force a side exit in the middle of an inlined constructor.
-        for fixture, rows in (("graph_loops", 16), ("graph_bindings", 12), ("graph_values", 8), ("graph_links", 16),
+        for fixture, rows in (("graph_loops", 16), ("graph_ownership", 5),
+                              ("graph_bindings", 12), ("graph_values", 8), ("graph_links", 16),
                               ("graph_updates", 12), ("graph_floats", 91), ("method_updates", 32)):
             source = fixtures / f"{fixture}.nut"
             expected = run(command[1:], source, 0, 0, (), rows)
@@ -217,24 +239,6 @@ def main(command):
         source.write_text((Path(__file__).parent / "cpp" / "record_callback_paths.nut").read_text(), encoding="utf-8")
         compare(command, source, [], 4, loops=["sample_pair"], graphs=["sample_conditional"],
                 callbacks=["odd_weight", "even_weight"])
-        source.write_text((Path(__file__).parent / "cpp" / "graph_loops.nut").read_text(), encoding="utf-8")
-        compare(command, source, [], 16,
-                graphs=["run_shared_loop", "run_direct_uid0_owned", "run_t10_get", "run_t10_set",
-                        "run_t11_get", "run_t11_del", "run_t12_loop", "run_t12_same_frame_try",
-                        "run_t13_loop", "run_t15_loop"],
-                callbacks=["t01_step", "t03_step_dead", "t03_step_live", "t04_step",
-                           "t06_self_assign", "t06_self_cycle"])
-        source.write_text((Path(__file__).parent / "cpp" / "graph_bindings.nut").read_text(), encoding="utf-8")
-        compare(command, source, [], 12,
-                graphs=["run_pair", "run_moved_before", "run_moved_inside", "run_local_selected",
-                        "run_make_with_ctor", "run_make_no_ctor", "run_shadow", "run_mtget",
-                        "run_scalar_def", "run_temp_lifetime", "run_mixed_hub", "examine_items", "sum_readings"],
-                callbacks=["gr_pre_fail", "gr_post_fail"])
-        source.write_text((Path(__file__).parent / "cpp" / "graph_values.nut").read_text(), encoding="utf-8")
-        compare(command, source, [], 8,
-                graphs=["sum_mix", "sum_index", "sum_watched", "combine", "visit_both"], callbacks=["adjust"])
-        source.write_text((Path(__file__).parent / "cpp" / "graph_floats.nut").read_text(), encoding="utf-8")
-        compare(command, source, [], 91, graphs=["probe_pairs", "sum_samples", "sum_windows", "run_selections"])
         # Exercise the AST method outside the higher-order loop. In the
         # persistent runner the loop can now inline the whole callback.
         bench = Path(__file__).resolve().parents[1] / "benchmarks"
