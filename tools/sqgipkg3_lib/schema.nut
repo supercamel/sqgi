@@ -94,7 +94,7 @@ M.validate <- function(manifest) {
     if (!("schema_version" in manifest) || manifest.schema_version != 3)
         fail(["schema_version"], "sqgipkg3 requires schema_version: 3 (run 'sqgipkg3 migrate' to upgrade v1/v2 manifests)")
     check_keys(manifest, ["$schema", "schema_version", "name", "id", "version", "icon",
-                          "entry", "source_root", "assets", "features", "gtk", "runtime",
+                          "entry", "source_root", "modules", "assets", "features", "gtk", "runtime",
                           "native", "targets"], [])
     foreach (k in ["name", "id", "entry"])
         if (!(k in manifest)) fail([k], "required field")
@@ -130,6 +130,17 @@ M.validate <- function(manifest) {
         }
     } else {
         fail(["entry"], "must be a script path string or native entry object")
+    }
+
+    if ("modules" in manifest) {
+        check_string_array(manifest.modules, ["modules"])
+        local names = {}
+        foreach (i, name in manifest.modules) {
+            if (!regexp("^[A-Za-z][A-Za-z0-9_\\-]*$").match(name))
+                fail(["modules", i], "expected an installed module name")
+            if (name.tolower() in names) fail(["modules", i], "duplicate module")
+            names[name.tolower()] <- true
+        }
     }
 
     if ("assets" in manifest) {

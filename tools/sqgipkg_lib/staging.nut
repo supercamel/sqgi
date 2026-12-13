@@ -86,6 +86,12 @@ class SqgiPkgStaging extends Base.SqgiPkgRecipes {
                     dep_dest = this.script_dest_for_import(dest_rel, import_path, dest_root_rel)
                 }
             }
+            if ("modules" in opts && import_path == path && path.ends_with(".nut") &&
+                opts.modules.contains(path.slice(0, -4))) {
+                if (this.path_exists(dep_src))
+                    this.fail("local script conflicts with declared module: " + path)
+                continue
+            }
             if (!this.path_exists(dep_src))
                 this.fail("imported script not found: " + import_path + " from " + src_abs)
 

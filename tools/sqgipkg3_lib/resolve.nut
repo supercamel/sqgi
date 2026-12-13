@@ -8,6 +8,46 @@ local M = {}
 class SqgiPkg3Engine extends Main.SqgiPkg {
     v3_skip_windows_typelibs = false
 
+    function module_source(name) {
+        local root = import("system").paths.get("modules", null)
+        if (!root) this.fail("installed modules require an SQGI runtime with module support")
+        local dir = GLib.build_filenamev([root, name])
+        local entry = GLib.build_filenamev([dir, name + ".nut"])
+        if (!GLib.file_test(entry, GLib.FileTest.is_regular))
+            this.fail("installed module '" + name + "' missing: " + entry)
+        return dir
+    }
+
+    function resolved_plan(opts) {
+        local plan = base.resolved_plan(opts)
+        if (opts.modules.len()) plan.modules <- opts.modules.slice()
+        return plan
+    }
+
+    function stage_app_scripts(opts, appdir, staged) {
+        local entry = base.stage_app_scripts(opts, appdir, staged)
+        local app = this.app_script_root_rel(opts)
+        foreach (name in opts.modules) {
+            local dir = this.module_source(name)
+            // Dynamic imports can reach any sibling. Compile the complete
+            // module with stable names, never the build machine's paths.
+            foreach (src in this.list_nut_files(dir)) {
+                if (GLib.file_test(src, GLib.FileTest.is_symlink) || !GLib.file_test(src, GLib.FileTest.is_regular))
+                    this.fail("module scripts must be regular files: " + src)
+                local rel = name + "/" + src.slice(dir.len() + 1).replace("\\", "/")
+                local dest = GLib.build_filenamev([app, rel])
+                local path = GLib.build_filenamev([appdir, dest])
+                if (dest in staged || this.path_exists(path))
+                    this.fail("module overlaps application file: " + rel)
+                this.mkdir_p(this.dirname(path))
+                this.compile_script_to(src, path, rel)
+                staged[dest] <- true
+                this.report_inc(opts, "scripts_compiled")
+            }
+        }
+        return entry
+    }
+
     function v3_native_needs_gi(opts) {
         foreach (proj in opts.native_projects) {
             if (this.table_get(proj, "gi", null) != null) return true
@@ -250,6 +290,7 @@ M.resolve <- function(engine, loaded, parsed) {
     local targets = manifest.get("targets", {})
 
     local opts = engine.new_options()
+    opts.modules <- manifest.get("modules", []).slice()
     opts.v3_build_packages <- []
     opts.v3_install_projects <- []
     opts.v3_host_tools <- []
@@ -495,6 +536,7 @@ M.resolve <- function(engine, loaded, parsed) {
         opts.output_dir_forced = true
     }
 
+    if (command != "clean") foreach (name in opts.modules) engine.module_source(name)
     engine.apply_project_defaults(opts)
     return opts
 }

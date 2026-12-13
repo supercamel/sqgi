@@ -1,4 +1,5 @@
 #include "sqgi_system.h"
+#include "sqgi_import.h"
 
 #include <glib.h>
 #include <squirrel.h>
@@ -387,6 +388,9 @@ static void sqgi_system_push_paths(HSQUIRRELVM v)
     sqgi_push_k_string(v, "cache", g_get_user_cache_dir());
     sqgi_push_k_string(v, "data", g_get_user_data_dir());
     sqgi_push_k_string(v, "current", cwd);
+    char *modules = sqgi_module_directory();
+    sqgi_push_k_string(v, "modules", modules);
+    g_free(modules);
     sqgi_push_k_string(v, "app_share", g_getenv("SQGI_APP_SHARE"));
     sqgi_push_k_string(v, "app_resources", g_getenv("SQGI_APP_RESOURCES"));
     sqgi_newslot_table(v);

@@ -100,6 +100,29 @@ spelling per concept. The JSON Schema is shipped at
 }
 ```
 
+### Installed Squirrel modules
+
+With SQGI 0.3.17 or later, install a Squirrel module on the build machine and
+list its name in the top-level `modules` array. For example, a program using
+`local S = import("squeeze.nut")` can use this manifest.
+
+~~~json
+{
+  "schema_version": 3,
+  "name": "Counter",
+  "id": "org.example.counter",
+  "entry": "main.nut",
+  "modules": ["squeeze"]
+}
+~~~
+
+The packager reads `share/sqgi/squeeze/squeeze.nut` and compiles the module's
+Squirrel sources, including dynamically imported siblings, into the app.
+Keep module directories dedicated to distributable scripts. Declare other
+Squirrel libraries separately. Native libraries, typelibs and data files
+use the existing platform package and asset settings. Check the resolved
+list with `sqgipkg3 explain --json`.
+
 ### Features
 
 | Feature | Linux (Debian/AppImage) | Windows (Ooblerg) | Android (`noble-android-r10`) |

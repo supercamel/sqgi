@@ -63,8 +63,13 @@ import("system")
 ```
 
 Load a GObject Introspection namespace, or execute another Squirrel script.
-Relative `.nut` paths are resolved next to the module doing the import first,
-then through the current working directory / packaged app script root fallback.
+For relative `.nut` imports SQGI checks the working directory, the importing
+script's directory and the packaged app root. If a bare name like
+`import("squeeze.nut")` still has no match, SQGI looks for
+`squeeze/squeeze.nut` under `import("system").paths.modules`. This is
+`share/sqgi` in the installation or `SQGI_APP_SHARE` for a packaged application.
+Use explicit paths for local files and run apps from trusted working directories.
+See [bundling installed modules](../packaging/sqgipkg3.md#installed-squirrel-modules).
 `import("system")` loads SQGI's built-in read-mostly system information module.
 
 **Arguments**

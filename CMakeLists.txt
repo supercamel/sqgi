@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(sqgi VERSION 0.3.16 LANGUAGES C CXX)
+project(sqgi VERSION 0.3.17 LANGUAGES C CXX)
 set(SQGI_VERSION "${PROJECT_VERSION}")
 
 # Single-configuration generators otherwise silently build without optimisation.
@@ -383,6 +383,7 @@ target_include_directories(sqgi-core
         ${CMAKE_CURRENT_SOURCE_DIR}/Squirrel3/squirrel
 )
 target_compile_definitions(sqgi-core PRIVATE
+    SQGI_MODULE_DIR="${CMAKE_INSTALL_FULL_DATADIR}/sqgi"
     SQGI_VERSION="${SQGI_VERSION}"
     SQGI_TARGET_ARCH="${CMAKE_SYSTEM_PROCESSOR}"
 )

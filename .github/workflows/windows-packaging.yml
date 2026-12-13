@@ -138,6 +138,14 @@ jobs:
           if ($LASTEXITCODE) { python tools/report_ci_failure.py build.log; exit 1 }
           cmake --install build
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Resolve an installed Squirrel module outside its prefix
+        run: |
+          $dir = 'C:/sqgipkg test/share/sqgi/fruit'
+          New-Item -ItemType Directory -Force -Path $dir | Out-Null
+          'return 42' | Set-Content -Encoding ascii "$dir/fruit.nut"
+          'assert(import("fruit.nut") == 42)' | Set-Content -Encoding ascii build/check-module.nut
+          & 'C:/sqgipkg test/bin/sqgi.exe' build/check-module.nut
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - name: Default x64 JIT and LLVM kernel regressions
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: |

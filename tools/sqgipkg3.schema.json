@@ -11,6 +11,12 @@
       "const": 3,
       "description": "Manifest schema version (must be 3)."
     },
+    "modules": {
+      "type": "array",
+      "description": "Installed Squirrel libraries to compile into the app, including their private scripts.",
+      "uniqueItems": true,
+      "items": { "type": "string", "pattern": "^[A-Za-z][A-Za-z0-9_-]*$" }
+    },
     "name": {
       "type": "string",
       "minLength": 1,

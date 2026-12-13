@@ -13,6 +13,9 @@ extern "C" {
  */
 void sqgi_import_register(HSQUIRRELVM v);
 
+/* Module root for this app or the installed runtime. Free with g_free. */
+char *sqgi_module_directory(void);
+
 /*
  * Track the runtime path of the script currently being executed. This lets
  * import("module.nut") resolve relative to the importing module, even when

@@ -35,6 +35,55 @@ class SqgiPkg3Tests(unittest.TestCase):
             self.assertNotEqual(proc.returncode, 0, proc.stdout + proc.stderr)
         return proc.stdout
 
+    def test_installed_squirrel_module(self):
+        share = self.root / "installed modules"
+        lib = share / "fruit"
+        lib.mkdir(parents=True)
+        (lib / "fruit.nut").write_text('return import("private" + ".nut")')
+        (lib / "private.nut").write_text('return {answer = 42}')
+        (lib / "unrelated.txt").write_text("exclude")
+        (self.root / "main.nut").write_text(
+            'local a = import("fruit.nut")\n'
+            'assert(a == import("fruit.nut"))\nprint(a.answer)')
+        manifest = dict(schema_version=3, name="Demo", id="org.example.demo",
+                        entry="main.nut", modules=["fruit"])
+        (self.root / "sqgipkg.json").write_text(json.dumps(manifest))
+        env = dict(os.environ, SQGI_APP_SHARE=str(share))
+
+        def runtime(*args, root=share, ok=True):
+            result = subprocess.run([SQGI, *args], cwd=self.root,
+                                    env=dict(env, SQGI_APP_SHARE=str(root)),
+                                    capture_output=True, text=True, timeout=20)
+            self.assertEqual(result.returncode == 0, ok, result.stdout + result.stderr)
+            return result.stdout.strip()
+
+        self.assertEqual(runtime("main.nut"), "42")
+        runtime("-e", 'import("./fruit.nut")', ok=False)
+        out = runtime(SQGIPKG3, "explain", "-p", "windows", "--json")
+        self.assertEqual(json.loads(out)["configurations"][0]["modules"], ["fruit"])
+        # Use the same staging method as a real build, without a platform SDK.
+        stage = self.root / "stage.nut"
+        stage.write_text('local R = import(' + json.dumps((ROOT / "tools/sqgipkg3_lib/resolve.nut").as_posix()) + ')\n'
+                         'local e = R.create_engine()\n'
+                         'local options = R.resolve(e, R.load_manifest(e, "sqgipkg.json"), {flags={platform="windows"}, command="build"})\n'
+                         'e.stage_app_scripts(options, "output", {})\n')
+        runtime(stage)
+        app = self.root / "output/share/sqgi/app"
+        self.assertEqual(sorted(f.name for f in (app / "fruit").iterdir()), ["fruit.nut", "private.nut"])
+        for name in ("fruit", "private"):
+            self.assertEqual((app / "fruit" / (name + ".nut")).read_bytes()[:2], b"\xfa\xfa")
+        share.rename(self.root / "removed")
+        self.assertEqual(runtime(app / "main.cnut", root=app), "42")
+        runtime(SQGIPKG3, "check", ok=False)
+
+    def test_module_declarations(self):
+        for modules in ("demo", ["../demo"], ["fruit.nut"], ["fruit", "Fruit"], [1]):
+            manifest = dict(schema_version=3, name="Test", id="org.example.test",
+                            entry="main.nut", modules=modules)
+            (self.root / "sqgipkg.json").write_text(json.dumps(manifest))
+            result = json.loads(self.run3("explain", "--json", ok=False))
+            self.assertEqual(result["diagnostics"][0]["path"][0], "modules")
+
     def test_schema_json_is_valid(self):
         doc = json.loads(SCHEMA.read_text())
         self.assertEqual(doc["properties"]["schema_version"]["const"], 3)
