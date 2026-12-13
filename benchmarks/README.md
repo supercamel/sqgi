@@ -1,12 +1,13 @@
 # SQGI Cross-Runtime Benchmarks
 
-The suite compares SQGI with Node.js, GJS, Python, and an optimized C++ baseline. The default run includes **130 kernels**. The original 76 keep their source, order, scales, and correctness checks.
+The suite compares SQGI with Node.js, GJS, Python, and an optimized C++ baseline. The default run includes **132 kernels**. The original 76 keep their source, order, scales, and correctness checks.
 
 ## Choosing a workload
 
 | Flag | Cases | When to use it |
 |---|---:|---|
-| `--kernel-set all` | 130 | Default for new comparisons |
+| `--kernel-set all` | 132 | Default for new comparisons |
+| `--kernel-set captures130` | 130 | Repeat the comparison through the mutable closures |
 | `--kernel-set temporaries128` | 128 | Repeat the comparison through the numeric temporaries |
 | `--kernel-set handoffs126` | 126 | Repeat the comparison through the object handoffs |
 | `--kernel-set buffers124` | 124 | Repeat the comparison through the private buffer workloads |
@@ -39,6 +40,7 @@ The suite compares SQGI with Node.js, GJS, Python, and an optimized C++ baseline
 | `--kernel-set handoffs` | 2 | Change the order of shared receivers and retain earlier objects across replacements |
 | `--kernel-set temporaries` | 2 | Mix integer and floating-point state and combine short-lived objects |
 | `--kernel-set captures` | 2 | Share state between callbacks or select between two private states |
+| `--kernel-set links` | 2 | Reverse a chain and reorder a cache with shared references |
 
 All four Python comparison and warmup drivers accept this option for the kernel suite. Direct language runners use `--kernel-set=core` or `--kernel-set=extended`. Combine a set with `--case` to select one member in drivers that support single cases. An empty selection is an error.
 
@@ -51,6 +53,15 @@ python3 tools/run_sqgi_node_benchmarks.py --sqgi build-x64/sqgi \
 ```
 
 The warmed comparison drivers report each group separately in `summary`. They divide the median SQGI time per kernel by the reference median, then take an equal-weight geometric mean. For two SQGI builds the numerator is the candidate. Lower ratios are better. Wins count ratios below 1 and exclude ties. A group measured alone can differ from the same group in a full run because process history affects compilation and allocation. Compare like settings and check individual kernels as well as the mean.
+
+## Changing object links
+
+| Case | What the checksum tests |
+|---|---|
+| [`reverse_chain`](cases/reverse_chain/reverse_chain.nut) | Move one of 19 nodes from the pending list to the front of the reversed list per step. Restart at each end. Weight each visited ID by the step and check the final split and order of the two lists. |
+| [`hot_pages`](cases/hot_pages/hot_pages.nut) | Promote one of three pages, update its counter in a nested method and read a bookmarked page that can alias it. Include the ordered final counters and the bookmark. |
+
+The [kernel tests](../test/test_benchmark_kernels.py) compare both cases with Python and require native loop execution on ARM64 and x86-64. The [link regression](../test/cpp/graph_links.nut) checks the interpreter and JIT agree on link identity, completed writes and errors after a receiver becomes null.
 
 ## Mutable captures
 
@@ -285,6 +296,6 @@ The JSON separates untraced call and process times from traced compilation time.
 ## Adding a New Benchmark Case
 
 1. Create `benchmarks/cases/<name>/` with `<name>.nut`, `<name>.js`, `<name>.py`, and `<name>.hpp`.
-2. Add a manifest entry with a group, iteration scale, known checksum, check length, tolerance, and numeric type. Use `extended` for general kernels, `steps` for stateful method trees, `records` for indexed objects, `indexed` for indexed tables, `trees` for nested calls, `graphs` for linked objects, `pools` for floating-point arrays of objects and `keys` for computed string keys. Give each step a unique `trace_method` or set it to `null` and document why the inner method cannot form a trace. Give each record, table, tree, graph or pool case the name of its `native_loop`. Entries without a group belong to the frozen core.
+2. Add a manifest entry with a group, iteration scale, known checksum, check length, tolerance, and numeric type. Use `extended` for general kernels, `steps` for stateful method trees, `records` for indexed objects, `indexed` for indexed tables, `trees` for nested calls, `graphs` for linked objects, `links` for changes in object references, `pools` for floating-point arrays of objects and `keys` for computed string keys. Give each step a unique `trace_method` or set it to `null` and document why the inner method cannot form a trace. Give each record, table, tree, graph or pool case the name of its `native_loop`. Entries without a group belong to the frozen core.
 3. Rebuild `sqgi_bench_cpp_kernels`. CMake generates the C++ registry from the manifest.
 4. Run `ctest --test-dir build -R 'benchmark_kernels|jit_perf_correctness'` and the five-runtime comparison above. The test checks the SQGI interpreter and JIT against Python at 4,099 base iterations. The comparison checks timed outputs against the interpreter.

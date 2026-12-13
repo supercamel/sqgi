@@ -156,6 +156,13 @@ def main(command):
         source.write_text(nested_spills(), encoding="utf-8")
         compare(runner, source, [], 7, objects=["nested_spills"] if is_arm else ())
     if command[0] != "--llvm-graphs":
+        graphs = ["alternating_readings", "conditional_reads", "join_field", "join_alias", "wide_values"]
+        if not is_arm:
+            graphs.append("bill_items")
+        compare(runner, fixtures / "graph_updates.nut", [], 9, graphs=graphs)
+        for threshold in (1, 1000):
+            compare(runner, fixtures / "graph_links.nut", [], 16,
+                    graphs=["read_links", "write_links"], threshold=threshold)
         compare(runner, updates, [], 32, loops=["alternate_signs"],
                 graphs=["advance_channels", "apply_steps"])
         with tempfile.TemporaryDirectory() as folder:
@@ -163,6 +170,16 @@ def main(command):
             source.write_text(field_spills(), encoding="utf-8")
             compare(runner, source, [], 3, graphs=["accumulate"])
     if command[0] == "--aarch64-floats":
+        # Boxed nulls and native instance pointers meet in the same live
+        # temporary in T10 and R11. Both paths must stay safe even
+        # when compiling the callback separately from its enclosing loop.
+        compare(runner, fixtures / "graph_loops.nut", [], 16,
+                graphs=["run_shared_loop", "run_t10_get", "run_t10_set",
+                        "run_t12_loop", "run_t12_same_frame_try"])
+        compare(runner, fixtures / "graph_bindings.nut", [], 12,
+                graphs=["run_pair", "run_moved_before", "run_moved_inside", "run_local_selected",
+                        "run_temp_lifetime", "run_mixed_hub", "examine_items"])
+        compare(runner, fixtures / "graph_values.nut", [], 8, graphs=["sum_mix", "sum_watched", "combine"])
         compare(command[1:], fixtures / "graph_floats.nut", [], 91, native=["update"],
                 graphs=["probe_pairs", "sum_samples", "sum_windows", "run_selections"])
         compare(command[1:], order, [], 81, native=invalid, native_loops=["select_pair", "count_steps"])
@@ -173,8 +190,8 @@ def main(command):
             compare(command[1:], order, [], 81, native=invalid, ir=ir)
         # Compiling the caller before the constructor has full feedback can
         # force a side exit in the middle of an inlined constructor.
-        for fixture, rows in (("graph_loops", 16), ("graph_bindings", 12), ("graph_values", 8),
-                              ("graph_floats", 91), ("method_updates", 32)):
+        for fixture, rows in (("graph_loops", 16), ("graph_bindings", 12), ("graph_values", 8), ("graph_links", 16),
+                              ("graph_updates", 9), ("graph_floats", 91), ("method_updates", 32)):
             source = fixtures / f"{fixture}.nut"
             expected = run(command[1:], source, 0, 0, (), rows)
             for ir in (0, 1):

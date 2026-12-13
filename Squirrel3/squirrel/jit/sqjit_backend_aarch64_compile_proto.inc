@@ -4777,7 +4777,7 @@ static bool sqjit_a64_compile_integer_proto_impl(SQFunctionProto *proto, SQObjec
         typeflow.Record(ip, slots);
     }
     if(!typeflow.Validate(proto, entry_stack))
-        return attempt.Reject(-1, SQ_JIT_REJECT_OTHER, "incompatible scalar types at branch join");
+        return attempt.Reject(-1, SQ_JIT_REJECT_OTHER, "incompatible representations at branch join");
 
     SQInteger guard_fail_offset = buf.size;
     if(!emit_write_log_release(true) ||

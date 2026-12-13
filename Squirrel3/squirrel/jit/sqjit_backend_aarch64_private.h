@@ -46,7 +46,6 @@ struct SQJitA64SlotState : SQJitSlotState {
     // retain its bounds and element-tag guards, with ordinary replay on miss.
     SQUnsignedInteger array_element_types;
     SQInteger object_ptr_observed;
-    SQObjectType object_ptr_observed_type;
     bool object_ptr_fresh_table;
     SQObjectType stack_object_observed_type;
     SQInteger stack_object_observed_ptr;

@@ -52,7 +52,8 @@ class BenchmarkKernels(unittest.TestCase):
         self.assertEqual(list(self.selection('buffers124')), list(self.selection('updates122')) + list(self.selection('buffers')))
         self.assertEqual(list(self.selection('handoffs126')), list(self.selection('buffers124')) + list(self.selection('handoffs')))
         self.assertEqual(list(self.selection('temporaries128')), list(self.selection('handoffs126')) + list(self.selection('temporaries')))
-        self.assertEqual(list(all_cases), list(self.selection('temporaries128')) + list(self.selection('captures')))
+        self.assertEqual(list(self.selection('captures130')), list(self.selection('temporaries128')) + list(self.selection('captures')))
+        self.assertEqual(list(all_cases), list(self.selection('captures130')) + list(self.selection('links')))
         methods = [c['trace_method'] for c in steps.values() if c['trace_method'] is not None]
         self.assertEqual(len(set(methods)), len(methods))
         self.assertEqual(list(self.selection('steps', 'brush_history')), ['brush_history'])
@@ -121,6 +122,9 @@ class BenchmarkKernels(unittest.TestCase):
     def test_captures(self):
         self.compare('captures')
 
+    def test_links(self):
+        self.compare('links')
+
     def compare(self, group):
         if not SQGI:
             self.skipTest('run through CTest or set SQGI_BIN to exercise the VM')
@@ -145,7 +149,8 @@ class BenchmarkKernels(unittest.TestCase):
         self.assertEqual(list(reference), list(cases))
         modes = [('0', '0'), ('1', '0')]
         backend = os.environ.get('SQGI_TEST_JIT_BACKEND')
-        if backend == 'x64' or (backend == 'aarch64' and group in ('scalar', 'ranges', 'updates', 'buffers', 'handoffs', 'temporaries', 'captures')):
+        if backend == 'x64' or (backend == 'aarch64' and group in (
+                'graphs', 'links', 'scalar', 'ranges', 'updates', 'buffers', 'handoffs', 'temporaries', 'captures')):
             modes.append(('1', '1'))
         for jit, trace in modes:
             env = dict(os.environ, SQGI_JIT=jit, SQGI_JIT_THRESHOLD='1000', SQGI_JIT_TRACE=trace)
@@ -156,13 +161,13 @@ class BenchmarkKernels(unittest.TestCase):
             self.assertEqual(list(rows), list(cases))
             for name, row in rows.items():
                 with self.subTest(jit=jit, trace=trace, kernel=name):
-                    if trace == '1' and (group in ('records', 'indexed', 'trees', 'graphs', 'pools', 'ranges', 'updates') or
+                    if trace == '1' and (group in ('records', 'indexed', 'trees', 'graphs', 'links', 'pools', 'ranges', 'updates') or
                                          (group == 'persistent' and name != 'persist_scene_graph')):
                         if group == 'persistent':
                             loop = 'run_persist_float_loop' if name in floats else 'run_persist_int_loop'
                         else:
                             loop = cases[name]['native_loop']
-                        graph = group in ('graphs', 'pools', 'ranges') or name in (
+                        graph = group in ('graphs', 'links', 'pools', 'ranges') or name in (
                             'persist_bst_ops', 'persist_lru_cache', 'persist_ecs_particles', 'pressure_control')
                         compiler = 'graph' if graph else 'record'
                         self.assertIn(f'{compiler} loop {loop} ', output)

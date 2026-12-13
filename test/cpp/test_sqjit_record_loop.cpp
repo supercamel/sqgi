@@ -517,14 +517,6 @@ void check_float_arrays(SQVM *vm)
 void check_graph(SQVM *vm)
 {
     auto drive = root(vm,"swap_tokens"), obj = root(vm,"shuffler");
-#if SQJIT_HAS_EXTERNAL_NATIVE
-    // Pointer swaps require the ownership machinery of the x86-64 emitter.
-    SQJitObservation observed{};
-    CHECK(sqjit_observe_proto(_closure(drive)->_function, observed));
-    CHECK(observed.loop_compile_attempts > 0 && !observed.loop.successes);
-    CHECK(field(_instance(obj)->_values[0], 0) == 3 && field(_instance(obj)->_values[1], 0) == 11);
-    return;
-#endif
     auto *p = _closure(drive)->_function;
     SQJitObservation stats{};
     if(!sqjit_observe_proto(p,stats) || !stats.loop.successes || !p->_jit ||

@@ -24,6 +24,8 @@ struct SQJitSlotState {
     SQJitSlotKind kind;
     SQInteger stack_object_reg, literal_object_index;
     bool int_materialized, float_materialized, known_const;
+    // Raw pointers in native locals need a specific tag at control-flow joins.
+    SQObjectType object_ptr_observed_type;
     SQInteger const_value;
     SQFloat float_const_value;
     bool dirty, entry_loaded;
@@ -31,6 +33,7 @@ struct SQJitSlotState {
     void Reset()
     {
         kind = SQ_JIT_SLOT_UNKNOWN;
+        object_ptr_observed_type = OT_NULL;
         stack_object_reg = literal_object_index = -1;
         int_materialized = float_materialized = known_const = dirty = entry_loaded = false;
         const_value = 0; float_const_value = 0;

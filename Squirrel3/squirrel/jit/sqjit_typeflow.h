@@ -7,15 +7,38 @@
 
 // Each definition records the type chosen by lowering, including guarded
 // loads and intrinsic calls. Propagate those definitions through the CFG.
-// Merging different live scalar tags requires boxing, which these backends
-// do not yet implement; reject such a region before installing native code.
+// A boxed VM value and a raw native pointer can denote the same object, but
+// a join cannot use the pointer unless every incoming path initialized it.
 class SQJitTypeFlow {
-    typedef std::vector<unsigned char> Types;
+    using Mask = unsigned short;
+    using Types = std::vector<Mask>;
+    enum : Mask {
+        Int = 1, Float = 2, Bool = 4, Boxed = 8, Array = 16, String = 32,
+        VirtualArray = 64, Instance = 128, Table = 256, Class = 512, Closure = 1024,
+        Conflict = 0xffff
+    };
     const SQBytecodeAnalysis &_analysis;
     SQInteger _first, _last, _slots;
     Types _definitions;
-    static unsigned char Tag(SQObjectType t) {
-        return t == OT_INTEGER ? 1 : t == OT_FLOAT ? 2 : t == OT_BOOL ? 4 : 8;
+    static Mask Tag(SQObjectType t) {
+        return t == OT_INTEGER ? Int : t == OT_FLOAT ? Float : t == OT_BOOL ? Bool : Boxed;
+    }
+    static Mask Definition(const SQJitSlotState &s) {
+        switch(s.kind) {
+        case SQ_JIT_SLOT_ARRAY_PTR: return Array;
+        case SQ_JIT_SLOT_STRING_PTR: return String;
+        case SQ_JIT_SLOT_VIRTUAL_ARRAY: return VirtualArray;
+        case SQ_JIT_SLOT_OBJECT_PTR:
+            switch(s.object_ptr_observed_type) {
+            case OT_INSTANCE: return Instance;
+            case OT_TABLE: return Table;
+            case OT_CLASS: return Class;
+            case OT_CLOSURE: return Closure;
+            case OT_STRING: return String;
+            default: return Conflict; // Unknown representation, refuse if live.
+            }
+        default: return Tag(sqjit_scalar_type(s.kind));
+        }
     }
 public:
     SQJitTypeFlow(const SQBytecodeAnalysis &analysis, SQInteger first, SQInteger last, SQInteger slots)
@@ -32,10 +55,7 @@ public:
         if(_definitions.empty()) return;
         for(SQInteger n = 0; n < _slots; ++n)
             if(_analysis.facts[ip].writes.test(n))
-                _definitions[(ip - _first) * _slots + n] =
-                    state[n].kind == SQ_JIT_SLOT_ARRAY_PTR ? 16 :
-                    state[n].kind == SQ_JIT_SLOT_STRING_PTR ? 32 :
-                    state[n].kind == SQ_JIT_SLOT_VIRTUAL_ARRAY ? 64 : Tag(sqjit_scalar_type(state[n].kind));
+                _definitions[(ip - _first) * _slots + n] = Definition(state[n]);
     }
 
     bool Validate(SQFunctionProto *proto, SQObjectPtr *entry, SQInteger exit_ip = -1,
@@ -46,7 +66,7 @@ public:
         std::vector<bool> reached(count + 1, false), queued(count + 1, false);
         std::vector<SQInteger> work;
         for(SQInteger n = 0; n < _slots; ++n)
-            incoming[0][n] = exit_ip >= 0 || _first || n < proto->_nparameters ? Tag(sq_type(entry[n])) : 8;
+            incoming[0][n] = exit_ip >= 0 || _first || n < proto->_nparameters ? Tag(sq_type(entry[n])) : Mask(Boxed);
         reached[0] = queued[0] = true;
         work.push_back(_first);
         auto merge = [&](SQInteger target, const Types &out) {
@@ -55,7 +75,7 @@ public:
             bool changed = !reached[index];
             reached[index] = true;
             for(SQInteger n = 0; n < _slots; ++n) {
-                unsigned char value = incoming[index][n] | out[n];
+                Mask value = incoming[index][n] | out[n];
                 changed |= incoming[index][n] != value;
                 incoming[index][n] = value;
             }
@@ -71,14 +91,17 @@ public:
             const Types &in = incoming[index];
             Types out = in;
             for(SQInteger n = 0; n < _slots; ++n) {
-                unsigned char definition = _definitions[index * _slots + n];
+                Mask definition = _definitions[index * _slots + n];
                 if(definition) out[n] = f.kills.test(n) ? definition : out[n] | definition;
             }
-            // Copies preserve semantic identity even when lowering leaves a
-            // deferred reference to the VM stack instead of loading it yet.
-            if(i.op == _OP_MOVE || i.op == _OP_DMOVE) out[i._arg0] = in[i._arg1];
+            // A MOVE can materialize a VM reference as a typed pointer. Only
+            // deferred copies should inherit the source's semantic scalar tag.
+            auto copy = [&](SQInteger dst, Mask src) {
+                if(out[dst] == Boxed && !(src & ~(Int | Float | Bool))) out[dst] = src;
+            };
+            if(i.op == _OP_MOVE || i.op == _OP_DMOVE) copy(i._arg0, in[i._arg1]);
             if(i.op == _OP_DMOVE)
-                out[i._arg2] = i._arg3 == i._arg0 ? out[i._arg0] : in[i._arg3];
+                copy(i._arg2, i._arg3 == i._arg0 ? out[i._arg0] : in[i._arg3]);
             if(f.fallthrough) merge(ip + 1, out);
             // Region exits share one epilogue. A taken branch may skip
             // intervening bytecodes between the backedge and the VM resume IP.
@@ -87,7 +110,7 @@ public:
         for(SQInteger index = 0; index <= count; ++index) {
             if(!reached[index]) continue;
             for(SQInteger n = 0; n < _slots; ++n) {
-                unsigned char t = incoming[index][n];
+                Mask t = incoming[index][n];
                 const bool at_exit = index == count && exit_ip >= 0;
                 if((t & (t - 1)) != 0 && (at_exit ? published.test(n) :
                     _analysis.live_in[_first + index].test(n))) return false;

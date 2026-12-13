@@ -5161,7 +5161,7 @@ static bool compile_loop_impl(SQFunctionProto *proto, SQObjectPtr *entry_stack,
         typeflow.Record(ip, slots);
     }
     if(!typeflow.Validate(proto, entry_stack))
-        return attempt.Reject(-1, SQ_JIT_REJECT_OTHER, "incompatible scalar types at branch join");
+        return attempt.Reject(-1, SQ_JIT_REJECT_OTHER, "incompatible representations at branch join");
 
     auto emit_refcounted_stack_store_scalar = [&](SQInteger stack_slot) -> bool {
         if(stack_slot < 0 || stack_slot >= MAX_FUNC_STACKSIZE) {

@@ -124,6 +124,7 @@ struct GraphLoop {
     struct ClassSchema {
         SQClass *cls = nullptr;
         std::map<int, FieldSchema> fields;
+        std::vector<SQObjectType> defaultTags;
         bool allocated = false;
     };
     struct GlobalRef {
@@ -491,8 +492,11 @@ struct GraphLoop {
         auto &sch = schemas[cls];
         sch.cls = cls;
         sch.allocated = true;
+        sch.defaultTags.resize(nf);
         for(int f = 0; f < nf; ++f) {
-            if(!observeSampleField(cls, f, cls->_defaultvalues[f].val)) return false;
+            const auto &value = cls->_defaultvalues[f].val;
+            sch.defaultTags[f] = sq_type(value);
+            if(!observeSampleField(cls, f, value)) return false;
         }
         return true;
     }
@@ -746,14 +750,18 @@ struct GraphLoop {
                         changed = true;
                     }
                 }
+                // A discarded proof can make a later dereference nullable,
+                // even when the types at this join did not change. Propagate
+                // losses through paths already visited by the worklist.
                 for(auto it = inNullCmp[target].begin(); it != inNullCmp[target].end();) {
                     auto f = nc.find(it->first);
                     if(f == nc.end() || f->second.slot != it->second.slot ||
                        f->second.fieldObj != it->second.fieldObj ||
                        f->second.fieldIdx != it->second.fieldIdx ||
-                       f->second.isEq != it->second.isEq)
+                       f->second.isEq != it->second.isEq) {
                         it = inNullCmp[target].erase(it);
-                    else
+                        changed = true;
+                    } else
                         ++it;
                 }
                 for(auto it = inConstBool[target].begin(); it != inConstBool[target].end();) {
@@ -766,9 +774,10 @@ struct GraphLoop {
                 }
                 for(auto it = inFieldSrc[target].begin(); it != inFieldSrc[target].end();) {
                     auto f = fsrc.find(it->first);
-                    if(f == fsrc.end() || f->second != it->second)
+                    if(f == fsrc.end() || f->second != it->second) {
                         it = inFieldSrc[target].erase(it);
-                    else
+                        changed = true;
+                    } else
                         ++it;
                 }
                 for(auto it = inNonNullField[target].begin(); it != inNonNullField[target].end();) {
@@ -780,9 +789,10 @@ struct GraphLoop {
                 }
                 for(auto it = inCopyAlias[target].begin(); it != inCopyAlias[target].end();) {
                     auto f = calias.find(it->first);
-                    if(f == calias.end() || f->second != it->second)
+                    if(f == calias.end() || f->second != it->second) {
                         it = inCopyAlias[target].erase(it);
-                    else
+                        changed = true;
+                    } else
                         ++it;
                 }
             }
@@ -1508,6 +1518,15 @@ struct GraphLoop {
             if(!skv.second.allocated) continue;
             SQClass *ac = skv.first;
             if(!ac->_locked || !ac->_all_scalar_defaults || ac->_udsize || ac->_hook) return false;
+            // A static replacement can change a locked class's default from
+            // integer to float while keeping every default scalar. Existing
+            // instances still have the old tag, so scanning them cannot tell.
+            const auto &tags = skv.second.defaultTags;
+            if(tags.size() != ac->_defaultvalues.size()) return false;
+            for(size_t f = 0; f < tags.size(); ++f) {
+                const auto &value = ac->_defaultvalues[f].val;
+                if(sq_type(value) != tags[f] || (tags[f] == OT_NULL && _rawval(value) != 0)) return false;
+            }
         }
         for(const auto &m : methods) {
             const auto &cur = m.cls->_methods[m.index].val;

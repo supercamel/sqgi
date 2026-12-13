@@ -739,7 +739,9 @@ bool GraphLoop::lower() {
             if(recv.kind != GT_INST || recv.nullable) return false;
             for(auto key : {yes._arg1, no._arg1}) {
                 const auto *m = recv.cls->_members->GetRawSlot(p->_literals[key]);
-                if(!m || !_isfield(*m)) return false;
+                // The fused loads read instance memory. A promoted field
+                // only has its current value in the assigned XMM register.
+                if(!m || !_isfield(*m) || fields.count((int)_member_idx(*m))) return false;
             }
             return true;
         };

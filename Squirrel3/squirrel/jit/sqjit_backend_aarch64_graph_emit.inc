@@ -1,9 +1,10 @@
 // The shared plan guards the type and identity of each method and field.
-// Only numeric fields may change. A dynamic index can still fail. Preserve
-// the start of each trip for replay and mark the first committed mutation.
+// Plain instances may exchange links without changing the owners until
+// publishLinks(). A failed receiver or index check can replay a trip only
+// before its first store.
 bool GraphLoop::lower()
 {
-    if(hasPtrWrites || hasAlloc || hasTableOps ||
+    if(hasAlloc || hasTableOps ||
        sizeof(SQObjectPtr) != 16 || sizeof(SQFloat) != 8) return false;
     SQJitA64Buffer buf = {};
     // X0 is the frame and X1 the exit context. X9-X11 and D0-D1 are scratch.
@@ -98,13 +99,25 @@ bool GraphLoop::lower()
     if(!transferFields(false)) return false;
     // The entry guard establishes counter < bound. Only backedges retest.
     SQInteger top = buf.size;
-    std::vector<SQInteger> badIndex;
+    // Side exits return a one-based error site. The cold stubs below share
+    // the output stores with the normal exit, including spilled carry slots.
+    struct Fault { SQInteger at; unsigned cond; };
+    std::vector<Fault> faults;
+    auto fault = [&](ErrKind kind, SQString *key, unsigned cond) {
+        SQInteger at;
+        if(!hasSideExit || !sqjit_a64_emit_bcond_placeholder(&buf, cond, &at)) return false;
+        faults.push_back({at, cond});
+        errSites.push_back({kind, key});
+        return true;
+    };
+    auto present = [&](int ptr, ErrKind kind, SQString *key) {
+        return sqjit_a64_emit_cmp_imm(&buf, ptr, 0) && fault(kind, key, SQ_JIT_A64_EQ);
+    };
     auto flag = [&](unsigned reg) {
         static_assert(offsetof(ExecCtx, didMutate) < 4096, "STRB offset");
         return sqjit_a64_emit_u32(&buf, 0x39000020u | (offsetof(ExecCtx, didMutate) << 10) | reg);
     };
     if(hasSideExit) {
-        errSites.push_back({ERR_INT_KEY, nullptr});
         if(!flag(31) || !sqjit_a64_emit_str_x(&buf, gp(counterSlot, 9), 1,
                                               offsetof(ExecCtx, savedCounter))) return false;
         for(size_t n = 0; n < carrySlots.size(); ++n) {
@@ -132,6 +145,7 @@ bool GraphLoop::lower()
         auto literal = [&](int dst, int idx) {
             const auto &v = p->_literals[idx];
             if(sq_type(v) == OT_STRING) return true;
+            if(sq_type(v) == OT_NULL) return put(base + dst, 31);
             if(sq_type(v) == OT_FLOAT)
                 return sqjit_a64_emit_mov_imm_x(&buf, 9, floatBits(_float(v))) &&
                     sqjit_a64_emit_u32(&buf, 0x9e670120u) && putFp(base + dst, 0); // fmov d0,x9
@@ -242,7 +256,8 @@ bool GraphLoop::lower()
                     }
                 } else {
                     int lhs = gp(base + b, 9), rhs = 10;
-                    if(imm) {
+                    if(imm && sq_type(p->_literals[a]) == OT_NULL) rhs = 31;
+                    else if(imm) {
                         const auto &v = p->_literals[a];
                         if(sq_type(v) != OT_INTEGER || !sqjit_a64_emit_mov_imm_x(&buf, 10, _integer(v))) return false;
                     } else rhs = gp(base + r, 10);
@@ -256,7 +271,11 @@ bool GraphLoop::lower()
             }
             case _OP_PREPCALL: case _OP_PREPCALLK:
                 // The plan revalidates every method and intrinsic at entry.
-                if(st[b].nullable || !copy(base + c, base + b, st[b].kind)) return false;
+                if(st[b].nullable) {
+                    SQString *key = op == _OP_PREPCALLK ? _string(p->_literals[a]) : st[a].key;
+                    if(!key || !present(gp(base + b, 9), ERR_NULL_GET, key)) return false;
+                }
+                if(!copy(base + c, base + b, st[b].kind)) return false;
                 break;
             case _OP_GET: case _OP_GETK: case _OP_SET: {
                 int recv = op == _OP_GETK ? b : a;
@@ -271,21 +290,21 @@ bool GraphLoop::lower()
                         if(!sqjit_a64_emit_mov_imm_x(&buf, index, _integer(p->_literals[a]))) return false;
                     } else index = gp(base + b, 9);
                     if(limit < 0 || limit >= requiredLength) {
-                        SQInteger at;
-                        if(!hasSideExit || !sqjit_a64_emit_ldr_x(&buf, 10, ptr, SQArray::RawSizeOffset()) ||
+                        if(!sqjit_a64_emit_ldr_x(&buf, 10, ptr, SQArray::RawSizeOffset()) ||
                            !sqjit_a64_emit_str_x(&buf, index, 1, offsetof(ExecCtx, errKey)) ||
                            !sqjit_a64_emit_cmp_reg(&buf, index, 10) ||
-                           !sqjit_a64_emit_bcond_placeholder(&buf, SQ_JIT_A64_HS, &at)) return false;
-                        badIndex.push_back(at);
+                           !fault(ERR_INT_KEY, nullptr, SQ_JIT_A64_HS)) return false;
                     }
                     if(!sqjit_a64_emit_ldr_x(&buf, 11, ptr, SQArray::RawValuesOffset()) ||
                        !sqjit_a64_emit_add_reg_lsl(&buf, 11, 11, index, 4)) return false;
                     kind = self.element;
                 } else {
                     if(self.kind == GT_BORROWED && op != _OP_SET) break;
-                    if(self.kind != GT_INST || self.nullable) return false;
+                    if(self.kind != GT_INST) return false;
                     auto *key = op == _OP_GETK ? _string(p->_literals[a]) : st[b].key;
                     if(!key) return false;
+                    if(self.nullable && !present(ptr, op == _OP_SET ? ERR_NULL_SET : ERR_NULL_GET, key))
+                        return false;
                     const auto *member = self.cls->_members->GetRawSlot(SQObjectPtr(key));
                     if(!member || !_isfield(*member)) {
                         if(op == _OP_SET) return false;
@@ -304,12 +323,32 @@ bool GraphLoop::lower()
                     offset += offsetof(SQInstance, _values) + index * sizeof(SQObjectPtr);
                 }
                 if(op == _OP_SET) {
-                    if(!st[c].numeric() || kind != st[c].kind) return false;
-                    if(kind == GT_FLOAT) {
-                        if(!sqjit_a64_emit_str_float(&buf, fp(base + c, 0), ptr, offset)) return false;
-                    } else if(!sqjit_a64_emit_str_x(&buf, gp(base + c, 9), ptr, offset)) return false;
+                    const auto &value = st[c];
+                    if(value.isPtrVal()) {
+                        if(!batchLinks() || (kind != GT_INST && kind != GT_NULL)) return false;
+                        // The original edge keeps its target alive. Store both
+                        // parts of the new value so every exit sees a valid slot.
+                        const int src = value.kind == GT_NULL ? 31 : gp(base + c, 9);
+                        if(!sqjit_a64_emit_mov_imm_w(&buf, 10, value.kind == GT_NULL ? OT_NULL : OT_INSTANCE))
+                            return false;
+                        if(value.kind == GT_INST && value.nullable) {
+                            SQInteger skip;
+                            if(!sqjit_a64_emit_cmp_imm(&buf, src, 0) ||
+                               !sqjit_a64_emit_bcond_placeholder(&buf, SQ_JIT_A64_NE, &skip) ||
+                               !sqjit_a64_emit_mov_imm_w(&buf, 10, OT_NULL) ||
+                               !sqjit_a64_patch_branch(&buf, skip, buf.size, true, SQ_JIT_A64_NE)) return false;
+                        }
+                        const int tag = offset - offsetof(SQObjectPtr, _unVal) + offsetof(SQObjectPtr, _type);
+                        if(!sqjit_a64_emit_str_w(&buf, 10, ptr, tag) ||
+                           !sqjit_a64_emit_str_x(&buf, src, ptr, offset)) return false;
+                    } else {
+                        if(!value.numeric() || kind != value.kind) return false;
+                        if(kind == GT_FLOAT) {
+                            if(!sqjit_a64_emit_str_float(&buf, fp(base + c, 0), ptr, offset)) return false;
+                        } else if(!sqjit_a64_emit_str_x(&buf, gp(base + c, 9), ptr, offset)) return false;
+                    }
                     if(hasSideExit && (!sqjit_a64_emit_mov_imm_x(&buf, 10, 1) || !flag(10))) return false;
-                    if(d != 255 && !copy(dst, base + c, kind)) return false;
+                    if(d != 255 && !copy(dst, base + c, value.kind)) return false;
                 } else {
                     const int addr = self.kind == GT_ARRAY ? 11 : ptr;
                     if(kind == GT_FLOAT) {
@@ -359,14 +398,7 @@ bool GraphLoop::lower()
        !sqjit_a64_emit_bcond_placeholder(&buf, SQ_JIT_A64_LT, &back) ||
        !sqjit_a64_patch_branch(&buf, back, top, true, SQ_JIT_A64_LT)) return false;
     if(!transferFields(true) || !sqjit_a64_emit_mov_imm_x(&buf, 11, 0)) return false;
-    if(!badIndex.empty()) {
-        SQInteger done;
-        if(!sqjit_a64_emit_b_placeholder(&buf, &done)) return false;
-        for(SQInteger at : badIndex)
-            if(!sqjit_a64_patch_branch(&buf, at, buf.size, true, SQ_JIT_A64_HS)) return false;
-        if(!sqjit_a64_emit_mov_imm_x(&buf, 11, 1) ||
-           !sqjit_a64_patch_branch(&buf, done, buf.size, false, 0)) return false;
-    }
+    const SQInteger finish = buf.size;
     for(const auto &out : outputs) {
         int k = out.frameSlot;
         if(k < 0) continue;
@@ -377,6 +409,13 @@ bool GraphLoop::lower()
     }
     if(!sqjit_a64_emit_mov_reg(&buf, 0, 11) ||
        !sqjit_a64_emit_u32(&buf, 0xd65f03c0u)) return false;
+    for(size_t n = 0; n < faults.size(); ++n) {
+        SQInteger done;
+        if(!sqjit_a64_patch_branch(&buf, faults[n].at, buf.size, true, faults[n].cond) ||
+           !sqjit_a64_emit_mov_imm_x(&buf, 11, n + 1) ||
+           !sqjit_a64_emit_b_placeholder(&buf, &done) ||
+           !sqjit_a64_patch_branch(&buf, done, finish, false, 0)) return false;
+    }
     frame.assign(totalFrameSlots, 0);
     bodyBytes = buf.size;
     return body.Install(buf.bytes, buf.size);

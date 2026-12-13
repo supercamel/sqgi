@@ -14,7 +14,8 @@
     "updates122": ["core", "extended", "steps", "records", "indexed", "trees", "graphs", "pools", "keys", "cycles", "ranges", "scalar", "updates"],
     "buffers124": ["core", "extended", "steps", "records", "indexed", "trees", "graphs", "pools", "keys", "cycles", "ranges", "scalar", "updates", "buffers"],
     "handoffs126": ["core", "extended", "steps", "records", "indexed", "trees", "graphs", "pools", "keys", "cycles", "ranges", "scalar", "updates", "buffers", "handoffs"],
-    "temporaries128": ["core", "extended", "steps", "records", "indexed", "trees", "graphs", "pools", "keys", "cycles", "ranges", "scalar", "updates", "buffers", "handoffs", "temporaries"]
+    "temporaries128": ["core", "extended", "steps", "records", "indexed", "trees", "graphs", "pools", "keys", "cycles", "ranges", "scalar", "updates", "buffers", "handoffs", "temporaries"],
+    "captures130": ["core", "extended", "steps", "records", "indexed", "trees", "graphs", "pools", "keys", "cycles", "ranges", "scalar", "updates", "buffers", "handoffs", "temporaries", "captures"]
   },
   "cases": [
     {
@@ -1135,6 +1136,26 @@
       "scale": 1,
       "check_n": 4099,
       "expected": 134030438,
+      "epsilon": 0,
+      "float": false
+    },
+    {
+      "name": "reverse_chain",
+      "group": "links",
+      "native_loop": "reverse_steps",
+      "scale": 1,
+      "check_n": 4099,
+      "expected": 680330,
+      "epsilon": 0,
+      "float": false
+    },
+    {
+      "name": "hot_pages",
+      "group": "links",
+      "native_loop": "visit_pages",
+      "scale": 1,
+      "check_n": 4099,
+      "expected": 25443687,
       "epsilon": 0,
       "float": false
     }
