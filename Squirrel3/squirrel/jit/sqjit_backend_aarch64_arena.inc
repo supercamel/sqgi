@@ -735,6 +735,7 @@ struct A64ArenaCompiler : SQJitArenaPlan<A64ArenaOptions> {
     int planCalls();
     bool emitCallees();
     bool comparator(const ArenaUnit &u);
+    int integerSelect(const ArenaUnit &u, int ip);
     bool body(const ArenaUnit &u);
     bool expand(const ArenaUnit &u, int ip, int uid, bool ctor = false);
     bool invoke(const ArenaUnit &u, int ip);
@@ -1671,6 +1672,87 @@ bool A64ArenaCompiler::comparator(const ArenaUnit &u)
     return ok;
 }
 
+// If two short integer expressions define the same live value, compute
+// both and select the result. Only speculate operations with no guards,
+// side effects or exceptions. X16 and X17 are outside the allocator pool.
+int A64ArenaCompiler::integerSelect(const ArenaUnit &u, int ip)
+{
+    const auto &a = u.analysis;
+    const auto *ops = u.proto->_instructions;
+    const int cond = ops[ip]._arg0;
+    const auto &test = u.state[ip][cond];
+    if((test.kind != AK_BOOL && test.kind != AK_INT) || test.nullable ||
+       !u.promotions.empty() || text_methods) return -1;
+    const int other = a.facts[ip].target;
+    if(other < ip+3 || other >= u.proto->_ninstructions || ops[other-1].op != _OP_JMP) return -1;
+    const int join = a.facts[other-1].target;
+    if(join <= other || join >= u.proto->_ninstructions || join-ip > 14 || u.state[join].empty()) return -1;
+    SQSlotSet yes, no;
+    for(int at = ip+1; at < join; ++at) {
+        if(at == other-1) continue;
+        const auto &op = ops[at];
+        const auto &st = u.state[at];
+        if(st.empty()) return -1;
+        auto integer = [&](int k) { return st[k].kind == AK_INT && !st[k].nullable; };
+        switch(op.op) {
+        case _OP_LOADINT: case _OP_LINE: break;
+        case _OP_LOAD:
+            if(sq_type(u.proto->_literals[op._arg1]) != OT_INTEGER) return -1;
+            break;
+        case _OP_MOVE: case _OP_NEG: case _OP_BWNOT:
+            if(!integer(op._arg1)) return -1;
+            break;
+        case _OP_ADD: case _OP_SUB: case _OP_MUL: case _OP_BITW:
+            if(!integer(op._arg1) || !integer(op._arg2)) return -1;
+            break;
+        default: return -1;
+        }
+        (at < other ? yes : no) |= a.facts[at].writes;
+    }
+    const auto result = yes & a.live_in[join];
+    if(result.count() != 1 || result != (no & a.live_in[join]) ||
+       (yes & ~result & a.live_in[other]).any()) return -1;
+    for(int at = 0; at < u.proto->_ninstructions; ++at) {
+        auto target = a.facts[at].target;
+        if(at != ip && target > ip && target < join) return -1;
+    }
+    int slot = 0;
+    while(!result.test(slot)) ++slot;
+    const int dst = regs[slot];
+    if(dst < 0 || u.state[join][slot].kind != AK_INT) return -1;
+    const bool single = other == ip+3 && join == other+1;
+    // Materialize a 0/1 result directly from the condition flags.
+    if(single && ops[ip+1].op == _OP_LOADINT && ops[other].op == _OP_LOADINT) {
+        const auto yesValue = ops[ip+1]._arg1, noValue = ops[other]._arg1;
+        if((yesValue == 1 && noValue == 0) || (yesValue == 0 && noValue == 1)) {
+            truth(cond, test.kind);
+            ok &= sqjit_a64_emit_cset(&code, dst, yesValue ? SQ_JIT_A64_NE : SQ_JIT_A64_EQ);
+            return join;
+        }
+    }
+    auto select = [&](int left, int right) {
+        word(0x9a800000u | (right << 16) | (SQ_JIT_A64_NE << 12) | (left << 5) | dst);
+    };
+    // A pair of copies can select directly from the source registers.
+    if(single && ops[ip+1].op == _OP_MOVE && ops[other].op == _OP_MOVE) {
+        truth(cond, test.kind);
+        int left = get(ops[ip+1]._arg1, 9);
+        select(left, get(ops[other]._arg1, 10));
+        return join;
+    }
+    mov(17, get(cond, 17));
+    // The false expression must still see the original input, including
+    // when the destination appears on both sides of an assignment.
+    if(a.live_in[ip+1].test(slot)) mov(16, dst);
+    regs[slot] = 16;
+    for(int at = ip+1; at < other-1; ++at) ok &= emit(u, at);
+    regs[slot] = dst;
+    for(int at = other; at < join; ++at) ok &= emit(u, at);
+    zero(17);
+    select(16, dst);
+    return join;
+}
+
 bool A64ArenaCompiler::body(const ArenaUnit &u)
 {
     auto *p = u.proto;
@@ -1694,6 +1776,14 @@ bool A64ArenaCompiler::body(const ArenaUnit &u)
             str(9, 19, offsetof(A64ArenaStorage, next));
         }
         if(u.analysis.leaders[ip]) cachedArray = -1;
+        if(p->_instructions[ip].op == _OP_JZ && !slotBase && units.size() == 1) {
+            const int join = integerSelect(u, ip);
+            if(!ok) return false;
+            if(join >= 0) {
+                ip = join-1;
+                continue;
+            }
+        }
         auto promote = [&]() {
             auto edge = u.promotions.find(ip);
             if(edge != u.promotions.end())
@@ -1888,16 +1978,12 @@ static A64PrivateKind sqjit_a64_private_kind(SQFunctionProto *p, SQObjectPtr *st
         return A64PrivateKind::None;
     if(sq_type(stack[0]) != OT_TABLE && sq_type(stack[0]) != OT_ARRAY) return A64PrivateKind::None;
     auto kind = A64PrivateKind::None;
-    bool comparison = false, shortCircuit = false, math = false, floating = false;
+    bool comparison = false, shortCircuit = false, math = false;
     int loops = 0;
     for(int ip = 0; ip < p->_ninstructions; ++ip) {
         auto &i = p->_instructions[ip];
         if(i.op == _OP_CMP) comparison = true;
         if(i.op == _OP_JMP && i._arg1 < 0) ++loops;
-        if((i.op == _OP_LOAD || i.op == _OP_DLOAD) && i._arg1 >= 0 &&
-           i._arg1 < p->_nliterals && sq_type(p->_literals[i._arg1]) == OT_FLOAT) floating = true;
-        if(i.op == _OP_DLOAD && i._arg3 < p->_nliterals &&
-           sq_type(p->_literals[i._arg3]) == OT_FLOAT) floating = true;
         if(i.op == _OP_AND || i.op == _OP_OR) shortCircuit = true;
         if(i.op == _OP_NEWOBJ && (i._arg3 == NOT_ARRAY || i._arg3 == NOT_TABLE))
             return A64PrivateKind::Container;
@@ -1924,7 +2010,7 @@ static A64PrivateKind sqjit_a64_private_kind(SQFunctionProto *p, SQObjectPtr *st
     // and avoid republishing temporaries around pure numeric calls.
     if(sq_type(stack[0]) == OT_TABLE && kind == A64PrivateKind::None) {
         if(loops && math) return A64PrivateKind::Math;
-        if(((comparison && shortCircuit) || (loops > 1 && floating)) && sqjit_a64_scalar_body(p))
+        if(((comparison && shortCircuit) || loops > 1) && sqjit_a64_scalar_body(p))
             return A64PrivateKind::Local;
     }
     return kind;

@@ -45,6 +45,34 @@ def record_keys():
     return "\n".join(lines)
 
 
+def numeric_calls():
+    # Exceed the x64 inlining budget for one method. Its two arguments
+    # switch types independently, including across an out-of-line call.
+    work = "\n".join("        result += 0.25" for _ in range(70))
+    return """
+class Reading {
+    prev = 5
+    function adjust(x, y) {
+        local old = this.prev
+        local saved = (this.prev = x)
+        local result = (saved - y) * 0.5 + old * 0.25
+""" + work + """
+        return result
+    }
+}
+function readings(n) {
+    local cell = Reading(), total = 0.0
+    for (local i = 0; i < n; ++i) {
+        total += cell.adjust(i - 2, i + 0.5)
+        total += cell.adjust(i * 0.25, i + 1)
+    }
+    return total + cell.prev * 0.125
+}
+foreach (n in [1, 3, 64, 0, 17, 2])
+    printf("VALUE %.17g\\n", readings(n))
+"""
+
+
 def coefficient_loops():
     # Leave room for repeated literals, then fill the volatile FP register
     # bank and force spills. Compare all significant digits with the VM.
@@ -196,6 +224,7 @@ def main(command):
     order = fixtures / "float_loop_order.nut"
     updates = fixtures / "method_updates.nut"
     is_arm = command[0] == "--aarch64-floats"
+    is_x64 = not is_arm and command[0] != "--llvm-graphs"
     runner = command[1:] if is_arm or command[0] == "--llvm-graphs" else command
     arrays = ["retain_previous", "resize_alias", "switch_buffers", "signed_updates",
               "read_after_pop", "empty_pop", "previous_fill", "array_order"]
@@ -208,11 +237,13 @@ def main(command):
     compare(runner, fixtures / "object_arena.nut", [], 72, objects=objects if is_arm else ())
     for threshold in ((1, 1000) if is_arm else (1,)):
         compare(runner, fixtures / "record_arena.nut", [], 34, threshold=threshold,
+                native=("select_slot",) if is_x64 else (),
                 records=("bin_changes", "total_stock", "select_slot") if is_arm else (),
                 loops=("total_stock",) if is_arm and threshold == 1000 else (),
                 rejected_records=("with_receiver", "apply_credit", "mixed_keys") if is_arm else ())
+        members = ("sample_cells", "numeric_fields", "numeric_difference")
         compare(runner, fixtures / "mixed_members.nut", [], 20, threshold=threshold,
-                objects=["sample_cells", "numeric_fields", "numeric_difference"] if is_arm else (),
+                native=members if is_x64 else (), objects=members if is_arm else (),
                 rejected_objects=("branching_cell", "returning_cell", "bitwise_cell", "nullable_cell")
                 if is_arm else ())
         compare(runner, fixtures / "closure_arena.nut", [], 14, threshold=threshold,
@@ -220,6 +251,8 @@ def main(command):
                 arenas=("meter_batch",) if is_arm else ())
     if is_arm:
         compare(runner, fixtures / "object_arena.nut", [], 72, objects=objects, threshold=1000)
+    compare(runner, fixtures / "integer_loops.nut", [], 18,
+            scalars=("accumulate_words", "signed_steps", "guarded_choice") if is_arm else ())
     with tempfile.TemporaryDirectory() as folder:
         source = Path(folder) / "record_inputs.nut"
         source.write_text(record_inputs(), encoding="utf-8")
@@ -228,7 +261,11 @@ def main(command):
         source = Path(folder) / "record_keys.nut"
         source.write_text(record_keys(), encoding="utf-8")
         compare(runner, source, [], 134, records=("keys2", "keys32") if is_arm else (),
+                native=("keys2", "keys32") if is_x64 else (),
                 rejected_records=("keys33",) if is_arm else ())
+        source = Path(folder) / "numeric_calls.nut"
+        source.write_text(numeric_calls(), encoding="utf-8")
+        compare(runner, source, [], 6, native=("readings",) if is_x64 else ())
         source = Path(folder) / "coefficient_loops.nut"
         source.write_text(coefficient_loops(), encoding="utf-8")
         compare(runner, source, [], 24,

@@ -229,11 +229,12 @@ struct X64Arena : SQJitArenaPlan<ArenaOffset> {
     const FixedArray *descriptor(const AType &recv, SQInteger ip) const;
     void append(const AType &recv, SQInteger ip, SQInteger slot, SQInteger value, SQInteger literal = 0);
     bool fixed_access(const ArenaUnit &unit, SQInteger ip, SQInteger src, bool writing);
-    // Inlined calls share the argument window. Put optional tags in a
+    // Inlined calls share the argument window. Put numeric tags in a
     // parallel window beyond all payload slots, scratch and the arena mark.
     static constexpr SQInteger mark_slot = 128 + 4;
-    SQInteger kind_slot(SQInteger r) const { return (optional_fields ? mark_slot+1 : scratch+4) + r; }
-    SQInteger object_stride() const { return 1 + max_fields * (optional_fields ? 2 : 1); }
+    bool member_tags() const { return optional_fields || mixed_members; }
+    SQInteger kind_slot(SQInteger r) const { return (member_tags() ? mark_slot+1 : scratch+4) + r; }
+    SQInteger object_stride() const { return 1 + max_fields * (member_tags() ? 2 : 1); }
     void mixed_binary(const SQInstruction &i, const std::vector<AType> &st);
     void pin_slots(const ArenaUnit &unit);
     void finish(bool failed) {
@@ -319,7 +320,7 @@ struct X64Arena : SQJitArenaPlan<ArenaOffset> {
             const bool pinned_receiver = sqjit_native_pinned_slot_reg(&buf, base) >= 0;
             scratch = p->_stacksize;
             buf.local_base += base;
-            frame_slots = std::max(frame_slots, buf.local_base + (optional_fields ? kind_slot(scratch) : scratch + 4));
+            frame_slots = std::max(frame_slots, buf.local_base + (member_tags() ? kind_slot(scratch) : scratch + 4));
             ++inline_depth;
             SQInteger outer[3];
             std::copy(buf.pinned_slots, buf.pinned_slots+3, outer);
@@ -379,6 +380,8 @@ struct X64Arena : SQJitArenaPlan<ArenaOffset> {
     void allocate(SQInteger kid, SQInteger base = -1);
     bool field(const AType &obj, SQString *key, SQInteger src, SQInteger value, bool floating,
                SQOpcode op = _OP_GET, bool address = false);
+    bool record(const AType &obj, SQInteger src, const AType &key, SQInteger slot,
+                SQInteger value, SQOpcode op);
     void array(SQInteger slot);
     void literal_table(SQOpcode op, SQInteger table, SQInteger key, SQInteger value = -1,
                        SQInteger fixed_key = 0);
@@ -556,9 +559,9 @@ void X64Arena::allocate(SQInteger kid, SQInteger base)
             }
             continue;
         }
-        if(optional_number(classes[kid].field_types[f])) {
+        if(tagged_field(classes[kid].field_types[f])) {
             bytes({0x48,0xc7,0x81}); word((max_fields+f+1)*8);
-            word(sq_type(defaults[f]) == OT_NULL ? AK_NULL : AK_FLOAT);
+            word(sq_type(defaults[f]) == OT_NULL ? AK_NULL : sq_type(defaults[f]) == OT_INTEGER ? AK_INT : AK_FLOAT);
         }
         const auto value = bits(defaults[f]);
         if(sqjit_native_is_int32(value)) {
@@ -630,6 +633,41 @@ bool X64Arena::field(const AType &obj, SQString *key, SQInteger src, SQInteger v
     }
     if(offset <= 127) bytes({0x42,(unsigned char)offset});
     else { bytes({0x82}); word(offset); }
+    return ok;
+}
+
+// A computed key may be one of several literal strings. All copies of one
+// literal refer to the same artifact-owned view. Check the last alternative
+// too: a miss must replay in the VM before accessing an unrelated field.
+bool X64Arena::record(const AType &obj, SQInteger src, const AType &key, SQInteger slot,
+                      SQInteger value, SQOpcode op)
+{
+    const bool address = op == _OP_COMPARITH;
+    if(key.str_lit) return field(obj, key.str_lit, src, value, false, op, address);
+    if(key.kind != AK_STR_LIT || !key.mask) return false;
+    load(slot);
+    uint32_t remaining = key.mask;
+    std::vector<SQInteger> done;
+    const auto cached = receiver;
+    for(size_t n = 0; n < key_literals.size(); ++n) {
+        if(!(remaining & (1u << n))) continue;
+        remaining &= ~(1u << n);
+        ok &= sqjit_native_emit_mov_rcx_imm64(&buf, bits(SQObjectPtr(key_literals[n])));
+        bytes({0x48,0x39,0xc8}); // cmp rax,rcx
+        SQInteger next = -1;
+        if(remaining) next = jump(SQ_JIT_JCC_NE);
+        else guard(SQ_JIT_JCC_NE);
+        // Each arm starts with the same receiver cache, then establishes
+        // R10 for src and checks the selected field's presence bit.
+        receiver = cached;
+        if(!field(obj, key_literals[n], src, value, false, op, address)) return false;
+        if(remaining) {
+            done.push_back(jump());
+            bind(next, buf.size);
+        }
+    }
+    if(remaining) return false;
+    for(auto end : done) bind(end, buf.size);
     return ok;
 }
 
@@ -819,6 +857,14 @@ bool X64Arena::invoke(const ArenaUnit &caller, SQInteger ip)
             if(mask) {
                 ok &= sqjit_native_emit_cmp_rcx_i32(&buf, k);
                 next = jump(SQ_JIT_JCC_NE);
+            }
+            // One method may receive integers at one call site and floats
+            // at another. Only statically typed arguments can supply a tag.
+            if(mixed_members) for(int n = 1; n < i._arg3; ++n) {
+                if(units[it->second].state[0][n].kind != AK_MIXED) continue;
+                const auto &arg = st[base+n];
+                if(!numeric(arg.kind) || arg.nullable) return false;
+                constant(kind_slot(base+n), arg.kind);
             }
             call(it->second, base, reusable(),float_result);
             if(mask) {
@@ -1211,7 +1257,7 @@ void X64Arena::pin_slots(const ArenaUnit &u)
             for(SQInteger n = 1; n<i._arg3; ++n) excluded.set(i._arg2+n);
         if(i.op == _OP_FOREACH) excluded.set(i._arg2+1);
         for(SQInteger n=0; n<p->_stacksize; ++n) {
-            if(u.state[ip][n].kind == AK_FLOAT || (mixed_values && u.state[ip][n].kind == AK_MIXED)) excluded.set(n);
+            if(u.state[ip][n].kind == AK_FLOAT || u.state[ip][n].kind == AK_MIXED) excluded.set(n);
             if(level) scores[n] += (2*f.reads.test(n) + f.writes.test(n)) * (1 << std::min(level*3,12));
         }
     }
@@ -1289,7 +1335,7 @@ bool X64Arena::emit(ArenaUnit &u, SQInteger ip, SQJitX64FloatLoops &loops, bool 
     };
     auto literal_value = [&](SQInteger dst, SQInteger id) {
         const auto &v = u.proto->_literals[id];
-        if(sq_type(v) == OT_STRING && field_key(u,ip,dst)) return;
+        if(sq_type(v) == OT_STRING && field_key(u,ip,dst,!record_fields.empty())) return;
         if(buf.cache_floats && sq_type(v) == OT_FLOAT)
             float_literal(dst,bits(v));
         else constant(dst, bits(v));
@@ -1591,7 +1637,9 @@ bool X64Arena::emit(ArenaUnit &u, SQInteger ip, SQJitX64FloatLoops &loops, bool 
         const SQInteger rhs = b & 0xffff;
         if(i.op != _OP_COMPARITH && !u.analysis.live_in[ip+1].test(d) && fixed_access(u,ip,b,true)) return ok;
         const SQInteger src = i.op == _OP_COMPARITH ? (uint32_t)b >> 16 : b;
-        if(st[src].kind == AK_OBJ) {
+        if(st[src].kind == AK_TBL) {
+            if(i.op != _OP_COMPARITH || !record(st[src], src, st[c], c, -1, _OP_COMPARITH)) return false;
+        } else if(st[src].kind == AK_OBJ) {
             auto reg = field_register(st[src].mask,st[c].str_lit);
             if(reg>=0) {
                 if(st[src].nullable) { load(src); nonzero(); }
@@ -1668,7 +1716,7 @@ bool X64Arena::emit(ArenaUnit &u, SQInteger ip, SQJitX64FloatLoops &loops, bool 
                 break;
             }
             if(!field(recv, key, src, writing ? e : -1, fp)) return false;
-            if(optional_fields) {
+            if(member_tags()) {
                 // R10 still addresses the receiver. The tag belongs to the
                 // same slot as the payload and must agree across all classes.
                 SQInteger field_id = -1;
@@ -1677,21 +1725,24 @@ bool X64Arena::emit(ArenaUnit &u, SQInteger ip, SQJitX64FloatLoops &loops, bool 
                 for(size_t k = 0; k < classes.size(); ++k) if(recv.mask & (1u << k)) {
                     field_id = classes[k].field_map.at(key);
                     const auto &t = classes[k].field_types[field_id];
-                    if(kind != AK_UNSET && (tagged != optional_number(t) ||
+                    if(kind != AK_UNSET && (tagged != tagged_field(t) ||
                        (kind != t.kind && (kind == AK_FLOAT || t.kind == AK_FLOAT)))) return false;
                     kind = t.kind;
-                    tagged = optional_number(t);
+                    tagged = tagged_field(t);
                 }
                 if(tagged) {
                     const SQInteger offset = (max_fields + field_id + 1)*8;
                     if(writing) {
-                        if(optional_number(st[e])) load(kind_slot(e));
+                        if(tagged_field(st[e])) load(kind_slot(e));
                         else imm(st[e].kind);
                         bytes({0x49,0x89,0x82}); word(offset);
-                        if(d != 255 && optional_number(st[e])) store(kind_slot(d));
+                        if(d != 255 && tagged_field(st[e])) store(kind_slot(d));
                     } else {
+                        // A mixed payload is in RAX, unlike a float in XMM0.
+                        if(!fp) store(d);
                         bytes({0x49,0x8b,0x82}); word(offset);
                         store(kind_slot(d));
+                        if(!fp) break;
                     }
                 }
             }
@@ -1730,8 +1781,9 @@ bool X64Arena::emit(ArenaUnit &u, SQInteger ip, SQJitX64FloatLoops &loops, bool 
             bytes({(unsigned char)(cached ? 0x49 : 0x48),(unsigned char)(writing ? 0x89 : 0x8b),
                    (unsigned char)(writing ? 0x14 : 0x04),address});
         } else if(recv.kind == AK_TBL && !record_fields.empty()) {
-            auto *key = literal ? _string(u.proto->_literals[b]) : st[c].str_lit;
-            if(!field(recv, key, src, writing ? e : -1, false, (SQOpcode)i.op)) return false;
+            if(literal) {
+                if(!field(recv, _string(u.proto->_literals[b]), src, -1, false)) return false;
+            } else if(!record(recv, src, st[c], c, writing ? e : -1, (SQOpcode)i.op)) return false;
         } else if(recv.kind == AK_TBL && literal) {
             if(recv.nullable) { load(src); nonzero(); }
             const auto key = bits(u.proto->_literals[b]);
@@ -2204,7 +2256,8 @@ bool X64Arena::body(ArenaUnit &unit, const std::vector<SQInteger> *reset_text)
 bool X64Arena::build(SQFunctionProto *p, SQObjectPtr *entry, SQClosure *closure,
                      SQJitNative *native, SQJitCompileAttempt &attempt)
 {
-    if(!Analyze(p, entry, closure, native, attempt)) return false;
+    if(!Analyze(p, entry, closure, native, attempt, false, /*extended_records=*/true,
+                /*tag_members=*/true)) return false;
     artifact.reset(new ArenaArtifact);
     plan_lifetimes();
     find_initializers();
@@ -2254,7 +2307,7 @@ bool X64Arena::build(SQFunctionProto *p, SQObjectPtr *entry, SQClosure *closure,
         unit.entry = buf.size;
         auto *up = unit.proto;
         scratch = up->_stacksize;
-        frame_slots = optional_fields ? kind_slot(scratch) : scratch + 4 + (mixed_values ? scratch : 0);
+        frame_slots = member_tags() ? kind_slot(scratch) : scratch + 4 + (mixed_values ? scratch : 0);
         pin_slots(unit);
         saved_pins = buf.pinned_slots[0] >= 0;
         // Four pushes preserve call alignment and leave the RBP-relative
@@ -2277,7 +2330,16 @@ bool X64Arena::build(SQFunctionProto *p, SQObjectPtr *entry, SQClosure *closure,
         for(SQInteger n = 1; n < up->_nparameters; ++n) {
             bytes({0x48,0x8b,0x82}); word(-8*n); // mov rax,[rdx-n*8]
             store(n);
-            if(mixed_values && unit.state[0][n].kind == AK_MIXED) constant(kind_slot(n),root_args[n].kind);
+            if(unit.state[0][n].kind == AK_MIXED) {
+                if(mixed_values) constant(kind_slot(n),root_args[n].kind);
+                else {
+                    // Out-of-line method calls copy the tag from the
+                    // caller's parallel window using the same base as RDX.
+                    if(!mixed_members || unit.kind != U_METHOD) return false;
+                    bytes({0x48,0x8b,0x82}); word(-8*kind_slot(n));
+                    store(kind_slot(n));
+                }
+            }
         }
         // -1 keeps all scratch, 0 resets just text, a positive mark also
         // drops arrays created after the straight-line setup. Without nested

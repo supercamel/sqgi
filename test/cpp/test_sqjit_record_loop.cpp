@@ -116,7 +116,7 @@ void check_call_window(SQVM *vm)
     }
 }
 
-#if SQJIT_HAS_EXTERNAL_NATIVE
+#if SQJIT_HAS_EXTERNAL_NATIVE || SQJIT_HAS_X64_NATIVE
 void check_key_choices(SQVM *vm)
 {
     SQInteger result = 0;
@@ -164,7 +164,9 @@ void check_key_choices(SQVM *vm)
     initial = saved;
     run(0,183);
 }
+#endif
 
+#if SQJIT_HAS_EXTERNAL_NATIVE
 void check_cyclic_index(SQVM *vm)
 {
     SQInteger result = 0;
@@ -1122,8 +1124,10 @@ int main()
         CHECK(ok);
         if(ok && enabled) {
             check_call_window(vm);
-#if SQJIT_HAS_EXTERNAL_NATIVE
+#if SQJIT_HAS_EXTERNAL_NATIVE || SQJIT_HAS_X64_NATIVE
             check_key_choices(vm);
+#endif
+#if SQJIT_HAS_EXTERNAL_NATIVE
             check_record_inputs(vm);
             check_cyclic_index(vm);
 #endif
