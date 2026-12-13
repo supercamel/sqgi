@@ -1,12 +1,13 @@
 # SQGI Cross-Runtime Benchmarks
 
-The suite compares SQGI with Node.js, GJS, Python, and an optimized C++ baseline. The default run includes **132 kernels**. The original 76 keep their source, order, scales, and correctness checks.
+The suite compares SQGI with Node.js, GJS, Python, and an optimized C++ baseline. The default run includes **134 kernels**. The original 76 keep their source, order, scales, and correctness checks.
 
 ## Choosing a workload
 
 | Flag | Cases | When to use it |
 |---|---:|---|
-| `--kernel-set all` | 132 | Default for new comparisons |
+| `--kernel-set all` | 134 | Default for new comparisons |
+| `--kernel-set links132` | 132 | Replay the suite through the object link updates |
 | `--kernel-set captures130` | 130 | Repeat the comparison through the mutable closures |
 | `--kernel-set temporaries128` | 128 | Repeat the comparison through the numeric temporaries |
 | `--kernel-set handoffs126` | 126 | Repeat the comparison through the object handoffs |
@@ -41,6 +42,7 @@ The suite compares SQGI with Node.js, GJS, Python, and an optimized C++ baseline
 | `--kernel-set temporaries` | 2 | Mix integer and floating-point state and combine short-lived objects |
 | `--kernel-set captures` | 2 | Share state between callbacks or select between two private states |
 | `--kernel-set links` | 2 | Reverse a chain and reorder a cache with shared references |
+| `--kernel-set thresholds` | 2 | Change pricing rules and filter a feedback signal |
 
 All four Python comparison and warmup drivers accept this option for the kernel suite. Direct language runners use `--kernel-set=core` or `--kernel-set=extended`. Combine a set with `--case` to select one member in drivers that support single cases. An empty selection is an error.
 
@@ -53,6 +55,13 @@ python3 tools/run_sqgi_node_benchmarks.py --sqgi build-x64/sqgi \
 ```
 
 The warmed comparison drivers report each group separately in `summary`. They divide the median SQGI time per kernel by the reference median, then take an equal-weight geometric mean. For two SQGI builds the numerator is the candidate. Lower ratios are better. Wins count ratios below 1 and exclude ties. A group measured alone can differ from the same group in a full run because process history affects compilation and allocation. Compare like settings and check individual kernels as well as the mean.
+
+## Changing thresholds
+
+* `parcel_rates` calls a tariff method through an account. The tariff changes halfway through the batch, and the account keeps its balance. Both fee thresholds are inclusive. An odd iteration count puts the extra parcel in the second batch.
+* `sensor_gate` accepts a signed reading at or above a threshold and returns a reset value otherwise. Each result determines the threshold for the next reading, so a branch error can affect later iterations.
+
+Use `--kernel-set thresholds` to run both cases. The correctness checks require the graph compiler to execute their hot loops on both handwritten backends.
 
 ## Changing object links
 

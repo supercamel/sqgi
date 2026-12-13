@@ -40,6 +40,18 @@
         for(int k = 0; k < count; ++k) {
             auto n = nodes[k];
             if(n.op == Constant || n.op == Input || (last[k] < 0 && n.op != Write)) continue;
+            if(n.op == Select) {
+                const auto &t = comparisons[n.arg];
+                unsigned cc = t.mode == CMP_L ? SQ_JIT_JCC_L : t.mode == CMP_LE ? SQ_JIT_JCC_LE :
+                              t.mode == CMP_G ? SQ_JIT_JCC_G : SQ_JIT_JCC_GE;
+                // The MOV loads preserve the signed comparison flags.
+                // CMOVcc uses the same condition nibble as Jcc.
+                if(!load(t.lhs) || !sqjit_native_emit_cmp_rax_mem(b, t.rhs) || !load(n.b) ||
+                   !sqjit_native_emit_mov_rcx_mem(b, n.a) || !byte(0x48) || !byte(0x0f) ||
+                   !byte(0x40 | (cc & 15)) || !byte(0xc1) || !sqjit_native_emit_mov_mem_rax(b, k)) return false;
+                inRax = k;
+                continue;
+            }
             if(!load(n.a)) return false;
             bool imm = n.b >= 0 && nodes[n.b].op == Constant;
             SQInteger value = imm ? nodes[n.b].arg : 0;

@@ -297,3 +297,31 @@ function read_samples(state, early, n) {
     for (local i = 0; i < n; ++i) sum += state.consume(i, early)
     return sum
 }
+
+class RateRule {
+    lower = -3
+    upper = 7
+    low = 17
+    high = -23
+    function pick(x) {
+        if (x <= this.lower) return this.low
+        if (x >= this.upper) return this.high
+        return x
+    }
+}
+class RatePlan {
+    rule = null
+    bias = 6
+    constructor(r) { this.rule = r }
+    function apply(x) {
+        local y = this.rule.pick(x)
+        return y + this.bias
+    }
+}
+function apply_rates(plan, n) {
+    local sum = 0
+    for (local i = 0; i < n; ++i)
+        sum += plan.apply(((i * 13) & 31) - 16)
+    return sum
+}
+ratePlan <- RatePlan(RateRule())

@@ -15,7 +15,8 @@
     "buffers124": ["core", "extended", "steps", "records", "indexed", "trees", "graphs", "pools", "keys", "cycles", "ranges", "scalar", "updates", "buffers"],
     "handoffs126": ["core", "extended", "steps", "records", "indexed", "trees", "graphs", "pools", "keys", "cycles", "ranges", "scalar", "updates", "buffers", "handoffs"],
     "temporaries128": ["core", "extended", "steps", "records", "indexed", "trees", "graphs", "pools", "keys", "cycles", "ranges", "scalar", "updates", "buffers", "handoffs", "temporaries"],
-    "captures130": ["core", "extended", "steps", "records", "indexed", "trees", "graphs", "pools", "keys", "cycles", "ranges", "scalar", "updates", "buffers", "handoffs", "temporaries", "captures"]
+    "captures130": ["core", "extended", "steps", "records", "indexed", "trees", "graphs", "pools", "keys", "cycles", "ranges", "scalar", "updates", "buffers", "handoffs", "temporaries", "captures"],
+    "links132": ["core", "extended", "steps", "records", "indexed", "trees", "graphs", "pools", "keys", "cycles", "ranges", "scalar", "updates", "buffers", "handoffs", "temporaries", "captures", "links"]
   },
   "cases": [
     {
@@ -1156,6 +1157,26 @@
       "scale": 1,
       "check_n": 4099,
       "expected": 25443687,
+      "epsilon": 0,
+      "float": false
+    },
+    {
+      "name": "parcel_rates",
+      "group": "thresholds",
+      "native_loop": "scan_parcels",
+      "scale": 1,
+      "check_n": 4099,
+      "expected": 100478695,
+      "epsilon": 0,
+      "float": false
+    },
+    {
+      "name": "sensor_gate",
+      "group": "thresholds",
+      "native_loop": "filter_sensor",
+      "scale": 1,
+      "check_n": 4099,
+      "expected": 38565,
       "epsilon": 0,
       "float": false
     }

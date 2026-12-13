@@ -50,6 +50,16 @@
                 if(!sqjit_a64_emit_sdiv_reg(&buf, 11, x, y) ||
                    !sqjit_a64_emit_msub_reg(&buf, out, 11, y, x)) return false;
                 break;
+            case Select: {
+                const auto &t = comparisons[n.arg];
+                int a = load(t.lhs, 11), b = load(t.rhs, 12);
+                unsigned cc = t.mode == CMP_L ? SQ_JIT_A64_LT : t.mode == CMP_LE ? SQ_JIT_A64_LE :
+                              t.mode == CMP_G ? SQ_JIT_A64_GT : SQ_JIT_A64_GE;
+                // cmp lhs, rhs / csel out, yes, no, cc
+                if(a < 0 || b < 0 || !sqjit_a64_emit_cmp_reg(&buf, a, b) ||
+                   !sqjit_a64_emit_u32(&buf, 0x9a800000u | (y << 16) | (cc << 12) | (x << 5) | out)) return false;
+                break;
+            }
             case DecimalLength: {
                 // Derive the magnitude's bit width, then apply the same
                 // decimal boundary test as the x86-64 backend.

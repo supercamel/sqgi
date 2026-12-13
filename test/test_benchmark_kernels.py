@@ -53,7 +53,8 @@ class BenchmarkKernels(unittest.TestCase):
         self.assertEqual(list(self.selection('handoffs126')), list(self.selection('buffers124')) + list(self.selection('handoffs')))
         self.assertEqual(list(self.selection('temporaries128')), list(self.selection('handoffs126')) + list(self.selection('temporaries')))
         self.assertEqual(list(self.selection('captures130')), list(self.selection('temporaries128')) + list(self.selection('captures')))
-        self.assertEqual(list(all_cases), list(self.selection('captures130')) + list(self.selection('links')))
+        self.assertEqual(list(self.selection('links132')), list(self.selection('captures130')) + list(self.selection('links')))
+        self.assertEqual(list(all_cases), list(self.selection('links132')) + list(self.selection('thresholds')))
         methods = [c['trace_method'] for c in steps.values() if c['trace_method'] is not None]
         self.assertEqual(len(set(methods)), len(methods))
         self.assertEqual(list(self.selection('steps', 'brush_history')), ['brush_history'])
@@ -125,8 +126,12 @@ class BenchmarkKernels(unittest.TestCase):
     def test_links(self):
         self.compare('links')
 
+    def test_thresholds(self):
+        self.compare('thresholds')
+
     def test_dynamic_tree(self):
         self.compare('core', 'oo_dynamic_ast')
+        self.compare('core', 'oo_expr_ast_eval')
 
     def compare(self, group, only=None):
         if not SQGI:
@@ -155,7 +160,7 @@ class BenchmarkKernels(unittest.TestCase):
         modes = [('0', '0'), ('1', '0')]
         backend = os.environ.get('SQGI_TEST_JIT_BACKEND')
         if backend == 'x64' or (backend == 'aarch64' and group in (
-                'core', 'graphs', 'links', 'scalar', 'ranges', 'updates', 'buffers', 'handoffs', 'temporaries', 'captures')):
+                'core', 'graphs', 'links', 'thresholds', 'scalar', 'ranges', 'updates', 'buffers', 'handoffs', 'temporaries', 'captures')):
             modes.append(('1', '1'))
         for jit, trace in modes:
             env = dict(os.environ, SQGI_JIT=jit, SQGI_JIT_THRESHOLD='1000', SQGI_JIT_TRACE=trace)
@@ -166,18 +171,18 @@ class BenchmarkKernels(unittest.TestCase):
             self.assertEqual(list(rows), list(cases))
             for name, row in rows.items():
                 with self.subTest(jit=jit, trace=trace, kernel=name):
-                    if trace == '1' and name == 'oo_dynamic_ast':
+                    if trace == '1' and name in ('oo_dynamic_ast', 'oo_expr_ast_eval'):
                         loop = name + '_kernel'
                         self.assertIn(f'record loop {loop} ', output)
                         self.assertIn(f"executed native loop in proto '{loop}'", output)
                         self.assertNotIn(f"backing off native loop in proto '{loop}'", output)
-                    if trace == '1' and (group in ('records', 'indexed', 'trees', 'graphs', 'links', 'pools', 'ranges', 'updates') or
+                    if trace == '1' and (group in ('records', 'indexed', 'trees', 'graphs', 'links', 'thresholds', 'pools', 'ranges', 'updates') or
                                          (group == 'persistent' and name != 'persist_scene_graph')):
                         if group == 'persistent':
                             loop = 'run_persist_float_loop' if name in floats else 'run_persist_int_loop'
                         else:
                             loop = cases[name]['native_loop']
-                        graph = group in ('graphs', 'links', 'pools', 'ranges') or name in (
+                        graph = group in ('graphs', 'links', 'thresholds', 'pools', 'ranges') or name in (
                             'persist_bst_ops', 'persist_lru_cache', 'persist_ecs_particles', 'pressure_control')
                         compiler = 'graph' if graph else 'record'
                         self.assertIn(f'{compiler} loop {loop} ', output)

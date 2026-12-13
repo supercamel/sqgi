@@ -49,7 +49,7 @@ For a warmed SQGI JIT versus Node.js comparison using the JIT regression kernels
 python3 tools/run_sqgi_node_benchmarks.py --sqgi build-jit-release/sqgi --runs 5 --cpu 0
 ```
 
-This runs [132 matching algorithms](../../benchmarks/README.md), gives each kernel five full warmups per process,
+This runs [134 matching algorithms](../../benchmarks/README.md), gives each kernel five full warmups per process,
 alternates runtime order, and checks integer results exactly and double results
 within a tight tolerance. It requires SQGI's int64/double configuration. Omit
 `--cpu` when Linux `taskset` is unavailable. `--output results.json` saves metadata,
@@ -68,7 +68,9 @@ raw output and samples. Use `--kernel-set classic` for the original 76 and 16 ex
 `--kernel-set handoffs` for two [object handoffs](../../benchmarks/README.md#object-handoffs),
 `--kernel-set temporaries` for two [numeric workloads](../../benchmarks/README.md#numeric-temporaries),
 `--kernel-set captures` for two [mutable capture workloads](../../benchmarks/README.md#mutable-captures),
-or `--kernel-set links` for two [workloads that change object links](../../benchmarks/README.md#changing-object-links).
+`--kernel-set links` for two [workloads that change object links](../../benchmarks/README.md#changing-object-links),
+or `--kernel-set thresholds` for two [workloads with changing thresholds](../../benchmarks/README.md#changing-thresholds).
+Use `--kernel-set links132` to replay the 132 cases through the object link updates.
 Use `--kernel-set captures130` to replay the 130 cases through the mutable closures.
 Use `--kernel-set temporaries128` to replay the 128 cases through the numeric temporaries.
 Use `--kernel-set handoffs126` to replay the 126 cases through the object handoffs.

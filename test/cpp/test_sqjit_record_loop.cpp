@@ -713,6 +713,70 @@ void check_links(SQVM *vm)
         vm->LeaveFrame();
     }
 }
+
+void check_rates(SQVM *vm)
+{
+    auto apply = root(vm,"apply_rates"), plan = root(vm,"ratePlan");
+    auto *p = _closure(apply)->_function;
+    auto &rule = _instance(plan)->_values[0];
+    auto *cls = _instance(rule)->_class;
+    auto *pick = _closure(cls->_methods[0].val)->_function;
+    SQMemberCache *high = nullptr;
+    for(SQInteger pc = 0; pc < pick->_ninstructions; ++pc) {
+        if(pick->_instructions[pc].op != _OP_GETK) continue;
+        auto *site = pick->MemberCacheAt(pc);
+        if(site && site->_kind == SQ_MEMBER_CACHE_INSTANCE_FIELD && site->_index == 3)
+            high = site;
+    }
+    if(!high || !p->_jit || !p->_jit->_first_loop.code) {
+        CHECK(false);
+        return;
+    }
+    SQJitExecutionScope scope(sqjit_context(vm->_sharedstate),vm);
+    auto &loop = p->_jit->_first_loop;
+    auto fn = (SQJitNativeLoopFn)loop.code.Entry();
+    auto *values = _instance(rule)->_values;
+    // Raise the lower limit to make both tests true for several inputs. The
+    // first matching return must still win. Resume partway through a loop.
+    for(SQInteger lower : {-3, 9, -16, 15}) {
+        values[0] = lower;
+        values[2] = SQInteger(41 + lower);
+        CHECK(vm->EnterFrame(0,p->_stacksize,false));
+        vm->ci->_closure = apply;
+        auto *s = vm->_stack._vals;
+        s[0] = vm->_roottable; s[1] = plan; s[2] = SQInteger(47);
+        s[3] = SQInteger(31); s[4] = SQInteger(5);
+        vm->temp_reg = SQInteger(29);
+        SQInteger next = loop.header;
+        auto miss = [&]() {
+            CHECK(fn(s,&next,_closure(apply)) == SQ_JIT_NATIVE_GUARD_FAILED);
+            CHECK(next == loop.header && _integer(s[3]) == 31 && _integer(s[4]) == 5);
+            CHECK(sq_type(vm->temp_reg) == OT_INTEGER && _integer(vm->temp_reg) == 29);
+        };
+        // Even if every input takes the first arm, speculative field
+        // reads must be safe and may never populate a cold cache.
+        values[3] = SQFloat(-23);
+        miss();
+        values[3] = SQInteger(-23);
+        high->Clear();
+        miss();
+        CHECK(sq_type(high->_owner) == OT_NULL && high->_kind == SQ_MEMBER_CACHE_EMPTY);
+        high->SetOwner(cls);
+        high->_kind = SQ_MEMBER_CACHE_INSTANCE_FIELD;
+        high->_index = 2;
+        miss();
+        CHECK(high->_index == 2);
+        high->_index = 3;
+        SQInteger expected = 31;
+        for(SQInteger i = 5; i < 47; ++i) {
+            SQInteger x = ((i * 13) & 31) - 16;
+            expected += (x <= lower ? 41 + lower : x >= 7 ? -23 : x) + 6;
+        }
+        CHECK(fn(s,&next,_closure(apply)) == SQ_JIT_NATIVE_RETURNED);
+        CHECK(next == loop.exit && _integer(s[3]) == expected && _integer(s[4]) == 47);
+        vm->LeaveFrame();
+    }
+}
 }
 
 int main()
@@ -721,7 +785,7 @@ int main()
     if(!file) return 1;
     std::ostringstream source;
     source << file.rdbuf() << "\nread_meters(meter_pool,64)\nread_samples(data_stream,0,64)\n"
-           << "return run_windows() + run_tables() + run_labels() + run_links() + swap_tokens(shuffler,64)\n";
+           << "return apply_rates(ratePlan,127) + run_windows() + run_tables() + run_labels() + run_links() + swap_tokens(shuffler,64)\n";
     SQInteger result[2] = {};
     for(int enabled = 0; enabled <= 1; ++enabled) {
         auto *vm = sq_open(256);
@@ -736,6 +800,7 @@ int main()
             check_tables(vm);
             check_labels(vm);
             check_links(vm);
+            check_rates(vm);
             check_graph(vm);
             check_float_arrays(vm);
         }

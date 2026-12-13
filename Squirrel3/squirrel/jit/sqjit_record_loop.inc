@@ -4,7 +4,8 @@
 namespace {
 struct RecordLoop {
     enum { MaxFrames = 16, MaxSlots = 768, MaxOps = 768, MaxElements = 4096 };
-    enum Op { Input, Constant, Read, Write, Index, Add, Sub, Mul, Bits, Remainder, DecimalLength };
+    enum Op { Input, Constant, Read, Write, Index, Add, Sub, Mul, Bits, Remainder, DecimalLength, Select };
+    struct Comparison { int lhs, rhs, mode; };
     struct Node {
         Op op;
         int a, b;
@@ -63,6 +64,10 @@ struct RecordLoop {
         SQMemberCache *site;
         SQClass *cls;
         int kind, index;
+        bool matches() const {
+            return sq_type(site->_owner) == OT_CLASS && _class(site->_owner) == cls &&
+                   site->_kind == kind && site->_index == index;
+        }
     };
     struct Output {
         int slot;
@@ -73,6 +78,8 @@ struct RecordLoop {
     int header, exit, extent, ops = 0, calls = 0;
     int counter = -1, bound = -1;
     std::vector<Node> nodes;
+    std::vector<Comparison> comparisons;
+    std::vector<Cache> conditionalReads;
     std::vector<Source> sources;
     std::vector<Cache> caches;
     std::vector<Capture> captures;
@@ -223,7 +230,7 @@ struct RecordLoop {
         witness(src.cls, OT_CLASS);
         return Val(Val::Instance, add(Index, array.id, index.id), array.source, a->_values[0]);
     }
-    Val member(Val self, Val key, SQMemberCache *site, int store = -1) {
+    Val member(Val self, Val key, SQMemberCache *site, int store = -1, bool conditional = false) {
         if(self.kind == Val::Array && store < 0) return element(self, key);
         if(self.text() && key.kind == Val::Key && store < 0 &&
            _string(key.sample) == _string(root->_sharedstate->_array_len_key)) {
@@ -281,9 +288,16 @@ struct RecordLoop {
             // binding remains in the interpreter's cache after a trip.
             Cache binding{site, cls, _ismethod(*m) ? SQ_MEMBER_CACHE_INSTANCE_METHOD :
                           SQ_MEMBER_CACHE_INSTANCE_FIELD, index};
-            auto it = std::find_if(caches.begin(), caches.end(), [site](const Cache &c) { return c.site == site; });
-            if(it == caches.end()) caches.push_back(binding);
-            else *it = binding;
+            // A conditional read must already be a cache hit. Publishing
+            // a binding on an untaken path could retain a different class.
+            if(conditional) {
+                if(!_isfield(*m) || !binding.matches()) return {};
+                conditionalReads.push_back(binding);
+            } else {
+                auto it = std::find_if(caches.begin(), caches.end(), [site](const Cache &c) { return c.site == site; });
+                if(it == caches.end()) caches.push_back(binding);
+                else *it = binding;
+            }
         }
         if(_ismethod(*m)) {
             if(store >= 0 || index >= (int)cls->_methods.size()) return {};
@@ -375,11 +389,53 @@ struct RecordLoop {
             if(sq_type(x) == OT_STRING) return Val(Val::Key, -1, -1, x);
             return {};
         };
+        // Inline a sequence of integer early returns. After the first
+        // comparison, only pure values in the callee's private window
+        // are allowed. Both sides can then be computed unconditionally.
+        struct EarlyReturn { Comparison test; int value; Val temp; };
+        std::vector<EarlyReturn> returns;
+        auto conditionalValue = [&](int pc, Val &scratch) -> Val {
+            const auto &i = p->_instructions[pc];
+            if(base + i._arg0 < parent) return {};
+            if(i.op == _OP_LOADINT) return number(i._arg1);
+            if(i.op == _OP_MOVE) return s[i._arg1];
+            if(i.op != _OP_GETK || s[i._arg2].kind != Val::Instance) return {};
+            auto *site = p->MemberCacheAt(pc);
+            if(!site) return {};
+            // GETK swaps the old destination into the VM temporary.
+            scratch = s[i._arg0];
+            return member(s[i._arg2], literal(i._arg1), site, -1, true);
+        };
         for(int pc = first; pc < last; ++pc) {
             if(++ops > MaxOps) return false;
             auto i = p->_instructions[pc];
             int op = i.op, d = i._arg0, a = i._arg1, b = i._arg2, c = i._arg3;
+            if(!returns.empty() && op != _OP_JCMP && op != _OP_RETURN && op != _OP_LINE) {
+                auto value = conditionalValue(pc, temp);
+                if(value.kind != Val::Integer) return false;
+                s[d] = value;
+                continue;
+            }
             switch(op) {
+            case _OP_JCMP: {
+                if(!depth || (a != 1 && a != 2) || pc + 1 + a >= last ||
+                   (c != CMP_L && c != CMP_G && c != CMP_GE && c != CMP_LE) ||
+                   s[b].kind != Val::Integer || s[d].kind != Val::Integer) return false;
+                const auto &ret = p->_instructions[pc + a];
+                ops += a;
+                if(ops > MaxOps || ret.op != _OP_RETURN || ret._arg0 == 255) return false;
+                // An integer JCMP only replaces a reference-valued temporary.
+                // A path-dependent type must be overwritten before loop exit.
+                if(temp.kind != Val::Integer && temp.kind != Val::Empty && temp.kind != Val::True)
+                    temp = {};
+                Val scratch = temp;
+                if(a == 2 && p->_instructions[pc+1]._arg0 != ret._arg1) return false;
+                Val value = a == 1 ? s[ret._arg1] : conditionalValue(pc + 1, scratch);
+                if(value.kind != Val::Integer) return false;
+                returns.push_back({{s[b].id, s[d].id, c}, value.id, scratch});
+                pc += a;
+                break;
+            }
             case _OP_LINE: break;
             case _OP_LOADINT: s[d] = number(a); break;
             case _OP_LOAD: case _OP_DLOAD:
@@ -524,6 +580,19 @@ struct RecordLoop {
                 if(!depth) return false;
                 result = d == 255 ? Val(Val::Empty) : s[a];
                 if(result.kind == Val::Unknown) return false;
+                // Fold from the default return to the first test so the
+                // first matching arm wins even when conditions overlap.
+                for(auto it = returns.rbegin(); it != returns.rend(); ++it) {
+                    if(result.kind != Val::Integer) return false;
+                    int test = (int)comparisons.size();
+                    comparisons.push_back(it->test);
+                    result.id = add(Select, it->value, result.id, test);
+                    if(it->temp.kind == Val::Integer && temp.kind == Val::Integer) {
+                        if(it->temp.id != temp.id) temp.id = add(Select, it->temp.id, temp.id, test);
+                    } else if(it->temp.kind != temp.kind ||
+                              (temp.kind != Val::Empty && temp.kind != Val::True)) temp = {};
+                    previousTemp = -1;
+                }
                 for(int k = top; k >= parent; --k) slots[k] = Val(Val::Empty);
                 return true;
             default: return false;
@@ -606,6 +675,10 @@ struct RecordLoop {
         // loads here are validated at entry and have no observable effects.
         for(int n = count-1; n >= 0; --n) {
             if(last[n] < 0 && nodes[n].op != Write) continue;
+            if(nodes[n].op == Select) {
+                const auto &test = comparisons[nodes[n].arg];
+                for(int id : {test.lhs, test.rhs}) if(last[id] < 0) use(id, n);
+            }
             for(int arg : {nodes[n].a, nodes[n].b})
                 if(arg >= 0 && last[arg] < 0) use(arg, n);
         }
@@ -691,6 +764,7 @@ struct RecordLoop {
         }
         if(!lower()) return false;
         std::vector<Node>().swap(nodes);
+        std::vector<Comparison>().swap(comparisons);
         std::vector<Val>().swap(slots);
         std::vector<std::pair<int,int>>().swap(carried);
         return true;
@@ -839,6 +913,7 @@ struct RecordLoop {
             }
             cell(x.id) = (SQInteger)(intptr_t)x.addresses.data();
         }
+        for(const auto &c : conditionalReads) if(!c.matches()) return false;
         for(const auto &c : caches) {
             const auto &owner = c.site->_owner;
             if(sq_type(owner) == OT_NULL) continue;
