@@ -46,7 +46,10 @@ struct CountedLoopHub {
             // The ARM whole-function emitter can keep private graphs in its
             // arena. A linked record loop can also specialise every receiver
             // in a method tree, avoiding repeated dynamic dispatch.
-            return record ? record->linked : (SQJIT_HAS_X64_NATIVE && graph != nullptr);
+            // An ARM record loop can also resolve a whole column of table
+            // slots once, avoiding repeated hash probes on each iteration.
+            if(record) return record->linked || (SQJIT_HAS_EXTERNAL_NATIVE && record->tableAccess);
+            return SQJIT_HAS_X64_NATIVE && graph != nullptr;
         }
         SQInteger execute(SQVM *vm, SQObjectPtr *stack, SQInteger *next, SQJitContext &ctx) {
             if(record) return record->execute(vm, stack, next, ctx);

@@ -228,8 +228,26 @@ void sqjit_record_side_exit(SQFunctionProto *proto, bool inlined_callee_exit)
 static bool defer_early_promotion(SQFunctionProto *proto, const SQJitProto &jit)
 {
     auto terminal = [proto](const SQJitLoopState &loop) {
-        return loop.has_succeeded && !loop.guard_fail_count && loop.exit >= 0 &&
-            loop.exit < proto->_ninstructions && proto->_instructions[loop.exit].op == _OP_RETURN;
+        if(!loop.has_succeeded || loop.guard_fail_count || loop.exit < 0 ||
+           loop.exit >= proto->_ninstructions) return false;
+#if SQJIT_HAS_EXTERNAL_NATIVE
+        // A short straight-line return expression still leaves the loop
+        // doing the hot work. Calls and further control flow can benefit
+        // from whole-function compilation.
+        for(SQInteger ip = loop.exit; ip < proto->_ninstructions && ip-loop.exit < 32; ++ip) {
+            switch(proto->_instructions[ip].op) {
+            case _OP_RETURN: return true;
+            case _OP_LINE: case _OP_LOAD: case _OP_LOADINT: case _OP_DLOAD:
+            case _OP_MOVE: case _OP_DMOVE: case _OP_GETK:
+            case _OP_ADD: case _OP_SUB: case _OP_MUL: case _OP_DIV: case _OP_MOD:
+            case _OP_BITW: case _OP_NEG: break;
+            default: return false;
+            }
+        }
+        return false;
+#else
+        return proto->_instructions[loop.exit].op == _OP_RETURN;
+#endif
     };
     auto preferred = [](const SQJitLoopState &loop) {
 #if SQJIT_HAS_EXTERNAL_NATIVE
@@ -240,13 +258,13 @@ static bool defer_early_promotion(SQFunctionProto *proto, const SQJitProto &jit)
     for(const auto &other : jit._other_loops)
         if(preferred(*other) && terminal(*other)) return true;
     const auto &loop = jit._first_loop;
+#if SQJIT_HAS_EXTERNAL_NATIVE
+    return preferred(loop) && terminal(loop);
+#else
     if(!terminal(loop)) return false;
     // A successful final loop may inline an entire method tree. Replacing
     // it just to compile the setup can reintroduce calls on every trip.
     if(preferred(loop)) return true;
-#if SQJIT_HAS_EXTERNAL_NATIVE
-    return false;
-#else
     for(SQInteger ip = 0; ip < loop.header; ++ip) {
         switch(proto->_instructions[ip].op) {
         case _OP_LINE: case _OP_LOAD: case _OP_LOADINT: case _OP_LOADFLOAT: case _OP_LOADBOOL: break;

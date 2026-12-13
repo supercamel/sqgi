@@ -1,12 +1,14 @@
 # SQGI Cross-Runtime Benchmarks
 
-The suite compares SQGI with Node.js, GJS, Python, and an optimized C++ baseline. The default run includes **138 kernels**. The original 76 keep their source, order, scales, and correctness checks.
+The suite compares SQGI with Node.js, GJS, Python, and an optimized C++ baseline. The default run includes **140 kernels**. The original 76 keep their source, order, scales, and correctness checks.
 
 ## Choosing a workload
 
 | Flag | Cases | When to use it |
 |---|---:|---|
-| `--kernel-set all` | 138 | Default for new comparisons |
+| `--kernel-set all` | 140 | Default for new comparisons |
+| `--kernel-set calls138` | 138 | Repeat the suite through recursive calls and reductions |
+| `--kernel-set maps` | 2 | Exercise changing tables and arrays retained in tables |
 | `--kernel-set filters136` | 136 | Repeat the suite through the time window and queue workloads |
 | `--kernel-set calls` | 2 | Exercise recursive methods and seeded reductions |
 | `--kernel-set thresholds134` | 134 | Replay the suite through the pricing and sensor workloads |
@@ -59,6 +61,13 @@ python3 tools/run_sqgi_node_benchmarks.py --sqgi build-x64/sqgi \
 ```
 
 The warmed comparison drivers report each group separately in `summary`. They divide the median SQGI time per kernel by the reference median, then take an equal-weight geometric mean. For two SQGI builds the numerator is the candidate. Lower ratios are better. Wins count ratios below 1 and exclude ties. A group measured alone can differ from the same group in a full run because process history affects compilation and allocation. Compare like settings and check individual kernels as well as the mean.
+
+## Changing tables and retained arrays
+
+* [Order amendments](cases/order_amendments/order_amendments.nut) tracks quantity changes across 251 signed order IDs. Orders can settle, disappear, and reopen. The checksum combines settled units with a weighted sum of open orders.
+* [Station totals](cases/station_totals/station_totals.nut) keeps an independent pair of counters for each of 113 stations. Revisiting a station updates its original pair. A final scan weights counts and signed readings by station ID.
+
+Use `--kernel-set maps` to run these together. The checks at 4,099 iterations cover multiple passes over the keys. The ARM64 tests require native execution and compare the results with Python and the interpreter.
 
 ## Recursive calls and callbacks
 

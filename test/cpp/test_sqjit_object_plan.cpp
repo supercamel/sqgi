@@ -12,6 +12,7 @@
 #include "jit/sqjit_numeric_ops.h"
 #include "jit/sqjit_platform.h"
 #include <sqstdmath.h>
+#include <sqstdstring.h>
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -83,6 +84,7 @@ int main()
         // Invoke the generated entry directly. The interpreter must never
         // hide a failed guard or a partially published result here.
         if(enabled) {
+            sq_pushroottable(v); sqstd_register_stringlib(v); sq_pop(v,1);
             CHECK(run(v,R"sq(
                 class ArenaCell {
                     value = 0
@@ -177,6 +179,85 @@ int main()
                     local rows = array(n, null)
                     for (local i=0; i<n; ++i) rows[i] = [i, i+3]
                     return rows[k][1]
+                }
+                function table_rows(n, key) {
+                    local rows = {}, alias = rows
+                    for (local i=0; i<n; ++i) {
+                        local row = [i]
+                        alias[i-5] <- row
+                        for (local j=1; j<=32; ++j) row.append(i+j)
+                    }
+                    return rows[key][0]*100 + alias[key][32]
+                }
+                function table_chain(n, key) {
+                    local rows = []
+                    for (local i=0; i<n; ++i) {
+                        local row = {}
+                        row[i-3] <- i*7
+                        rows.append(row)
+                    }
+                    return rows[key][key-3]
+                }
+                function table_changes(n, key) {
+                    local t = {}, alias = t
+                    for (local i=0; i<n; ++i) t[i-11] <- i
+                    for (local j=0; j<n; j+=2) {
+                        local old = delete alias[j-11]
+                        if ((j-11) in t) return -77
+                        t[j-11] <- old + 100
+                    }
+                    alias[key] = t[key] + 5
+                    return t[key]
+                }
+                function table_size(n, key) {
+                    local t = { first = n }
+                    local field = key == 0 ? "first" : "second"
+                    t[field] <- n+1
+                    if (key == 2) t.len <- 8
+                    return t.len()*100 + t.first
+                }
+                function text_search(n, key) {
+                    local sources = ["AbA\0ba"]
+                    local text = sources[0].slice(0, n)
+                    local pos = text.find("b", key)
+                    if (pos == null) return -7
+                    return (pos+1)*10 + text.len()
+                }
+                function text_missing(n, key) {
+                    local sources = ["ab"]
+                    return sources[0].find("a", key) + n
+                }
+                function text_keys(n, key) {
+                    local counts = {}
+                    for (local i=0; i<n; ++i) {
+                        local label = "id:" + (i%97).tostring()
+                        if (label in counts) counts[label] = counts[label] + 1
+                        else counts[label] <- 1
+                    }
+                    local field = "id:" + key.tostring()
+                    local result = delete counts[field]
+                    return counts.len()*10000 + result
+                }
+                function text_slots(n, key) {
+                    local names = ["_a\0x", "_a\0y", "_len"]
+                    local t = {}
+                    t[names[0].slice(1)] <- n
+                    t[names[1].slice(1)] <- n+1
+                    if (key == 2) t[names[2].slice(1)] <- n
+                    return t.len()*100 + t[names[key].slice(1)]
+                }
+                function text_parts(n, key) {
+                    local rows = ["AX/by/C"]
+                    local parts = split(rows[0], "/")
+                    local text = parts.join("-").tolower().toupper(0, n)
+                    return parts.len()*1000 + text[key]
+                }
+                function text_hold(n, key) {
+                    local rows = []
+                    for (local i=0; i<n; ++i) rows.append("r"+i.tostring())
+                    local label = "r" + key.tostring()
+                    if (rows[key] != label) return -1
+                    return rows.join("|").len()
                 }
                 function descend_left(state, depth, index) {
                     state[0] = state[0] + 1
@@ -419,7 +500,9 @@ int main()
                                     "scratch_cells","repeated_arrays","private_counters","private_record",
                                     "record_chain","record_buffers","short_select","private_bytes","record_label",
                                     "private_descent","split_count","depth_score","tail_steps",
-                                    "private_stages","private_fold"}) {
+                                    "private_stages","private_fold","table_rows","table_chain",
+                                    "table_changes","table_size","text_search","text_missing",
+                                    "text_keys","text_slots","text_parts","text_hold"}) {
                 auto *fn = closure(v,name);
                 if(!fn) { CHECK(false,"private arena closure"); continue; }
                 SQObjectPtr frame[MAX_FUNC_STACKSIZE];
@@ -539,7 +622,7 @@ int main()
                     probe(7,0,true,70); // The first buffer survives later allocations.
                     probe(7,2,true,75);
                     probe(7,9,true,74);
-                    probe(64,1,false); // No relocation while a record can hold an alias.
+                    probe(257,1,true,75); // A record holds an alias across several pages.
                     auto *delegate = _table(v->_sharedstate->_string_default_delegate);
                     SQObjectPtr field = SQString::Create(v->_sharedstate,"len"), saved;
                     CHECK(delegate->Get(field,saved) && delegate->Set(field,SQObjectPtr(fn)),
@@ -654,11 +737,100 @@ int main()
                     probe(3,0,false);
                     method = original;
                     probe(3,0,true,28);
+                } else if(std::string(name)=="text_search") {
+                    probe(6,0,true,26);
+                    probe(6,2,true,-7); // find stops at the embedded NUL.
+                    probe(6,4,true,56); // A search can also start after it.
+                    probe(-1,4,true,55);
+                    probe(0,0,true,-7);
+                    probe(6,-1,true,-7);
+                    probe(7,0,false);
+                    probe(-7,0,false);
+                    auto *delegate = _table(v->_sharedstate->_string_default_delegate);
+                    for(const char *name : {"slice","find"}) {
+                        SQObjectPtr key = SQString::Create(v->_sharedstate,name), saved;
+                        CHECK(delegate->Get(key,saved) && delegate->Set(key,SQObjectPtr(fn)),
+                              "replace text method");
+                        probe(6,0,false);
+                        CHECK(delegate->Set(key,saved),"restore text method");
+                        probe(6,0,true,26);
+                    }
+                } else if(std::string(name)=="text_missing") {
+                    probe(3,0,true,3); // Offset zero is a successful search.
+                    probe(3,1,false);  // Null cannot be consumed by addition.
+                    probe(3,2,false);
+                    probe(-5,0,true,-5);
+                } else if(std::string(name)=="text_keys") {
+                    probe(0,0,false);
+                    probe(1,0,true,1);
+                    probe(97,97,false);
+                    for(int key : {0,1,71,96})
+                        probe(100003,key,true,960000+(100002-key)/97+1);
+                } else if(std::string(name)=="text_slots") {
+                    probe(7,0,true,207);
+                    probe(7,1,true,208);
+                    probe(7,2,false); // A slice shadows the default length method.
+                    probe(8,0,true,208);
+                } else if(std::string(name)=="text_parts") {
+                    probe(0,0,true,3000+'a');
+                    probe(2,1,true,3000+'X');
+                    probe(2,3,true,3000+'b');
+                    probe(7,6,true,3000+'C');
+                    probe(8,0,false);
+                    probe(1,7,false);
+                    probe(1,2,true,3000+'-');
+                } else if(std::string(name)=="text_hold") {
+                    probe(0,0,false);
+                    probe(1,0,true,2);
+                    probe(4099,0,true,23483); // Borrowed bytes survive multiple pages.
+                    probe(4099,4098,true,23483);
+                    probe(4099,4099,false);
+                } else if(std::string(name)=="table_rows") {
+                    for(int n : {1,31,32,95,96,257}) {
+                        probe(n,-5,true,32);
+                        probe(n,n-6,true,(n-1)*101+32);
+                        probe(n,n-5,false);
+                    }
+                    probe(257,0,true,537);
+                } else if(std::string(name)=="table_chain") {
+                    for(int n : {7,8,9,129,1025}) {
+                        probe(n,0,true,0);
+                        probe(n,n-1,true,7*(n-1));
+                        probe(n,n,false);
+                    }
+                } else if(std::string(name)=="table_changes") {
+                    probe(0,0,false);
+                    for(int n : {1,24,25,1024}) {
+                        for(int i : {0,1,11,n-1,n})
+                            probe(n,i-11,i<n,i+5+(i%2 ? 0 : 100));
+                    }
+                    probe(1,-11,true,105);
+                } else if(std::string(name)=="table_size") {
+                    probe(7,0,true,108);
+                    probe(7,1,true,207);
+                    probe(7,2,false); // An own slot shadows the default method.
+                    auto *delegate = _table(v->_sharedstate->_table_default_delegate);
+                    SQObjectPtr field = SQString::Create(v->_sharedstate,"len"), saved;
+                    CHECK(delegate->Get(field,saved) && delegate->Set(field,SQObjectPtr(fn)),
+                          "replace table length");
+                    probe(7,0,false);
+                    CHECK(delegate->Set(field,saved),"restore table length");
+                    if(sq_type(saved)==OT_NATIVECLOSURE) {
+                        auto *len = _nativeclosure(saved);
+                        const SQInteger arity = len->_nparamscheck;
+                        len->_nparamscheck = 2;
+                        probe(7,1,false);
+                        len->_nparamscheck = arity;
+                    }
+                    probe(7,1,true,207);
                 } else if(std::string(name)=="private_rows") {
                     probe(24,3,true,6);
                     probe(24,23,true,26);
                     probe(24,24,false);
-                    probe(40,0,false); // Descriptors are still live and cannot move.
+                    probe(40,0,true,3);
+                    probe(4099,4098,true,4101);
+                    probe(4099,4099,false);
+                    probe(1<<18,0,false); // Exhaust the descriptor budget.
                     probe(-1,0,false);
                     probe(1,0,true,3);
                 } else {

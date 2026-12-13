@@ -420,3 +420,48 @@ static SQInteger arena_text_table(ArenaExecution *exec, SQInteger id, const Aren
     }
     return 1;
 }
+
+template<class Plan>
+static bool arena_text_methods_match(SQSharedState *ss, const SQObjectPtr &root,
+                                     unsigned text_methods, const SQObjectPtr &split_key)
+{
+    auto matches = [](const SQObjectPtr &obj, SQInteger arity, std::initializer_list<SQInteger> types,
+                      bool (*is_builtin)(SQNativeClosure *)) {
+        if(sq_type(obj) != OT_NATIVECLOSURE) return false;
+        auto *fn = _nativeclosure(obj);
+        if(fn->_env || fn->_nparamscheck != arity || fn->_typecheck.size() != types.size() ||
+           !is_builtin(fn)) return false;
+        unsigned i = 0;
+        for(auto type : types) if(fn->_typecheck[i++] != type) return false;
+        return true;
+    };
+    auto string_method = [&](const SQChar *name, SQInteger arity, SQInteger second, bool (*pred)(SQNativeClosure *)) {
+        SQObjectPtr obj;
+        return sq_type(ss->_string_default_delegate) == OT_TABLE &&
+            _table(ss->_string_default_delegate)->GetStr(name, scstrlen(name), obj) &&
+            matches(obj, arity, {_RT_STRING, second, _RT_INTEGER | _RT_FLOAT}, pred);
+    };
+    const SQInteger num = _RT_INTEGER | _RT_FLOAT;
+    SQObjectPtr obj;
+    if((text_methods & (1u << Plan::TEXT_FIND)) &&
+       !string_method(_SC("find"), -2, _RT_STRING, sq_nativeclosure_is_string_find)) return false;
+    if((text_methods & (1u << Plan::TEXT_SLICE)) &&
+       !string_method(_SC("slice"), -1, num, sq_nativeclosure_is_string_slice)) return false;
+    if((text_methods & (1u << Plan::TEXT_LOWER)) &&
+       !string_method(_SC("tolower"), -1, num, sq_nativeclosure_is_string_tolower)) return false;
+    if((text_methods & (1u << Plan::TEXT_UPPER)) &&
+       !string_method(_SC("toupper"), -1, num, sq_nativeclosure_is_string_toupper)) return false;
+    if((text_methods & (1u << Plan::TEXT_INTEGER)) &&
+       (sq_type(ss->_number_default_delegate) != OT_TABLE ||
+        !_table(ss->_number_default_delegate)->GetStr(_SC("tostring"), 8, obj) ||
+        !matches(obj, 1, {-1}, sq_nativeclosure_is_default_tostring))) return false;
+    if((text_methods & ((1u << Plan::TEXT_JOIN) | (1u << Plan::TEXT_ARRAY_JOIN))) &&
+       (sq_type(ss->_array_default_delegate) != OT_TABLE ||
+        !_table(ss->_array_default_delegate)->GetStr(_SC("join"), 4, obj) ||
+        !matches(obj, -1, {_RT_ARRAY, _RT_STRING}, sq_nativeclosure_is_array_join))) return false;
+    if((text_methods & (1u << Plan::TEXT_SPLIT)) &&
+       (sq_type(root) != OT_TABLE || !_table(root)->GetRaw(split_key, obj) ||
+        !matches(obj, -3, {-1, _RT_STRING, _RT_STRING, _RT_BOOL},
+                 [](SQNativeClosure *fn) { return fn->_function == sq_std_string_split_fn(); }))) return false;
+    return true;
+}

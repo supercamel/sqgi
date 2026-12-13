@@ -59,7 +59,9 @@ class BenchmarkKernels(unittest.TestCase):
         self.assertEqual(list(thresholds), list(self.selection('links132')) + list(self.selection('thresholds')))
         filters = self.selection('filters136')
         self.assertEqual(list(filters), list(thresholds) + list(self.selection('filters')))
-        self.assertEqual(list(all_cases), list(filters) + list(self.selection('calls')))
+        calls = self.selection('calls138')
+        self.assertEqual(list(calls), list(filters) + list(self.selection('calls')))
+        self.assertEqual(list(all_cases), list(calls) + list(self.selection('maps')))
         methods = [c['trace_method'] for c in steps.values() if c['trace_method'] is not None]
         self.assertEqual(len(set(methods)), len(methods))
         self.assertEqual(list(self.selection('steps', 'brush_history')), ['brush_history'])
@@ -140,9 +142,24 @@ class BenchmarkKernels(unittest.TestCase):
     def test_calls(self):
         self.compare('calls')
 
+    def test_maps(self):
+        self.compare('maps')
+
     def test_dynamic_tree(self):
         self.compare('core', 'oo_dynamic_ast')
         self.compare('core', 'oo_expr_ast_eval')
+
+    def test_private_containers(self):
+        for name in ('dynamic_key_get_set', 'hash_table_churn', 'table_nested_index', 'oo_lru_cache',
+                     'regex_nfa_match', 'shunting_yard_eval'):
+            with self.subTest(name=name):
+                self.compare('core', name)
+
+    def test_private_strings(self):
+        for name in ('string_slice_search', 'ini_config_parse', 'string_case_ascii',
+                     'string_concat_build', 'string_rle_encode', 'string_split_join', 'template_render'):
+            with self.subTest(name=name):
+                self.compare('core', name)
 
     def compare(self, group, only=None):
         if not SQGI:
@@ -172,7 +189,7 @@ class BenchmarkKernels(unittest.TestCase):
         backend = os.environ.get('SQGI_TEST_JIT_BACKEND')
         if backend == 'x64' or (backend == 'aarch64' and group in (
                 'core', 'extended', 'steps', 'graphs', 'links', 'thresholds', 'scalar', 'ranges',
-                'updates', 'buffers', 'handoffs', 'temporaries', 'captures', 'filters', 'calls')):
+                'updates', 'buffers', 'handoffs', 'temporaries', 'captures', 'filters', 'calls', 'maps', 'keys')):
             modes.append(('1', '1'))
         for jit, trace in modes:
             env = dict(os.environ, SQGI_JIT=jit, SQGI_JIT_THRESHOLD='1000', SQGI_JIT_TRACE=trace)
@@ -186,12 +203,20 @@ class BenchmarkKernels(unittest.TestCase):
                     if trace == '1' and backend == 'aarch64' and name in (
                             'mixed_samples', 'csv_quoted', 'string_hash_parse', 'string_glob_match',
                             'recursive_descent_expr', 'json_mini_parse', 'quicksort_recursive',
-                            'closure_event_bus', 'array_higher_order', 'burst_gate'):
+                            'closure_event_bus', 'array_higher_order', 'burst_gate',
+                            'regex_nfa_match', 'shunting_yard_eval', 'path_normalize', 'string_slice_search',
+                            'ini_config_parse', 'string_case_ascii', 'string_concat_build', 'string_rle_encode',
+                            'string_split_join'):
                         self.assertIn(f"executed native array arena '{name}_kernel'", output)
-                    if trace == '1' and backend == 'aarch64' and name == 'subtree_score':
+                    if trace == '1' and backend == 'aarch64' and name in (
+                            'table_nested_index', 'hash_table_churn', 'order_amendments', 'station_totals',
+                            'template_render', 'word_freq_index', 'trigram_rank', 'session_expiry'):
+                        self.assertIn(f"executed native table arena '{name}_kernel'", output)
+                    if trace == '1' and backend == 'aarch64' and name in ('subtree_score', 'oo_lru_cache'):
                         self.assertIn(f"executed native object arena '{name}_kernel'", output)
                     if trace == '1' and backend == 'aarch64' and name in (
-                            'undo_history', 'brush_history', 'record_shapes', 'object_member_write_fallback', 'packet_queue'):
+                            'undo_history', 'brush_history', 'record_shapes', 'object_member_write_fallback',
+                            'packet_queue', 'spatial_grid'):
                         self.assertIn(f"executed native record arena '{name}_kernel'", output)
                     if trace == '1' and backend == 'aarch64' and name in (
                             'fsm_dispatch', 'mandelbrot', 'window_match', 'stereo_dynamics',
@@ -199,6 +224,9 @@ class BenchmarkKernels(unittest.TestCase):
                         self.assertIn(f"executed native scalar arena '{name}_kernel'", output)
                         if name in ('stereo_dynamics', 'ray_reflect'):
                             self.assertIn(f"scalarized '{name}_kernel'", output)
+                    if trace == '1' and backend == 'aarch64' and name == 'dynamic_key_get_set':
+                        self.assertIn(f"executed native loop in proto '{name}_kernel'", output)
+                        self.assertNotIn(f"executed native table arena '{name}_kernel'", output)
                     if trace == '1' and name in ('oo_dynamic_ast', 'oo_expr_ast_eval'):
                         loop = name + '_kernel'
                         self.assertIn(f'record loop {loop} ', output)

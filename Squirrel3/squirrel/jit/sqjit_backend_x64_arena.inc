@@ -33,7 +33,7 @@ namespace {
 
 static_assert(sizeof(SQFloat) == 8 && sizeof(SQInteger) == 8, "arena code uses 64-bit scalars");
 static_assert(offsetof(SQJitObjArena, tbls) <= 127, "arena header uses disp8");
-#include "sqjit_backend_x64_strings.inc"
+#include "sqjit_arena_strings.inc"
 static_assert(offsetof(ArenaExecution, storage) == 0, "R13 also addresses arena storage");
 using ArenaBody = SQInteger (*)(ArenaExecution *, const SQInteger *);
 
@@ -246,7 +246,6 @@ struct X64Arena : SQJitArenaPlan<ArenaOffset> {
     SQInteger array_use = -1;
     SQInteger indexed_use(const ArenaUnit &unit, SQInteger ip, SQInteger slot);
     SQInteger invariant_body(const ArenaUnit &unit, SQInteger start) const;
-    SQInteger text_checkpoint(const ArenaUnit &unit) const;
     struct FixedArray { SQInteger offset = 0, length = 0; bool indirect = false, tagged = false; };
     std::map<uint32_t, FixedArray> fixed_arrays;
     SQInteger fixed_start = 0;
@@ -422,45 +421,7 @@ struct X64Arena : SQJitArenaPlan<ArenaOffset> {
 
 bool ArenaArtifact::text_matches(SQSharedState *ss, const SQObjectPtr &root) const
 {
-    auto matches = [](const SQObjectPtr &obj, SQInteger arity, std::initializer_list<SQInteger> types,
-                      bool (*is_builtin)(SQNativeClosure *)) {
-        if(sq_type(obj) != OT_NATIVECLOSURE) return false;
-        auto *fn = _nativeclosure(obj);
-        if(fn->_env || fn->_nparamscheck != arity || fn->_typecheck.size() != types.size() ||
-           !is_builtin(fn)) return false;
-        unsigned i = 0;
-        for(auto type : types) if(fn->_typecheck[i++] != type) return false;
-        return true;
-    };
-    auto string_method = [&](const SQChar *name, SQInteger arity, SQInteger second, bool (*pred)(SQNativeClosure *)) {
-        SQObjectPtr obj;
-        return sq_type(ss->_string_default_delegate) == OT_TABLE &&
-            _table(ss->_string_default_delegate)->GetStr(name, scstrlen(name), obj) &&
-            matches(obj, arity, {_RT_STRING, second, _RT_INTEGER | _RT_FLOAT}, pred);
-    };
-    const SQInteger num = _RT_INTEGER | _RT_FLOAT;
-    SQObjectPtr obj;
-    if((text_methods & (1u << X64Arena::TEXT_FIND)) &&
-       !string_method(_SC("find"), -2, _RT_STRING, sq_nativeclosure_is_string_find)) return false;
-    if((text_methods & (1u << X64Arena::TEXT_SLICE)) &&
-       !string_method(_SC("slice"), -1, num, sq_nativeclosure_is_string_slice)) return false;
-    if((text_methods & (1u << X64Arena::TEXT_LOWER)) &&
-       !string_method(_SC("tolower"), -1, num, sq_nativeclosure_is_string_tolower)) return false;
-    if((text_methods & (1u << X64Arena::TEXT_UPPER)) &&
-       !string_method(_SC("toupper"), -1, num, sq_nativeclosure_is_string_toupper)) return false;
-    if((text_methods & (1u << X64Arena::TEXT_INTEGER)) &&
-       (sq_type(ss->_number_default_delegate) != OT_TABLE ||
-        !_table(ss->_number_default_delegate)->GetStr(_SC("tostring"), 8, obj) ||
-        !matches(obj, 1, {-1}, sq_nativeclosure_is_default_tostring))) return false;
-    if((text_methods & ((1u << X64Arena::TEXT_JOIN) | (1u << X64Arena::TEXT_ARRAY_JOIN))) &&
-       (sq_type(ss->_array_default_delegate) != OT_TABLE ||
-        !_table(ss->_array_default_delegate)->GetStr(_SC("join"), 4, obj) ||
-        !matches(obj, -1, {_RT_ARRAY, _RT_STRING}, sq_nativeclosure_is_array_join))) return false;
-    if((text_methods & (1u << X64Arena::TEXT_SPLIT)) &&
-       (sq_type(root) != OT_TABLE || !_table(root)->GetRaw(split_key, obj) ||
-        !matches(obj, -3, {-1, _RT_STRING, _RT_STRING, _RT_BOOL},
-                 [](SQNativeClosure *fn) { return fn->_function == sq_std_string_split_fn(); }))) return false;
-    return true;
+    return arena_text_methods_match<X64Arena>(ss, root, text_methods, split_key);
 }
 
 bool X64Arena::text_call(const SQInstruction &i, TextMethod method)
@@ -2148,46 +2109,6 @@ SQInteger X64Arena::mask_test(const ArenaUnit &u, SQInteger ip, SQJitX64FloatLoo
     ok &= loops.Condition(test,buf,cc,&patch);
     branches.push_back({patch,target});
     return test;
-}
-
-// One checkpoint per invocation. Choose the last loop, with no backedge
-// into the setup code. A borrowed value live on entry must be invariant,
-// and no operation in the loop may retain a new view in a container.
-SQInteger X64Arena::text_checkpoint(const ArenaUnit &unit) const
-{
-    if(!text_storage || units.size() != 1 || !classes.empty() || mixed_values) return -1;
-    const auto &a = unit.analysis;
-    auto *p = unit.proto;
-    SQInteger end = p->_ninstructions-1;
-    while(end >= 0 && (a.facts[end].target < 0 || a.facts[end].target >= end)) --end;
-    if(end < 0 || p->_instructions[end].op != _OP_JMP) return -1;
-    const auto head = a.facts[end].target;
-    if(unit.state[head].empty()) return -1;
-    for(SQInteger r = 0; r < p->_stacksize; ++r) {
-        if(!a.live_in[head].test(r)) continue;
-        const auto kind = unit.state[head][r].kind;
-        if(kind == AK_UNSET || kind == AK_CONFLICT) return -1;
-        if((kind == AK_VIEW || kind == AK_PARTS) && a.loop_written[head].test(r)) return -1;
-    }
-    for(SQInteger ip = 0; ip <= end; ++ip) {
-        const auto &f = a.facts[ip];
-        if(ip < head) {
-            if(f.target > head && f.target <= end) return -1;
-            continue;
-        }
-        if(f.target >= 0 && f.target < head) return -1;
-        if(!(f.effects & SQ_BC_MUTATE) || unit.state[ip].empty()) continue;
-        const auto &i = p->_instructions[ip];
-        if(i.op == _OP_CALL || i.op == _OP_TAILCALL) {
-            auto fn = unit.state[ip][i._arg1].kind;
-            if(fn != AK_PREP_TEXT && fn != AK_PREP_STRING_LEN && fn != AK_PREP_TABLE_LEN) return -1;
-        } else if(i.op == _OP_SET || i.op == _OP_NEWSLOT) {
-            // Inserted keys have separate storage. Values do not.
-            auto val = unit.state[ip][i._arg3].kind;
-            if(val < AK_NULL || val > AK_BOOL) return -1;
-        } else if(i.op != _OP_DELETE) return -1;
-    }
-    return head;
 }
 
 bool X64Arena::body(ArenaUnit &unit, const std::vector<SQInteger> *reset_text)

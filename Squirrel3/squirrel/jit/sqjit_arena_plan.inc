@@ -240,10 +240,52 @@ struct SQJitArenaPlan {
         }
         return true;
     }
+    SQInteger text_checkpoint(const ArenaUnit &unit) const;
     bool Analyze(SQFunctionProto *p, SQObjectPtr *stack, SQClosure *closure,
                  SQJitNative *native, SQJitCompileAttempt &attempt, bool scalar = false,
                  bool record_arrays_and_literals = false);
 };
+
+// One checkpoint per invocation. Choose the last loop, with no backedge
+// into the setup code. A borrowed value live on entry must be invariant,
+// and no operation in the loop may retain a new view in a container.
+template<class UnitCode>
+SQInteger SQJitArenaPlan<UnitCode>::text_checkpoint(const ArenaUnit &unit) const
+{
+    if(!text_storage || units.size() != 1 || !classes.empty() || mixed_values) return -1;
+    const auto &a = unit.analysis;
+    auto *p = unit.proto;
+    SQInteger end = p->_ninstructions-1;
+    while(end >= 0 && (a.facts[end].target < 0 || a.facts[end].target >= end)) --end;
+    if(end < 0 || p->_instructions[end].op != _OP_JMP) return -1;
+    const auto head = a.facts[end].target;
+    if(unit.state[head].empty()) return -1;
+    for(SQInteger r = 0; r < p->_stacksize; ++r) {
+        if(!a.live_in[head].test(r)) continue;
+        const auto kind = unit.state[head][r].kind;
+        if(kind == AK_UNSET || kind == AK_CONFLICT) return -1;
+        if((kind == AK_VIEW || kind == AK_PARTS) && a.loop_written[head].test(r)) return -1;
+    }
+    for(SQInteger ip = 0; ip <= end; ++ip) {
+        const auto &f = a.facts[ip];
+        if(ip < head) {
+            if(f.target > head && f.target <= end) return -1;
+            continue;
+        }
+        if(f.target >= 0 && f.target < head) return -1;
+        if(!(f.effects & SQ_BC_MUTATE) || unit.state[ip].empty()) continue;
+        const auto &i = p->_instructions[ip];
+        if(i.op == _OP_CALL || i.op == _OP_TAILCALL) {
+            auto fn = unit.state[ip][i._arg1].kind;
+            if(fn != AK_PREP_TEXT && fn != AK_PREP_STRING_LEN && fn != AK_PREP_TABLE_LEN) return -1;
+        } else if(i.op == _OP_SET || i.op == _OP_NEWSLOT) {
+            // Inserted keys have separate storage. Values do not.
+            auto val = unit.state[ip][i._arg3].kind;
+            if(val < AK_NULL || val > AK_BOOL) return -1;
+        } else if(i.op != _OP_DELETE) return -1;
+    }
+    return head;
+}
 
 // A constructor consisting only of direct parameter stores has no
 // observable intermediate state. Initialize each field exactly once from

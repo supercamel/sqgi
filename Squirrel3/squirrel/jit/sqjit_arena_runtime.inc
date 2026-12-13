@@ -94,6 +94,12 @@ static SQInteger arena_grow_obj(SQJitObjArena *a) {
     return 1;
 }
 
+static void arena_init_array(SQJitArenaArr *arr) {
+    arr->data = arr->inline_data;
+    arr->len = 0;
+    arr->cap = sizeof(arr->inline_data) / sizeof(arr->inline_data[0]);
+}
+
 static SQInteger arena_alloc_arr(SQJitObjArena *a) {
     if(a->arr_len >= a->arr_cap) {
         if(a->arr_cap >= (1 << 18)) return 0;
@@ -114,15 +120,11 @@ static SQInteger arena_alloc_arr(SQJitObjArena *a) {
     }
     SQInteger idx = a->arr_len++;
     SQJitArenaArr *arr = &a->arrs[idx];
-    arr->data = arr->inline_data;
-    arr->len = 0;
-    arr->cap = sizeof(arr->inline_data) / sizeof(arr->inline_data[0]);
+    arena_init_array(arr);
     return idx;
 }
 
-static SQInteger arena_arr_append(SQJitObjArena *a, SQInteger arr_idx, SQInteger val) {
-    if(arr_idx <= 0 || arr_idx >= a->arr_len) return 0;
-    SQJitArenaArr *arr = &a->arrs[arr_idx];
+static SQInteger arena_append_value(SQJitObjArena *a, SQJitArenaArr *arr, SQInteger val) {
     if(arr->len >= arr->cap) {
         if(arr->cap >= (1 << 20)) return 0;
         SQInteger new_cap = arr->cap * 2;
@@ -143,21 +145,32 @@ static SQInteger arena_arr_append(SQJitObjArena *a, SQInteger arr_idx, SQInteger
     return 1;
 }
 
+static SQInteger arena_arr_append(SQJitObjArena *a, SQInteger arr_idx, SQInteger val) {
+    if(arr_idx <= 0 || arr_idx >= a->arr_len) return 0;
+    return arena_append_value(a, &a->arrs[arr_idx], val);
+}
+
+// The caller has checked the count and initialized a fresh descriptor.
+static bool arena_fill_new(SQJitObjArena *a, SQJitArenaArr &arr, SQInteger count, SQInteger value) {
+    if(count > arr.cap) {
+        if(!arena_reserve(a, count * sizeof(SQInteger))) return false;
+        auto *data = (SQInteger *)std::malloc(count * sizeof(SQInteger));
+        if(!data) return false;
+        arr.cap = count;
+        arr.data = data;
+    }
+    arr.len = count;
+    std::fill_n(arr.data, count, value);
+    return true;
+}
+
 static SQInteger arena_filled_array(SQJitObjArena *a, SQInteger count, SQInteger value)
 {
     if(count < 0 || count > (1 << 20)) return 0;
     auto id = arena_alloc_arr(a);
     if(!id) return 0;
     auto &arr = a->arrs[id];
-    if(count > arr.cap) {
-        if(!arena_reserve(a, count * sizeof(SQInteger))) return 0;
-        auto *data = (SQInteger *)std::malloc(count * sizeof(SQInteger));
-        if(!data) return 0;
-        arr.cap = count;
-        arr.data = data;
-    }
-    arr.len = count;
-    std::fill_n(arr.data, count, value);
+    if(!arena_fill_new(a, arr, count, value)) return 0;
     return id;
 }
 
