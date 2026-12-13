@@ -8,7 +8,7 @@ import sys
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
-SQGI = os.environ.get('SQGI_BIN')
+SQGI = [os.environ['SQGI_BIN']] if os.environ.get('SQGI_BIN') else []
 sys.path.insert(0, str(ROOT / 'tools'))
 from benchmark_kernels import CASES, FLOAT_KERNELS, persistent_cases, select_kernels, summarize_ratios
 from run_sqgi_node_benchmarks import parse
@@ -51,7 +51,8 @@ class BenchmarkKernels(unittest.TestCase):
         self.assertEqual(list(self.selection('updates122')), list(self.selection('scalar120')) + list(self.selection('updates')))
         self.assertEqual(list(self.selection('buffers124')), list(self.selection('updates122')) + list(self.selection('buffers')))
         self.assertEqual(list(self.selection('handoffs126')), list(self.selection('buffers124')) + list(self.selection('handoffs')))
-        self.assertEqual(list(all_cases), list(self.selection('handoffs126')) + list(self.selection('temporaries')))
+        self.assertEqual(list(self.selection('temporaries128')), list(self.selection('handoffs126')) + list(self.selection('temporaries')))
+        self.assertEqual(list(all_cases), list(self.selection('temporaries128')) + list(self.selection('captures')))
         methods = [c['trace_method'] for c in steps.values() if c['trace_method'] is not None]
         self.assertEqual(len(set(methods)), len(methods))
         self.assertEqual(list(self.selection('steps', 'brush_history')), ['brush_history'])
@@ -117,6 +118,9 @@ class BenchmarkKernels(unittest.TestCase):
     def test_temporaries(self):
         self.compare('temporaries')
 
+    def test_captures(self):
+        self.compare('captures')
+
     def compare(self, group):
         if not SQGI:
             self.skipTest('run through CTest or set SQGI_BIN to exercise the VM')
@@ -135,13 +139,13 @@ class BenchmarkKernels(unittest.TestCase):
             sqgi_script = 'test/test_jit_perf_correctness.nut'
             flags = [f'--kernel-set={group}']
         python = [sys.executable, python_script, str(n), '0', *flags]
-        sqgi = [SQGI, sqgi_script, '--bench', f'--iterations={n}', '--warmups=1', *flags]
+        sqgi = [*SQGI, sqgi_script, '--bench', f'--iterations={n}', '--warmups=1', *flags]
         output = subprocess.check_output(python, cwd=ROOT, text=True)
         reference = parse(output, len(cases), floats)
         self.assertEqual(list(reference), list(cases))
         modes = [('0', '0'), ('1', '0')]
         backend = os.environ.get('SQGI_TEST_JIT_BACKEND')
-        if backend == 'x64' or (backend == 'aarch64' and group in ('scalar', 'ranges', 'updates', 'buffers', 'handoffs', 'temporaries')):
+        if backend == 'x64' or (backend == 'aarch64' and group in ('scalar', 'ranges', 'updates', 'buffers', 'handoffs', 'temporaries', 'captures')):
             modes.append(('1', '1'))
         for jit, trace in modes:
             env = dict(os.environ, SQGI_JIT=jit, SQGI_JIT_THRESHOLD='1000', SQGI_JIT_TRACE=trace)
@@ -176,10 +180,10 @@ class BenchmarkKernels(unittest.TestCase):
                     if trace == '1' and group == 'scalar':
                         self.assertIn(f"executed native loop in proto '{name}_kernel'", output)
                         self.assertNotIn(f"backing off native loop in proto '{name}_kernel'", output)
-                    if trace == '1' and group in ('buffers', 'handoffs', 'temporaries'):
+                    if trace == '1' and group in ('buffers', 'handoffs', 'temporaries', 'captures'):
                         self.assertIn(f"executed native proto '{name}_kernel'", output)
                         if backend == 'aarch64':
-                            kind = 'array' if group == 'buffers' else 'object'
+                            kind = {'buffers': 'array', 'captures': 'scalar'}.get(group, 'object')
                             self.assertIn(f"executed native {kind} arena '{name}_kernel'", output)
                     if trace == '1' and group == 'cycles':
                         loop = cases[name]['native_loop']
@@ -204,6 +208,14 @@ class BenchmarkKernels(unittest.TestCase):
 
 
 if __name__ == '__main__':
-    if len(sys.argv) > 1 and not sys.argv[1].startswith('-'):
-        SQGI = str(Path(sys.argv.pop(1)).resolve())
+    # CTest passes the complete runner after --, including any emulator
+    # and its flags. Keep the single-binary form for direct invocations.
+    if '--' in sys.argv:
+        index = sys.argv.index('--')
+        SQGI = sys.argv[index + 1:]
+        del sys.argv[index:]
+        if not SQGI:
+            raise SystemExit('expected an SQGI command after --')
+    elif len(sys.argv) > 1 and not sys.argv[1].startswith('-'):
+        SQGI = [str(Path(sys.argv.pop(1)).resolve())]
     unittest.main()

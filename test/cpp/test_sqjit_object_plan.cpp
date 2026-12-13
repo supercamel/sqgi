@@ -119,6 +119,20 @@ int main()
                     for (local i=0; i<n; ++i) sum += origin.subtotal(width)
                     return sum + origin.value
                 }
+                function make_counter(seed) {
+                    local x = seed
+                    return function(step) { x += step; return x }
+                }
+                function advance(step, fn) { return fn(step) + 1 }
+                function private_counters(n, divisor) {
+                    local a = make_counter(2), b = make_counter(7)
+                    local sum = 0
+                    for (local i=0; i<n; ++i) {
+                        local next = (i & 1) == 0 ? a : b
+                        sum += advance(3, next)
+                    }
+                    return sum / divisor
+                }
                 function private_buffer(n, key) {
                     local data = array(1, 11), view = data
                     for (local i=0; i<n; ++i) data.append(i+7)
@@ -139,24 +153,24 @@ int main()
                     }
                     return sum
                 }
-            )sq"),"array arena definitions");
+            )sq"),"private arena definitions");
             SQJitExecutionScope execution(ctx,v);
-            for(const char *name : {"private_buffer","private_rows","private_cells","published_cells","scratch_cells","repeated_arrays"}) {
+            for(const char *name : {"private_buffer","private_rows","private_cells","published_cells","scratch_cells","repeated_arrays","private_counters"}) {
                 auto *fn = closure(v,name);
-                if(!fn) { CHECK(false,"array arena closure"); continue; }
+                if(!fn) { CHECK(false,"private arena closure"); continue; }
                 SQObjectPtr frame[MAX_FUNC_STACKSIZE];
                 frame[0]=v->_roottable; frame[1]=SQInteger(9); frame[2]=SQInteger(0);
                 SQJitNative code;
                 auto result=sqjit_backend_compile_proto(fn->_function,frame,fn,&code,true);
                 CHECK(result && code._code && !code._requires_vm_frame && code._stack_storage_slots==3,
-                      "array arena compiles with only its arguments on the VM stack");
+                      "private arena compiles with only its arguments on the VM stack");
                 if(!result || !code._code || code._requires_vm_frame) continue;
                 auto entry=(SQJitNativeObjectFn)code._code.Entry();
                 auto probe=[&](SQInteger n,SQInteger key,bool success,SQInteger expected=0) {
                     frame[1]=n; frame[2]=key;
                     SQObjectPtr out(SQInteger(-123));
                     CHECK(entry(frame,&out,fn)==(success?SQ_JIT_NATIVE_RETURNED:SQ_JIT_NATIVE_GUARD_FAILED),
-                          "private array operation returns the expected status");
+                          "private operation returns the expected status");
                     CHECK(sq_type(out)==OT_INTEGER && _integer(out)==(success?expected:-123),
                           "private writes publish only the successful scalar result");
                     CHECK(sq_type(frame[1])==OT_INTEGER && _integer(frame[1])==n &&
@@ -193,6 +207,32 @@ int main()
                         }
                         probe(9,0,true,21+15*3);
                     }
+                } else if(std::string(name)=="private_counters") {
+                    // The inlined helper and both factory results have separate
+                    // identities. Discard all captured writes on a late guard.
+                    probe(0,1,true,0);
+                    probe(3,1,true,26);
+                    probe(4000,0,false);
+                    probe(3,2,true,13);
+                    auto *root = _table(v->_roottable);
+                    for(const char *name : {"advance","make_counter"}) {
+                        SQObjectPtr key=SQString::Create(v->_sharedstate,name), saved;
+                        CHECK(root->Get(key,saved) && sq_type(saved)==OT_CLOSURE,"find scalar binding");
+                        CHECK(root->Set(key,SQObjectPtr(fn)),"replace scalar binding");
+                        probe(3,1,false);
+                        CHECK(root->Set(key,saved),"restore scalar binding");
+                        probe(3,1,true,26);
+                    }
+                    SQObjectPtr key=SQString::Create(v->_sharedstate,"make_counter"), old;
+                    CHECK(root->Get(key,old) && sq_type(old)==OT_CLOSURE,"find captured factory");
+                    if(sq_type(old)!=OT_CLOSURE) continue;
+                    SQObjectPtr weak(_closure(old)->GetWeakRef(OT_CLOSURE));
+                    SQObjectPtr replacement(_closure(old)->Clone());
+                    CHECK(root->Set(key,replacement),"replace factory with a clone");
+                    old.Null();
+                    v->temp_reg.Null();
+                    CHECK(sq_type(_weakref(weak)->_obj)==OT_NULL,"scalar code holds only a weak witness");
+                    probe(3,1,false);
                 } else if(std::string(name)=="published_cells") {
                     // A nested method publishes alternating references. Both
                     // slots must keep their own instance across backedges.

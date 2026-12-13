@@ -90,7 +90,7 @@ def generate():
 
 
 def run(command, source, enabled, trace, methods, rows, loops=(), graphs=(), callbacks=(), *,
-        threshold=1, ir=1, native=(), native_loops=(), arenas=(), objects=()):
+        threshold=1, ir=1, native=(), native_loops=(), arenas=(), objects=(), scalars=()):
     env = {k: v for k, v in os.environ.items() if not k.startswith("SQGI_JIT")}
     env.update(SQGI_JIT=str(enabled), SQGI_JIT_TRACE=str(trace), SQGI_JIT_THRESHOLD=str(threshold),
                SQGI_JIT_IR=str(ir))
@@ -103,6 +103,8 @@ def run(command, source, enabled, trace, methods, rows, loops=(), graphs=(), cal
             assert f"executed native array arena '{name}'" in output, name
         for name in objects:
             assert f"executed native object arena '{name}'" in output, name
+        for name in scalars:
+            assert f"executed native scalar arena '{name}'" in output, name
         for name in native:
             assert f"executed native proto '{name}'" in output, name
         for name in native_loops:
@@ -141,6 +143,10 @@ def main(command):
     compare(runner, fixtures / "array_arena.nut", [], 123, arenas=arrays if is_arm else ())
     objects = ["meter_total", "pair_total", "reading_total", "counter_total"]
     compare(runner, fixtures / "object_arena.nut", [], 72, objects=objects if is_arm else ())
+    for threshold in ((1, 1000) if is_arm else (1,)):
+        compare(runner, fixtures / "closure_arena.nut", [], 14, threshold=threshold,
+                scalars=("meter_pair", "shared_meter", "streamed_meter") if is_arm else (),
+                arenas=("meter_batch",) if is_arm else ())
     if is_arm:
         compare(runner, fixtures / "object_arena.nut", [], 72, objects=objects, threshold=1000)
     with tempfile.TemporaryDirectory() as folder:

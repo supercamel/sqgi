@@ -237,7 +237,7 @@ struct SQJitArenaPlan {
         return true;
     }
     bool Analyze(SQFunctionProto *p, SQObjectPtr *stack, SQClosure *closure,
-                 SQJitNative *native, SQJitCompileAttempt &attempt);
+                 SQJitNative *native, SQJitCompileAttempt &attempt, bool scalar = false);
 };
 
 // A constructor consisting only of direct parameter stores has no
@@ -275,7 +275,7 @@ void SQJitArenaPlan<UnitCode>::find_initializers()
 
 template<class UnitCode>
 bool SQJitArenaPlan<UnitCode>::Analyze(SQFunctionProto *p, SQObjectPtr *stack, SQClosure *closure,
-                                     SQJitNative *native, SQJitCompileAttempt &attempt)
+                                     SQJitNative *native, SQJitCompileAttempt &attempt, bool scalar)
 {
     if(!p || !stack || !native || !closure || closure->_env || sq_type(stack[0]) != OT_TABLE) return false;
     if(p->_bgenerator || p->_varparams || p->_ndefaultparams || p->_noutervalues) return false;
@@ -316,7 +316,7 @@ bool SQJitArenaPlan<UnitCode>::Analyze(SQFunctionProto *p, SQObjectPtr *stack, S
             }
         }
     }
-    if(!saw_class_ref && !saw_container && !saw_text) return false;
+    if(!scalar && !saw_class_ref && !saw_container && !saw_text) return false;
 
     allow_mixed &= saw_fill && !saw_class_ref && !saw_text;
     AKind table_keys[16] = {};
@@ -1350,7 +1350,7 @@ bool SQJitArenaPlan<UnitCode>::Analyze(SQFunctionProto *p, SQObjectPtr *stack, S
             }
         }
     }
-    if(hard_fail || changed || (classes.empty() && !text_methods && !text_storage &&
+    if(hard_fail || changed || (!scalar && classes.empty() && !text_methods && !text_storage &&
                                (!saw_container || (arr_elem_types.empty() && tbl_val_types.empty())))) {
         if(retry_transient) attempt.MarkTransient();
         return false;

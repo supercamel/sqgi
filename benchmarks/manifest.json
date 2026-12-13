@@ -13,7 +13,8 @@
     "scalar120": ["core", "extended", "steps", "records", "indexed", "trees", "graphs", "pools", "keys", "cycles", "ranges", "scalar"],
     "updates122": ["core", "extended", "steps", "records", "indexed", "trees", "graphs", "pools", "keys", "cycles", "ranges", "scalar", "updates"],
     "buffers124": ["core", "extended", "steps", "records", "indexed", "trees", "graphs", "pools", "keys", "cycles", "ranges", "scalar", "updates", "buffers"],
-    "handoffs126": ["core", "extended", "steps", "records", "indexed", "trees", "graphs", "pools", "keys", "cycles", "ranges", "scalar", "updates", "buffers", "handoffs"]
+    "handoffs126": ["core", "extended", "steps", "records", "indexed", "trees", "graphs", "pools", "keys", "cycles", "ranges", "scalar", "updates", "buffers", "handoffs"],
+    "temporaries128": ["core", "extended", "steps", "records", "indexed", "trees", "graphs", "pools", "keys", "cycles", "ranges", "scalar", "updates", "buffers", "handoffs", "temporaries"]
   },
   "cases": [
     {
@@ -1118,6 +1119,24 @@
       "expected": -1033.734375,
       "epsilon": 1e-09,
       "float": true
+    },
+    {
+      "name": "rolling_tally",
+      "group": "captures",
+      "scale": 1,
+      "check_n": 4099,
+      "expected": 12733464,
+      "epsilon": 0,
+      "float": false
+    },
+    {
+      "name": "dual_integrator",
+      "group": "captures",
+      "scale": 1,
+      "check_n": 4099,
+      "expected": 134030438,
+      "epsilon": 0,
+      "float": false
     }
   ]
 }

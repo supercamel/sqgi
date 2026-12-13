@@ -163,7 +163,9 @@ static void entry_guard_tests(int &rc)
         "function guard_marker(x) { return x } "
         "function guard_leaf(x) { return x+1; } "
         "function guard_replacement(x) { return x+2; } "
-        "function guard_pure(n) { guard_marker(0); local sum=0; "
+        // Keep the entry in the VM so the loop compiler must build and
+        // check its own call guards, even with whole-function inlining.
+        "function guard_pure(n) { local kind=typeof n; guard_marker(0); local sum=0; "
         "for(local i=0;i<n;i++) { sum+=guard_leaf(i); sum+=guard_leaf(i); } return guard_marker(sum); } "
         "for(local k=0;k<3;k++) if(guard_pure(37)!=1406) throw \"entry guard warmup\";"
     )), "warm repeated pure root call sites");

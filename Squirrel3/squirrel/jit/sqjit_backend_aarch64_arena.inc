@@ -87,8 +87,18 @@ struct A64ArenaArtifact {
     std::vector<SQJitClassBinding> classes;
     std::vector<SQJitNumericBinding> numbers;
     std::vector<SQJitScalarBinding> functions;
-    bool writesTemp, floating;
+    bool writesTemp, floating, scalar;
     using Body = SQInteger (*)(A64ArenaStorage *, SQInteger *);
+
+    static bool runWithStorage(Body fn, SQInteger *slots, SQInteger fixedWords)
+    {
+        A64ArenaStorage storage;
+        arena_init(&storage.arena, 1);
+        storage.limit = storage.arena.obj_inline + 1024;
+        storage.next = storage.arena.obj_inline + fixedWords;
+        std::fill_n(storage.reuse, 32, nullptr);
+        return fn(&storage, slots) != 0;
+    }
 
     static SQInteger run(SQObjectPtr *stack, SQObjectPtr *out, SQClosure *cl, A64ArenaArtifact *a)
     {
@@ -141,12 +151,8 @@ struct A64ArenaArtifact {
             if(sq_type(stack[n]) != a->parameters[n]) return SQ_JIT_NATIVE_GUARD_FAILED;
             std::memcpy(&slots[n], &stack[n]._unVal, sizeof(SQInteger));
         }
-        A64ArenaStorage storage;
-        arena_init(&storage.arena, 1);
-        storage.limit = storage.arena.obj_inline + 1024;
-        storage.next = storage.arena.obj_inline + a->fixedWords;
-        std::fill_n(storage.reuse, 32, nullptr);
-        bool success = reinterpret_cast<Body>(a->body.Entry())(&storage, slots) != 0;
+        Body fn = reinterpret_cast<Body>(a->body.Entry());
+        bool success = a->scalar ? fn(nullptr, slots) != 0 : runWithStorage(fn, slots, a->fixedWords);
         if(!success) return SQ_JIT_NATIVE_GUARD_FAILED;
         if(vm && a->writesTemp) vm->temp_reg.Null();
         if(a->result == OT_FLOAT) {
@@ -157,7 +163,7 @@ struct A64ArenaArtifact {
         else *out = slots[0];
         if(sqjit_diag_trace_enabled(p))
             scprintf(_SC("[sqjit] executed native %s arena '%s'\n"),
-                     a->classes.empty() ? _SC("array") : _SC("object"), sqjit_diag_proto_name(p));
+                     a->scalar ? _SC("scalar") : a->classes.empty() ? _SC("array") : _SC("object"), sqjit_diag_proto_name(p));
         return SQ_JIT_NATIVE_RETURNED;
     }
 };
@@ -393,7 +399,8 @@ struct A64ArenaCompiler : SQJitArenaPlan<A64ArenaOptions> {
         else mov(0, result);
         branch(-2);
     }
-    bool build(SQFunctionProto *p, SQObjectPtr *stack, SQClosure *cl, SQJitNative *native, SQJitCompileAttempt &analysis);
+    bool build(SQFunctionProto *p, SQObjectPtr *stack, SQClosure *cl, SQJitNative *native,
+               SQJitCompileAttempt &analysis, SQFunctionProto *original = nullptr);
 };
 
 // Expand only closed, acyclic method trees. Caller and callee slots use
@@ -983,9 +990,33 @@ bool A64ArenaCompiler::body(const ArenaUnit &u)
     return ok;
 }
 
-bool A64ArenaCompiler::build(SQFunctionProto *p, SQObjectPtr *stack, SQClosure *cl, SQJitNative *native, SQJitCompileAttempt &analysis)
+// The scalar entry passes no arena. Only accept a complete reduction to
+// local registers, branches and arithmetic. In particular a leftover call,
+// indexed operation or allocation must go through the full arena checks.
+static bool sqjit_a64_scalar_body(const SQFunctionProto *p)
 {
-    if(!Analyze(p, stack, cl, native, analysis) || !tbl_val_types.empty() ||
+    for(SQInteger ip = 0; ip < p->_ninstructions; ++ip) {
+        switch(p->_instructions[ip].op) {
+        case _OP_LINE: case _OP_LOADINT: case _OP_LOADBOOL: case _OP_LOADNULLS:
+        case _OP_LOAD: case _OP_DLOAD: case _OP_MOVE: case _OP_DMOVE:
+        case _OP_INCL: case _OP_PINCL: case _OP_NEG: case _OP_BWNOT: case _OP_BITW:
+        case _OP_ADD: case _OP_SUB: case _OP_MUL: case _OP_DIV: case _OP_MOD:
+        case _OP_JMP: case _OP_JZ: case _OP_NOT: case _OP_AND: case _OP_OR:
+        case _OP_CMP: case _OP_JCMP: case _OP_EQ: case _OP_NE: case _OP_RETURN:
+            break;
+        default: return false;
+        }
+    }
+    return true;
+}
+
+bool A64ArenaCompiler::build(SQFunctionProto *p, SQObjectPtr *stack, SQClosure *cl, SQJitNative *native,
+                             SQJitCompileAttempt &analysis, SQFunctionProto *original)
+{
+    // Inlining may introduce private arrays, for example for varargs.
+    // Such a body must pass the ordinary container analysis and use storage.
+    const bool scalar = original && sqjit_a64_scalar_body(p);
+    if(!Analyze(p, stack, cl, native, analysis, scalar) || !tbl_val_types.empty() ||
        text_methods || text_storage || string_length ||
        mixed_values || (arr_del_flags & 4)) return false;
     for(const auto &v : arr_elem_types) {
@@ -994,10 +1025,12 @@ bool A64ArenaCompiler::build(SQFunctionProto *p, SQObjectPtr *stack, SQClosure *
                 v.kind != AK_NULL && v.kind != AK_UNSET) return false;
     }
     for(auto &a : root_args) if(a.kind == AK_VIEW) return false;
-    find_initializers();
-    bool escapes;
-    const auto head = object_lifetime_header(escapes, nullptr);
-    if(head >= 0 && !escapes) rewindHeader = head;
+    if(!scalar) {
+        find_initializers();
+        bool escapes;
+        const auto head = object_lifetime_header(escapes, nullptr);
+        if(head >= 0 && !escapes) rewindHeader = head;
+    }
     const auto &u = units.front();
     allocate(u);
 
@@ -1023,7 +1056,21 @@ bool A64ArenaCompiler::build(SQFunctionProto *p, SQObjectPtr *stack, SQClosure *
     if(!a->body.Install(code.bytes, code.size)) return false;
     a->delegates = arr_del_flags;
     a->fixedWords = fixedWords;
-    if(!analyzeTemporary(a->writesTemp)) return false;
+    a->scalar = scalar;
+    if(original) {
+        // Synthetic dispatch comparisons do not overwrite the VM temporary.
+        // Require an unconditional write in the original entry block.
+        a->writesTemp = false;
+        for(SQInteger ip = 0; ip < original->_ninstructions; ++ip) {
+            const auto &i = original->_instructions[ip];
+            if(i.op == _OP_JCMP || (i.op == _OP_PREPCALLK && !i._arg2)) {
+                a->writesTemp = true;
+                break;
+            }
+            SQInteger target;
+            if(!sq_bytecode_fallthrough(i) || sq_bytecode_branch_target(i, ip, target)) break;
+        }
+    } else if(!analyzeTemporary(a->writesTemp)) return false;
     a->floating = uses_float;
     for(auto &ci : classes) a->classes.push_back(std::move(ci.binding));
     for(auto &base : base_bindings) a->classes.push_back(std::move(base.second));
@@ -1044,27 +1091,63 @@ bool A64ArenaCompiler::build(SQFunctionProto *p, SQObjectPtr *stack, SQClosure *
 }
 } // namespace
 
-bool sqjit_a64_arena_candidate(SQFunctionProto *p, SQObjectPtr *stack)
+enum class A64PrivateKind { None, Container, Scalar };
+
+static A64PrivateKind sqjit_a64_private_kind(SQFunctionProto *p, SQObjectPtr *stack)
 {
     if(!p || !stack || sizeof(SQFloat) != 8 || sizeof(SQInteger) != 8 ||
-       p->_stacksize > 128 || p->_ninstructions > 512 || sq_type(stack[0]) != OT_TABLE) return false;
-    // Only consider functions that can create private arrays or instances.
+       p->_stacksize > 128 || p->_ninstructions > 512 || sq_type(stack[0]) != OT_TABLE)
+        return A64PrivateKind::None;
+    auto kind = A64PrivateKind::None;
     for(int ip = 0; ip < p->_ninstructions; ++ip) {
         auto &i = p->_instructions[ip];
-        if(i.op == _OP_NEWOBJ && i._arg3 == NOT_ARRAY) return true;
+        if(i.op == _OP_NEWOBJ && i._arg3 == NOT_ARRAY) return A64PrivateKind::Container;
+        if(i.op == _OP_CLOSURE) kind = A64PrivateKind::Scalar;
         if(i.op == _OP_PREPCALLK && !i._arg2 && i._arg1 >= 0 && i._arg1 < p->_nliterals) {
             const auto &key = p->_literals[i._arg1];
             SQObjectPtr target;
-            if(sq_type(key) == OT_STRING && _table(stack[0])->GetRaw(key, target) &&
-               (sq_type(target) == OT_CLASS ||
-                (sq_type(target) == OT_NATIVECLOSURE && sq_nativeclosure_is_base_array(_nativeclosure(target)))))
-                return true;
+            if(sq_type(key) != OT_STRING || !_table(stack[0])->GetRaw(key, target)) continue;
+            if(sq_type(target) == OT_CLASS ||
+               (sq_type(target) == OT_NATIVECLOSURE && sq_nativeclosure_is_base_array(_nativeclosure(target))))
+                return A64PrivateKind::Container;
+            if(sq_type(target) == OT_CLOSURE) kind = A64PrivateKind::Scalar;
         }
     }
-    return false;
+    return kind;
 }
 
-static bool sqjit_a64_try_arena(SQFunctionProto *p, SQObjectPtr *stack, SQClosure *cl, SQJitNative *native, SQJitCompileAttempt &analysis)
+bool sqjit_a64_arena_candidate(SQFunctionProto *p, SQObjectPtr *stack)
 {
-    return cl && sqjit_a64_arena_candidate(p, stack) && A64ArenaCompiler().build(p, stack, cl, native, analysis);
+    return sqjit_a64_private_kind(p, stack) != A64PrivateKind::None;
+}
+
+static bool sqjit_a64_try_arena(SQFunctionProto *p, SQObjectPtr *stack, SQClosure *cl,
+                                SQJitNative *native, SQJitCompileAttempt &analysis)
+{
+    if(!cl) return false;
+    const auto kind = sqjit_a64_private_kind(p, stack);
+    if(kind == A64PrivateKind::None) return false;
+    A64ArenaCompiler compiler;
+    if(kind == A64PrivateKind::Container) return compiler.build(p, stack, cl, native, analysis);
+
+    // Inline known root helpers before replacing local factories and their
+    // calls. Captured values must stay private to this single invocation.
+    if(p->_nparameters < 1 || p->_nparameters > 8 || p->_nparameters > p->_stacksize) return false;
+    for(int k = 1; k < p->_nparameters; ++k)
+        if(sq_type(stack[k]) != OT_INTEGER) return false;
+    auto *original = p;
+    SQJitScalarInlinePlan helpers;
+    std::vector<SQInteger> writes;
+    if(helpers.Build(p, stack, cl, true)) {
+        if(helpers.param_closure.param >= 0 || helpers.has_self_calls || !helpers.numeric_bindings.empty())
+            return false;
+        compiler.func_bindings = std::move(helpers.bindings);
+        writes = std::move(helpers.temporary_writes);
+        p = helpers.Lowered();
+    }
+    SQObjectPtr cells;
+    if(sqjit_lower_local_closures(p, stack, cl, compiler.func_bindings, writes, cells))
+        p = _funcproto(cells);
+    if(p == original) return false;
+    return compiler.build(p, stack, cl, native, analysis, original);
 }

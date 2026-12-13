@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(sqgi VERSION 0.3.3 LANGUAGES C CXX)
+project(sqgi VERSION 0.3.4 LANGUAGES C CXX)
 set(SQGI_VERSION "${PROJECT_VERSION}")
 
 # Single-configuration generators otherwise silently build without optimisation.
@@ -309,16 +309,16 @@ if(SQ_ENABLE_JIT)
         Squirrel3/squirrel/jit/sqjit_leaf.cpp
         Squirrel3/squirrel/jit/sqjit_object_plan.cpp
         Squirrel3/squirrel/jit/sqjit_object_inline.cpp
+        Squirrel3/squirrel/jit/sqjit_scalar_inline.cpp
+        Squirrel3/squirrel/jit/sqjit_local_closure.cpp
+        Squirrel3/squirrel/jit/sqjit_numeric.cpp
         Squirrel3/squirrel/jit/sqjit_specialize.cpp
         Squirrel3/squirrel/jit/sqjit_feedback.cpp
     )
     if(SQGI_JIT_BACKEND MATCHES "^(llvm|x64)$")
         list(APPEND SQUIRREL3_SRC
-            Squirrel3/squirrel/jit/sqjit_scalar_inline.cpp
-            Squirrel3/squirrel/jit/sqjit_local_closure.cpp
             Squirrel3/squirrel/jit/sqjit_local_array.cpp
-            Squirrel3/squirrel/jit/sqjit_local_graph.cpp
-            Squirrel3/squirrel/jit/sqjit_numeric.cpp)
+            Squirrel3/squirrel/jit/sqjit_local_graph.cpp)
     endif()
     if(SQGI_JIT_BACKEND STREQUAL "llvm")
         list(APPEND SQUIRREL3_SRC Squirrel3/squirrel/jit/sqjit_backend_llvm.cpp
@@ -1068,7 +1068,8 @@ set_tests_properties(sqgi_test_shebang PROPERTIES
 
 if(Python3_Interpreter_FOUND)
     add_test(NAME sqgi_test_benchmark_kernels
-        COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/test/test_benchmark_kernels.py $<TARGET_FILE:sqgi-bin>)
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/test/test_benchmark_kernels.py --
+            ${CMAKE_CROSSCOMPILING_EMULATOR} $<TARGET_FILE:sqgi-bin>)
     set_tests_properties(sqgi_test_benchmark_kernels PROPERTIES
         LABELS "jit" TIMEOUT 60 ENVIRONMENT "${SQGI_TEST_ENV};SQGI_TEST_JIT_BACKEND=${SQGI_JIT_BACKEND}")
     add_test(NAME sqgi_test_file_lock
