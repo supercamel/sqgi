@@ -15,7 +15,7 @@ It lets you write high-level scripts that call real native libraries directly:
 GTK 4, Gio, GStreamer, libsoup, GdkPixbuf, Cairo, and any other library that
 publishes GI metadata. There is no generated binding layer for every API.
 
-When ordinary scripting is not fast enough, SQGI provides an **LLVM JIT** for
+When ordinary scripting is not fast enough, SQGI provides a **bytecode JIT** for
 eligible Squirrel code and **typed LLVM kernels** for compute-heavy hot paths.
 When the application is ready to ship, `sqgipkg3` turns it into Linux
 AppImages, Windows installers, and Android APKs/App Bundles with the runtime and native dependencies
@@ -40,7 +40,7 @@ application in C or C++.
 - **Small dynamic language** — Squirrel provides closures, classes, exceptions,
   modules, tables, arrays, 64-bit integers, and double-precision floats.
 - **Modern async** — native Gio-style async APIs integrate with `async` / `await`.
-- **Native-speed hot paths** — the LLVM JIT accelerates eligible Squirrel
+- **Native-speed hot paths** — the bytecode JIT accelerates eligible Squirrel
   code, while typed kernels provide a predictable high-performance compute path.
 - **Static analysis** — `sqgicheck` catches definite Squirrel/GI mistakes without
   executing the application.
@@ -140,10 +140,12 @@ delivers:
 
 SQGI has two complementary high-performance execution paths.
 
-### LLVM JIT for ordinary Squirrel
+### Bytecode JIT for ordinary Squirrel
 
-Eligible hot Squirrel functions and loops are compiled through LLVM. The JIT
-retains Squirrel's dynamic behavior with guards and interpreter fallback when an
+SQGI uses its handwritten JIT by default on x86-64 (including Windows) and
+Linux ARM64. LLVM remains available on those platforms and is the default on
+other supported desktop targets. The compiler turns eligible hot functions and
+loops into native code. The JIT retains Squirrel's dynamic behavior with guards and interpreter fallback when an
 optimization does not apply.
 
 Numeric loops, string and array algorithms, and repeated object operations run
@@ -231,7 +233,7 @@ Raw data and reproduction material:
 
 ### Build with LLVM
 
-The LLVM JIT and typed kernel compiler are included in the default build.
+The default desktop build includes the bytecode JIT and LLVM typed kernels.
 JIT execution is enabled without environment settings. Applications can use
 ordinary Squirrel, typed kernels, or both.
 
@@ -504,14 +506,16 @@ build type. Use `-DCMAKE_BUILD_TYPE=Debug` for debugging or
 Explicit build types are preserved. With multi-configuration generators, select
 the configuration when building: `cmake --build build --config Release`.
 
-Default CMake builds include the LLVM JIT and typed kernels, using LLVM 18
-headers and its matching library. JIT execution is enabled without environment
-settings. Set `SQGI_JIT=0` when running a script to use the interpreter for
-ordinary Squirrel; typed kernels remain available.
-Existing builds using `SQGI_BYTECODE_JIT_BACKEND=AUTO` on x86-64 or Linux
-AArch64 select a deprecated handwritten backend. Set
-`-DSQGI_BYTECODE_JIT_BACKEND=LLVM` to migrate or `-DSQ_ENABLE_JIT=OFF` for
-interpreted bytecode.
+Fresh desktop builds select the handwritten bytecode JIT on x86-64 and Linux
+ARM64. Typed kernels still use LLVM 18. Install its development headers and
+matching library for the default build.
+
+CMake preserves an existing backend choice. To switch a build directory to
+the handwritten JIT on a supported target, run
+`cmake -S . -B build -DSQGI_BYTECODE_JIT_BACKEND=AUTO` and rebuild.
+Use `-DSQGI_BYTECODE_JIT_BACKEND=LLVM` to select the LLVM bytecode JIT.
+Set `SQGI_JIT=0` to interpret a single run or configure
+`-DSQ_ENABLE_JIT=OFF` to omit the bytecode JIT. Both leave typed kernels available.
 
 Install system-wide:
 
@@ -706,7 +710,7 @@ src/
 GObject Introspection metadata and libffi closures provide broad access to native
 libraries without a generated binding layer for each API.
 
-LLVM accelerates eligible Squirrel code and compiles typed kernels. The
+The bytecode JIT accelerates eligible Squirrel code. LLVM compiles typed kernels. The
 interpreter handles the remaining dynamic Squirrel code.
 
 ---

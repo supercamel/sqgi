@@ -61,7 +61,8 @@ File scanning stays within declared inputs and existing scanning semantics.
 Local schema-invalid input yields diagnostics while preserving authored data.
 
 **C-PKG-03 Runtime defaults:** runtime_recipe configure commands explicitly set
-JIT ON, kernels ON, bytecode backend LLVM, kernel backend LLVM. An explicit
+JIT ON, kernels ON and kernel backend LLVM. They select the handwritten bytecode
+JIT (AUTO) for x86-64 and Linux ARM64 and LLVM for other desktop targets. An explicit
 runtime.jit=false sets JIT OFF only. These options appear on reconfiguration too.
 Expose requested runtime settings separately from verified binary/build metadata.
 Existing runtime metadata cannot be inferred solely from source defaults.

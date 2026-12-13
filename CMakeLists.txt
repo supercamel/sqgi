@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(sqgi VERSION 0.3.13 LANGUAGES C CXX)
+project(sqgi VERSION 0.3.14 LANGUAGES C CXX)
 set(SQGI_VERSION "${PROJECT_VERSION}")
 
 # Single-configuration generators otherwise silently build without optimisation.
@@ -82,8 +82,7 @@ endif()
 
 # ── Squirrel bytecode JIT and typed kernels ───────────────────────────────────
 #
-# LLVM powers the default JIT and typed kernel compiler. Explicitly disabling
-# the bytecode JIT leaves ordinary Squirrel execution to the interpreter.
+# Bytecode and typed kernels select their compilers independently.
 option(SQ_ENABLE_JIT "Build experimental Squirrel bytecode JIT support" ${SQGI_COMPILER_FEATURES_DEFAULT})
 option(SQGI_THREADED_DISPATCH "Use experimental GCC/Clang threaded interpreter dispatch" OFF)
 option(SQGI_ENABLE_KERNELS "Build experimental typed kernel compiler" ${SQGI_COMPILER_FEATURES_DEFAULT})
@@ -93,7 +92,21 @@ if(ANDROID AND (SQ_ENABLE_JIT OR SQGI_ENABLE_KERNELS) AND NOT SQGI_ANDROID_EXPER
 endif()
 set(SQGI_KERNEL_BACKEND "LLVM" CACHE STRING "Kernel compiler backend: LLVM or NATIVE")
 set_property(CACHE SQGI_KERNEL_BACKEND PROPERTY STRINGS LLVM NATIVE)
-set(SQGI_BYTECODE_JIT_BACKEND "LLVM" CACHE STRING "Bytecode compiler: LLVM (default) or AUTO (deprecated handwritten backends)")
+# Use the target architecture even when configuring a cross build. Keep an
+# explicit cache selection, including LLVM in an existing build directory.
+set(SQGI_HANDWRITTEN_BACKEND none)
+if((UNIX OR WIN32) AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|amd64)$")
+    set(SQGI_HANDWRITTEN_BACKEND x64)
+elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(aarch64|arm64|ARM64)$")
+    set(SQGI_HANDWRITTEN_BACKEND aarch64)
+endif()
+set(SQGI_DEFAULT_BYTECODE_JIT LLVM)
+if(NOT ANDROID AND CMAKE_SIZEOF_VOID_P EQUAL 8 AND
+   NOT SQGI_HANDWRITTEN_BACKEND STREQUAL "none")
+    set(SQGI_DEFAULT_BYTECODE_JIT AUTO)
+endif()
+set(SQGI_BYTECODE_JIT_BACKEND "${SQGI_DEFAULT_BYTECODE_JIT}" CACHE STRING
+    "Bytecode compiler: AUTO (handwritten backend if available) or LLVM")
 set_property(CACHE SQGI_BYTECODE_JIT_BACKEND PROPERTY STRINGS AUTO LLVM)
 if(NOT SQGI_BYTECODE_JIT_BACKEND MATCHES "^(AUTO|LLVM)$")
     message(FATAL_ERROR "SQGI_BYTECODE_JIT_BACKEND must be AUTO or LLVM")
@@ -106,17 +119,9 @@ if(SQ_ENABLE_JIT AND SQGI_BYTECODE_JIT_BACKEND STREQUAL "LLVM")
     endif()
     set(SQGI_HAS_NATIVE_JIT ON)
     set(SQGI_JIT_BACKEND llvm)
-elseif(SQ_ENABLE_JIT AND (UNIX OR WIN32) AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|amd64)$")
+elseif(SQ_ENABLE_JIT AND NOT SQGI_HANDWRITTEN_BACKEND STREQUAL "none")
     set(SQGI_HAS_NATIVE_JIT ON)
-    set(SQGI_JIT_BACKEND x64)
-elseif(SQ_ENABLE_JIT AND CMAKE_SYSTEM_NAME STREQUAL "Linux" AND
-    CMAKE_SYSTEM_PROCESSOR MATCHES "^(aarch64|arm64|ARM64)$")
-    set(SQGI_HAS_NATIVE_JIT ON)
-    set(SQGI_JIT_BACKEND aarch64)
-endif()
-if(SQGI_JIT_BACKEND MATCHES "^(x64|aarch64)$")
-    message(DEPRECATION "The handwritten ${SQGI_JIT_BACKEND} bytecode JIT is deprecated. "
-        "Select SQGI_BYTECODE_JIT_BACKEND=LLVM to migrate, or SQ_ENABLE_JIT=OFF to use the interpreter.")
+    set(SQGI_JIT_BACKEND ${SQGI_HANDWRITTEN_BACKEND})
 endif()
 if(SQ_ENABLE_JIT)
     message(STATUS "SQGI: experimental Squirrel bytecode JIT enabled")

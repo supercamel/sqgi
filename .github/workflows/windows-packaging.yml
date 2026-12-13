@@ -31,7 +31,7 @@ jobs:
           python3 tools/sqgipkg_tests/test_ooblerg.py
           python3 tools/sqgipkg_tests/test_native_sdk.py
           python3 test/test_wine_tools.py
-      - name: Cross-build SQGI with LLVM and kernels
+      - name: Cross-build SQGI with the default x64 JIT and LLVM kernels
         run: |
           cmake -S . -B build-cross -G Ninja -DCMAKE_BUILD_TYPE=Release \
             -DCMAKE_TOOLCHAIN_FILE=tools/mingw/toolchain_mingw64.cmake \
@@ -40,7 +40,7 @@ jobs:
             -DSQGI_LLVM_LIBRARY="$RUNNER_TEMP/ooblerg/mingw64/lib/LLVM-C.lib" \
             -DCMAKE_CROSSCOMPILING_EMULATOR="$GITHUB_WORKSPACE/tools/run_wine_test.py"
           cmake --build build-cross --parallel 4
-      - name: Run Windows LLVM regressions under Wine
+      - name: Run Windows x64 JIT and kernel regressions under Wine
         shell: xvfb-run -a bash --noprofile --norc -e -o pipefail {0}
         run: |
           export WINEPREFIX="$RUNNER_TEMP/sqgi-wine" WINEDEBUG=-all
@@ -52,6 +52,9 @@ jobs:
           wineboot -u
           export WINEPATH="Z:$RUNNER_TEMP/ooblerg/mingw64/bin;Z:$GITHUB_WORKSPACE/build-cross"
           export GI_TYPELIB_PATH="Z:$RUNNER_TEMP/ooblerg/mingw64/lib/girepository-1.0"
+          grep -Fx 'SQGI_BYTECODE_JIT_BACKEND:STRING=AUTO' build-cross/CMakeCache.txt
+          grep -Fx 'SQGI_KERNEL_BACKEND:STRING=LLVM' build-cross/CMakeCache.txt
+          ctest --test-dir build-cross -N -R '^sqgi_test_jit_method_traces$' | grep -F 'Total Tests: 1'
           ctest --test-dir build-cross -L 'jit|kernel' -E kernel_packaging --output-on-failure --timeout 60 --no-tests=error --parallel 2 --output-junit "$GITHUB_WORKSPACE/build-cross/wine-tests.xml" || {
             python3 tools/report_ci_failure.py build-cross/wine-tests.xml
             exit 1
@@ -61,7 +64,7 @@ jobs:
             exit 1
           }
           # GDK imports and Wine process shutdown failed intermittently.
-          ctest --test-dir build-cross -R '^(sqgi_test_cairo_pixels|sqgi_demo_kernel_typed_objects|sqgi_test_cpp_sqjit_virtual_array)$' --repeat until-fail:30 --parallel 2 --output-on-failure --no-tests=error --output-junit "$GITHUB_WORKSPACE/build-cross/runtime-repeat-tests.xml" || {
+          ctest --test-dir build-cross -R '^(sqgi_test_cairo_pixels|sqgi_demo_kernel_typed_objects|sqgi_test_cpp_sqjit_virtual_array|sqgi_test_cpp_sqjit_record_loop)$' --repeat until-fail:30 --parallel 2 --output-on-failure --no-tests=error --output-junit "$GITHUB_WORKSPACE/build-cross/runtime-repeat-tests.xml" || {
             python3 tools/report_ci_failure.py build-cross/runtime-repeat-tests.xml
             exit 1
           }
@@ -108,7 +111,7 @@ jobs:
           'C:\Program Files (x86)\NSIS' | Out-File -FilePath $env:GITHUB_PATH -Append
       - name: Build fast packaging preflight
         run: |
-          # Catch path/schema/fixture failures before the default LLVM build.
+          # Catch path/schema/fixture failures before the full build.
           # This interpreter build does not replace default-build tests.
           cmake -S . -B build-preflight -G Ninja -DCMAKE_BUILD_TYPE=Release -DSQ_ENABLE_JIT=OFF -DSQGI_ENABLE_KERNELS=OFF 2>&1 | Tee-Object -FilePath preflight-configure.log
           if ($LASTEXITCODE) { python tools/report_ci_failure.py preflight-configure.log; exit 1 }
@@ -135,23 +138,26 @@ jobs:
           if ($LASTEXITCODE) { python tools/report_ci_failure.py build.log; exit 1 }
           cmake --install build
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-      - name: LLVM JIT and typed kernel regressions
+      - name: Default x64 JIT and LLVM kernel regressions
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: |
           # Verify the defaults too: do not let a backend being disabled make
           # its tests disappear while CI remains green.
           $cache = Get-Content build/CMakeCache.txt
-          foreach ($setting in @('SQ_ENABLE_JIT:BOOL=ON', 'SQGI_BYTECODE_JIT_BACKEND:STRING=LLVM', 'SQGI_ENABLE_KERNELS:BOOL=ON', 'SQGI_KERNEL_BACKEND:STRING=LLVM')) {
+          foreach ($setting in @('SQ_ENABLE_JIT:BOOL=ON', 'SQGI_BYTECODE_JIT_BACKEND:STRING=AUTO', 'SQGI_ENABLE_KERNELS:BOOL=ON', 'SQGI_KERNEL_BACKEND:STRING=LLVM')) {
             if ($cache -notcontains $setting) { throw "Required default build setting missing: $setting" }
           }
+          if (-not (Select-String -Path configure.log -SimpleMatch 'native Squirrel JIT backend x64 enabled' -Quiet)) {
+            throw 'The default Windows build did not select the x64 backend'
+          }
           # The packaging contract is exercised separately below.
-          ctest --test-dir build -L 'jit|kernel' -E kernel_packaging --output-on-failure --timeout 30 --no-tests=error --output-log build/llvm-tests.log --output-junit "$env:GITHUB_WORKSPACE/build/llvm-tests.xml"
+          ctest --test-dir build -L 'jit|kernel' -E kernel_packaging --output-on-failure --timeout 30 --no-tests=error --output-log build/jit-tests.log --output-junit "$env:GITHUB_WORKSPACE/build/jit-tests.xml"
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-      - name: Repeated LLVM process lifecycle regressions
+      - name: Repeated JIT and kernel process lifecycle regressions
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: |
           # The COFF allocation failure was intermittent across fresh processes.
-          ctest --test-dir build -R '^(sqgi_test_jit_perf_correctness_runtime|sqgi_demo_kernel_matrix_recurrence)$' --repeat until-fail:30 --output-on-failure --timeout 30 --no-tests=error --output-log build/llvm-repeat-tests.log
+          ctest --test-dir build -R '^(sqgi_test_jit_perf_correctness_runtime|sqgi_demo_kernel_matrix_recurrence|sqgi_test_cpp_sqjit_record_loop)$' --repeat until-fail:30 --output-on-failure --timeout 30 --no-tests=error --output-log build/jit-repeat-tests.log
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - name: Cairo, callback and checker regressions
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
@@ -178,6 +184,15 @@ jobs:
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: |
           python tools/sqgipkg_tests/test_windows_native.py 'C:/sqgipkg test/bin/sqgipkg.exe' $env:SQGI_TEST_OOBLERG_CACHE 2>&1 | Tee-Object -FilePath build/native-packaging-tests.log
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Explicit LLVM bytecode backend
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: |
+          cmake -S . -B build-llvm -G Ninja -DCMAKE_BUILD_TYPE=Release -DSQGI_BYTECODE_JIT_BACKEND=LLVM "-DSQGI_LLVM_INCLUDE_DIR=$env:SQGI_TEST_OOBLERG_PREFIX/include" "-DSQGI_LLVM_LIBRARY=$env:SQGI_TEST_OOBLERG_PREFIX/lib/LLVM-C.lib"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cmake --build build-llvm --target sqgi_test_cpp_sqjit_llvm sqgi_test_cpp_sqjit_llvm_regressions
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          ctest --test-dir build-llvm -R '^sqgi_test_cpp_sqjit_llvm(_regressions(_no_ssa)?)?$' --output-on-failure --no-tests=error --output-junit "$env:GITHUB_WORKSPACE/build/llvm-tests.xml"
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - name: Annotate test failures
         if: failure()

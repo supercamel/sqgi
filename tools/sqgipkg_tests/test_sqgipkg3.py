@@ -117,6 +117,31 @@ class SqgiPkg3Tests(unittest.TestCase):
         self.assertEqual(cfg["target"], "appimage")
         self.assertEqual(cfg["runtime"]["package"], "sqgi")
 
+    def test_source_runtime_compilers_follow_target(self):
+        (self.root / "main.nut").write_text('print("hello")\n')
+        manifest = {
+            "schema_version": 3,
+            "name": "Runtime",
+            "id": "org.example.runtime",
+            "entry": "main.nut",
+            "runtime": {"source": str(ROOT)},
+            "targets": {"linux": {"arches": ["x86_64", "aarch64"]}, "windows": {"format": "dir"}},
+        }
+        for platform, arch in (("linux", "x86_64"), ("linux", "aarch64"), ("windows", "x86_64")):
+            for enabled in (True, False):
+                with self.subTest(platform=platform, arch=arch, enabled=enabled):
+                    if not enabled:
+                        manifest["runtime"]["jit"] = False
+                    else:
+                        manifest["runtime"].pop("jit", None)
+                    (self.root / "sqgipkg.json").write_text(json.dumps(manifest))
+                    plan = json.loads(self.run3("explain", "--json", "--platform", platform, "--arch", arch))
+                    command = plan["configurations"][0]["runtime"]["commands"][0]
+                    self.assertIn("-DSQGI_BYTECODE_JIT_BACKEND=AUTO", command)
+                    self.assertIn("-DSQ_ENABLE_JIT=" + ("ON" if enabled else "OFF"), command)
+                    self.assertIn("-DSQGI_ENABLE_KERNELS=ON", command)
+                    self.assertIn("-DSQGI_KERNEL_BACKEND=LLVM", command)
+
     def test_single_target_auto_selects_platform(self):
         (self.root / "main.nut").write_text('print("win\\n")\n')
         (self.root / "sqgipkg.json").write_text(json.dumps({

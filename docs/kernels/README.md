@@ -8,9 +8,9 @@ module can be used.
 
 ## Build and run
 
-Typed kernels and the LLVM bytecode JIT are enabled in the default SQGI build.
-Both require LLVM 18 development headers and a matching library when building
-SQGI. On Ubuntu 24.04, install `llvm-18-dev` along with the normal
+The default desktop build enables typed kernels and the bytecode JIT.
+Typed kernels require LLVM 18 development headers and a matching library
+even when the bytecode JIT uses a handwritten backend. On Ubuntu 24.04, install `llvm-18-dev` along with the normal
 [build dependencies](../index.md#build-from-source-on-linux).
 
 ```sh
@@ -22,9 +22,10 @@ build/sqgi demo/kernels/geometry.nut
 For LLVM outside the normal search paths, set `LLVM_ROOT`, or set
 `SQGI_LLVM_INCLUDE_DIR` and `SQGI_LLVM_LIBRARY` explicitly.
 
-LLVM is the default bytecode JIT. The handwritten x86-64 and AArch64 bytecode
-backends selected by `-DSQGI_BYTECODE_JIT_BACKEND=AUTO` are deprecated. Existing
-builds can migrate by setting `-DSQGI_BYTECODE_JIT_BACKEND=LLVM`.
+Fresh desktop builds on x86-64 and Linux ARM64 use the handwritten bytecode
+JIT. Reconfigure an existing build with `-DSQGI_BYTECODE_JIT_BACKEND=AUTO`
+to select it, or choose `-DSQGI_BYTECODE_JIT_BACKEND=LLVM` for LLVM bytecode
+compilation. The typed kernel backend is independent of this setting.
 
 For an LLVM-free build with interpreted bytecode, select `-DSQ_ENABLE_JIT=OFF`
 and `-DSQGI_KERNEL_BACKEND=NATIVE`. The NATIVE kernel backend supports x86-64

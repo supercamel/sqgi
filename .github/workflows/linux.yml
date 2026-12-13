@@ -94,10 +94,17 @@ jobs:
         run: |
           cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DPython3_EXECUTABLE=/usr/bin/python3
           cmake --build build --parallel 4
+      - name: Check the default x64 JIT and LLVM kernel selection
+        run: |
+          grep -Fx 'SQGI_BYTECODE_JIT_BACKEND:STRING=AUTO' build/CMakeCache.txt
+          grep -Fx 'SQGI_KERNEL_BACKEND:STRING=LLVM' build/CMakeCache.txt
+          ctest --test-dir build -N -R '^sqgi_test_jit_method_traces$' | grep -F 'Total Tests: 1'
+          ctest --test-dir build -L '^jit$' --parallel 2 \
+            --no-tests=error --output-on-failure --output-junit "$GITHUB_WORKSPACE/build/jit-tests.xml"
       - name: Check Android tooling and shared packaging contracts
         run: |
           ctest --test-dir build --output-on-failure --no-tests=error \
-            -R '^sqgi_test_(sqgipkg_android|android_setup|sqgipkg_ergonomics|bytecode_packaging|cpp_sqoptimizer|system_module|manifest_contracts|manifest_delivery)$' \
+            -R '^sqgi_test_(sqgipkg3|sqgipkg_android|android_setup|sqgipkg_ergonomics|bytecode_packaging|cpp_sqoptimizer|system_module|manifest_contracts|manifest_delivery)$' \
             --output-junit "$GITHUB_WORKSPACE/build/host-tools-tests.xml" || {
               python3 tools/report_ci_failure.py build/host-tools-tests.xml
               exit 1

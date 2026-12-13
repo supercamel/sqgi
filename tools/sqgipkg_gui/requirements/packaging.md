@@ -9,7 +9,7 @@ Parent: [product requirements](README.md). Derived contract: [packaging](../cont
 | R-PKG-03 | Inspection is local and does not execute application/hooks or fetch/build. Unsaved preview uses the manifest's base directory. |
 | R-PKG-04 | Plans show selected targets, entrypoints, runtime source, packages, native build commands, outputs, and available file inclusion evidence. Plans are labelled as resolution, separately from validation. Declared feature flags are not presented as proof of detected imports. Unresolved/generated content and unavailable provenance are identified honestly. |
 | R-PKG-05 | Linux supports AppImage, Windows and Android APK/App Bundle outputs; Windows supports native Windows outputs. Sysroot targets are documented as advanced CLI operations. Reserved appdir/tarball targets are not build choices. |
-| R-PKG-06 | Standard desktop runtime recipes explicitly configure LLVM JIT and typed kernels even with an existing CMake cache. Android uses its pinned GNOME/SQGI SDK with JIT and typed kernels disabled. An authored runtime.jit override is preserved as an explicit exception. |
+| R-PKG-06 | Standard desktop runtime recipes explicitly configure the platform bytecode JIT and LLVM typed kernels even with an existing CMake cache. Android uses its pinned GNOME/SQGI SDK with JIT and typed kernels disabled. An authored runtime.jit override is preserved as an explicit exception. |
 | R-PKG-07 | Runtime diagnostics distinguish the GUI's runtime from the packaged runtime. Missing required dependencies or nonstandard existing runtimes are identified without assuming binary capabilities from source defaults. |
 | R-PKG-08 | Per-run flags, cache operations, locks and smoke tests stay out of the manifest unless the CLI already defines a corresponding field. |
 | R-PKG-09 | Legacy manifests retain their accepted semantics. Strict version-2 errors do not cause unknown fields to be deleted. |
@@ -52,7 +52,7 @@ Squirrel applications without GTK/media feature declarations. Preserve explicit
 manifest/CLI package-download overrides and existing legacy behavior.
 
 R-PKG-06/R-PKG-07 Linux source-runtime preparation includes the LLVM 18
-development dependency required by the default JIT and typed kernels, even
+development dependency required by the default typed kernel compiler, even
 when JIT is explicitly disabled. Compilation must use headers and libraries
 from the selected private sysroot, including when its architecture matches the
 host. A previous CMake cache must not silently reuse host LLVM paths.

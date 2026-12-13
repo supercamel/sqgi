@@ -291,8 +291,10 @@ class SqgiPkgRecipes extends Base.SqgiPkgScripts {
 
     function runtime_project(opts) {
         // C-PKG-03: configure the standard runtime even in a stale build cache.
+        local handwritten = opts.target.starts_with("win-") || (opts.target == "appimage" &&
+            (opts.appimage_arch == "x86_64" || opts.appimage_arch == "aarch64"))
         local options = { SQ_ENABLE_JIT = opts.runtime_jit ? "ON" : "OFF",
-            SQGI_ENABLE_KERNELS = "ON", SQGI_BYTECODE_JIT_BACKEND = "LLVM",
+            SQGI_ENABLE_KERNELS = "ON", SQGI_BYTECODE_JIT_BACKEND = handwritten ? "AUTO" : "LLVM",
             SQGI_KERNEL_BACKEND = "LLVM" }
         if (opts.target.starts_with("win-")) {
             options.SQGI_WINDOWS_GUI <- this.windows_gui_cmake_value(opts)

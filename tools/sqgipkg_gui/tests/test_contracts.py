@@ -100,7 +100,8 @@ class Contracts(unittest.TestCase):
     def test_runtime_defaults_and_overrides(self):
         plan = self.inspect()['configurations'][0]
         command = plan['runtime']['commands'][0]
-        for flag in ['-DSQ_ENABLE_JIT=ON', '-DSQGI_ENABLE_KERNELS=ON', '-DSQGI_BYTECODE_JIT_BACKEND=LLVM', '-DSQGI_KERNEL_BACKEND=LLVM']:
+        for flag in ['-DSQ_ENABLE_JIT=ON', '-DSQGI_ENABLE_KERNELS=ON',
+                     '-DSQGI_BYTECODE_JIT_BACKEND=AUTO', '-DSQGI_KERNEL_BACKEND=LLVM']:
             self.assertIn(flag, command)
         self.value['runtime']['jit'] = False
         command = self.inspect(stdin=True)['configurations'][0]['runtime']['commands'][0]

@@ -49,7 +49,7 @@ on Linux.
 
 ## Run
 
-Build SQGI normally (LLVM JIT and typed kernels are enabled by default), then:
+Build SQGI normally (the bytecode JIT and LLVM typed kernels are enabled by default), then:
 
 ```sh
 tools/sqgipkg-gui [path/to/sqgipkg.json]
