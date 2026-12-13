@@ -652,6 +652,33 @@ void check_links(SQVM *vm)
     auto &inc = _instance(a)->_class->_methods[0].val;
     SQObjectPtr saved = inc;
     inc = _instance(other)->_class->_methods[0].val; miss(); inc = saved;
+    // The first call prepares left.update. An unrelated class owning
+    // its cache could be destroyed when the method is rebound.
+    SQMemberCache *site = nullptr;
+    for(SQInteger ip = loop.header; ip < loop.exit && !site; ++ip)
+        if(p->_instructions[ip].op == _OP_PREPCALLK)
+            site = p->MemberCacheAt(ip);
+    if(!site) {
+        CHECK(false);
+        vm->LeaveFrame();
+        return;
+    }
+    auto *foreign = _instance(other)->_class;
+    auto *old = _instance(a)->_class;
+    auto *target = _instance(left)->_class;
+    site->SetOwner(foreign);
+    site->_kind = SQ_MEMBER_CACHE_INSTANCE_METHOD;
+    site->_index = 0;
+    miss();
+    CHECK(sq_type(site->_owner) == OT_CLASS && _class(site->_owner) == foreign);
+    // Both classes below are held by checked live instances. A separate
+    // late miss must leave the cache intact until all checks have passed.
+    site->SetOwner(old);
+    auto refs = old->_uiRef;
+    s[p->_stacksize] = SQInteger(11);
+    miss();
+    CHECK(sq_type(site->_owner) == OT_CLASS && _class(site->_owner) == old && old->_uiRef == refs);
+    s[p->_stacksize].Null();
     b = a;
     SQInteger next = loop.header, expected = 19, value = 11;
     for(SQInteger i = 3; i < 12; ++i) {
@@ -661,6 +688,9 @@ void check_links(SQVM *vm)
     CHECK(fn(s,&next,_closure(drive)) == SQ_JIT_NATIVE_RETURNED);
     CHECK(next == loop.exit && _integer(s[4]) == expected && _integer(s[5]) == 12);
     CHECK(field(a,0) == value && field(original,0) == 23);
+    CHECK(sq_type(site->_owner) == OT_CLASS && _class(site->_owner) == target);
+    CHECK(site->_kind == SQ_MEMBER_CACHE_INSTANCE_METHOD && site->_index == 1);
+    CHECK(old->_uiRef + 1 == refs);
     CHECK(sq_type(s[9]) == OT_CLOSURE && _closure(s[9]) == _closure(inc));
     CHECK(sq_type(vm->temp_reg) == OT_BOOL && !_integer(vm->temp_reg));
     vm->LeaveFrame();

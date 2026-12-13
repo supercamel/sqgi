@@ -147,3 +147,25 @@ function wide_values(counter, n) {
     return total
 }
 print(format("VALUE wide %d\n", wide_values(WideCounter(), 4099)))
+
+// Replace a newly created instance with a null field. Both branches join
+// at a read of the same local, including when it was itself the receiver.
+class Ticket {
+    number = 0
+    next = null
+    constructor(i) { this.number = i }
+    function issue(i) {
+        local item = Ticket(i)
+        if ((i & 3) == 1) item = this.next
+        if ((i & 3) == 2) item = item.next
+        return item == null ? 10 : item.number
+    }
+}
+function issue_tickets(book, n) {
+    local total = 0
+    for (local i = 0; i < n; ++i) total += book.issue(i)
+    return total
+}
+local book = Ticket(-1)
+foreach (n in [64, 4099, 17])
+    print(format("VALUE tickets %d %d\n", n, issue_tickets(book, n)))

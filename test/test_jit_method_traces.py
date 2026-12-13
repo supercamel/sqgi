@@ -158,8 +158,8 @@ def main(command):
     if command[0] != "--llvm-graphs":
         graphs = ["alternating_readings", "conditional_reads", "join_field", "join_alias", "wide_values"]
         if not is_arm:
-            graphs.append("bill_items")
-        compare(runner, fixtures / "graph_updates.nut", [], 9, graphs=graphs)
+            graphs.extend(["bill_items", "issue_tickets"])
+        compare(runner, fixtures / "graph_updates.nut", [], 12, graphs=graphs)
         for threshold in (1, 1000):
             compare(runner, fixtures / "graph_links.nut", [], 16,
                     graphs=["read_links", "write_links"], threshold=threshold)
@@ -191,7 +191,7 @@ def main(command):
         # Compiling the caller before the constructor has full feedback can
         # force a side exit in the middle of an inlined constructor.
         for fixture, rows in (("graph_loops", 16), ("graph_bindings", 12), ("graph_values", 8), ("graph_links", 16),
-                              ("graph_updates", 9), ("graph_floats", 91), ("method_updates", 32)):
+                              ("graph_updates", 12), ("graph_floats", 91), ("method_updates", 32)):
             source = fixtures / f"{fixture}.nut"
             expected = run(command[1:], source, 0, 0, (), rows)
             for ir in (0, 1):

@@ -839,9 +839,19 @@ struct RecordLoop {
             }
             cell(x.id) = (SQInteger)(intptr_t)x.addresses.data();
         }
-        for(auto &c : caches)
-            if(sq_type(c.site->_owner) != OT_NULL &&
-               (sq_type(c.site->_owner) != OT_CLASS || _class(c.site->_owner) != c.cls)) return false;
+        for(const auto &c : caches) {
+            const auto &owner = c.site->_owner;
+            if(sq_type(owner) == OT_NULL) continue;
+            if(sq_type(owner) != OT_CLASS) return false;
+            auto *prior = _class(owner);
+            if(prior == c.cls) continue;
+            // A nested call may leave a different receiver class at a
+            // shared bytecode site. Only evict it if a checked, unindexed
+            // instance retains the class independently of the cache.
+            if(std::none_of(sources.begin(), sources.end(), [prior](const Source &src) {
+                return src.cls == prior && src.elements.empty();
+            })) return false;
+        }
         // Do not suppress observable destruction while replacing the callee
         // window. All borrowed sources retain independent owners throughout.
         for(int i = root->_stacksize; i <= extent; ++i)

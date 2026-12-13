@@ -125,7 +125,10 @@ class BenchmarkKernels(unittest.TestCase):
     def test_links(self):
         self.compare('links')
 
-    def compare(self, group):
+    def test_dynamic_tree(self):
+        self.compare('core', 'oo_dynamic_ast')
+
+    def compare(self, group, only=None):
         if not SQGI:
             self.skipTest('run through CTest or set SQGI_BIN to exercise the VM')
         # Cross the JIT threshold, ring wraps, graph resets and a full pointer cycle.
@@ -137,11 +140,13 @@ class BenchmarkKernels(unittest.TestCase):
             sqgi_script = 'benchmarks/persistent/harnesses/sqgi_persistent_runner.nut'
             flags = []
         else:
-            cases = self.selection(group)
+            cases = self.selection(group, only)
             floats = FLOAT_KERNELS
             python_script = 'benchmarks/harnesses/python_runner.py'
             sqgi_script = 'test/test_jit_perf_correctness.nut'
             flags = [f'--kernel-set={group}']
+            if only:
+                flags.append(f'--case={only}')
         python = [sys.executable, python_script, str(n), '0', *flags]
         sqgi = [*SQGI, sqgi_script, '--bench', f'--iterations={n}', '--warmups=1', *flags]
         output = subprocess.check_output(python, cwd=ROOT, text=True)
@@ -150,7 +155,7 @@ class BenchmarkKernels(unittest.TestCase):
         modes = [('0', '0'), ('1', '0')]
         backend = os.environ.get('SQGI_TEST_JIT_BACKEND')
         if backend == 'x64' or (backend == 'aarch64' and group in (
-                'graphs', 'links', 'scalar', 'ranges', 'updates', 'buffers', 'handoffs', 'temporaries', 'captures')):
+                'core', 'graphs', 'links', 'scalar', 'ranges', 'updates', 'buffers', 'handoffs', 'temporaries', 'captures')):
             modes.append(('1', '1'))
         for jit, trace in modes:
             env = dict(os.environ, SQGI_JIT=jit, SQGI_JIT_THRESHOLD='1000', SQGI_JIT_TRACE=trace)
@@ -161,6 +166,11 @@ class BenchmarkKernels(unittest.TestCase):
             self.assertEqual(list(rows), list(cases))
             for name, row in rows.items():
                 with self.subTest(jit=jit, trace=trace, kernel=name):
+                    if trace == '1' and name == 'oo_dynamic_ast':
+                        loop = name + '_kernel'
+                        self.assertIn(f'record loop {loop} ', output)
+                        self.assertIn(f"executed native loop in proto '{loop}'", output)
+                        self.assertNotIn(f"backing off native loop in proto '{loop}'", output)
                     if trace == '1' and (group in ('records', 'indexed', 'trees', 'graphs', 'links', 'pools', 'ranges', 'updates') or
                                          (group == 'persistent' and name != 'persist_scene_graph')):
                         if group == 'persistent':

@@ -1334,8 +1334,10 @@ bool GraphLoop::lower() {
                     break;
                 }
                 if(!emitBytes({0x48, 0x8b, 0x80}) || !emitI32(foff + 8)) return false;
-                if(isOwnedSl(d) && ft.kind == GT_INST) {
-                    if(!emitIncRefRax(!ft.nullable)) return false;
+                if(isOwnedSl(d) && ft.isPtrVal()) {
+                    // A null field also replaces the owned value. A later
+                    // join reads the instance slot even on the null path.
+                    if(ft.kind == GT_INST && !emitIncRefRax(!ft.nullable)) return false;
                     if(!storeOwnedSlotFromRax(fslotInst(d), true)) return false;
                 } else {
                     if(!storeSlot(base + d, 0)) return false;
