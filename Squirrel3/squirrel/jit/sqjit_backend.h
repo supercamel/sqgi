@@ -161,6 +161,8 @@ SQJitCompileResult sqjit_backend_compile_proto(SQFunctionProto *proto, SQObjectP
 bool sqjit_x64_try_trace(SQFunctionProto *proto, SQObjectPtr *stack, SQClosure *closure, SQJitNative *native, SQInteger live);
 bool sqjit_x64_try_arena(SQFunctionProto *proto, SQObjectPtr *stack, SQClosure *closure,
     SQJitNative *native);
+#elif SQJIT_HAS_EXTERNAL_NATIVE
+bool sqjit_a64_arena_candidate(SQFunctionProto *proto, SQObjectPtr *stack);
 #endif
 bool sqjit_backend_loop_find_region(SQFunctionProto *proto, SQInteger header_ip,
     SQInteger *start_ip, SQInteger *end_ip, SQInteger *exit_ip);

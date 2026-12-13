@@ -10,7 +10,8 @@
     "keys114": ["core", "extended", "steps", "records", "indexed", "trees", "graphs", "pools", "keys"],
     "cycles116": ["core", "extended", "steps", "records", "indexed", "trees", "graphs", "pools", "keys", "cycles"],
     "ranges118": ["core", "extended", "steps", "records", "indexed", "trees", "graphs", "pools", "keys", "cycles", "ranges"],
-    "scalar120": ["core", "extended", "steps", "records", "indexed", "trees", "graphs", "pools", "keys", "cycles", "ranges", "scalar"]
+    "scalar120": ["core", "extended", "steps", "records", "indexed", "trees", "graphs", "pools", "keys", "cycles", "ranges", "scalar"],
+    "updates122": ["core", "extended", "steps", "records", "indexed", "trees", "graphs", "pools", "keys", "cycles", "ranges", "scalar", "updates"]
   },
   "cases": [
     {
@@ -1059,6 +1060,24 @@
       "scale": 1,
       "check_n": 4099,
       "expected": 1424131,
+      "epsilon": 0,
+      "float": false
+    },
+    {
+      "name": "rolling_power",
+      "group": "buffers",
+      "scale": 1,
+      "check_n": 4099,
+      "expected": 6892514.78125,
+      "epsilon": 1e-09,
+      "float": true
+    },
+    {
+      "name": "stack_fold",
+      "group": "buffers",
+      "scale": 1,
+      "check_n": 4099,
+      "expected": 308932155,
       "epsilon": 0,
       "float": false
     }

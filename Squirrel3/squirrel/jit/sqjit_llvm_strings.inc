@@ -991,6 +991,14 @@ enum StrValKind : uint8_t {
 };
 
 struct StrSlotInfo {
+    // Different owners meet at a control-flow join. Reusing any matching
+    // local buffer while that reference is live could overwrite its contents.
+    // Keep this distinct from -1 for borrowed parameters and container rows.
+    static constexpr SQInteger joined_owner = -2;
+    bool may_use_buffer(StrValKind type, SQInteger slot) const {
+        return kind == type && (aux == slot || aux == joined_owner);
+    }
+
     StrValKind kind;
     SQInteger aux;    // lit_arr id for VK_LIT_ARR, owner slot for VK_INT_ARR, StrMethodKind for VK_PREP
     SQInteger sub_id; // sub-callee index for VK_PREP with SM_SUB_CALL
@@ -1198,8 +1206,8 @@ static bool analyze_local_strings(SQFunctionProto *p, SQObjectPtr *stack,
         if(a.kind == VK_NONE) return b;
         if(b.kind == VK_NONE) return a;
         if(a == b) return a;
-        if(a.kind == VK_INT_ARR && b.kind == VK_INT_ARR) return {VK_INT_ARR, -1, -1};
-        if(a.kind == VK_INT_ARR_2D && b.kind == VK_INT_ARR_2D) return {VK_INT_ARR_2D, -1, -1};
+        if(a.kind == b.kind && (a.kind == VK_INT_ARR || a.kind == VK_INT_ARR_2D))
+            return {a.kind, StrSlotInfo::joined_owner, -1};
         // Only find results and the VM's foreach cursor reserve -1 for null.
         // An arbitrary integer reaching this join could itself equal -1.
         if((a.kind == VK_OPT_INT && b.kind == VK_NULL) || (a.kind == VK_NULL && b.kind == VK_OPT_INT) ||
@@ -1318,7 +1326,7 @@ static bool analyze_local_strings(SQFunctionProto *p, SQObjectPtr *stack,
                 // Disallow reinitializing a local int array slot while another live slot aliases it.
                 for(SQInteger r = 0; r < p->_stacksize; ++r) {
                     if(r != i._arg0 && analysis.live_in[ip].test(r) &&
-                       in[r].kind == VK_INT_ARR && in[r].aux == i._arg0) return false;
+                       in[r].may_use_buffer(VK_INT_ARR, i._arg0)) return false;
                 }
                 out[i._arg0] = {VK_INT_ARR, i._arg0, -1};
             } else if(newobj_kind[ip] >= 3 && newobj_kind[ip] <= 5) {
@@ -1694,7 +1702,7 @@ static bool analyze_local_strings(SQFunctionProto *p, SQObjectPtr *stack,
                     SQInteger dst_reg = (i._arg0 != 255) ? i._arg0 : base;
                     for(SQInteger r = 0; r < p->_stacksize; ++r) {
                         if(r != dst_reg && analysis.live_in[ip].test(r) &&
-                           in[r].kind == VK_INT_ARR && in[r].aux == dst_reg) return false;
+                           in[r].may_use_buffer(VK_INT_ARR, dst_reg)) return false;
                     }
                     res = {VK_INT_ARR, dst_reg, -1};
                 }
@@ -1715,14 +1723,14 @@ static bool analyze_local_strings(SQFunctionProto *p, SQObjectPtr *stack,
                 if(nargs == 3 && in[base + 2].kind == VK_NULL) {
                     for(SQInteger r = 0; r < p->_stacksize; ++r) {
                         if(r != dst_reg && analysis.live_in[ip].test(r) &&
-                           in[r].kind == VK_INT_ARR_2D && in[r].aux == dst_reg) return false;
+                           in[r].may_use_buffer(VK_INT_ARR_2D, dst_reg)) return false;
                     }
                     res = {VK_INT_ARR_2D, dst_reg, -1};
                 } else {
                     if(nargs == 3 && !is_int_like(in[base + 2].kind)) return false;
                     for(SQInteger r = 0; r < p->_stacksize; ++r) {
                         if(r != dst_reg && analysis.live_in[ip].test(r) &&
-                           in[r].kind == VK_INT_ARR && in[r].aux == dst_reg) return false;
+                           in[r].may_use_buffer(VK_INT_ARR, dst_reg)) return false;
                     }
                     res = {VK_INT_ARR, dst_reg, -1};
                 }

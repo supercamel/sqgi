@@ -1,12 +1,13 @@
 # SQGI Cross-Runtime Benchmarks
 
-The suite compares SQGI with Node.js, GJS, Python, and an optimized C++ baseline. The default run includes **122 kernels**. The original 76 keep their source, order, scales, and correctness checks.
+The suite compares SQGI with Node.js, GJS, Python, and an optimized C++ baseline. The default run includes **124 kernels**. The original 76 keep their source, order, scales, and correctness checks.
 
 ## Choosing a workload
 
 | Flag | Cases | When to use it |
 |---|---:|---|
-| `--kernel-set all` | 122 | Default for new comparisons |
+| `--kernel-set all` | 124 | Default for new comparisons |
+| `--kernel-set updates122` | 122 | Repeat the comparison through the two method updates |
 | `--kernel-set scalar120` | 120 | Repeat the comparison through the two scalar math workloads |
 | `--kernel-set ranges118` | 118 | Repeat the comparison through the two range and distance workloads |
 | `--kernel-set cycles116` | 116 | Repeat the comparison through the two periodic workloads |
@@ -31,6 +32,7 @@ The suite compares SQGI with Node.js, GJS, Python, and an optimized C++ baseline
 | `--kernel-set ranges` | 2 | Track running extrema and distances across changing object state |
 | `--kernel-set scalar` | 2 | Compute interval bounds and mix two channels with a varying phase |
 | `--kernel-set updates` | 2 | Update a floating-point field and transfer balances between indexed objects |
+| `--kernel-set buffers` | 2 | Overwrite a ring of doubles and grow and drain an aliased stack |
 
 All four Python comparison and warmup drivers accept this option for the kernel suite. Direct language runners use `--kernel-set=core` or `--kernel-set=extended`. Combine a set with `--case` to select one member in drivers that support single cases. An empty selection is an error.
 
@@ -43,6 +45,15 @@ python3 tools/run_sqgi_node_benchmarks.py --sqgi build-x64/sqgi \
 ```
 
 The warmed comparison drivers report each group separately in `summary`. They divide the median SQGI time per kernel by the reference median, then take an equal-weight geometric mean. For two SQGI builds the numerator is the candidate. Lower ratios are better. Wins count ratios below 1 and exclude ties. A group measured alone can differ from the same group in a full run because process history affects compilation and allocation. Compare like settings and check individual kernels as well as the mean.
+
+## Private buffers
+
+| Case | What the checksum tests |
+|---|---|
+| [`rolling_power`](cases/rolling_power/rolling_power.nut) | Maintain the sum of squared samples over a moving window of 128 entries. Subtract the old value before overwriting it. Weight each intermediate sum and include the final sum. |
+| [`stack_fold`](cases/stack_fold/stack_fold.nut) | Append integer samples to a stack and check its length through another reference. Drain variable-size batches in reverse order, including the final partial batch. Each pop contributes to an order-sensitive checksum. |
+
+The [benchmark regression](../test/test_benchmark_kernels.py) checks the results against Python and requires native execution on both handwritten backends. The [array fixture](../test/cpp/array_arena.nut) compares aliases, changes in capacity, exceptional inputs and floating-point comparisons against the interpreter. See the [Orange Pi measurements](../docs/internals/jit-audit-2026-12-11.md#private-arrays-on-arm64) for the timed results.
 
 ## Method updates
 

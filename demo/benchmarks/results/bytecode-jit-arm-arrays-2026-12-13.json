@@ -1,0 +1,6688 @@
+{
+  "date": "2026-12-13",
+  "base_commit": "1bcef05",
+  "manifest_sha256": "bd4dcca7b85bc3315ff677e63b480deb04ebbcd990e1fb4e6da6100093b22bfd",
+  "method": "Each sample is microseconds per scaled iteration. Ratios are SQGI median time divided by other median time, weighted equally across cases. Lower is faster. All timed checksums and isolated traces matched the corresponding interpreter run, exact integers and 1e-10 absolute and relative tolerance for floats.",
+  "aarch64": {
+    "device": "Orange Pi 5 Pro, native Linux AArch64, ondemand governor",
+    "versions": {
+      "node": "v18.19.1",
+      "v8": "10.2.154.26-node.28",
+      "cpp": "GCC 13.3.0",
+      "cpp_flags": "-O3 -fno-fast-math -ffp-contract=off -march=native",
+      "python": "Python 3.12.3",
+      "gjs": "gjs 1.80.2"
+    },
+    "sha256": {
+      "sqgi": "6d67e8b4e80f479a243a35dfe9f740dfa5d47618312dc74fd772476d056fd3c8",
+      "sqgi_llvm": "6116d1a27cfbb0faef2b0e99c1e9530ee14cf728c1db7fade0f260a853aff89d",
+      "sqgi_baseline": "496741e174e39d9c90cab1c31ac737543f043818b54524e1dad8cc3d6cf07426",
+      "cpp": "a7fee27b17d9803c5cc03948084eab19456b5c5df2cc14c5f93f34666d24cda9"
+    },
+    "full": {
+      "runs": 3,
+      "iterations": 16384,
+      "warmups": 5,
+      "threshold": 1000,
+      "cpu": 7,
+      "order": "alternating pairs",
+      "cases": {
+        "direct_call": {
+          "iterations": 327680,
+          "interpreter": 901380,
+          "samples_us": {
+            "sqgi": [
+              0.028067,
+              0.028668,
+              0.028085
+            ],
+            "node": [
+              0.00708241,
+              0.007451797,
+              0.007727722
+            ]
+          },
+          "kernel_entry": false,
+          "array_entry": false,
+          "native_loop": true
+        },
+        "branch_call": {
+          "iterations": 327680,
+          "interpreter": 112544,
+          "samples_us": {
+            "sqgi": [
+              0.028333,
+              0.028845,
+              0.027365
+            ],
+            "node": [
+              0.004947095,
+              0.004965787,
+              0.004928403
+            ]
+          },
+          "kernel_entry": false,
+          "array_entry": false,
+          "native_loop": true
+        },
+        "float_call": {
+          "iterations": 327680,
+          "interpreter": 3.763779527559055,
+          "samples_us": {
+            "sqgi": [
+              0.013171,
+              0.013019,
+              0.013431
+            ],
+            "node": [
+              0.002690729,
+              0.002719214,
+              0.002709421
+            ]
+          },
+          "kernel_entry": false,
+          "array_entry": false,
+          "native_loop": true
+        },
+        "numeric_loop": {
+          "iterations": 327680,
+          "interpreter": 77260613,
+          "samples_us": {
+            "sqgi": [
+              0.016638,
+              0.016348,
+              0.016174
+            ],
+            "node": [
+              0.007612903,
+              0.007659186,
+              0.00758175
+            ]
+          },
+          "kernel_entry": false,
+          "array_entry": false,
+          "native_loop": true
+        },
+        "vector": {
+          "iterations": 16384,
+          "interpreter": 0.049488595117079454,
+          "samples_us": {
+            "sqgi": [
+              0.473328,
+              0.441833,
+              0.454102
+            ],
+            "node": [
+              0.575102051,
+              0.647537231,
+              0.599882019
+            ]
+          },
+          "kernel_entry": false,
+          "array_entry": false,
+          "native_loop": false
+        },
+        "dynamic_member": {
+          "iterations": 16384,
+          "interpreter": 1530314,
+          "samples_us": {
+            "sqgi": [
+              0.785217,
+              0.775391,
+              0.786987
+            ],
+            "node": [
+              0.111723511,
+              0.118595032,
+              0.112043945
+            ]
+          },
+          "kernel_entry": false,
+          "array_entry": false,
+          "native_loop": false
+        },
+        "dynamic_key_get_set": {
+          "iterations": 16384,
+          "interpreter": 18192120,
+          "samples_us": {
+            "sqgi": [
+              0.007324,
+              0.007202,
+              0.007324
+            ],
+            "node": [
+              0.064566772,
+              0.064744812,
+              0.064317566
+            ]
+          },
+          "kernel_entry": false,
+          "array_entry": false,
+          "native_loop": true
+        },
+        "object_member_write_fallback": {
+          "iterations": 16384,
+          "interpreter": 268832,
+          "samples_us": {
+            "sqgi": [
+              0.479797,
+              0.47998,
+              0.479065
+            ],
+            "node": [
+              0.01365387,
+              0.014045593,
+              0.013920898
+            ]
+          },
+          "kernel_entry": false,
+          "array_entry": false,
+          "native_loop": false
+        },
+        "array_append": {
+          "iterations": 16384,
+          "interpreter": 379718,
+          "samples_us": {
+            "sqgi": [
+              0.015991,
+              0.01416,
+              0.017456
+            ],
+            "node": [
+              0.073414307,
+              0.066738586,
+              0.068038147
+            ]
+          },
+          "kernel_entry": true,
+          "array_entry": true,
+          "native_loop": true
+        },
+        "array_write": {
+          "iterations": 16384,
+          "interpreter": 685666,
+          "samples_us": {
+            "sqgi": [
+              0.006714,
+              0.006653,
+              0.006653
+            ],
+            "node": [
+              0.005037903,
+              0.005625366,
+              0.005144714
+            ]
+          },
+          "kernel_entry": true,
+          "array_entry": true,
+          "native_loop": true
+        },
+        "array_read": {
+          "iterations": 327680,
+          "interpreter": 819200,
+          "samples_us": {
+            "sqgi": [
+              0.002155,
+              0.002222,
+              0.002151
+            ],
+            "node": [
+              0.002793088,
+              0.002734344,
+              0.002688055
+            ]
+          },
+          "kernel_entry": true,
+          "array_entry": true,
+          "native_loop": true
+        },
+        "array_float": {
+          "iterations": 327680,
+          "interpreter": 655360.0,
+          "samples_us": {
+            "sqgi": [
+              0.002258,
+              0.002258,
+              0.002292
+            ],
+            "node": [
+              0.002233228,
+              0.002267938,
+              0.002232336
+            ]
+          },
+          "kernel_entry": true,
+          "array_entry": true,
+          "native_loop": false
+        },
+        "math_intrinsic": {
+          "iterations": 16384,
+          "interpreter": 247613.18708431112,
+          "samples_us": {
+            "sqgi": [
+              0.116028,
+              0.11792,
+              0.116455
+            ],
+            "node": [
+              0.042492676,
+              0.042136658,
+              0.049915955
+            ]
+          },
+          "kernel_entry": false,
+          "array_entry": false,
+          "native_loop": true
+        },
+        "math_variable": {
+          "iterations": 16384,
+          "interpreter": 32119.193446378595,
+          "samples_us": {
+            "sqgi": [
+              0.141174,
+              0.140991,
+              0.141357
+            ],
+            "node": [
+              0.156637207,
+              0.158025757,
+              0.157100098
+            ]
+          },
+          "kernel_entry": false,
+          "array_entry": false,
+          "native_loop": true
+        },
+        "matrix": {
+          "iterations": 16384,
+          "interpreter": -0.23362304544111678,
+          "samples_us": {
+            "sqgi": [
+              0.292664,
+              0.290955,
+              0.29187
+            ],
+            "node": [
+              0.02321344,
+              0.023516052,
+              0.023106628
+            ]
+          },
+          "kernel_entry": false,
+          "array_entry": false,
+          "native_loop": true
+        },
+        "mandelbrot": {
+          "iterations": 16384,
+          "interpreter": 178716,
+          "samples_us": {
+            "sqgi": [
+              1.744507,
+              1.760498,
+              1.766907
+            ],
+            "node": [
+              0.072417358,
+              0.073627869,
+              0.072007935
+            ]
+          },
+          "kernel_entry": false,
+          "array_entry": false,
+          "native_loop": false
+        },
+        "nbody_step": {
+          "iterations": 16384,
+          "interpreter": -188.333163715422,
+          "samples_us": {
+            "sqgi": [
+              5.027466,
+              5.021179,
+              5.071228
+            ],
+            "node": [
+              0.117918518,
+              0.118862,
+              0.116565613
+            ]
+          },
+          "kernel_entry": false,
+          "array_entry": false,
+          "native_loop": false
+        },
+        "sieve_primes": {
+          "iterations": 16384,
+          "interpreter": 6396125,
+          "samples_us": {
+            "sqgi": [
+              0.26532,
+              0.265442,
+              0.265137
+            ],
+            "node": [
+              0.337823059,
+              0.339710022,
+              0.343341614
+            ]
+          },
+          "kernel_entry": true,
+          "array_entry": true,
+          "native_loop": true
+        },
+        "gcd_collatz": {
+          "iterations": 16384,
+          "interpreter": 678441,
+          "samples_us": {
+            "sqgi": [
+              0.524963,
+              0.520508,
+              0.515747
+            ],
+            "node": [
+              0.291894653,
+              0.294992188,
+              0.299122131
+            ]
+          },
+          "kernel_entry": true,
+          "array_entry": false,
+          "native_loop": false
+        },
+        "rk4_oscillator": {
+          "iterations": 16384,
+          "interpreter": -9.287327820085098,
+          "samples_us": {
+            "sqgi": [
+              2.191772,
+              2.080933,
+              2.105713
+            ],
+            "node": [
+              0.096218262,
+              0.097749207,
+              0.10205719
+            ]
+          },
+          "kernel_entry": false,
+          "array_entry": false,
+          "native_loop": false
+        },
+        "bitwise_crc32": {
+          "iterations": 16384,
+          "interpreter": 534161761,
+          "samples_us": {
+            "sqgi": [
+              1.226624,
+              1.223022,
+              1.221008
+            ],
+            "node": [
+              0.309304749,
+              0.313274475,
+              0.309073303
+            ]
+          },
+          "kernel_entry": true,
+          "array_entry": false,
+          "native_loop": false
+        },
+        "heapsort_small": {
+          "iterations": 16384,
+          "interpreter": 1354975697,
+          "samples_us": {
+            "sqgi": [
+              1.968262,
+              1.978333,
+              1.985535
+            ],
+            "node": [
+              1.744888123,
+              1.764879395,
+              1.749694519
+            ]
+          },
+          "kernel_entry": true,
+          "array_entry": true,
+          "native_loop": true
+        },
+        "fsm_dispatch": {
+          "iterations": 16384,
+          "interpreter": 2177024,
+          "samples_us": {
+            "sqgi": [
+              7.778137,
+              7.787048,
+              7.826721
+            ],
+            "node": [
+              0.194643921,
+              0.202530029,
+              0.185244629
+            ]
+          },
+          "kernel_entry": false,
+          "array_entry": false,
+          "native_loop": false
+        },
+        "biquad_dsp": {
+          "iterations": 16384,
+          "interpreter": 2708.4121374836964,
+          "samples_us": {
+            "sqgi": [
+              0.745972,
+              0.735535,
+              0.736877
+            ],
+            "node": [
+              0.155017273,
+              0.155871765,
+              0.155569153
+            ]
+          },
+          "kernel_entry": true,
+          "array_entry": false,
+          "native_loop": true
+        },
+        "recursive_tak": {
+          "iterations": 16384,
+          "interpreter": 38230,
+          "samples_us": {
+            "sqgi": [
+              71.264099,
+              71.520935,
+              71.219788
+            ],
+            "node": [
+              3.878583374,
+              3.872014526,
+              3.863345093
+            ]
+          },
+          "kernel_entry": false,
+          "array_entry": false,
+          "native_loop": false
+        },
+        "fft_radix2": {
+          "iterations": 16384,
+          "interpreter": 1048576.0,
+          "samples_us": {
+            "sqgi": [
+              21.758606,
+              21.793274,
+              21.714111
+            ],
+            "node": [
+              1.712987427,
+              1.723437073,
+              1.705831116
+            ]
+          },
+          "kernel_entry": false,
+          "array_entry": false,
+          "native_loop": true
+        },
+        "ray_sphere": {
+          "iterations": 16384,
+          "interpreter": 1235.3201755330172,
+          "samples_us": {
+            "sqgi": [
+              1.311035,
+              1.314026,
+              1.300232
+            ],
+            "node": [
+              0.042884277,
+              0.042902161,
+              0.042546082
+            ]
+          },
+          "kernel_entry": false,
+          "array_entry": false,
+          "native_loop": false
+        },
+        "levenshtein_dp": {
+          "iterations": 16384,
+          "interpreter": 152918,
+          "samples_us": {
+            "sqgi": [
+              1.313232,
+              1.305908,
+              1.324036
+            ],
+            "node": [
+              1.730824768,
+              1.712506775,
+              1.706934814
+            ]
+          },
+          "kernel_entry": true,
+          "array_entry": true,
+          "native_loop": true
+        },
+        "closure_map_reduce": {
+          "iterations": 16384,
+          "interpreter": 13761552,
+          "samples_us": {
+            "sqgi": [
+              3.811584,
+              3.799561,
+              3.781128
+            ],
+            "node": [
+              0.047352539,
+              0.04754834,
+              0.051215515
+            ]
+          },
+          "kernel_entry": false,
+          "array_entry": false,
+          "native_loop": false
+        },
+        "string_hash_parse": {
+          "iterations": 16384,
+          "interpreter": 785321984,
+          "samples_us": {
+            "sqgi": [
+              0.9953,
+              1.009705,
+              0.992188
+            ],
+            "node": [
+              0.039608765,
+              0.040552307,
+              0.040089417
+            ]
+          },
+          "kernel_entry": false,
+          "array_entry": false,
+          "native_loop": false
+        },
+        "string_concat_build": {
+          "iterations": 16384,
+          "interpreter": 3958784,
+          "samples_us": {
+            "sqgi": [
+              1.658264,
+              1.661621,
+              1.655823
+            ],
+            "node": [
+              0.466013184,
+              0.49095343,
+              0.499978882
+            ]
+          },
+          "kernel_entry": false,
+          "array_entry": false,
+          "native_loop": false
+        },
+        "string_slice_search": {
+          "iterations": 16384,
+          "interpreter": 17059840,
+          "samples_us": {
+            "sqgi": [
+              2.931824,
+              2.870239,
+              2.89209
+            ],
+            "node": [
+              0.342718506,
+              0.366092163,
+              0.358846924
+            ]
+          },
+          "kernel_entry": false,
+          "array_entry": false,
+          "native_loop": false
+        },
+        "string_case_ascii": {
+          "iterations": 16384,
+          "interpreter": 5447680,
+          "samples_us": {
+            "sqgi": [
+              0.421997,
+              0.417419,
+              0.414917
+            ],
+            "node": [
+              0.11672583,
+              0.118007507,
+              0.116547791
+            ]
+          },
+          "kernel_entry": false,
+          "array_entry": false,
+          "native_loop": false
+        },
+        "string_split_join": {
+          "iterations": 16384,
+          "interpreter": 5832704,
+          "samples_us": {
+            "sqgi": [
+              0.989502,
+              0.997986,
+              0.985352
+            ],
+            "node": [
+              0.712388855,
+              0.723497131,
+              0.758744507
+            ]
+          },
+          "kernel_entry": false,
+          "array_entry": false,
+          "native_loop": false
+        },
+        "string_glob_match": {
+          "iterations": 16384,
+          "interpreter": 57344,
+          "samples_us": {
+            "sqgi": [
+              8.887024,
+              8.868164,
+              8.86969
+            ],
+            "node": [
+              0.618022034,
+              0.618805298,
+              0.61734552
+            ]
+          },
+          "kernel_entry": false,
+          "array_entry": false,
+          "native_loop": false
+        },
+        "string_rle_encode": {
+          "iterations": 16384,
+          "interpreter": 4149248,
+          "samples_us": {
+            "sqgi": [
+              3.613647,
+              3.616028,
+              3.595459
+            ],
+            "node": [
+              0.637390259,
+              0.6336875,
+              0.699874268
+            ]
+          },
+          "kernel_entry": false,
+          "array_entry": false,
+          "native_loop": false
+        },
+        "binary_search": {
+          "iterations": 16384,
+          "interpreter": 1135965,
+          "samples_us": {
+            "sqgi": [
+              0.438416,
+              0.430298,
+              0.439026
+            ],
+            "node": [
+              0.374530151,
+              0.374369934,
+              0.373586731
+            ]
+          },
+          "kernel_entry": true,
+          "array_entry": true,
+          "native_loop": false
+        },
+        "hash_table_churn": {
+          "iterations": 16384,
+          "interpreter": 537493504,
+          "samples_us": {
+            "sqgi": [
+              1.520996,
+              1.535522,
+              1.528198
+            ],
+            "node": [
+              0.823062134,
+              0.733359314,
+              0.809408203
+            ]
+          },
+          "kernel_entry": false,
+          "array_entry": false,
+          "native_loop": false
+        },
+        "bfs_grid_path": {
+          "iterations": 16384,
+          "interpreter": 229376,
+          "samples_us": {
+            "sqgi": [
+              0.893066,
+              0.916931,
+              0.92395
+            ],
+            "node": [
+              0.812737122,
+              0.81708075,
+              0.817650391
+            ]
+          },
+          "kernel_entry": true,
+          "array_entry": true,
+          "native_loop": true
+        },
+        "lu_solve_4x4": {
+          "iterations": 16384,
+          "interpreter": 90984.3148869227,
+          "samples_us": {
+            "sqgi": [
+              9.004578,
+              8.972473,
+              8.960144
+            ],
+            "node": [
+              0.191315002,
+              0.191190369,
+              0.19279248
+            ]
+          },
+          "kernel_entry": false,
+          "array_entry": false,
+          "native_loop": true
+        },
+        "shunting_yard_eval": {
+          "iterations": 16384,
+          "interpreter": 602112,
+          "samples_us": {
+            "sqgi": [
+              8.318542,
+              8.461548,
+              8.287048
+            ],
+            "node": [
+              0.817098511,
+              0.835879333,
+              0.820641052
+            ]
+          },
+          "kernel_entry": false,
+          "array_entry": false,
+          "native_loop": false
+        },
+        "json_mini_parse": {
+          "iterations": 16384,
+          "interpreter": 895094784,
+          "samples_us": {
+            "sqgi": [
+              17.997681,
+              18.146423,
+              18.16687
+            ],
+            "node": [
+              0.727502502,
+              0.725935974,
+              0.735050415
+            ]
+          },
+          "kernel_entry": false,
+          "array_entry": false,
+          "native_loop": false
+        },
+        "ini_config_parse": {
+          "iterations": 16384,
+          "interpreter": 17866752,
+          "samples_us": {
+            "sqgi": [
+              5.813171,
+              5.861938,
+              5.803345
+            ],
+            "node": [
+              0.621813721,
+              0.733056641,
+              0.629806702
+            ]
+          },
+          "kernel_entry": false,
+          "array_entry": false,
+          "native_loop": false
+        },
+        "bytecode_stack_vm": {
+          "iterations": 16384,
+          "interpreter": 20414464,
+          "samples_us": {
+            "sqgi": [
+              1.572998,
+              1.591614,
+              1.556641
+            ],
+            "node": [
+              1.676013245,
+              1.676476074,
+              1.680036438
+            ]
+          },
+          "kernel_entry": true,
+          "array_entry": true,
+          "native_loop": false
+        },
+        "dijkstra_small": {
+          "iterations": 16384,
+          "interpreter": 2268160,
+          "samples_us": {
+            "sqgi": [
+              1.874268,
+              1.917236,
+              2.156067
+            ],
+            "node": [
+              1.408845154,
+              1.38753656,
+              1.384884094
+            ]
+          },
+          "kernel_entry": true,
+          "array_entry": true,
+          "native_loop": true
+        },
+        "knapsack_01_dp": {
+          "iterations": 16384,
+          "interpreter": 3002368,
+          "samples_us": {
+            "sqgi": [
+              1.850159,
+              1.850769,
+              1.819702
+            ],
+            "node": [
+              2.687702271,
+              2.68658075,
+              2.683910583
+            ]
+          },
+          "kernel_entry": true,
+          "array_entry": true,
+          "native_loop": true
+        },
+        "lz77_compress": {
+          "iterations": 16384,
+          "interpreter": 43110400,
+          "samples_us": {
+            "sqgi": [
+              29.346313,
+              29.356079,
+              29.338562
+            ],
+            "node": [
+              1.825316223,
+              1.831101746,
+              1.825832458
+            ]
+          },
+          "kernel_entry": false,
+          "array_entry": false,
+          "native_loop": false
+        },
+        "base64_roundtrip": {
+          "iterations": 16384,
+          "interpreter": 5860608,
+          "samples_us": {
+            "sqgi": [
+              0.220215,
+              0.220947,
+              0.220093
+            ],
+            "node": [
+              0.282459778,
+              0.286393921,
+              0.283153992
+            ]
+          },
+          "kernel_entry": true,
+          "array_entry": true,
+          "native_loop": true
+        },
+        "mergesort_int": {
+          "iterations": 16384,
+          "interpreter": 430340836,
+          "samples_us": {
+            "sqgi": [
+              4.200806,
+              4.210205,
+              4.216553
+            ],
+            "node": [
+              5.357816528,
+              5.341367737,
+              5.334478455
+            ]
+          },
+          "kernel_entry": true,
+          "array_entry": true,
+          "native_loop": true
+        },
+        "regex_nfa_match": {
+          "iterations": 16384,
+          "interpreter": 40960,
+          "samples_us": {
+            "sqgi": [
+              41.657898,
+              41.774719,
+              41.418579
+            ],
+            "node": [
+              2.94454541,
+              3.013794067,
+              3.060559143
+            ]
+          },
+          "kernel_entry": false,
+          "array_entry": false,
+          "native_loop": false
+        },
+        "oo_shapes_polymorphic": {
+          "iterations": 16384,
+          "interpreter": 1715.1772786161132,
+          "samples_us": {
+            "sqgi": [
+              4.663879,
+              4.702393,
+              4.678955
+            ],
+            "node": [
+              0.036742737,
+              0.036724915,
+              0.03724115
+            ]
+          },
+          "kernel_entry": false,
+          "array_entry": false,
+          "native_loop": true
+        },
+        "oo_entity_simulation": {
+          "iterations": 16384,
+          "interpreter": 393.3598010240751,
+          "samples_us": {
+            "sqgi": [
+              12.789307,
+              12.724792,
+              12.735413
+            ],
+            "node": [
+              0.141843994,
+              0.142075439,
+              0.141719421
+            ]
+          },
+          "kernel_entry": false,
+          "array_entry": false,
+          "native_loop": false
+        },
+        "oo_expr_ast_eval": {
+          "iterations": 16384,
+          "interpreter": 19816960,
+          "samples_us": {
+            "sqgi": [
+              4.13324,
+              4.089172,
+              4.075195
+            ],
+            "node": [
+              0.064584595,
+              0.064068359,
+              0.064103943
+            ]
+          },
+          "kernel_entry": false,
+          "array_entry": false,
+          "native_loop": false
+        },
+        "oo_bank_ledger": {
+          "iterations": 16384,
+          "interpreter": 352077,
+          "samples_us": {
+            "sqgi": [
+              1.206787,
+              1.197266,
+              1.196167
+            ],
+            "node": [
+              0.016217346,
+              0.012763794,
+              0.012746033
+            ]
+          },
+          "kernel_entry": false,
+          "array_entry": false,
+          "native_loop": false
+        },
+        "oo_ring_queue": {
+          "iterations": 16384,
+          "interpreter": 201535619,
+          "samples_us": {
+            "sqgi": [
+              7.795593,
+              7.779297,
+              7.7005
+            ],
+            "node": [
+              0.061985535,
+              0.061362488,
+              0.061059875
+            ]
+          },
+          "kernel_entry": false,
+          "array_entry": false,
+          "native_loop": false
+        },
+        "oo_state_machine": {
+          "iterations": 16384,
+          "interpreter": 995197293,
+          "samples_us": {
+            "sqgi": [
+              0.573181,
+              0.575378,
+              0.571106
+            ],
+            "node": [
+              0.006123779,
+              0.005838989,
+              0.005892395
+            ]
+          },
+          "kernel_entry": false,
+          "array_entry": false,
+          "native_loop": false
+        },
+        "oo_bst_dynamic": {
+          "iterations": 16384,
+          "interpreter": 579216,
+          "samples_us": {
+            "sqgi": [
+              0.037354,
+              0.038147,
+              0.035034
+            ],
+            "node": [
+              0.021896118,
+              0.021522278,
+              0.021807068
+            ]
+          },
+          "kernel_entry": false,
+          "array_entry": false,
+          "native_loop": true
+        },
+        "oo_lru_cache": {
+          "iterations": 16384,
+          "interpreter": 14632167,
+          "samples_us": {
+            "sqgi": [
+              1.745605,
+              1.743469,
+              1.731201
+            ],
+            "node": [
+              0.088919556,
+              0.090824341,
+              0.093405579
+            ]
+          },
+          "kernel_entry": false,
+          "array_entry": false,
+          "native_loop": false
+        },
+        "oo_particle_pool": {
+          "iterations": 16384,
+          "interpreter": 278.6540575365306,
+          "samples_us": {
+            "sqgi": [
+              0.073792,
+              0.074036,
+              0.07428
+            ],
+            "node": [
+              0.050948486,
+              0.051019714,
+              0.051268921
+            ]
+          },
+          "kernel_entry": false,
+          "array_entry": false,
+          "native_loop": true
+        },
+        "oo_dynamic_ast": {
+          "iterations": 16384,
+          "interpreter": 69124096,
+          "samples_us": {
+            "sqgi": [
+              4.079163,
+              4.066772,
+              4.061646
+            ],
+            "node": [
+              0.063445313,
+              0.055915161,
+              0.078897156
+            ]
+          },
+          "kernel_entry": false,
+          "array_entry": false,
+          "native_loop": false
+        },
+        "oo_scene_graph": {
+          "iterations": 16384,
+          "interpreter": 85.24799999999965,
+          "samples_us": {
+            "sqgi": [
+              7.798523,
+              7.816528,
+              7.816345
+            ],
+            "node": [
+              0.460156433,
+              0.468505371,
+              0.466031006
+            ]
+          },
+          "kernel_entry": false,
+          "array_entry": false,
+          "native_loop": false
+        },
+        "oo_method_loop": {
+          "iterations": 16384,
+          "interpreter": 252.2792899947522,
+          "samples_us": {
+            "sqgi": [
+              2.222046,
+              2.20697,
+              2.206421
+            ],
+            "node": [
+              0.058834656,
+              0.058549805,
+              0.058834656
+            ]
+          },
+          "kernel_entry": false,
+          "array_entry": false,
+          "native_loop": true
+        },
+        "foreach_array_table": {
+          "iterations": 16384,
+          "interpreter": 294838272,
+          "samples_us": {
+            "sqgi": [
+              1.044922,
+              1.055542,
+              1.044556
+            ],
+            "node": [
+              0.305851196,
+              0.301080322,
+              0.310497437
+            ]
+          },
+          "kernel_entry": false,
+          "array_entry": false,
+          "native_loop": false
+        },
+        "table_nested_index": {
+          "iterations": 16384,
+          "interpreter": 9395968,
+          "samples_us": {
+            "sqgi": [
+              0.37262,
+              0.371033,
+              0.368225
+            ],
+            "node": [
+              0.044486511,
+              0.045287598,
+              0.043293762
+            ]
+          },
+          "kernel_entry": false,
+          "array_entry": false,
+          "native_loop": false
+        },
+        "template_render": {
+          "iterations": 16384,
+          "interpreter": 5371904,
+          "samples_us": {
+            "sqgi": [
+              4.032898,
+              4.004272,
+              4.020203
+            ],
+            "node": [
+              2.308062988,
+              2.463685547,
+              2.379928528
+            ]
+          },
+          "kernel_entry": false,
+          "array_entry": false,
+          "native_loop": false
+        },
+        "closure_stateful_prng": {
+          "iterations": 16384,
+          "interpreter": 25135111,
+          "samples_us": {
+            "sqgi": [
+              0.491699,
+              0.479492,
+              0.491638
+            ],
+            "node": [
+              0.014704224,
+              0.01411676,
+              0.013992126
+            ]
+          },
+          "kernel_entry": false,
+          "array_entry": false,
+          "native_loop": false
+        },
+        "closure_event_bus": {
+          "iterations": 16384,
+          "interpreter": 49111040,
+          "samples_us": {
+            "sqgi": [
+              0.465271,
+              0.468323,
+              0.467468
+            ],
+            "node": [
+              0.028660767,
+              0.028678589,
+              0.029693237
+            ]
+          },
+          "kernel_entry": false,
+          "array_entry": false,
+          "native_loop": false
+        },
+        "array_higher_order": {
+          "iterations": 16384,
+          "interpreter": 50191720,
+          "samples_us": {
+            "sqgi": [
+              6.054443,
+              6.058594,
+              6.036011
+            ],
+            "node": [
+              0.259940613,
+              0.315624329,
+              0.289277832
+            ]
+          },
+          "kernel_entry": false,
+          "array_entry": false,
+          "native_loop": false
+        },
+        "grid_2d_life": {
+          "iterations": 16384,
+          "interpreter": 205748,
+          "samples_us": {
+            "sqgi": [
+              0.753601,
+              0.747864,
+              0.749084
+            ],
+            "node": [
+              1.046776184,
+              1.049962708,
+              1.047167786
+            ]
+          },
+          "kernel_entry": true,
+          "array_entry": true,
+          "native_loop": false
+        },
+        "array_sort_objects": {
+          "iterations": 16384,
+          "interpreter": 12385141,
+          "samples_us": {
+            "sqgi": [
+              10.580078,
+              10.560303,
+              10.493042
+            ],
+            "node": [
+              1.131387756,
+              1.085245667,
+              1.105308228
+            ]
+          },
+          "kernel_entry": false,
+          "array_entry": false,
+          "native_loop": true
+        },
+        "recursive_descent_expr": {
+          "iterations": 16384,
+          "interpreter": 1282048,
+          "samples_us": {
+            "sqgi": [
+              8.321472,
+              8.21814,
+              8.294067
+            ],
+            "node": [
+              0.283616882,
+              0.285699707,
+              0.296932556
+            ]
+          },
+          "kernel_entry": false,
+          "array_entry": false,
+          "native_loop": false
+        },
+        "quicksort_recursive": {
+          "iterations": 16384,
+          "interpreter": 134889600,
+          "samples_us": {
+            "sqgi": [
+              8.989075,
+              9.120056,
+              8.996643
+            ],
+            "node": [
+              0.737631714,
+              0.745624695,
+              0.733644104
+            ]
+          },
+          "kernel_entry": false,
+          "array_entry": false,
+          "native_loop": true
+        },
+        "default_params_varargs": {
+          "iterations": 16384,
+          "interpreter": 417652096,
+          "samples_us": {
+            "sqgi": [
+              1.569824,
+              1.568481,
+              1.586487
+            ],
+            "node": [
+              0.039234985,
+              0.045786011,
+              0.054580017
+            ]
+          },
+          "kernel_entry": false,
+          "array_entry": false,
+          "native_loop": false
+        },
+        "try_catch_hot_guard": {
+          "iterations": 16384,
+          "interpreter": 19905330,
+          "samples_us": {
+            "sqgi": [
+              0.362976,
+              0.365173,
+              0.36731
+            ],
+            "node": [
+              0.070815186,
+              0.078398743,
+              0.074304321
+            ]
+          },
+          "kernel_entry": false,
+          "array_entry": false,
+          "native_loop": true
+        },
+        "generator_stream": {
+          "iterations": 16384,
+          "interpreter": 117702656,
+          "samples_us": {
+            "sqgi": [
+              2.885925,
+              2.876282,
+              2.881104
+            ],
+            "node": [
+              0.400289246,
+              0.413444763,
+              0.440770325
+            ]
+          },
+          "kernel_entry": false,
+          "array_entry": false,
+          "native_loop": false
+        },
+        "delegate_proxy_props": {
+          "iterations": 16384,
+          "interpreter": 6193152,
+          "samples_us": {
+            "sqgi": [
+              2.66687,
+              2.649536,
+              2.647278
+            ],
+            "node": [
+              0.615138123,
+              0.618378052,
+              0.643656433
+            ]
+          },
+          "kernel_entry": false,
+          "array_entry": false,
+          "native_loop": false
+        },
+        "pointer_chase": {
+          "iterations": 65536,
+          "interpreter": 7198368,
+          "samples_us": {
+            "sqgi": [
+              0.039658,
+              0.039825,
+              0.04628
+            ],
+            "node": [
+              0.051834122,
+              0.053823471,
+              0.052248032
+            ]
+          },
+          "kernel_entry": true,
+          "array_entry": true,
+          "native_loop": true
+        },
+        "sparse_matvec": {
+          "iterations": 16384,
+          "interpreter": 48960.0,
+          "samples_us": {
+            "sqgi": [
+              0.043518,
+              0.043396,
+              0.049194
+            ],
+            "node": [
+              0.035282959,
+              0.034624329,
+              0.034962585
+            ]
+          },
+          "kernel_entry": true,
+          "array_entry": true,
+          "native_loop": false
+        },
+        "window_distinct": {
+          "iterations": 16384,
+          "interpreter": 12900186,
+          "samples_us": {
+            "sqgi": [
+              0.016541,
+              0.016479,
+              0.018433
+            ],
+            "node": [
+              0.016377563,
+              0.016270752,
+              0.026435486
+            ]
+          },
+          "kernel_entry": true,
+          "array_entry": true,
+          "native_loop": false
+        },
+        "heat_stencil": {
+          "iterations": 16384,
+          "interpreter": 4101717.071443304,
+          "samples_us": {
+            "sqgi": [
+              0.124329,
+              0.123962,
+              0.124084
+            ],
+            "node": [
+              0.075230042,
+              0.076974609,
+              0.074998596
+            ]
+          },
+          "kernel_entry": true,
+          "array_entry": true,
+          "native_loop": false
+        },
+        "word_freq_index": {
+          "iterations": 16384,
+          "interpreter": 3941824,
+          "samples_us": {
+            "sqgi": [
+              0.66394,
+              0.666809,
+              0.665222
+            ],
+            "node": [
+              0.320341736,
+              0.321748108,
+              0.337146606
+            ]
+          },
+          "kernel_entry": false,
+          "array_entry": false,
+          "native_loop": false
+        },
+        "csv_quoted": {
+          "iterations": 16384,
+          "interpreter": 22540288,
+          "samples_us": {
+            "sqgi": [
+              1.927307,
+              1.899963,
+              1.907104
+            ],
+            "node": [
+              0.070779602,
+              0.070174316,
+              0.070797363
+            ]
+          },
+          "kernel_entry": false,
+          "array_entry": false,
+          "native_loop": false
+        },
+        "varint_delta": {
+          "iterations": 16384,
+          "interpreter": 717267746,
+          "samples_us": {
+            "sqgi": [
+              0.007141,
+              0.00824,
+              0.007202
+            ],
+            "node": [
+              0.006195007,
+              0.00621283,
+              0.006195007
+            ]
+          },
+          "kernel_entry": true,
+          "array_entry": true,
+          "native_loop": false
+        },
+        "path_normalize": {
+          "iterations": 16384,
+          "interpreter": 5132288,
+          "samples_us": {
+            "sqgi": [
+              3.65741,
+              3.65625,
+              3.647034
+            ],
+            "node": [
+              0.294725098,
+              0.280092102,
+              0.281640869
+            ]
+          },
+          "kernel_entry": false,
+          "array_entry": false,
+          "native_loop": false
+        },
+        "record_shapes": {
+          "iterations": 16384,
+          "interpreter": 8380416,
+          "samples_us": {
+            "sqgi": [
+              0.243225,
+              0.242798,
+              0.244202
+            ],
+            "node": [
+              0.065207642,
+              0.06360553,
+              0.063783508
+            ]
+          },
+          "kernel_entry": false,
+          "array_entry": false,
+          "native_loop": false
+        },
+        "mixed_samples": {
+          "iterations": 16384,
+          "interpreter": 1795658.625,
+          "samples_us": {
+            "sqgi": [
+              0.23468,
+              0.228271,
+              0.227783
+            ],
+            "node": [
+              0.008776245,
+              0.008865234,
+              0.008669434
+            ]
+          },
+          "kernel_entry": false,
+          "array_entry": false,
+          "native_loop": false
+        },
+        "closure_pipeline": {
+          "iterations": 16384,
+          "interpreter": 34375942,
+          "samples_us": {
+            "sqgi": [
+              0.862061,
+              0.856689,
+              0.857117
+            ],
+            "node": [
+              0.036262085,
+              0.03510498,
+              0.035389771
+            ]
+          },
+          "kernel_entry": false,
+          "array_entry": false,
+          "native_loop": false
+        },
+        "undo_history": {
+          "iterations": 16384,
+          "interpreter": 529938432,
+          "samples_us": {
+            "sqgi": [
+              0.383606,
+              0.386597,
+              0.381775
+            ],
+            "node": [
+              0.007886169,
+              0.009061096,
+              0.008046387
+            ]
+          },
+          "kernel_entry": false,
+          "array_entry": false,
+          "native_loop": false
+        },
+        "union_find": {
+          "iterations": 16384,
+          "interpreter": 8556967,
+          "samples_us": {
+            "sqgi": [
+              0.018738,
+              0.01886,
+              0.019226
+            ],
+            "node": [
+              0.032363464,
+              0.0243349,
+              0.023783081
+            ]
+          },
+          "kernel_entry": true,
+          "array_entry": true,
+          "native_loop": false
+        },
+        "timer_heap": {
+          "iterations": 16384,
+          "interpreter": 1042720593,
+          "samples_us": {
+            "sqgi": [
+              0.077454,
+              0.077026,
+              0.07782
+            ],
+            "node": [
+              0.060330017,
+              0.060632629,
+              0.06045459
+            ]
+          },
+          "kernel_entry": true,
+          "array_entry": true,
+          "native_loop": false
+        },
+        "spatial_grid": {
+          "iterations": 16384,
+          "interpreter": 793914,
+          "samples_us": {
+            "sqgi": [
+              2.950562,
+              2.957275,
+              2.953613
+            ],
+            "node": [
+              0.268022522,
+              0.273523254,
+              0.272722168
+            ]
+          },
+          "kernel_entry": false,
+          "array_entry": false,
+          "native_loop": false
+        },
+        "sheet_recalc": {
+          "iterations": 16384,
+          "interpreter": 267157080,
+          "samples_us": {
+            "sqgi": [
+              0.116516,
+              0.116333,
+              0.11969
+            ],
+            "node": [
+              0.219815552,
+              0.212249817,
+              0.220100342
+            ]
+          },
+          "kernel_entry": true,
+          "array_entry": true,
+          "native_loop": false
+        },
+        "stereo_dynamics": {
+          "iterations": 16384,
+          "interpreter": 11341.153661821381,
+          "samples_us": {
+            "sqgi": [
+              3.322632,
+              3.295532,
+              3.349304
+            ],
+            "node": [
+              0.084344482,
+              0.088403259,
+              0.103249878
+            ]
+          },
+          "kernel_entry": false,
+          "array_entry": false,
+          "native_loop": false
+        },
+        "brush_history": {
+          "iterations": 16384,
+          "interpreter": 64312.93575883361,
+          "samples_us": {
+            "sqgi": [
+              1.271057,
+              1.265198,
+              1.273254
+            ],
+            "node": [
+              0.028803162,
+              0.032007507,
+              0.03259491
+            ]
+          },
+          "kernel_entry": false,
+          "array_entry": false,
+          "native_loop": false
+        },
+        "sensor_bank": {
+          "iterations": 16384,
+          "interpreter": 80148.67692504429,
+          "samples_us": {
+            "sqgi": [
+              2.456482,
+              2.424133,
+              2.443848
+            ],
+            "node": [
+              0.028019897,
+              0.028002075,
+              0.027984314
+            ]
+          },
+          "kernel_entry": false,
+          "array_entry": false,
+          "native_loop": false
+        },
+        "tariff_switch": {
+          "iterations": 16384,
+          "interpreter": 114282.0,
+          "samples_us": {
+            "sqgi": [
+              0.667175,
+              0.65918,
+              0.6521
+            ],
+            "node": [
+              0.006889221,
+              0.006818054,
+              0.006622253
+            ]
+          },
+          "kernel_entry": false,
+          "array_entry": false,
+          "native_loop": false
+        },
+        "curve_length": {
+          "iterations": 16384,
+          "interpreter": 152127.9472030144,
+          "samples_us": {
+            "sqgi": [
+              53.375305,
+              53.28125,
+              53.433777
+            ],
+            "node": [
+              1.910586426,
+              1.696342834,
+              1.70586676
+            ]
+          },
+          "kernel_entry": false,
+          "array_entry": false,
+          "native_loop": false
+        },
+        "spring_ring": {
+          "iterations": 16384,
+          "interpreter": 2219.4276414130873,
+          "samples_us": {
+            "sqgi": [
+              10.010803,
+              10.0271,
+              9.961609
+            ],
+            "node": [
+              0.321036011,
+              0.364276428,
+              0.364009399
+            ]
+          },
+          "kernel_entry": false,
+          "array_entry": false,
+          "native_loop": false
+        },
+        "kinematic_arm": {
+          "iterations": 16384,
+          "interpreter": 66282.17061420692,
+          "samples_us": {
+            "sqgi": [
+              6.107483,
+              6.065552,
+              6.062744
+            ],
+            "node": [
+              0.230870361,
+              0.242388062,
+              0.235623474
+            ]
+          },
+          "kernel_entry": false,
+          "array_entry": false,
+          "native_loop": false
+        },
+        "parcel_batches": {
+          "iterations": 16384,
+          "interpreter": 235470.53125,
+          "samples_us": {
+            "sqgi": [
+              1.226624,
+              1.213928,
+              1.215576
+            ],
+            "node": [
+              0.038647461,
+              0.019047852,
+              0.018193359
+            ]
+          },
+          "kernel_entry": false,
+          "array_entry": false,
+          "native_loop": false
+        },
+        "drift_monitor": {
+          "iterations": 16384,
+          "interpreter": 13626.082016009352,
+          "samples_us": {
+            "sqgi": [
+              0.518738,
+              0.518677,
+              0.522888
+            ],
+            "node": [
+              0.006746826,
+              0.006800232,
+              0.006729065
+            ]
+          },
+          "kernel_entry": false,
+          "array_entry": false,
+          "native_loop": false
+        },
+        "ray_reflect": {
+          "iterations": 16384,
+          "interpreter": -36366.80724834561,
+          "samples_us": {
+            "sqgi": [
+              4.31958,
+              4.276794,
+              4.299744
+            ],
+            "node": [
+              0.137571594,
+              0.119289307,
+              0.115355103
+            ]
+          },
+          "kernel_entry": false,
+          "array_entry": false,
+          "native_loop": false
+        },
+        "histogram_decay": {
+          "iterations": 16384,
+          "interpreter": 425038,
+          "samples_us": {
+            "sqgi": [
+              0.00647,
+              0.006714,
+              0.006409
+            ],
+            "node": [
+              0.00733429,
+              0.007263062,
+              0.007280884
+            ]
+          },
+          "kernel_entry": false,
+          "array_entry": false,
+          "native_loop": true
+        },
+        "phase_wheel": {
+          "iterations": 16384,
+          "interpreter": 531422616,
+          "samples_us": {
+            "sqgi": [
+              0.004456,
+              0.004517,
+              0.004395
+            ],
+            "node": [
+              0.011215088,
+              0.006853638,
+              0.006818054
+            ]
+          },
+          "kernel_entry": false,
+          "array_entry": false,
+          "native_loop": true
+        },
+        "quota_refill": {
+          "iterations": 16384,
+          "interpreter": 114535256,
+          "samples_us": {
+            "sqgi": [
+              0.012024,
+              0.012207,
+              0.018005
+            ],
+            "node": [
+              0.015238281,
+              0.015006836,
+              0.014989014
+            ]
+          },
+          "kernel_entry": false,
+          "array_entry": false,
+          "native_loop": true
+        },
+        "bin_transfer": {
+          "iterations": 16384,
+          "interpreter": 17084715,
+          "samples_us": {
+            "sqgi": [
+              0.006042,
+              0.006165,
+              0.006165
+            ],
+            "node": [
+              0.006515442,
+              0.006551025,
+              0.006515442
+            ]
+          },
+          "kernel_entry": false,
+          "array_entry": false,
+          "native_loop": true
+        },
+        "signal_path": {
+          "iterations": 16384,
+          "interpreter": 403271680,
+          "samples_us": {
+            "sqgi": [
+              0.004578,
+              0.004639,
+              0.004578
+            ],
+            "node": [
+              0.008348999,
+              0.008313416,
+              0.008313354
+            ]
+          },
+          "kernel_entry": false,
+          "array_entry": false,
+          "native_loop": true
+        },
+        "shared_meters": {
+          "iterations": 16384,
+          "interpreter": 1066731744,
+          "samples_us": {
+            "sqgi": [
+              0.008606,
+              0.008728,
+              0.008484
+            ],
+            "node": [
+              0.007191895,
+              0.007156311,
+              0.007174072
+            ]
+          },
+          "kernel_entry": false,
+          "array_entry": false,
+          "native_loop": true
+        },
+        "decision_dag": {
+          "iterations": 16384,
+          "interpreter": 16407450,
+          "samples_us": {
+            "sqgi": [
+              0.05719,
+              0.057861,
+              0.056885
+            ],
+            "node": [
+              0.031971924,
+              0.030316284,
+              0.032043091
+            ]
+          },
+          "kernel_entry": false,
+          "array_entry": false,
+          "native_loop": true
+        },
+        "job_splice": {
+          "iterations": 16384,
+          "interpreter": 3600912,
+          "samples_us": {
+            "sqgi": [
+              0.421936,
+              0.420715,
+              0.422119
+            ],
+            "node": [
+              0.004806458,
+              0.004859863,
+              0.004806458
+            ]
+          },
+          "kernel_entry": false,
+          "array_entry": false,
+          "native_loop": false
+        },
+        "envelope_bank": {
+          "iterations": 16384,
+          "interpreter": 7697.946711899805,
+          "samples_us": {
+            "sqgi": [
+              0.049377,
+              0.049438,
+              0.049194
+            ],
+            "node": [
+              0.033769897,
+              0.025545471,
+              0.025687866
+            ]
+          },
+          "kernel_entry": false,
+          "array_entry": false,
+          "native_loop": true
+        },
+        "stock_blend": {
+          "iterations": 16384,
+          "interpreter": 121446.403867434,
+          "samples_us": {
+            "sqgi": [
+              0.014282,
+              0.014221,
+              0.014709
+            ],
+            "node": [
+              0.008473633,
+              0.0085448,
+              0.008616028
+            ]
+          },
+          "kernel_entry": false,
+          "array_entry": false,
+          "native_loop": true
+        },
+        "trigram_rank": {
+          "iterations": 16384,
+          "interpreter": 132993136,
+          "samples_us": {
+            "sqgi": [
+              0.38916,
+              0.388611,
+              0.387939
+            ],
+            "node": [
+              0.255685974,
+              0.270283386,
+              0.264604614
+            ]
+          },
+          "kernel_entry": false,
+          "array_entry": false,
+          "native_loop": false
+        },
+        "session_expiry": {
+          "iterations": 16384,
+          "interpreter": 265244,
+          "samples_us": {
+            "sqgi": [
+              0.440857,
+              0.440491,
+              0.443665
+            ],
+            "node": [
+              0.389679443,
+              0.440966125,
+              0.399203369
+            ]
+          },
+          "kernel_entry": false,
+          "array_entry": false,
+          "native_loop": false
+        },
+        "shock_absorber": {
+          "iterations": 16384,
+          "interpreter": 1316204.4266299456,
+          "samples_us": {
+            "sqgi": [
+              0.045959,
+              0.043762,
+              0.043945
+            ],
+            "node": [
+              0.006479797,
+              0.006782471,
+              0.00649762
+            ]
+          },
+          "kernel_entry": false,
+          "array_entry": false,
+          "native_loop": true
+        },
+        "cycle_offsets": {
+          "iterations": 16384,
+          "interpreter": 4727290,
+          "samples_us": {
+            "sqgi": [
+              0.007019,
+              0.006958,
+              0.00708
+            ],
+            "node": [
+              0.003595947,
+              0.00380957,
+              0.003649353
+            ]
+          },
+          "kernel_entry": false,
+          "array_entry": false,
+          "native_loop": true
+        },
+        "segment_bounds": {
+          "iterations": 16384,
+          "interpreter": 293914.34375,
+          "samples_us": {
+            "sqgi": [
+              0.007202,
+              0.007202,
+              0.007263
+            ],
+            "node": [
+              0.005162476,
+              0.005643127,
+              0.006177185
+            ]
+          },
+          "kernel_entry": false,
+          "array_entry": false,
+          "native_loop": true
+        },
+        "taxicab_tracks": {
+          "iterations": 16384,
+          "interpreter": 224754.75,
+          "samples_us": {
+            "sqgi": [
+              0.010803,
+              0.010803,
+              0.010803
+            ],
+            "node": [
+              0.006764648,
+              0.006978271,
+              0.006818054
+            ]
+          },
+          "kernel_entry": false,
+          "array_entry": false,
+          "native_loop": true
+        },
+        "interval_bins": {
+          "iterations": 16384,
+          "interpreter": 133603.0,
+          "samples_us": {
+            "sqgi": [
+              0.041565,
+              0.042358,
+              0.043701
+            ],
+            "node": [
+              0.006800232,
+              0.007013916,
+              0.006818054
+            ]
+          },
+          "kernel_entry": false,
+          "array_entry": false,
+          "native_loop": true
+        },
+        "rotor_mix": {
+          "iterations": 16384,
+          "interpreter": 13772.860566643367,
+          "samples_us": {
+            "sqgi": [
+              0.049561,
+              0.049011,
+              0.049438
+            ],
+            "node": [
+              0.036279907,
+              0.036546936,
+              0.035906067
+            ]
+          },
+          "kernel_entry": false,
+          "array_entry": false,
+          "native_loop": true
+        },
+        "pressure_control": {
+          "iterations": 16384,
+          "interpreter": -50572.375,
+          "samples_us": {
+            "sqgi": [
+              0.007996,
+              0.008057,
+              0.008484
+            ],
+            "node": [
+              0.00548291,
+              0.005785583,
+              0.005571899
+            ]
+          },
+          "kernel_entry": false,
+          "array_entry": false,
+          "native_loop": true
+        },
+        "till_pairs": {
+          "iterations": 16384,
+          "interpreter": 1071472748,
+          "samples_us": {
+            "sqgi": [
+              0.006409,
+              0.006409,
+              0.006409
+            ],
+            "node": [
+              0.007263062,
+              0.007565674,
+              0.007369934
+            ]
+          },
+          "kernel_entry": false,
+          "array_entry": false,
+          "native_loop": true
+        },
+        "rolling_power": {
+          "iterations": 16384,
+          "interpreter": 27856550.7578125,
+          "samples_us": {
+            "sqgi": [
+              0.010742,
+              0.010071,
+              0.010193
+            ],
+            "node": [
+              0.005287109,
+              0.004931091,
+              0.004717468
+            ]
+          },
+          "kernel_entry": true,
+          "array_entry": true,
+          "native_loop": true
+        },
+        "stack_fold": {
+          "iterations": 16384,
+          "interpreter": 10570020,
+          "samples_us": {
+            "sqgi": [
+              0.008667,
+              0.008484,
+              0.008606
+            ],
+            "node": [
+              0.013725159,
+              0.014098999,
+              0.01374292
+            ]
+          },
+          "kernel_entry": true,
+          "array_entry": true,
+          "native_loop": false
+        }
+      },
+      "sqgi_over_other": {
+        "node": {
+          "count": 124,
+          "geometric_mean": 5.537969,
+          "median": 4.798919,
+          "wins": 22,
+          "ties": 0
+        }
+      },
+      "by_pair": [
+        5.486856,
+        5.498845,
+        5.510455
+      ],
+      "classic92": {
+        "count": 92,
+        "geometric_mean": 5.844702,
+        "median": 5.698321,
+        "wins": 15,
+        "ties": 0
+      },
+      "updates122": {
+        "count": 122,
+        "geometric_mean": 5.683526,
+        "median": 4.887873,
+        "wins": 21,
+        "ties": 0
+      }
+    },
+    "previous": "bytecode-jit-methods-2026-12-13.json",
+    "current_over_previous_122": {
+      "sqgi": {
+        "count": 122,
+        "geometric_mean": 0.590795,
+        "median": 0.991469,
+        "wins": 97,
+        "ties": 6
+      },
+      "node": {
+        "count": 122,
+        "geometric_mean": 1.000114,
+        "median": 0.9897,
+        "wins": 94,
+        "ties": 1
+      }
+    },
+    "isolated_traces": {
+      "warmups": 1,
+      "iterations": 16384,
+      "threshold": 1000,
+      "cpu": 7,
+      "kernel_entries": 28,
+      "array_entries": [
+        "array_append",
+        "array_write",
+        "array_read",
+        "array_float",
+        "sieve_primes",
+        "heapsort_small",
+        "levenshtein_dp",
+        "binary_search",
+        "bfs_grid_path",
+        "bytecode_stack_vm",
+        "dijkstra_small",
+        "knapsack_01_dp",
+        "base64_roundtrip",
+        "mergesort_int",
+        "grid_2d_life",
+        "pointer_chase",
+        "sparse_matvec",
+        "window_distinct",
+        "heat_stencil",
+        "varint_delta",
+        "union_find",
+        "timer_heap",
+        "sheet_recalc",
+        "rolling_power",
+        "stack_fold"
+      ],
+      "sqgi_over_node": {
+        "count": 25,
+        "geometric_mean": 0.914014,
+        "median": 0.938276,
+        "wins": 13,
+        "ties": 0
+      },
+      "previous_on_common": {
+        "count": 23,
+        "geometric_mean": 14.876663,
+        "median": 19.722646,
+        "wins": 0,
+        "ties": 0
+      },
+      "current_on_common": {
+        "count": 23,
+        "geometric_mean": 0.896777,
+        "median": 0.938276,
+        "wins": 12,
+        "ties": 0
+      }
+    },
+    "focused": {
+      "buffers": {
+        "runs": 5,
+        "iterations": 40000,
+        "warmups": 5,
+        "threshold": 1000,
+        "cpu": 7,
+        "order": "rotating runtimes",
+        "cases": {
+          "rolling_power": {
+            "iterations": 40000,
+            "interpreter": 68162865.7265625,
+            "samples_us": {
+              "sqgi": [
+                0.01635,
+                0.010475,
+                0.010075,
+                0.010175,
+                0.011475
+              ],
+              "sqgi_llvm": [
+                0.011175,
+                0.011375,
+                0.011225,
+                0.011225,
+                0.0113
+              ],
+              "sqgi_baseline": [
+                0.033525,
+                0.034075,
+                0.036825,
+                0.03395,
+                0.0346
+              ],
+              "node": [
+                0.0063218,
+                0.0055416,
+                0.00671555,
+                0.0057895,
+                0.006000975
+              ],
+              "gjs": [
+                0.00685,
+                0.006425,
+                0.006425,
+                0.00745,
+                0.006475
+              ],
+              "python": [
+                0.412258675,
+                0.41133265,
+                0.4125795,
+                0.410377475,
+                0.4196086
+              ],
+              "cpp": [
+                0.003091625,
+                0.003215575,
+                0.003091625,
+                0.003682225,
+                0.003098925
+              ]
+            }
+          },
+          "stack_fold": {
+            "iterations": 40000,
+            "interpreter": 615386772,
+            "samples_us": {
+              "sqgi": [
+                0.009475,
+                0.011775,
+                0.008575,
+                0.008525,
+                0.0097
+              ],
+              "sqgi_llvm": [
+                0.192825,
+                0.1952,
+                0.197425,
+                0.19585,
+                0.200525
+              ],
+              "sqgi_baseline": [
+                0.381375,
+                0.3801,
+                0.38075,
+                0.38175,
+                0.38465
+              ],
+              "node": [
+                0.014306075,
+                0.01364255,
+                0.0136717,
+                0.01363525,
+                0.013992525
+              ],
+              "gjs": [
+                0.02205,
+                0.0213,
+                0.02135,
+                0.021475,
+                0.021375
+              ],
+              "python": [
+                0.406337925,
+                0.404216075,
+                0.410887875,
+                0.406374375,
+                0.4118139
+              ],
+              "cpp": [
+                0.003842675,
+                0.007466575,
+                0.00384995,
+                0.003842675,
+                0.00384995
+              ]
+            }
+          }
+        },
+        "sqgi_over_other": {
+          "sqgi_llvm": {
+            "count": 2,
+            "geometric_mean": 0.212477,
+            "median": 0.490782,
+            "wins": 2,
+            "ties": 0
+          },
+          "sqgi_baseline": {
+            "count": 2,
+            "geometric_mean": 0.087392,
+            "median": 0.166127,
+            "wins": 2,
+            "ties": 0
+          },
+          "node": {
+            "count": 2,
+            "geometric_mean": 1.099878,
+            "median": 1.219294,
+            "wins": 1,
+            "ties": 0
+          },
+          "gjs": {
+            "count": 2,
+            "geometric_mean": 0.846825,
+            "median": 1.030518,
+            "wins": 1,
+            "ties": 0
+          },
+          "python": {
+            "count": 2,
+            "geometric_mean": 0.02434,
+            "median": 0.024362,
+            "wins": 2,
+            "ties": 0
+          },
+          "cpp": {
+            "count": 2,
+            "geometric_mean": 2.884254,
+            "median": 2.920638,
+            "wins": 0,
+            "ties": 0
+          }
+        }
+      },
+      "sparse_matvec": {
+        "runs": 5,
+        "iterations": 40000,
+        "warmups": 5,
+        "threshold": 1000,
+        "cpu": 7,
+        "order": "rotating runtimes",
+        "cases": {
+          "sparse_matvec": {
+            "iterations": 40000,
+            "interpreter": 119577.75,
+            "samples_us": {
+              "sqgi": [
+                0.042925,
+                0.04325,
+                0.041725,
+                0.0452,
+                0.04175
+              ],
+              "sqgi_llvm": [
+                1.193375,
+                1.18165,
+                1.195325,
+                1.195425,
+                1.200575
+              ],
+              "sqgi_baseline": [
+                1.021525,
+                1.01645,
+                1.011225,
+                1.019025,
+                1.0224
+              ],
+              "node": [
+                0.03813495,
+                0.03513815,
+                0.0343798,
+                0.03538605,
+                0.0355902
+              ],
+              "gjs": [
+                0.0694,
+                0.06845,
+                0.06965,
+                0.07,
+                0.06975
+              ],
+              "python": [
+                1.640226525,
+                1.62867665,
+                1.6178195,
+                1.62262465,
+                1.63041935
+              ],
+              "cpp": [
+                0.013022775,
+                0.012884225,
+                0.013234225,
+                0.013197775,
+                0.0130009
+              ]
+            }
+          }
+        },
+        "sqgi_over_other": {
+          "sqgi_llvm": {
+            "count": 1,
+            "geometric_mean": 0.035911,
+            "median": 0.035911,
+            "wins": 1,
+            "ties": 0
+          },
+          "sqgi_baseline": {
+            "count": 1,
+            "geometric_mean": 0.042124,
+            "median": 0.042124,
+            "wins": 1,
+            "ties": 0
+          },
+          "node": {
+            "count": 1,
+            "geometric_mean": 1.213049,
+            "median": 1.213049,
+            "wins": 0,
+            "ties": 0
+          },
+          "gjs": {
+            "count": 1,
+            "geometric_mean": 0.616296,
+            "median": 0.616296,
+            "wins": 1,
+            "ties": 0
+          },
+          "python": {
+            "count": 1,
+            "geometric_mean": 0.026356,
+            "median": 0.026356,
+            "wins": 1,
+            "ties": 0
+          },
+          "cpp": {
+            "count": 1,
+            "geometric_mean": 3.296148,
+            "median": 3.296148,
+            "wins": 0,
+            "ties": 0
+          }
+        }
+      },
+      "heat_stencil": {
+        "runs": 5,
+        "iterations": 40000,
+        "warmups": 5,
+        "threshold": 1000,
+        "cpu": 7,
+        "order": "rotating runtimes",
+        "cases": {
+          "heat_stencil": {
+            "iterations": 40000,
+            "interpreter": 9976142.478900608,
+            "samples_us": {
+              "sqgi": [
+                0.123825,
+                0.12455,
+                0.126575,
+                0.124025,
+                0.126775
+              ],
+              "sqgi_llvm": [
+                0.16745,
+                0.17045,
+                0.1755,
+                0.17125,
+                0.167125
+              ],
+              "sqgi_baseline": [
+                2.681025,
+                2.67705,
+                2.6778,
+                2.684625,
+                2.67715
+              ],
+              "node": [
+                0.08086365,
+                0.079208425,
+                0.082343825,
+                0.079295925,
+                0.077830325
+              ],
+              "gjs": [
+                0.160075,
+                0.1569,
+                0.1619,
+                0.156775,
+                0.160825
+              ],
+              "python": [
+                4.1041027,
+                4.103927725,
+                4.097934025,
+                4.11600985,
+                4.1183942
+              ],
+              "cpp": [
+                0.0487588,
+                0.03486105,
+                0.049929625,
+                0.035451675,
+                0.032491275
+              ]
+            }
+          }
+        },
+        "sqgi_over_other": {
+          "sqgi_llvm": {
+            "count": 1,
+            "geometric_mean": 0.730713,
+            "median": 0.730713,
+            "wins": 1,
+            "ties": 0
+          },
+          "sqgi_baseline": {
+            "count": 1,
+            "geometric_mean": 0.046512,
+            "median": 0.046512,
+            "wins": 1,
+            "ties": 0
+          },
+          "node": {
+            "count": 1,
+            "geometric_mean": 1.570699,
+            "median": 1.570699,
+            "wins": 0,
+            "ties": 0
+          },
+          "gjs": {
+            "count": 1,
+            "geometric_mean": 0.778073,
+            "median": 0.778073,
+            "wins": 1,
+            "ties": 0
+          },
+          "python": {
+            "count": 1,
+            "geometric_mean": 0.030348,
+            "median": 0.030348,
+            "wins": 1,
+            "ties": 0
+          },
+          "cpp": {
+            "count": 1,
+            "geometric_mean": 3.513233,
+            "median": 3.513233,
+            "wins": 0,
+            "ties": 0
+          }
+        }
+      },
+      "sheet_recalc": {
+        "runs": 5,
+        "iterations": 40000,
+        "warmups": 5,
+        "threshold": 1000,
+        "cpu": 7,
+        "order": "rotating runtimes",
+        "cases": {
+          "sheet_recalc": {
+            "iterations": 40000,
+            "interpreter": 652544088,
+            "samples_us": {
+              "sqgi": [
+                0.11605,
+                0.116275,
+                0.119925,
+                0.120075,
+                0.115625
+              ],
+              "sqgi_llvm": [
+                0.199125,
+                0.19615,
+                0.193775,
+                0.195425,
+                0.201825
+              ],
+              "sqgi_baseline": [
+                3.95135,
+                3.9364,
+                3.95415,
+                3.96915,
+                3.948325
+              ],
+              "node": [
+                0.2142777,
+                0.205768425,
+                0.23951385,
+                0.3893777,
+                0.2247411
+              ],
+              "gjs": [
+                0.3254,
+                0.3192,
+                0.333575,
+                0.3192,
+                0.3208
+              ],
+              "python": [
+                4.014744375,
+                4.0382962,
+                3.9969748,
+                4.009443425,
+                4.045019025
+              ],
+              "cpp": [
+                0.226717125,
+                0.2002414,
+                0.200832025,
+                0.20199865,
+                0.20054765
+              ]
+            }
+          }
+        },
+        "sqgi_over_other": {
+          "sqgi_llvm": {
+            "count": 1,
+            "geometric_mean": 0.592786,
+            "median": 0.592786,
+            "wins": 1,
+            "ties": 0
+          },
+          "sqgi_baseline": {
+            "count": 1,
+            "geometric_mean": 0.029427,
+            "median": 0.029427,
+            "wins": 1,
+            "ties": 0
+          },
+          "node": {
+            "count": 1,
+            "geometric_mean": 0.517373,
+            "median": 0.517373,
+            "wins": 1,
+            "ties": 0
+          },
+          "gjs": {
+            "count": 1,
+            "geometric_mean": 0.362453,
+            "median": 0.362453,
+            "wins": 1,
+            "ties": 0
+          },
+          "python": {
+            "count": 1,
+            "geometric_mean": 0.028962,
+            "median": 0.028962,
+            "wins": 1,
+            "ties": 0
+          },
+          "cpp": {
+            "count": 1,
+            "geometric_mean": 0.578966,
+            "median": 0.578966,
+            "wins": 1,
+            "ties": 0
+          }
+        }
+      }
+    },
+    "before_llvm_correction": {
+      "sha256": {
+        "sqgi": "6d67e8b4e80f479a243a35dfe9f740dfa5d47618312dc74fd772476d056fd3c8",
+        "sqgi_llvm": "f5b41b65e901e6cc949003850306d5b977220a79feb9c809b81a7f67aa1a4e4b",
+        "sqgi_baseline": "496741e174e39d9c90cab1c31ac737543f043818b54524e1dad8cc3d6cf07426",
+        "cpp": "a7fee27b17d9803c5cc03948084eab19456b5c5df2cc14c5f93f34666d24cda9"
+      },
+      "focused": {
+        "buffers": {
+          "runs": 5,
+          "iterations": 40000,
+          "warmups": 5,
+          "threshold": 1000,
+          "cpu": 7,
+          "order": "rotating runtimes",
+          "cases": {
+            "rolling_power": {
+              "iterations": 40000,
+              "interpreter": 68162865.7265625,
+              "samples_us": {
+                "sqgi": [
+                  0.011625,
+                  0.010075,
+                  0.0102,
+                  0.012675,
+                  0.010125
+                ],
+                "sqgi_llvm": [
+                  0.01125,
+                  0.011475,
+                  0.011325,
+                  0.0116,
+                  0.011275
+                ],
+                "sqgi_baseline": [
+                  0.0344,
+                  0.033825,
+                  0.033775,
+                  0.034125,
+                  0.034075
+                ],
+                "node": [
+                  0.0058041,
+                  0.0061322,
+                  0.00592075,
+                  0.00686865,
+                  0.006227
+                ],
+                "gjs": [
+                  0.006425,
+                  0.006575,
+                  0.006625,
+                  0.0065,
+                  0.0071
+                ],
+                "python": [
+                  0.4118066,
+                  0.4119962,
+                  0.411872225,
+                  0.4128566,
+                  0.414548225
+                ],
+                "cpp": [
+                  0.003091625,
+                  0.0034562,
+                  0.003222875,
+                  0.003091625,
+                  0.0031062
+                ]
+              }
+            },
+            "stack_fold": {
+              "iterations": 40000,
+              "interpreter": 615386772,
+              "samples_us": {
+                "sqgi": [
+                  0.009675,
+                  0.008675,
+                  0.009075,
+                  0.008625,
+                  0.00855
+                ],
+                "sqgi_llvm": [
+                  0.1955,
+                  0.1964,
+                  0.193025,
+                  0.193825,
+                  0.19425
+                ],
+                "sqgi_baseline": [
+                  0.38045,
+                  0.38385,
+                  0.38325,
+                  0.38485,
+                  0.3829
+                ],
+                "node": [
+                  0.013642525,
+                  0.01373005,
+                  0.014218575,
+                  0.0169821,
+                  0.013832125
+                ],
+                "gjs": [
+                  0.0213,
+                  0.0213,
+                  0.021325,
+                  0.021625,
+                  0.024
+                ],
+                "python": [
+                  0.404857725,
+                  0.4050546,
+                  0.407759775,
+                  0.40760665,
+                  0.408335825
+                ],
+                "cpp": [
+                  0.00384995,
+                  0.004294725,
+                  0.0042437,
+                  0.00385725,
+                  0.003864525
+                ]
+              }
+            }
+          },
+          "sqgi_over_other": {
+            "sqgi_llvm": {
+              "count": 2,
+              "geometric_mean": 0.200556,
+              "median": 0.472661,
+              "wins": 2,
+              "ties": 0
+            },
+            "sqgi_baseline": {
+              "count": 2,
+              "geometric_mean": 0.082314,
+              "median": 0.160988,
+              "wins": 2,
+              "ties": 0
+            },
+            "node": {
+              "count": 2,
+              "geometric_mean": 1.021368,
+              "median": 1.145257,
+              "wins": 1,
+              "ties": 0
+            },
+            "gjs": {
+              "count": 2,
+              "geometric_mean": 0.794406,
+              "median": 0.979065,
+              "wins": 1,
+              "ties": 0
+            },
+            "python": {
+              "count": 2,
+              "geometric_mean": 0.022954,
+              "median": 0.02302,
+              "wins": 2,
+              "ties": 0
+            },
+            "cpp": {
+              "count": 2,
+              "geometric_mean": 2.715014,
+              "median": 2.764266,
+              "wins": 0,
+              "ties": 0
+            }
+          }
+        },
+        "sparse_matvec": {
+          "runs": 5,
+          "iterations": 40000,
+          "warmups": 5,
+          "threshold": 1000,
+          "cpu": 7,
+          "order": "rotating runtimes",
+          "cases": {
+            "sparse_matvec": {
+              "iterations": 40000,
+              "interpreter": 119577.75,
+              "samples_us": {
+                "sqgi": [
+                  0.0499,
+                  0.0477,
+                  0.048075,
+                  0.04775,
+                  0.044325
+                ],
+                "sqgi_llvm": [
+                  1.18455,
+                  1.190975,
+                  1.186175,
+                  1.1888,
+                  1.19495
+                ],
+                "sqgi_baseline": [
+                  1.019725,
+                  1.0098,
+                  1.013775,
+                  1.013375,
+                  1.02385
+                ],
+                "node": [
+                  0.035889175,
+                  0.03443815,
+                  0.035859975,
+                  0.03745685,
+                  0.03589645
+                ],
+                "gjs": [
+                  0.06955,
+                  0.07085,
+                  0.0698,
+                  0.071825,
+                  0.06935
+                ],
+                "python": [
+                  1.615187225,
+                  1.625461025,
+                  1.62389335,
+                  1.6176153,
+                  1.6402192
+                ],
+                "cpp": [
+                  0.0129134,
+                  0.013489425,
+                  0.01391235,
+                  0.014451925,
+                  0.01312485
+                ]
+              }
+            }
+          },
+          "sqgi_over_other": {
+            "sqgi_llvm": {
+              "count": 1,
+              "geometric_mean": 0.040167,
+              "median": 0.040167,
+              "wins": 1,
+              "ties": 0
+            },
+            "sqgi_baseline": {
+              "count": 1,
+              "geometric_mean": 0.047101,
+              "median": 0.047101,
+              "wins": 1,
+              "ties": 0
+            },
+            "node": {
+              "count": 1,
+              "geometric_mean": 1.330485,
+              "median": 1.330485,
+              "wins": 0,
+              "ties": 0
+            },
+            "gjs": {
+              "count": 1,
+              "geometric_mean": 0.684097,
+              "median": 0.684097,
+              "wins": 1,
+              "ties": 0
+            },
+            "python": {
+              "count": 1,
+              "geometric_mean": 0.029405,
+              "median": 0.029405,
+              "wins": 1,
+              "ties": 0
+            },
+            "cpp": {
+              "count": 1,
+              "geometric_mean": 3.53981,
+              "median": 3.53981,
+              "wins": 0,
+              "ties": 0
+            }
+          }
+        },
+        "heat_stencil": {
+          "runs": 5,
+          "iterations": 40000,
+          "warmups": 5,
+          "threshold": 1000,
+          "cpu": 7,
+          "order": "rotating runtimes",
+          "cases": {
+            "heat_stencil": {
+              "iterations": 40000,
+              "interpreter": 9976142.478900608,
+              "samples_us": {
+                "sqgi": [
+                  0.1235,
+                  0.124475,
+                  0.125325,
+                  0.125275,
+                  0.1247
+                ],
+                "sqgi_llvm": [
+                  0.170725,
+                  0.1666,
+                  0.172975,
+                  0.17045,
+                  0.1732
+                ],
+                "sqgi_baseline": [
+                  2.671175,
+                  2.68,
+                  2.6716,
+                  2.68945,
+                  2.684075
+                ],
+                "node": [
+                  0.077247,
+                  0.076503275,
+                  0.076685575,
+                  0.076007425,
+                  0.07988655
+                ],
+                "gjs": [
+                  0.156525,
+                  0.15635,
+                  0.162925,
+                  0.1573,
+                  0.15705
+                ],
+                "python": [
+                  4.139291825,
+                  4.0914226,
+                  4.08774765,
+                  4.107208875,
+                  4.1167025
+                ],
+                "cpp": [
+                  0.0363777,
+                  0.0316965,
+                  0.03139025,
+                  0.032841275,
+                  0.032673575
+                ]
+              }
+            }
+          },
+          "sqgi_over_other": {
+            "sqgi_llvm": {
+              "count": 1,
+              "geometric_mean": 0.730414,
+              "median": 0.730414,
+              "wins": 1,
+              "ties": 0
+            },
+            "sqgi_baseline": {
+              "count": 1,
+              "geometric_mean": 0.04653,
+              "median": 0.04653,
+              "wins": 1,
+              "ties": 0
+            },
+            "node": {
+              "count": 1,
+              "geometric_mean": 1.626121,
+              "median": 1.626121,
+              "wins": 0,
+              "ties": 0
+            },
+            "gjs": {
+              "count": 1,
+              "geometric_mean": 0.794015,
+              "median": 0.794015,
+              "wins": 1,
+              "ties": 0
+            },
+            "python": {
+              "count": 1,
+              "geometric_mean": 0.030361,
+              "median": 0.030361,
+              "wins": 1,
+              "ties": 0
+            },
+            "cpp": {
+              "count": 1,
+              "geometric_mean": 3.81654,
+              "median": 3.81654,
+              "wins": 0,
+              "ties": 0
+            }
+          }
+        },
+        "sheet_recalc": {
+          "runs": 5,
+          "iterations": 40000,
+          "warmups": 5,
+          "threshold": 1000,
+          "cpu": 7,
+          "order": "rotating runtimes",
+          "cases": {
+            "sheet_recalc": {
+              "iterations": 40000,
+              "interpreter": 652544088,
+              "samples_us": {
+                "sqgi": [
+                  0.120775,
+                  0.116525,
+                  0.115975,
+                  0.117175,
+                  0.1159
+                ],
+                "sqgi_llvm": [
+                  0.19535,
+                  0.193875,
+                  0.194325,
+                  0.1952,
+                  0.193
+                ],
+                "sqgi_baseline": [
+                  4.0797,
+                  3.945325,
+                  3.95115,
+                  3.955975,
+                  3.97985
+                ],
+                "node": [
+                  0.21327145,
+                  0.21689535,
+                  0.212323525,
+                  0.230742075,
+                  0.2358389
+                ],
+                "gjs": [
+                  0.318525,
+                  0.318725,
+                  0.3188,
+                  0.32285,
+                  0.324175
+                ],
+                "python": [
+                  4.002494475,
+                  4.07959565,
+                  4.01109125,
+                  4.04340025,
+                  4.0240411
+                ],
+                "cpp": [
+                  0.223202575,
+                  0.224770275,
+                  0.200379925,
+                  0.203333025,
+                  0.2011893
+                ]
+              }
+            }
+          },
+          "sqgi_over_other": {
+            "sqgi_llvm": {
+              "count": 1,
+              "geometric_mean": 0.59964,
+              "median": 0.59964,
+              "wins": 1,
+              "ties": 0
+            },
+            "sqgi_baseline": {
+              "count": 1,
+              "geometric_mean": 0.029455,
+              "median": 0.029455,
+              "wins": 1,
+              "ties": 0
+            },
+            "node": {
+              "count": 1,
+              "geometric_mean": 0.537241,
+              "median": 0.537241,
+              "wins": 1,
+              "ties": 0
+            },
+            "gjs": {
+              "count": 1,
+              "geometric_mean": 0.365511,
+              "median": 0.365511,
+              "wins": 1,
+              "ties": 0
+            },
+            "python": {
+              "count": 1,
+              "geometric_mean": 0.028957,
+              "median": 0.028957,
+              "wins": 1,
+              "ties": 0
+            },
+            "cpp": {
+              "count": 1,
+              "geometric_mean": 0.573075,
+              "median": 0.573075,
+              "wins": 1,
+              "ties": 0
+            }
+          }
+        }
+      }
+    },
+    "initial_array_emitter": {
+      "sha256": {
+        "sqgi": "07eb1e1f381e577a0c07e0f463b2f47e8f95eceadeec19a4c05d363ccfc74708",
+        "sqgi_llvm": "f5b41b65e901e6cc949003850306d5b977220a79feb9c809b81a7f67aa1a4e4b",
+        "sqgi_baseline": "496741e174e39d9c90cab1c31ac737543f043818b54524e1dad8cc3d6cf07426",
+        "cpp": "a7fee27b17d9803c5cc03948084eab19456b5c5df2cc14c5f93f34666d24cda9"
+      },
+      "focused": {
+        "buffers": {
+          "runs": 5,
+          "iterations": 40000,
+          "warmups": 5,
+          "threshold": 1000,
+          "cpu": 7,
+          "order": "rotating runtimes",
+          "cases": {
+            "rolling_power": {
+              "iterations": 40000,
+              "interpreter": 68162865.7265625,
+              "samples_us": {
+                "sqgi": [
+                  0.010375,
+                  0.010325,
+                  0.010325,
+                  0.010325,
+                  0.0103
+                ],
+                "sqgi_llvm": [
+                  0.011425,
+                  0.011425,
+                  0.012325,
+                  0.01145,
+                  0.01165
+                ],
+                "sqgi_baseline": [
+                  0.034325,
+                  0.0341,
+                  0.0345,
+                  0.03465,
+                  0.03465
+                ],
+                "node": [
+                  0.005993675,
+                  0.0126582,
+                  0.0065843,
+                  0.0066718,
+                  0.01276025
+                ],
+                "gjs": [
+                  0.008975,
+                  0.007025,
+                  0.0067,
+                  0.0068,
+                  0.006475
+                ],
+                "python": [
+                  0.418835675,
+                  0.4227148,
+                  0.41867525,
+                  0.41807735,
+                  0.4203596
+                ],
+                "cpp": [
+                  0.0031354,
+                  0.003142675,
+                  0.003135375,
+                  0.003142675,
+                  0.003142675
+                ]
+              }
+            },
+            "stack_fold": {
+              "iterations": 40000,
+              "interpreter": 615386772,
+              "samples_us": {
+                "sqgi": [
+                  0.0086,
+                  0.00865,
+                  0.0086,
+                  0.008625,
+                  0.008675
+                ],
+                "sqgi_llvm": [
+                  0.205875,
+                  0.197175,
+                  0.198275,
+                  0.195125,
+                  0.19965
+                ],
+                "sqgi_baseline": [
+                  0.3869,
+                  0.387925,
+                  0.3905,
+                  0.385,
+                  0.388675
+                ],
+                "node": [
+                  0.0141967,
+                  0.014182125,
+                  0.01383215,
+                  0.0152613,
+                  0.0138686
+                ],
+                "gjs": [
+                  0.02165,
+                  0.022125,
+                  0.023,
+                  0.021925,
+                  0.021525
+                ],
+                "python": [
+                  0.41303885,
+                  0.415270075,
+                  0.419178375,
+                  0.40906495,
+                  0.415204475
+                ],
+                "cpp": [
+                  0.003893725,
+                  0.003901,
+                  0.003901,
+                  0.003900975,
+                  0.003901
+                ]
+              }
+            }
+          },
+          "sqgi_over_other": {
+            "sqgi_llvm": {
+              "count": 2,
+              "geometric_mean": 0.198056,
+              "median": 0.472623,
+              "wins": 2,
+              "ties": 0
+            },
+            "sqgi_baseline": {
+              "count": 2,
+              "geometric_mean": 0.081572,
+              "median": 0.160755,
+              "wins": 2,
+              "ties": 0
+            },
+            "node": {
+              "count": 2,
+              "geometric_mean": 0.970136,
+              "median": 1.077859,
+              "wins": 1,
+              "ties": 0
+            },
+            "gjs": {
+              "count": 2,
+              "geometric_mean": 0.772859,
+              "median": 0.955884,
+              "wins": 1,
+              "ties": 0
+            },
+            "python": {
+              "count": 2,
+              "geometric_mean": 0.022629,
+              "median": 0.022712,
+              "wins": 2,
+              "ties": 0
+            },
+            "cpp": {
+              "count": 2,
+              "geometric_mean": 2.695174,
+              "median": 2.748195,
+              "wins": 0,
+              "ties": 0
+            }
+          }
+        },
+        "sparse_matvec": {
+          "runs": 5,
+          "iterations": 40000,
+          "warmups": 5,
+          "threshold": 1000,
+          "cpu": 7,
+          "order": "rotating runtimes",
+          "cases": {
+            "sparse_matvec": {
+              "iterations": 40000,
+              "interpreter": 119577.75,
+              "samples_us": {
+                "sqgi": [
+                  0.059575,
+                  0.052725,
+                  0.05335,
+                  0.0536,
+                  0.053375
+                ],
+                "sqgi_llvm": [
+                  1.203925,
+                  1.1982,
+                  1.2061,
+                  1.2104,
+                  1.200775
+                ],
+                "sqgi_baseline": [
+                  1.0286,
+                  1.02525,
+                  1.031,
+                  1.0209,
+                  1.0318
+                ],
+                "node": [
+                  0.0352402,
+                  0.037332875,
+                  0.03623915,
+                  0.03737665,
+                  0.03763915
+                ],
+                "gjs": [
+                  0.0729,
+                  0.07375,
+                  0.0776,
+                  0.07055,
+                  0.075825
+                ],
+                "python": [
+                  1.6295224,
+                  1.6406931,
+                  1.661022025,
+                  1.99114105,
+                  1.718960925
+                ],
+                "cpp": [
+                  0.014532125,
+                  0.01319775,
+                  0.0130811,
+                  0.013197775,
+                  0.0132707
+                ]
+              }
+            }
+          },
+          "sqgi_over_other": {
+            "sqgi_llvm": {
+              "count": 1,
+              "geometric_mean": 0.044334,
+              "median": 0.044334,
+              "wins": 1,
+              "ties": 0
+            },
+            "sqgi_baseline": {
+              "count": 1,
+              "geometric_mean": 0.051891,
+              "median": 0.051891,
+              "wins": 1,
+              "ties": 0
+            },
+            "node": {
+              "count": 1,
+              "geometric_mean": 1.429705,
+              "median": 1.429705,
+              "wins": 0,
+              "ties": 0
+            },
+            "gjs": {
+              "count": 1,
+              "geometric_mean": 0.723729,
+              "median": 0.723729,
+              "wins": 1,
+              "ties": 0
+            },
+            "python": {
+              "count": 1,
+              "geometric_mean": 0.032134,
+              "median": 0.032134,
+              "wins": 1,
+              "ties": 0
+            },
+            "cpp": {
+              "count": 1,
+              "geometric_mean": 4.044242,
+              "median": 4.044242,
+              "wins": 0,
+              "ties": 0
+            }
+          }
+        },
+        "heat_stencil": {
+          "runs": 5,
+          "iterations": 40000,
+          "warmups": 5,
+          "threshold": 1000,
+          "cpu": 7,
+          "order": "rotating runtimes",
+          "cases": {
+            "heat_stencil": {
+              "iterations": 40000,
+              "interpreter": 9976142.478900608,
+              "samples_us": {
+                "sqgi": [
+                  0.149,
+                  0.1495,
+                  0.148825,
+                  0.154725,
+                  0.14905
+                ],
+                "sqgi_llvm": [
+                  0.173875,
+                  0.18295,
+                  0.175275,
+                  0.1725,
+                  0.1726
+                ],
+                "sqgi_baseline": [
+                  2.71875,
+                  2.70965,
+                  2.723825,
+                  2.712525,
+                  2.7196
+                ],
+                "node": [
+                  0.083247975,
+                  0.0782751,
+                  0.079784475,
+                  0.0794272,
+                  0.077312625
+                ],
+                "gjs": [
+                  0.158,
+                  0.163575,
+                  0.15905,
+                  0.1592,
+                  0.159025
+                ],
+                "python": [
+                  4.1786954,
+                  4.177455825,
+                  4.168224675,
+                  4.181633925,
+                  4.148449925
+                ],
+                "cpp": [
+                  0.031645475,
+                  0.03771935,
+                  0.03155795,
+                  0.03390585,
+                  0.03155065
+                ]
+              }
+            }
+          },
+          "sqgi_over_other": {
+            "sqgi_llvm": {
+              "count": 1,
+              "geometric_mean": 0.857225,
+              "median": 0.857225,
+              "wins": 1,
+              "ties": 0
+            },
+            "sqgi_baseline": {
+              "count": 1,
+              "geometric_mean": 0.054823,
+              "median": 0.054823,
+              "wins": 1,
+              "ties": 0
+            },
+            "node": {
+              "count": 1,
+              "geometric_mean": 1.876561,
+              "median": 1.876561,
+              "wins": 0,
+              "ties": 0
+            },
+            "gjs": {
+              "count": 1,
+              "geometric_mean": 0.937127,
+              "median": 0.937127,
+              "wins": 1,
+              "ties": 0
+            },
+            "python": {
+              "count": 1,
+              "geometric_mean": 0.03568,
+              "median": 0.03568,
+              "wins": 1,
+              "ties": 0
+            },
+            "cpp": {
+              "count": 1,
+              "geometric_mean": 4.709994,
+              "median": 4.709994,
+              "wins": 0,
+              "ties": 0
+            }
+          }
+        },
+        "sheet_recalc": {
+          "runs": 5,
+          "iterations": 40000,
+          "warmups": 5,
+          "threshold": 1000,
+          "cpu": 7,
+          "order": "rotating runtimes",
+          "cases": {
+            "sheet_recalc": {
+              "iterations": 40000,
+              "interpreter": 652544088,
+              "samples_us": {
+                "sqgi": [
+                  0.1432,
+                  0.138075,
+                  0.13935,
+                  0.138575,
+                  0.138625
+                ],
+                "sqgi_llvm": [
+                  0.199475,
+                  0.196075,
+                  0.1955,
+                  0.19925,
+                  0.199625
+                ],
+                "sqgi_baseline": [
+                  4.064025,
+                  4.0009,
+                  3.987675,
+                  4.0078,
+                  4.02065
+                ],
+                "node": [
+                  0.274557175,
+                  0.2247411,
+                  0.232280575,
+                  0.235656575,
+                  0.22877335
+                ],
+                "gjs": [
+                  0.365175,
+                  0.328625,
+                  0.364275,
+                  0.342575,
+                  0.33655
+                ],
+                "python": [
+                  4.0746883,
+                  4.063160325,
+                  4.05559165,
+                  4.054775,
+                  4.0552781
+                ],
+                "cpp": [
+                  0.206439225,
+                  0.202035125,
+                  0.2045434,
+                  0.203719475,
+                  0.204506975
+                ]
+              }
+            }
+          },
+          "sqgi_over_other": {
+            "sqgi_llvm": {
+              "count": 1,
+              "geometric_mean": 0.695734,
+              "median": 0.695734,
+              "wins": 1,
+              "ties": 0
+            },
+            "sqgi_baseline": {
+              "count": 1,
+              "geometric_mean": 0.034589,
+              "median": 0.034589,
+              "wins": 1,
+              "ties": 0
+            },
+            "node": {
+              "count": 1,
+              "geometric_mean": 0.5968,
+              "median": 0.5968,
+              "wins": 1,
+              "ties": 0
+            },
+            "gjs": {
+              "count": 1,
+              "geometric_mean": 0.404656,
+              "median": 0.404656,
+              "wins": 1,
+              "ties": 0
+            },
+            "python": {
+              "count": 1,
+              "geometric_mean": 0.034181,
+              "median": 0.034181,
+              "wins": 1,
+              "ties": 0
+            },
+            "cpp": {
+              "count": 1,
+              "geometric_mean": 0.67785,
+              "median": 0.67785,
+              "wins": 1,
+              "ties": 0
+            }
+          }
+        }
+      }
+    },
+    "focused_notes": "The focused results use the corrected LLVM build. The previous run with the same handwritten binary is recorded separately. All five outputs agree with the interpreter in both runs. The baseline is the previous handwritten build. The initial emitter predates the floating register allocation and paired descriptor loads."
+  },
+  "x86_64": {
+    "device": "Intel Core i7-12700, Linux x86-64",
+    "versions": {
+      "node": "v26.14.0",
+      "v8": "14.6.202.34-node.58",
+      "cpp": "GCC 13.3.0",
+      "cpp_flags": "-O3 -fno-fast-math -ffp-contract=off -march=native",
+      "python": "Python 3.12.2",
+      "gjs": "gjs 1.80.2"
+    },
+    "sha256": {
+      "sqgi": "ac64a8fe7836bb8f5982504007aa8ad27aee9b68190e172cd19ebbba362de649",
+      "sqgi_llvm": "b529b089eecfe277752cb6185718754f42aa275aaf814d202ed5892e49017648",
+      "cpp": "3bf15211004d22d29772a76cd7b9de099b3e4f1259997e32a85f5b88650100ec"
+    },
+    "full": {
+      "runs": 5,
+      "iterations": 80000,
+      "warmups": 8,
+      "threshold": 1000,
+      "cpu": 2,
+      "order": "alternating pairs",
+      "cases": {
+        "direct_call": {
+          "iterations": 1600000,
+          "interpreter": 120322,
+          "samples_us": {
+            "sqgi": [
+              0.003591,
+              0.003681,
+              0.003679,
+              0.003669,
+              0.003595
+            ],
+            "node": [
+              0.003902913,
+              0.003934432,
+              0.004011853,
+              0.003921773,
+              0.003838512
+            ]
+          }
+        },
+        "branch_call": {
+          "iterations": 1600000,
+          "interpreter": 799524,
+          "samples_us": {
+            "sqgi": [
+              0.003214,
+              0.003168,
+              0.003171,
+              0.003041,
+              0.003191
+            ],
+            "node": [
+              0.00304693,
+              0.003050772,
+              0.003119041,
+              0.003035211,
+              0.002975127
+            ]
+          }
+        },
+        "float_call": {
+          "iterations": 1600000,
+          "interpreter": 3.763779527559055,
+          "samples_us": {
+            "sqgi": [
+              0.001478,
+              0.00151,
+              0.001509,
+              0.001512,
+              0.001511
+            ],
+            "node": [
+              0.001464086,
+              0.001500428,
+              0.001496008,
+              0.001498688,
+              0.001465536
+            ]
+          }
+        },
+        "numeric_loop": {
+          "iterations": 1600000,
+          "interpreter": 805675040,
+          "samples_us": {
+            "sqgi": [
+              0.00569,
+              0.005804,
+              0.005788,
+              0.005796,
+              0.005786
+            ],
+            "node": [
+              0.005558094,
+              0.005601911,
+              0.005592117,
+              0.00560757,
+              0.005489637
+            ]
+          }
+        },
+        "vector": {
+          "iterations": 80000,
+          "interpreter": 0.09100726814210436,
+          "samples_us": {
+            "sqgi": [
+              0.0302,
+              0.0311,
+              0.03145,
+              0.0327,
+              0.03025
+            ],
+            "node": [
+              0.086471588,
+              0.098332075,
+              0.098872438,
+              0.082710613,
+              0.102540525
+            ]
+          }
+        },
+        "dynamic_member": {
+          "iterations": 80000,
+          "interpreter": 3377953,
+          "samples_us": {
+            "sqgi": [
+              0.022513,
+              0.02315,
+              0.023625,
+              0.02405,
+              0.02345
+            ],
+            "node": [
+              0.029781437,
+              0.029917475,
+              0.02908985,
+              0.0284197,
+              0.027248237
+            ]
+          }
+        },
+        "dynamic_key_get_set": {
+          "iterations": 80000,
+          "interpreter": 4000430,
+          "samples_us": {
+            "sqgi": [
+              0.007437,
+              0.007812,
+              0.007788,
+              0.007712,
+              0.007663
+            ],
+            "node": [
+              0.018826112,
+              0.019810062,
+              0.018764862,
+              0.018765375,
+              0.018836863
+            ]
+          }
+        },
+        "object_member_write_fallback": {
+          "iterations": 80000,
+          "interpreter": 265064,
+          "samples_us": {
+            "sqgi": [
+              0.008688,
+              0.008675,
+              0.008762,
+              0.008913,
+              0.008637
+            ],
+            "node": [
+              0.004399788,
+              0.004438063,
+              0.0044138,
+              0.004398588,
+              0.004303988
+            ]
+          }
+        },
+        "array_append": {
+          "iterations": 80000,
+          "interpreter": 2013905,
+          "samples_us": {
+            "sqgi": [
+              0.005,
+              0.005125,
+              0.005075,
+              0.004962,
+              0.00505
+            ],
+            "node": [
+              0.006542763,
+              0.006068,
+              0.006554925,
+              0.008254613,
+              0.007850813
+            ]
+          }
+        },
+        "array_write": {
+          "iterations": 80000,
+          "interpreter": 727994,
+          "samples_us": {
+            "sqgi": [
+              0.001775,
+              0.001825,
+              0.001825,
+              0.0018,
+              0.001888
+            ],
+            "node": [
+              0.001739688,
+              0.0018072,
+              0.001752713,
+              0.0017417,
+              0.001697925
+            ]
+          }
+        },
+        "array_read": {
+          "iterations": 1600000,
+          "interpreter": 4000000,
+          "samples_us": {
+            "sqgi": [
+              0.000784,
+              0.000799,
+              0.000795,
+              0.000788,
+              0.000785
+            ],
+            "node": [
+              0.000854191,
+              0.00085414,
+              0.000854412,
+              0.000858912,
+              0.000855033
+            ]
+          }
+        },
+        "array_float": {
+          "iterations": 1600000,
+          "interpreter": 3200000.0,
+          "samples_us": {
+            "sqgi": [
+              0.000699,
+              0.000712,
+              0.000713,
+              0.000697,
+              0.000697
+            ],
+            "node": [
+              0.000470964,
+              0.000482101,
+              0.000480221,
+              0.000480906,
+              0.000470038
+            ]
+          }
+        },
+        "math_intrinsic": {
+          "iterations": 80000,
+          "interpreter": 1209116.9228742474,
+          "samples_us": {
+            "sqgi": [
+              0.009137,
+              0.009325,
+              0.009338,
+              0.00915,
+              0.009113
+            ],
+            "node": [
+              0.0092524,
+              0.00921395,
+              0.009221937,
+              0.009604475,
+              0.0090296
+            ]
+          }
+        },
+        "math_variable": {
+          "iterations": 80000,
+          "interpreter": 156879.1391475251,
+          "samples_us": {
+            "sqgi": [
+              0.026238,
+              0.02685,
+              0.02715,
+              0.026263,
+              0.026312
+            ],
+            "node": [
+              0.028430713,
+              0.02847075,
+              0.028453925,
+              0.028505012,
+              0.0278947
+            ]
+          }
+        },
+        "matrix": {
+          "iterations": 80000,
+          "interpreter": -0.07458573191580638,
+          "samples_us": {
+            "sqgi": [
+              0.012438,
+              0.012688,
+              0.01285,
+              0.012462,
+              0.012512
+            ],
+            "node": [
+              0.006977225,
+              0.008874962,
+              0.008620975,
+              0.007118162,
+              0.006973125
+            ]
+          }
+        },
+        "mandelbrot": {
+          "iterations": 80000,
+          "interpreter": 873491,
+          "samples_us": {
+            "sqgi": [
+              0.0369,
+              0.041938,
+              0.040438,
+              0.03735,
+              0.039475
+            ],
+            "node": [
+              0.023570362,
+              0.02416605,
+              0.024127225,
+              0.024145413,
+              0.023601538
+            ]
+          }
+        },
+        "nbody_step": {
+          "iterations": 80000,
+          "interpreter": -1187.0889863132036,
+          "samples_us": {
+            "sqgi": [
+              0.03995,
+              0.041575,
+              0.042313,
+              0.0409,
+              0.042013
+            ],
+            "node": [
+              0.034193963,
+              0.035159537,
+              0.034956175,
+              0.035030575,
+              0.034287225
+            ]
+          }
+        },
+        "sieve_primes": {
+          "iterations": 80000,
+          "interpreter": 31232720,
+          "samples_us": {
+            "sqgi": [
+              0.095075,
+              0.09765,
+              0.0982,
+              0.097475,
+              0.097975
+            ],
+            "node": [
+              0.056647013,
+              0.057408075,
+              0.057681325,
+              0.057716,
+              0.0564463
+            ]
+          }
+        },
+        "gcd_collatz": {
+          "iterations": 80000,
+          "interpreter": 3305514,
+          "samples_us": {
+            "sqgi": [
+              0.11455,
+              0.119663,
+              0.117487,
+              0.116612,
+              0.117875
+            ],
+            "node": [
+              0.155952962,
+              0.083483325,
+              0.083685663,
+              0.083735437,
+              0.081498162
+            ]
+          }
+        },
+        "rk4_oscillator": {
+          "iterations": 80000,
+          "interpreter": -13.064989606131224,
+          "samples_us": {
+            "sqgi": [
+              0.030713,
+              0.031137,
+              0.031313,
+              0.03035,
+              0.030838
+            ],
+            "node": [
+              0.026922363,
+              0.027515225,
+              0.027499725,
+              0.027484325,
+              0.026932588
+            ]
+          }
+        },
+        "bitwise_crc32": {
+          "iterations": 80000,
+          "interpreter": 2616881279,
+          "samples_us": {
+            "sqgi": [
+              0.085962,
+              0.087837,
+              0.087825,
+              0.087625,
+              0.0862
+            ],
+            "node": [
+              0.183955262,
+              0.186948338,
+              0.186093412,
+              0.187455212,
+              0.183007825
+            ]
+          }
+        },
+        "heapsort_small": {
+          "iterations": 80000,
+          "interpreter": 6617317931,
+          "samples_us": {
+            "sqgi": [
+              0.895075,
+              0.911875,
+              0.927512,
+              0.899038,
+              0.896275
+            ],
+            "node": [
+              0.688852575,
+              0.701398375,
+              0.705768387,
+              0.704791025,
+              0.688000137
+            ]
+          }
+        },
+        "fsm_dispatch": {
+          "iterations": 80000,
+          "interpreter": 10630000,
+          "samples_us": {
+            "sqgi": [
+              0.099937,
+              0.10265,
+              0.1033,
+              0.10125,
+              0.1003
+            ],
+            "node": [
+              0.050362825,
+              0.052105813,
+              0.0525986,
+              0.051648888,
+              0.0504486
+            ]
+          }
+        },
+        "biquad_dsp": {
+          "iterations": 80000,
+          "interpreter": 13225.810913624087,
+          "samples_us": {
+            "sqgi": [
+              0.060413,
+              0.0619,
+              0.061713,
+              0.06065,
+              0.060413
+            ],
+            "node": [
+              0.091400425,
+              0.094115012,
+              0.093591563,
+              0.0936895,
+              0.091743012
+            ]
+          }
+        },
+        "recursive_tak": {
+          "iterations": 80000,
+          "interpreter": 186666,
+          "samples_us": {
+            "sqgi": [
+              0.810488,
+              0.823887,
+              0.82125,
+              0.807137,
+              0.803525
+            ],
+            "node": [
+              0.994948788,
+              1.01220635,
+              0.956744075,
+              0.9557052,
+              0.936251425
+            ]
+          }
+        },
+        "fft_radix2": {
+          "iterations": 80000,
+          "interpreter": 5120000.0,
+          "samples_us": {
+            "sqgi": [
+              0.464813,
+              0.509912,
+              0.5109,
+              0.4638,
+              0.46225
+            ],
+            "node": [
+              0.333207625,
+              0.338677887,
+              0.339719337,
+              0.337008425,
+              0.330923825
+            ]
+          }
+        },
+        "ray_sphere": {
+          "iterations": 80000,
+          "interpreter": 6050.951487159223,
+          "samples_us": {
+            "sqgi": [
+              0.019525,
+              0.020175,
+              0.01995,
+              0.020025,
+              0.019525
+            ],
+            "node": [
+              0.010269775,
+              0.010476538,
+              0.010482263,
+              0.010403525,
+              0.010162463
+            ]
+          }
+        },
+        "levenshtein_dp": {
+          "iterations": 80000,
+          "interpreter": 746667,
+          "samples_us": {
+            "sqgi": [
+              0.46955,
+              0.47375,
+              0.47305,
+              0.466738,
+              0.468838
+            ],
+            "node": [
+              0.354847975,
+              0.351867912,
+              0.35587215,
+              0.351816875,
+              0.346869175
+            ]
+          }
+        },
+        "closure_map_reduce": {
+          "iterations": 80000,
+          "interpreter": 67199296,
+          "samples_us": {
+            "sqgi": [
+              0.0019,
+              0.00195,
+              0.001937,
+              0.0019,
+              0.001937
+            ],
+            "node": [
+              0.05941445,
+              0.060633425,
+              0.009441475,
+              0.009493138,
+              0.058619275
+            ]
+          }
+        },
+        "string_hash_parse": {
+          "iterations": 80000,
+          "interpreter": 3834580000,
+          "samples_us": {
+            "sqgi": [
+              0.013562,
+              0.014262,
+              0.013962,
+              0.0136,
+              0.013888
+            ],
+            "node": [
+              0.013258838,
+              0.012918238,
+              0.013211087,
+              0.013070738,
+              0.012917163
+            ]
+          }
+        },
+        "string_concat_build": {
+          "iterations": 80000,
+          "interpreter": 19330000,
+          "samples_us": {
+            "sqgi": [
+              0.087538,
+              0.0914,
+              0.093137,
+              0.0876,
+              0.086612
+            ],
+            "node": [
+              0.1088389,
+              0.112096375,
+              0.117153762,
+              0.110562012,
+              0.1082594
+            ]
+          }
+        },
+        "string_slice_search": {
+          "iterations": 80000,
+          "interpreter": 83300000,
+          "samples_us": {
+            "sqgi": [
+              0.08295,
+              0.082537,
+              0.08595,
+              0.083625,
+              0.081625
+            ],
+            "node": [
+              0.094682462,
+              0.099251363,
+              0.097406038,
+              0.101145237,
+              0.093479375
+            ]
+          }
+        },
+        "string_case_ascii": {
+          "iterations": 80000,
+          "interpreter": 26600000,
+          "samples_us": {
+            "sqgi": [
+              0.024512,
+              0.024913,
+              0.025138,
+              0.026638,
+              0.02425
+            ],
+            "node": [
+              0.03522675,
+              0.035094588,
+              0.03509485,
+              0.036199887,
+              0.0347503
+            ]
+          }
+        },
+        "string_split_join": {
+          "iterations": 80000,
+          "interpreter": 28480000,
+          "samples_us": {
+            "sqgi": [
+              0.058263,
+              0.060338,
+              0.059088,
+              0.059013,
+              0.059625
+            ],
+            "node": [
+              0.103179488,
+              0.104045538,
+              0.103760575,
+              0.105757675,
+              0.099861362
+            ]
+          }
+        },
+        "string_glob_match": {
+          "iterations": 80000,
+          "interpreter": 280000,
+          "samples_us": {
+            "sqgi": [
+              0.210388,
+              0.222663,
+              0.224775,
+              0.208712,
+              0.209313
+            ],
+            "node": [
+              0.177851813,
+              0.181840288,
+              0.18071325,
+              0.18028285,
+              0.176576262
+            ]
+          }
+        },
+        "string_rle_encode": {
+          "iterations": 80000,
+          "interpreter": 20260000,
+          "samples_us": {
+            "sqgi": [
+              0.121512,
+              0.124775,
+              0.128925,
+              0.127488,
+              0.122487
+            ],
+            "node": [
+              0.132853425,
+              0.154465487,
+              0.135162412,
+              0.137189037,
+              0.135076512
+            ]
+          }
+        },
+        "binary_search": {
+          "iterations": 80000,
+          "interpreter": 5546670,
+          "samples_us": {
+            "sqgi": [
+              0.14775,
+              0.149987,
+              0.1509,
+              0.158362,
+              0.147313
+            ],
+            "node": [
+              0.122739512,
+              0.125817563,
+              0.12619295,
+              0.126006262,
+              0.12249745
+            ]
+          }
+        },
+        "hash_table_churn": {
+          "iterations": 80000,
+          "interpreter": 12803040000,
+          "samples_us": {
+            "sqgi": [
+              0.0188,
+              0.0191,
+              0.019175,
+              0.01995,
+              0.018712
+            ],
+            "node": [
+              0.10512205,
+              0.11609055,
+              0.113883313,
+              0.110328725,
+              0.107967538
+            ]
+          }
+        },
+        "bfs_grid_path": {
+          "iterations": 80000,
+          "interpreter": 1120000,
+          "samples_us": {
+            "sqgi": [
+              0.30955,
+              0.313425,
+              0.309725,
+              0.311275,
+              0.306138
+            ],
+            "node": [
+              0.212267312,
+              0.215429012,
+              0.215736713,
+              0.216441937,
+              0.211220113
+            ]
+          }
+        },
+        "lu_solve_4x4": {
+          "iterations": 80000,
+          "interpreter": 444255.79958887794,
+          "samples_us": {
+            "sqgi": [
+              0.1054,
+              0.122662,
+              0.119275,
+              0.10535,
+              0.10415
+            ],
+            "node": [
+              0.06762845,
+              0.06323645,
+              0.0683459,
+              0.07005465,
+              0.0672864
+            ]
+          }
+        },
+        "shunting_yard_eval": {
+          "iterations": 80000,
+          "interpreter": 2940000,
+          "samples_us": {
+            "sqgi": [
+              0.137425,
+              0.142363,
+              0.140275,
+              0.139437,
+              0.136788
+            ],
+            "node": [
+              0.218534787,
+              0.2248718,
+              0.221740962,
+              0.219692225,
+              0.216453675
+            ]
+          }
+        },
+        "json_mini_parse": {
+          "iterations": 80000,
+          "interpreter": 100778528,
+          "samples_us": {
+            "sqgi": [
+              0.23055,
+              0.255975,
+              0.255713,
+              0.232712,
+              0.232538
+            ],
+            "node": [
+              0.194380612,
+              0.2028206,
+              0.195916088,
+              0.198184088,
+              0.193630675
+            ]
+          }
+        },
+        "ini_config_parse": {
+          "iterations": 80000,
+          "interpreter": 87240000,
+          "samples_us": {
+            "sqgi": [
+              0.138612,
+              0.132213,
+              0.129537,
+              0.129188,
+              0.130488
+            ],
+            "node": [
+              0.154557537,
+              0.168886112,
+              0.156180388,
+              0.1582353,
+              0.153702437
+            ]
+          }
+        },
+        "bytecode_stack_vm": {
+          "iterations": 80000,
+          "interpreter": 99680000,
+          "samples_us": {
+            "sqgi": [
+              0.686425,
+              0.704638,
+              0.7318,
+              0.700675,
+              0.694725
+            ],
+            "node": [
+              0.399223875,
+              0.40700255,
+              0.40701655,
+              0.408090875,
+              0.398623813
+            ]
+          }
+        },
+        "dijkstra_small": {
+          "iterations": 80000,
+          "interpreter": 11075000,
+          "samples_us": {
+            "sqgi": [
+              0.367437,
+              0.367525,
+              0.364063,
+              0.355975,
+              0.377563
+            ],
+            "node": [
+              0.230588762,
+              0.24185575,
+              0.207837075,
+              0.2356791,
+              0.230166575
+            ]
+          }
+        },
+        "knapsack_01_dp": {
+          "iterations": 80000,
+          "interpreter": 14660000,
+          "samples_us": {
+            "sqgi": [
+              0.68475,
+              0.71145,
+              0.70345,
+              0.68305,
+              0.6892
+            ],
+            "node": [
+              0.846529925,
+              0.850476925,
+              0.887120613,
+              0.869613038,
+              0.842523462
+            ]
+          }
+        },
+        "lz77_compress": {
+          "iterations": 80000,
+          "interpreter": 210500000,
+          "samples_us": {
+            "sqgi": [
+              0.477125,
+              0.503062,
+              0.494775,
+              0.47865,
+              0.480475
+            ],
+            "node": [
+              0.72666085,
+              0.741284275,
+              0.740368775,
+              0.7407784,
+              0.725068688
+            ]
+          }
+        },
+        "base64_roundtrip": {
+          "iterations": 80000,
+          "interpreter": 28616250,
+          "samples_us": {
+            "sqgi": [
+              0.127263,
+              0.132162,
+              0.13045,
+              0.126837,
+              0.12735
+            ],
+            "node": [
+              0.065515863,
+              0.091879425,
+              0.067152413,
+              0.100512625,
+              0.068491175
+            ]
+          }
+        },
+        "mergesort_int": {
+          "iterations": 80000,
+          "interpreter": 2101292343,
+          "samples_us": {
+            "sqgi": [
+              2.00565,
+              2.047063,
+              2.006775,
+              2.0221,
+              2.0319
+            ],
+            "node": [
+              2.438372175,
+              2.494565763,
+              2.046256787,
+              2.4929224,
+              2.0032351
+            ]
+          }
+        },
+        "regex_nfa_match": {
+          "iterations": 80000,
+          "interpreter": 200000,
+          "samples_us": {
+            "sqgi": [
+              0.692225,
+              0.69405,
+              0.698475,
+              0.683137,
+              0.68325
+            ],
+            "node": [
+              0.8596169,
+              0.8175413,
+              0.836210238,
+              0.837064113,
+              0.845229812
+            ]
+          }
+        },
+        "oo_shapes_polymorphic": {
+          "iterations": 80000,
+          "interpreter": 8374.88905574653,
+          "samples_us": {
+            "sqgi": [
+              0.01495,
+              0.01495,
+              0.014937,
+              0.015487,
+              0.015413
+            ],
+            "node": [
+              0.009490063,
+              0.009582887,
+              0.0095397,
+              0.009354925,
+              0.00964365
+            ]
+          }
+        },
+        "oo_entity_simulation": {
+          "iterations": 80000,
+          "interpreter": 1920.2079868137412,
+          "samples_us": {
+            "sqgi": [
+              0.056412,
+              0.060088,
+              0.0577,
+              0.057075,
+              0.059475
+            ],
+            "node": [
+              0.032260475,
+              0.032304525,
+              0.032119725,
+              0.032415925,
+              0.031892987
+            ]
+          }
+        },
+        "oo_expr_ast_eval": {
+          "iterations": 80000,
+          "interpreter": 96762500,
+          "samples_us": {
+            "sqgi": [
+              0.003125,
+              0.002913,
+              0.003225,
+              0.003112,
+              0.002775
+            ],
+            "node": [
+              0.013898988,
+              0.01412535,
+              0.051013212,
+              0.013726888,
+              0.013470925
+            ]
+          }
+        },
+        "oo_bank_ledger": {
+          "iterations": 80000,
+          "interpreter": 1667488,
+          "samples_us": {
+            "sqgi": [
+              0.007262,
+              0.007737,
+              0.007463,
+              0.007463,
+              0.007463
+            ],
+            "node": [
+              0.004293212,
+              0.004297375,
+              0.004289725,
+              0.004303437,
+              0.004191488
+            ]
+          }
+        },
+        "oo_ring_queue": {
+          "iterations": 80000,
+          "interpreter": 984519427,
+          "samples_us": {
+            "sqgi": [
+              0.026937,
+              0.0277,
+              0.027187,
+              0.0272,
+              0.026912
+            ],
+            "node": [
+              0.01959695,
+              0.019568713,
+              0.019747838,
+              0.019430225,
+              0.018954275
+            ]
+          }
+        },
+        "oo_state_machine": {
+          "iterations": 80000,
+          "interpreter": 438540093,
+          "samples_us": {
+            "sqgi": [
+              0.002638,
+              0.002713,
+              0.002687,
+              0.002638,
+              0.00265
+            ],
+            "node": [
+              0.001776537,
+              0.014177637,
+              0.00173335,
+              0.00173525,
+              0.013599138
+            ]
+          }
+        },
+        "oo_bst_dynamic": {
+          "iterations": 80000,
+          "interpreter": 10956873,
+          "samples_us": {
+            "sqgi": [
+              0.006725,
+              0.006775,
+              0.006975,
+              0.00695,
+              0.006537
+            ],
+            "node": [
+              0.004692075,
+              0.004586125,
+              0.0048191,
+              0.004719112,
+              0.007465937
+            ]
+          }
+        },
+        "oo_lru_cache": {
+          "iterations": 80000,
+          "interpreter": 71472695,
+          "samples_us": {
+            "sqgi": [
+              0.017063,
+              0.016987,
+              0.016875,
+              0.016563,
+              0.016887
+            ],
+            "node": [
+              0.0216229,
+              0.019627625,
+              0.019054075,
+              0.020088075,
+              0.0202517
+            ]
+          }
+        },
+        "oo_particle_pool": {
+          "iterations": 80000,
+          "interpreter": 1360.293269441051,
+          "samples_us": {
+            "sqgi": [
+              0.0249,
+              0.026537,
+              0.025888,
+              0.024925,
+              0.025038
+            ],
+            "node": [
+              0.015647125,
+              0.015553012,
+              0.013810313,
+              0.013746812,
+              0.013677188
+            ]
+          }
+        },
+        "oo_dynamic_ast": {
+          "iterations": 80000,
+          "interpreter": 337520000,
+          "samples_us": {
+            "sqgi": [
+              0.002338,
+              0.002387,
+              0.002437,
+              0.002338,
+              0.002338
+            ],
+            "node": [
+              0.019278587,
+              0.017643038,
+              0.017244012,
+              0.017496312,
+              0.017108838
+            ]
+          }
+        },
+        "oo_scene_graph": {
+          "iterations": 80000,
+          "interpreter": 416.25000000004275,
+          "samples_us": {
+            "sqgi": [
+              0.094437,
+              0.096662,
+              0.094762,
+              0.097513,
+              0.096937
+            ],
+            "node": [
+              0.124652237,
+              0.120820675,
+              0.118185125,
+              0.11873295,
+              0.114515763
+            ]
+          }
+        },
+        "oo_method_loop": {
+          "iterations": 80000,
+          "interpreter": 1232.611789995153,
+          "samples_us": {
+            "sqgi": [
+              0.028237,
+              0.0285,
+              0.027987,
+              0.028088,
+              0.02825
+            ],
+            "node": [
+              0.014563737,
+              0.014532625,
+              0.014534975,
+              0.01455125,
+              0.014257075
+            ]
+          }
+        },
+        "foreach_array_table": {
+          "iterations": 80000,
+          "interpreter": 363347248,
+          "samples_us": {
+            "sqgi": [
+              0.019488,
+              0.020287,
+              0.020338,
+              0.019387,
+              0.019412
+            ],
+            "node": [
+              0.06862975,
+              0.070276437,
+              0.06784815,
+              0.069301463,
+              0.0679711
+            ]
+          }
+        },
+        "table_nested_index": {
+          "iterations": 80000,
+          "interpreter": 45882656,
+          "samples_us": {
+            "sqgi": [
+              0.010387,
+              0.01055,
+              0.0103,
+              0.0104,
+              0.010425
+            ],
+            "node": [
+              0.0095405,
+              0.009522137,
+              0.010121325,
+              0.0097808,
+              0.009718313
+            ]
+          }
+        },
+        "template_render": {
+          "iterations": 80000,
+          "interpreter": 26230000,
+          "samples_us": {
+            "sqgi": [
+              0.325012,
+              0.3327,
+              0.328925,
+              0.334725,
+              0.323825
+            ],
+            "node": [
+              0.526239025,
+              0.541921312,
+              0.5239698,
+              0.534551725,
+              0.514024988
+            ]
+          }
+        },
+        "closure_stateful_prng": {
+          "iterations": 80000,
+          "interpreter": 122729467,
+          "samples_us": {
+            "sqgi": [
+              0.0019,
+              0.00195,
+              0.001888,
+              0.001925,
+              0.001912
+            ],
+            "node": [
+              0.007224675,
+              0.006956588,
+              0.007023438,
+              0.006958662,
+              0.00694595
+            ]
+          }
+        },
+        "closure_event_bus": {
+          "iterations": 80000,
+          "interpreter": 593470656,
+          "samples_us": {
+            "sqgi": [
+              0.005788,
+              0.005662,
+              0.006188,
+              0.005862,
+              0.005788
+            ],
+            "node": [
+              0.006860263,
+              0.0068933,
+              0.006899263,
+              0.006837538,
+              0.006711638
+            ]
+          }
+        },
+        "array_higher_order": {
+          "iterations": 80000,
+          "interpreter": 245111144,
+          "samples_us": {
+            "sqgi": [
+              0.022,
+              0.022337,
+              0.021913,
+              0.021913,
+              0.021825
+            ],
+            "node": [
+              0.056446812,
+              0.055444725,
+              0.055931938,
+              0.056925963,
+              0.054235238
+            ]
+          }
+        },
+        "grid_2d_life": {
+          "iterations": 80000,
+          "interpreter": 1000948,
+          "samples_us": {
+            "sqgi": [
+              0.365812,
+              0.3754,
+              0.365312,
+              0.372312,
+              0.364712
+            ],
+            "node": [
+              0.413123262,
+              0.41074745,
+              0.410504425,
+              0.412000175,
+              0.401690912
+            ]
+          }
+        },
+        "array_sort_objects": {
+          "iterations": 80000,
+          "interpreter": 60451631,
+          "samples_us": {
+            "sqgi": [
+              0.353438,
+              0.35735,
+              0.352212,
+              0.365237,
+              0.35135
+            ],
+            "node": [
+              0.291907588,
+              0.29635105,
+              0.296042763,
+              0.29724505,
+              0.295110475
+            ]
+          }
+        },
+        "recursive_descent_expr": {
+          "iterations": 80000,
+          "interpreter": 6260000,
+          "samples_us": {
+            "sqgi": [
+              0.106175,
+              0.107838,
+              0.1059,
+              0.103275,
+              0.103063
+            ],
+            "node": [
+              0.076609475,
+              0.077790525,
+              0.07514525,
+              0.07779695,
+              0.07611775
+            ]
+          }
+        },
+        "quicksort_recursive": {
+          "iterations": 80000,
+          "interpreter": 658631478,
+          "samples_us": {
+            "sqgi": [
+              0.375725,
+              0.374613,
+              0.369675,
+              0.37515,
+              0.369625
+            ],
+            "node": [
+              0.344899888,
+              0.3460052,
+              0.342955,
+              0.342805688,
+              0.346905
+            ]
+          }
+        },
+        "default_params_varargs": {
+          "iterations": 80000,
+          "interpreter": 965587420,
+          "samples_us": {
+            "sqgi": [
+              0.009675,
+              0.009675,
+              0.00995,
+              0.009838,
+              0.009575
+            ],
+            "node": [
+              0.005653987,
+              0.005859187,
+              0.00605225,
+              0.017942975,
+              0.005412537
+            ]
+          }
+        },
+        "try_catch_hot_guard": {
+          "iterations": 80000,
+          "interpreter": 97214400,
+          "samples_us": {
+            "sqgi": [
+              0.006562,
+              0.006525,
+              0.00635,
+              0.006663,
+              0.006675
+            ],
+            "node": [
+              0.009393587,
+              0.00964695,
+              0.009522375,
+              0.009510163,
+              0.00936735
+            ]
+          }
+        },
+        "generator_stream": {
+          "iterations": 80000,
+          "interpreter": 574724864,
+          "samples_us": {
+            "sqgi": [
+              0.012337,
+              0.01265,
+              0.012563,
+              0.012575,
+              0.012788
+            ],
+            "node": [
+              0.1095205,
+              0.1079242,
+              0.101197413,
+              0.1027557,
+              0.10637235
+            ]
+          }
+        },
+        "delegate_proxy_props": {
+          "iterations": 80000,
+          "interpreter": 30238032,
+          "samples_us": {
+            "sqgi": [
+              0.002312,
+              0.002387,
+              0.002312,
+              0.002425,
+              0.002338
+            ],
+            "node": [
+              0.114405362,
+              0.119354187,
+              0.11240845,
+              0.11902865,
+              0.116174237
+            ]
+          }
+        },
+        "pointer_chase": {
+          "iterations": 320000,
+          "interpreter": 982960682,
+          "samples_us": {
+            "sqgi": [
+              0.022775,
+              0.023269,
+              0.02275,
+              0.022941,
+              0.022738
+            ],
+            "node": [
+              0.025831738,
+              0.025808897,
+              0.025472447,
+              0.025404937,
+              0.024977597
+            ]
+          }
+        },
+        "sparse_matvec": {
+          "iterations": 80000,
+          "interpreter": 239079.5,
+          "samples_us": {
+            "sqgi": [
+              0.014375,
+              0.014925,
+              0.016487,
+              0.016275,
+              0.0145
+            ],
+            "node": [
+              0.006872675,
+              0.006784538,
+              0.006909838,
+              0.006788313,
+              0.006639775
+            ]
+          }
+        },
+        "window_distinct": {
+          "iterations": 80000,
+          "interpreter": 64454241,
+          "samples_us": {
+            "sqgi": [
+              0.007925,
+              0.008587,
+              0.008025,
+              0.008225,
+              0.00765
+            ],
+            "node": [
+              0.006927163,
+              0.006253675,
+              0.007147325,
+              0.022923163,
+              0.00605485
+            ]
+          }
+        },
+        "heat_stencil": {
+          "iterations": 80000,
+          "interpreter": 19921347.415052056,
+          "samples_us": {
+            "sqgi": [
+              0.034212,
+              0.03735,
+              0.034175,
+              0.034487,
+              0.0346
+            ],
+            "node": [
+              0.0179979,
+              0.017987463,
+              0.017988113,
+              0.018099613,
+              0.0175951
+            ]
+          }
+        },
+        "word_freq_index": {
+          "iterations": 80000,
+          "interpreter": 93163582,
+          "samples_us": {
+            "sqgi": [
+              0.018263,
+              0.01875,
+              0.01815,
+              0.017875,
+              0.018863
+            ],
+            "node": [
+              0.078357588,
+              0.0785882,
+              0.079357525,
+              0.081536188,
+              0.076646625
+            ]
+          }
+        },
+        "csv_quoted": {
+          "iterations": 80000,
+          "interpreter": 110060000,
+          "samples_us": {
+            "sqgi": [
+              0.0227,
+              0.024862,
+              0.024563,
+              0.022525,
+              0.023013
+            ],
+            "node": [
+              0.023401362,
+              0.023661363,
+              0.023528162,
+              0.023582438,
+              0.023164888
+            ]
+          }
+        },
+        "varint_delta": {
+          "iterations": 80000,
+          "interpreter": 798052550,
+          "samples_us": {
+            "sqgi": [
+              0.00285,
+              0.002913,
+              0.00285,
+              0.002925,
+              0.002925
+            ],
+            "node": [
+              0.00182585,
+              0.001869175,
+              0.0028848,
+              0.002000063,
+              0.001805725
+            ]
+          }
+        },
+        "path_normalize": {
+          "iterations": 80000,
+          "interpreter": 25060000,
+          "samples_us": {
+            "sqgi": [
+              0.082437,
+              0.084675,
+              0.082775,
+              0.0874,
+              0.083325
+            ],
+            "node": [
+              0.071896012,
+              0.075675538,
+              0.07037935,
+              0.072804263,
+              0.067644925
+            ]
+          }
+        },
+        "record_shapes": {
+          "iterations": 80000,
+          "interpreter": 40937960,
+          "samples_us": {
+            "sqgi": [
+              0.002188,
+              0.002225,
+              0.002175,
+              0.002288,
+              0.002175
+            ],
+            "node": [
+              0.012930363,
+              0.0147948,
+              0.013021162,
+              0.0127233,
+              0.012881425
+            ]
+          }
+        },
+        "mixed_samples": {
+          "iterations": 80000,
+          "interpreter": 8778603.375,
+          "samples_us": {
+            "sqgi": [
+              0.0038,
+              0.00405,
+              0.003975,
+              0.004012,
+              0.003925
+            ],
+            "node": [
+              0.002179512,
+              0.015395562,
+              0.002175463,
+              0.00218695,
+              0.003320762
+            ]
+          }
+        },
+        "closure_pipeline": {
+          "iterations": 80000,
+          "interpreter": 168056198,
+          "samples_us": {
+            "sqgi": [
+              0.003338,
+              0.003413,
+              0.00335,
+              0.003413,
+              0.00335
+            ],
+            "node": [
+              0.009222725,
+              0.009260475,
+              0.0092182,
+              0.0092427,
+              0.009365788
+            ]
+          }
+        },
+        "undo_history": {
+          "iterations": 80000,
+          "interpreter": 467613040,
+          "samples_us": {
+            "sqgi": [
+              0.003675,
+              0.003725,
+              0.003737,
+              0.003762,
+              0.003687
+            ],
+            "node": [
+              0.002996987,
+              0.002766375,
+              0.002087937,
+              0.002382288,
+              0.003780313
+            ]
+          }
+        },
+        "union_find": {
+          "iterations": 80000,
+          "interpreter": 41828362,
+          "samples_us": {
+            "sqgi": [
+              0.008863,
+              0.008988,
+              0.008112,
+              0.008925,
+              0.0082
+            ],
+            "node": [
+              0.007273013,
+              0.007335962,
+              0.007224088,
+              0.007245862,
+              0.007261225
+            ]
+          }
+        },
+        "timer_heap": {
+          "iterations": 80000,
+          "interpreter": 398782844,
+          "samples_us": {
+            "sqgi": [
+              0.047413,
+              0.048087,
+              0.04705,
+              0.046788,
+              0.04755
+            ],
+            "node": [
+              0.031869475,
+              0.031949375,
+              0.031552713,
+              0.031555725,
+              0.0313012
+            ]
+          }
+        },
+        "spatial_grid": {
+          "iterations": 80000,
+          "interpreter": 3870326,
+          "samples_us": {
+            "sqgi": [
+              0.151863,
+              0.16065,
+              0.151875,
+              0.1536,
+              0.150625
+            ],
+            "node": [
+              0.1234489,
+              0.121393825,
+              0.123290925,
+              0.121817475,
+              0.122523337
+            ]
+          }
+        },
+        "sheet_recalc": {
+          "iterations": 80000,
+          "interpreter": 231638616,
+          "samples_us": {
+            "sqgi": [
+              0.036887,
+              0.0384,
+              0.038725,
+              0.037487,
+              0.036762
+            ],
+            "node": [
+              0.048612012,
+              0.048153337,
+              0.048869125,
+              0.0477535,
+              0.047607713
+            ]
+          }
+        },
+        "stereo_dynamics": {
+          "iterations": 80000,
+          "interpreter": 55395.58459239433,
+          "samples_us": {
+            "sqgi": [
+              0.004775,
+              0.004837,
+              0.004725,
+              0.004875,
+              0.004775
+            ],
+            "node": [
+              0.005732987,
+              0.00551815,
+              0.006150375,
+              0.00551705,
+              0.005314425
+            ]
+          }
+        },
+        "brush_history": {
+          "iterations": 80000,
+          "interpreter": 314037.7753460441,
+          "samples_us": {
+            "sqgi": [
+              0.008613,
+              0.009325,
+              0.009425,
+              0.009012,
+              0.008738
+            ],
+            "node": [
+              0.0122884,
+              0.008779563,
+              0.010632338,
+              0.009813313,
+              0.01075245
+            ]
+          }
+        },
+        "sensor_bank": {
+          "iterations": 80000,
+          "interpreter": 391518.3039207574,
+          "samples_us": {
+            "sqgi": [
+              0.0095,
+              0.009713,
+              0.009437,
+              0.009437,
+              0.009388
+            ],
+            "node": [
+              0.007146837,
+              0.0093302,
+              0.005995762,
+              0.006028538,
+              0.005875662
+            ]
+          }
+        },
+        "tariff_switch": {
+          "iterations": 80000,
+          "interpreter": 558043.5,
+          "samples_us": {
+            "sqgi": [
+              0.003387,
+              0.003812,
+              0.0037,
+              0.003425,
+              0.003363
+            ],
+            "node": [
+              0.002081625,
+              0.002104087,
+              0.002035263,
+              0.002029737,
+              0.002023988
+            ]
+          }
+        },
+        "curve_length": {
+          "iterations": 80000,
+          "interpreter": 742812.6181030674,
+          "samples_us": {
+            "sqgi": [
+              0.080263,
+              0.0836,
+              0.080575,
+              0.0816,
+              0.081025
+            ],
+            "node": [
+              0.156015862,
+              0.157332687,
+              0.148518425,
+              0.15516345,
+              0.15834045
+            ]
+          }
+        },
+        "spring_ring": {
+          "iterations": 80000,
+          "interpreter": 10857.85020828734,
+          "samples_us": {
+            "sqgi": [
+              0.034263,
+              0.038363,
+              0.037588,
+              0.034263,
+              0.034787
+            ],
+            "node": [
+              0.04543315,
+              0.04478705,
+              0.0440808,
+              0.028376587,
+              0.038441875
+            ]
+          }
+        },
+        "kinematic_arm": {
+          "iterations": 80000,
+          "interpreter": 323743.5761452312,
+          "samples_us": {
+            "sqgi": [
+              0.046875,
+              0.04895,
+              0.048525,
+              0.046375,
+              0.046875
+            ],
+            "node": [
+              0.038111937,
+              0.038038862,
+              0.0395464,
+              0.040426275,
+              0.037147363
+            ]
+          }
+        },
+        "parcel_batches": {
+          "iterations": 80000,
+          "interpreter": 1149820.7724609375,
+          "samples_us": {
+            "sqgi": [
+              0.005625,
+              0.006463,
+              0.006437,
+              0.0063,
+              0.005687
+            ],
+            "node": [
+              0.005310912,
+              0.004508,
+              0.004425012,
+              0.004874425,
+              0.004952825
+            ]
+          }
+        },
+        "drift_monitor": {
+          "iterations": 80000,
+          "interpreter": 66532.61326611438,
+          "samples_us": {
+            "sqgi": [
+              0.002887,
+              0.0029,
+              0.002925,
+              0.003087,
+              0.002887
+            ],
+            "node": [
+              0.00346465,
+              0.003251775,
+              0.0032673,
+              0.00325355,
+              0.0032112
+            ]
+          }
+        },
+        "ray_reflect": {
+          "iterations": 80000,
+          "interpreter": -177575.02976292116,
+          "samples_us": {
+            "sqgi": [
+              0.006488,
+              0.006725,
+              0.006587,
+              0.006763,
+              0.00655
+            ],
+            "node": [
+              0.008161138,
+              0.007504363,
+              0.00769055,
+              0.007281125,
+              0.007093712
+            ]
+          }
+        },
+        "histogram_decay": {
+          "iterations": 80000,
+          "interpreter": 2070408,
+          "samples_us": {
+            "sqgi": [
+              0.002237,
+              0.003,
+              0.002938,
+              0.003063,
+              0.002938
+            ],
+            "node": [
+              0.0025177,
+              0.0025145,
+              0.002502137,
+              0.002510912,
+              0.002434087
+            ]
+          }
+        },
+        "phase_wheel": {
+          "iterations": 80000,
+          "interpreter": 737117568,
+          "samples_us": {
+            "sqgi": [
+              0.002112,
+              0.002012,
+              0.002125,
+              0.0022,
+              0.002125
+            ],
+            "node": [
+              0.002018512,
+              0.002019162,
+              0.002072837,
+              0.002026213,
+              0.001971262
+            ]
+          }
+        },
+        "quota_refill": {
+          "iterations": 80000,
+          "interpreter": 264975015,
+          "samples_us": {
+            "sqgi": [
+              0.002587,
+              0.002638,
+              0.002587,
+              0.0027,
+              0.002587
+            ],
+            "node": [
+              0.003632538,
+              0.006605863,
+              0.0032309,
+              0.003612638,
+              0.006492113
+            ]
+          }
+        },
+        "bin_transfer": {
+          "iterations": 80000,
+          "interpreter": 83337797,
+          "samples_us": {
+            "sqgi": [
+              0.002387,
+              0.002312,
+              0.002312,
+              0.002462,
+              0.002263
+            ],
+            "node": [
+              0.002433075,
+              0.002444662,
+              0.0024803,
+              0.002419875,
+              0.002536413
+            ]
+          }
+        },
+        "signal_path": {
+          "iterations": 80000,
+          "interpreter": 910778400,
+          "samples_us": {
+            "sqgi": [
+              0.001788,
+              0.001825,
+              0.001788,
+              0.001863,
+              0.001788
+            ],
+            "node": [
+              0.002593887,
+              0.006869688,
+              0.0026376,
+              0.0026062,
+              0.002576
+            ]
+          }
+        },
+        "shared_meters": {
+          "iterations": 80000,
+          "interpreter": 810839536,
+          "samples_us": {
+            "sqgi": [
+              0.002162,
+              0.0022,
+              0.002188,
+              0.0022,
+              0.002162
+            ],
+            "node": [
+              0.0026597,
+              0.002652025,
+              0.013950537,
+              0.0027445,
+              0.002606862
+            ]
+          }
+        },
+        "decision_dag": {
+          "iterations": 80000,
+          "interpreter": 79972499,
+          "samples_us": {
+            "sqgi": [
+              0.013388,
+              0.013612,
+              0.012825,
+              0.012675,
+              0.012438
+            ],
+            "node": [
+              0.009357875,
+              0.009581,
+              0.00923815,
+              0.009275287,
+              0.009045675
+            ]
+          }
+        },
+        "job_splice": {
+          "iterations": 80000,
+          "interpreter": 17550722,
+          "samples_us": {
+            "sqgi": [
+              0.00315,
+              0.003175,
+              0.00325,
+              0.003075,
+              0.003112
+            ],
+            "node": [
+              0.001938287,
+              0.001706075,
+              0.001745287,
+              0.001705925,
+              0.0048509
+            ]
+          }
+        },
+        "envelope_bank": {
+          "iterations": 80000,
+          "interpreter": 37224.22725671887,
+          "samples_us": {
+            "sqgi": [
+              0.009987,
+              0.01025,
+              0.010025,
+              0.010063,
+              0.009975
+            ],
+            "node": [
+              0.004983662,
+              0.0049825,
+              0.0049665,
+              0.004992763,
+              0.004845263
+            ]
+          }
+        },
+        "stock_blend": {
+          "iterations": 80000,
+          "interpreter": 564117.0944449946,
+          "samples_us": {
+            "sqgi": [
+              0.00335,
+              0.003413,
+              0.003425,
+              0.003387,
+              0.003375
+            ],
+            "node": [
+              0.002202188,
+              0.002180787,
+              0.0023124,
+              0.0021758,
+              0.0021427
+            ]
+          }
+        },
+        "trigram_rank": {
+          "iterations": 80000,
+          "interpreter": 1030776700,
+          "samples_us": {
+            "sqgi": [
+              0.0167,
+              0.016962,
+              0.016025,
+              0.016637,
+              0.0165
+            ],
+            "node": [
+              0.057805275,
+              0.054959988,
+              0.057790437,
+              0.060412013,
+              0.059879562
+            ]
+          }
+        },
+        "session_expiry": {
+          "iterations": 80000,
+          "interpreter": 1124060,
+          "samples_us": {
+            "sqgi": [
+              0.042475,
+              0.04485,
+              0.039087,
+              0.0325,
+              0.034125
+            ],
+            "node": [
+              0.102494338,
+              0.101222225,
+              0.102262113,
+              0.097347912,
+              0.1004696
+            ]
+          }
+        },
+        "shock_absorber": {
+          "iterations": 80000,
+          "interpreter": 6429191.7829820495,
+          "samples_us": {
+            "sqgi": [
+              0.002275,
+              0.0023,
+              0.002413,
+              0.00235,
+              0.002263
+            ],
+            "node": [
+              0.001471488,
+              0.001472387,
+              0.0016675,
+              0.001570012,
+              0.001680913
+            ]
+          }
+        },
+        "cycle_offsets": {
+          "iterations": 80000,
+          "interpreter": 23173838,
+          "samples_us": {
+            "sqgi": [
+              0.001675,
+              0.001725,
+              0.001788,
+              0.001713,
+              0.001687
+            ],
+            "node": [
+              0.001161825,
+              0.00116305,
+              0.001174,
+              0.001162225,
+              0.0011877
+            ]
+          }
+        },
+        "segment_bounds": {
+          "iterations": 80000,
+          "interpreter": 1435145.375,
+          "samples_us": {
+            "sqgi": [
+              0.00215,
+              0.002188,
+              0.002288,
+              0.0022,
+              0.002138
+            ],
+            "node": [
+              0.001601138,
+              0.001663512,
+              0.001662575,
+              0.001573138,
+              0.001627762
+            ]
+          }
+        },
+        "taxicab_tracks": {
+          "iterations": 80000,
+          "interpreter": 1099431.875,
+          "samples_us": {
+            "sqgi": [
+              0.002975,
+              0.003037,
+              0.003162,
+              0.003,
+              0.002962
+            ],
+            "node": [
+              0.001832513,
+              0.00182805,
+              0.00183315,
+              0.00183805,
+              0.001792938
+            ]
+          }
+        },
+        "interval_bins": {
+          "iterations": 80000,
+          "interpreter": 652355.5,
+          "samples_us": {
+            "sqgi": [
+              0.00195,
+              0.002025,
+              0.002112,
+              0.002025,
+              0.001937
+            ],
+            "node": [
+              0.00178775,
+              0.003265212,
+              0.001795238,
+              0.0017898,
+              0.00177155
+            ]
+          }
+        },
+        "rotor_mix": {
+          "iterations": 80000,
+          "interpreter": 67272.21834394928,
+          "samples_us": {
+            "sqgi": [
+              0.006938,
+              0.0071,
+              0.007437,
+              0.00695,
+              0.00695
+            ],
+            "node": [
+              0.00967175,
+              0.009781512,
+              0.009768537,
+              0.009758975,
+              0.009362387
+            ]
+          }
+        },
+        "pressure_control": {
+          "iterations": 80000,
+          "interpreter": -249752.125,
+          "samples_us": {
+            "sqgi": [
+              0.002375,
+              0.002437,
+              0.002525,
+              0.002375,
+              0.002375
+            ],
+            "node": [
+              0.001869975,
+              0.001863725,
+              0.001906837,
+              0.001839988,
+              0.002642038
+            ]
+          }
+        },
+        "till_pairs": {
+          "iterations": 80000,
+          "interpreter": 863780424,
+          "samples_us": {
+            "sqgi": [
+              0.002225,
+              0.002638,
+              0.002387,
+              0.002338,
+              0.00235
+            ],
+            "node": [
+              0.002419037,
+              0.002411462,
+              0.002595325,
+              0.002407287,
+              0.002379975
+            ]
+          }
+        },
+        "rolling_power": {
+          "iterations": 80000,
+          "interpreter": 136431934.9453125,
+          "samples_us": {
+            "sqgi": [
+              0.002325,
+              0.002375,
+              0.002488,
+              0.002338,
+              0.002325
+            ],
+            "node": [
+              0.001398463,
+              0.0013966,
+              0.001398025,
+              0.001397588,
+              0.001377538
+            ]
+          }
+        },
+        "stack_fold": {
+          "iterations": 80000,
+          "interpreter": 209167588,
+          "samples_us": {
+            "sqgi": [
+              0.003162,
+              0.0032,
+              0.003438,
+              0.003288,
+              0.003237
+            ],
+            "node": [
+              0.005500337,
+              0.005562687,
+              0.005403812,
+              0.005390087,
+              0.006433187
+            ]
+          }
+        }
+      },
+      "sqgi_over_other": {
+        "node": {
+          "count": 124,
+          "geometric_mean": 0.898304,
+          "median": 1.050122,
+          "wins": 58,
+          "ties": 0
+        }
+      },
+      "by_pair": [
+        0.879665,
+        0.861731,
+        0.900717,
+        0.897709,
+        0.866437
+      ],
+      "classic92": {
+        "count": 92,
+        "geometric_mean": 0.85958,
+        "median": 1.044273,
+        "wins": 43,
+        "ties": 0
+      },
+      "updates122": {
+        "count": 122,
+        "geometric_mean": 0.896841,
+        "median": 1.050122,
+        "wins": 57,
+        "ties": 0
+      }
+    },
+    "buffers": {
+      "runs": 7,
+      "iterations": 400000,
+      "warmups": 6,
+      "threshold": 1000,
+      "cpu": 2,
+      "order": "rotating runtimes",
+      "cases": {
+        "rolling_power": {
+          "iterations": 400000,
+          "interpreter": 682567182.8203125,
+          "samples_us": {
+            "sqgi": [
+              0.00232,
+              0.00236,
+              0.002375,
+              0.002373,
+              0.002383,
+              0.002482,
+              0.002375
+            ],
+            "sqgi_llvm": [
+              0.003353,
+              0.003367,
+              0.003427,
+              0.003435,
+              0.00343,
+              0.003498,
+              0.003435
+            ],
+            "node": [
+              0.001415878,
+              0.001413815,
+              0.001413248,
+              0.001415165,
+              0.00147636,
+              0.001485257,
+              0.00141475
+            ],
+            "gjs": [
+              0.00175,
+              0.00178,
+              0.001785,
+              0.0017425,
+              0.0017925,
+              0.0017475,
+              0.0017525
+            ],
+            "python": [
+              0.110853482,
+              0.112055598,
+              0.111267108,
+              0.112195028,
+              0.111834912,
+              0.112340112,
+              0.11388129
+            ],
+            "cpp": [
+              0.000979015,
+              0.00101696,
+              0.000999802,
+              0.000999735,
+              0.000999802,
+              0.001028755,
+              0.001027203
+            ]
+          }
+        },
+        "stack_fold": {
+          "iterations": 400000,
+          "interpreter": 490204042,
+          "samples_us": {
+            "sqgi": [
+              0.003225,
+              0.00334,
+              0.003257,
+              0.003272,
+              0.003292,
+              0.00355,
+              0.003257
+            ],
+            "sqgi_llvm": [
+              0.054358,
+              0.0565,
+              0.054887,
+              0.054948,
+              0.056045,
+              0.056148,
+              0.05578
+            ],
+            "node": [
+              0.006031965,
+              0.0056388,
+              0.005674188,
+              0.005729855,
+              0.005796733,
+              0.005659022,
+              0.005729235
+            ],
+            "gjs": [
+              0.0072525,
+              0.007215,
+              0.007255,
+              0.00726,
+              0.0074275,
+              0.007225,
+              0.0073925
+            ],
+            "python": [
+              0.112837473,
+              0.113112825,
+              0.114372375,
+              0.11407556,
+              0.115196097,
+              0.11350775,
+              0.117169047
+            ],
+            "cpp": [
+              0.001346545,
+              0.00138562,
+              0.001385085,
+              0.001372845,
+              0.001375995,
+              0.00140891,
+              0.001410993
+            ]
+          }
+        }
+      },
+      "sqgi_over_other": {
+        "sqgi_llvm": {
+          "count": 2,
+          "geometric_mean": 0.201536,
+          "median": 0.375539,
+          "wins": 2,
+          "ties": 0
+        },
+        "node": {
+          "count": 2,
+          "geometric_mean": 0.979009,
+          "median": 1.124678,
+          "wins": 1,
+          "ties": 0
+        },
+        "gjs": {
+          "count": 2,
+          "geometric_mean": 0.781791,
+          "median": 0.903103,
+          "wins": 1,
+          "ties": 0
+        },
+        "python": {
+          "count": 2,
+          "geometric_mean": 0.024656,
+          "median": 0.024939,
+          "wins": 2,
+          "ties": 0
+        },
+        "cpp": {
+          "count": 2,
+          "geometric_mean": 2.368881,
+          "median": 2.36889,
+          "wins": 0,
+          "ties": 0
+        }
+      }
+    }
+  }
+}

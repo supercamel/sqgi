@@ -478,7 +478,9 @@ static bool sqjit_a64_lower_bitwise(SQJitA64Buffer *buf, SQJitA64SlotState *slot
 }
 
 #include "sqjit_backend_aarch64_precise.inc"
+static bool sqjit_a64_try_arena(SQFunctionProto *, SQObjectPtr *, SQClosure *, SQJitNative *);
 #include "sqjit_backend_aarch64_compile_proto.inc"
+#include "sqjit_backend_aarch64_arena.inc"
 
 #include "sqjit_compile_timer.h"
 #include <limits>

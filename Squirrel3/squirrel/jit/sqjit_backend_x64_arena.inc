@@ -180,24 +180,6 @@ static SQInteger arena_sort(ArenaExecution *exec, SQInteger index, ArenaBody com
     return index;
 }
 
-static SQInteger arena_filled_array(SQJitObjArena *a, SQInteger count, SQInteger value)
-{
-    if(count < 0 || count > (1 << 20)) return 0;
-    auto id = arena_alloc_arr(a);
-    if(!id) return 0;
-    auto &arr = a->arrs[id];
-    if(count > arr.cap) {
-        if(!arena_reserve(a, count * sizeof(SQInteger))) return 0;
-        auto *data = (SQInteger *)std::malloc(count * sizeof(SQInteger));
-        if(!data) return 0;
-        arr.cap = count;
-        arr.data = data;
-    }
-    arr.len = count;
-    std::fill_n(arr.data, count, value);
-    return id;
-}
-
 // Allocate the payload and its type tags together so cleanup and the
 // arena budget still cover the entire array. The logical length stays n.
 static SQInteger arena_filled_numbers(SQJitObjArena *a, SQInteger n, SQInteger value, SQInteger kind)
@@ -2597,29 +2579,7 @@ bool X64Arena::build(SQFunctionProto *p, SQObjectPtr *entry, SQClosure *closure,
     artifact->string_length = string_length;
     artifact->table_length = table_length;
     artifact->array_constructor = array_constructor;
-    // A private loop can precede the first guaranteed overwrite. Follow
-    // both successors until every path either replaces the temporary or
-    // reaches a return. An empty foreach must take the exit edge here too.
-    artifact->writes_temp = true;
-    std::vector<bool> seen(p->_ninstructions);
-    std::vector<SQInteger> pending(1, 0);
-    while(!pending.empty()) {
-        SQInteger ip = pending.back();
-        pending.pop_back();
-        if(ip < 0 || ip >= p->_ninstructions || units[0].state[ip].empty()) return false;
-        if(seen[ip]) continue;
-        seen[ip] = true;
-        const auto &i = p->_instructions[ip];
-        if(i.op == _OP_PREPCALL || i.op == _OP_JCMP ||
-           (i.op == _OP_PREPCALLK && units[0].state[ip][i._arg2].kind != AK_ARR)) continue;
-        const auto &facts = units[0].analysis.facts[ip];
-        if(i.op == _OP_TAILCALL || (!facts.fallthrough && facts.target < 0)) {
-            artifact->writes_temp = false;
-            break;
-        }
-        if(facts.target >= 0) pending.push_back(facts.target);
-        if(facts.fallthrough) pending.push_back(ip+1);
-    }
+    if(!analyzeTemporary(artifact->writes_temp)) return false;
     for(SQInteger n = 1; n < p->_nparameters; ++n) artifact->parameters[n] = tag(root_args[n].kind);
     for(auto &ci : classes) artifact->classes.push_back(std::move(ci.binding));
     for(auto &it : base_bindings) artifact->classes.push_back(std::move(it.second));

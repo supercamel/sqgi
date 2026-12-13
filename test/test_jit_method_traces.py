@@ -1,4 +1,4 @@
-"""Compare JIT method, record and graph execution with the interpreter."""
+"""Compare JIT method, record, graph and array execution with the interpreter."""
 import os
 from pathlib import Path
 import random
@@ -24,6 +24,19 @@ def field_spills():
                   "return total", "}", "local a = Accumulator()",
                   "foreach (n in [85, 167, 256]) { local sum = accumulate(a, n)",
                   'printf("VALUE %d %d\\n", castf2i(sum), castf2i(a.delta))', "}"])
+    return "\n".join(lines)
+
+
+def array_spills():
+    # Keep more values live across append's growth path than the register
+    # allocator can fit in either its floating-point or integer registers.
+    lines = ["function resize_spills(n, x) {", "local data = [x]"]
+    for i in range(25):
+        lines.extend([f"local f{i} = x + {i}.25", f"local k{i} = n - {i}"])
+    lines.append("for (local i=0; i<n; ++i) data.append(x + i)")
+    lines.append("return data[n] + " + "+".join(f"f{i} * k{i}" for i in range(25)))
+    lines.extend(["}", "foreach(n in [15, 16, 17, 63, 64, 65, 257])",
+                  '    printf("VALUE %d %d\\n", n, castf2i(resize_spills(n, -3.125)))'])
     return "\n".join(lines)
 
 
@@ -57,7 +70,7 @@ def generate():
 
 
 def run(command, source, enabled, trace, methods, rows, loops=(), graphs=(), callbacks=(), *,
-        threshold=1, ir=1, native=(), native_loops=()):
+        threshold=1, ir=1, native=(), native_loops=(), arenas=()):
     env = {k: v for k, v in os.environ.items() if not k.startswith("SQGI_JIT")}
     env.update(SQGI_JIT=str(enabled), SQGI_JIT_TRACE=str(trace), SQGI_JIT_THRESHOLD=str(threshold),
                SQGI_JIT_IR=str(ir))
@@ -66,6 +79,8 @@ def run(command, source, enabled, trace, methods, rows, loops=(), graphs=(), cal
     output = proc.stdout + proc.stderr
     assert proc.returncode == 0 and "AN ERROR HAS OCCURRED" not in output, output[-2000:]
     if trace:
+        for name in arenas:
+            assert f"executed native array arena '{name}'" in output, name
         for name in native:
             assert f"executed native proto '{name}'" in output, name
         for name in native_loops:
@@ -97,8 +112,16 @@ def main(command):
     invalid = ["invalid_div", "invalid_sub", "invalid_mul", "invalid_add", "invalid_mix"]
     order = fixtures / "float_loop_order.nut"
     updates = fixtures / "method_updates.nut"
+    is_arm = command[0] == "--aarch64-floats"
+    runner = command[1:] if is_arm or command[0] == "--llvm-graphs" else command
+    arrays = ["retain_previous", "resize_alias", "switch_buffers", "signed_updates",
+              "read_after_pop", "empty_pop", "previous_fill", "array_order"]
+    compare(runner, fixtures / "array_arena.nut", [], 123, arenas=arrays if is_arm else ())
+    with tempfile.TemporaryDirectory() as folder:
+        source = Path(folder) / "array_spills.nut"
+        source.write_text(array_spills(), encoding="utf-8")
+        compare(runner, source, [], 7, arenas=["resize_spills"] if is_arm else ())
     if command[0] != "--llvm-graphs":
-        runner = command[1:] if command[0] == "--aarch64-floats" else command
         compare(runner, updates, [], 32, loops=["alternate_signs"],
                 graphs=["advance_channels", "apply_steps"])
         with tempfile.TemporaryDirectory() as folder:
@@ -111,6 +134,7 @@ def main(command):
         compare(command[1:], order, [], 81, native=invalid, native_loops=["select_pair", "count_steps"])
         return
     if command[0] == "--llvm-graphs":
+        compare(runner, fixtures / "array_arena.nut", [], 123, ir=0)
         for ir in (0, 1):
             compare(command[1:], order, [], 81, native=invalid, ir=ir)
         # Compiling the caller before the constructor has full feedback can

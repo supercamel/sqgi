@@ -79,6 +79,100 @@ int main()
         SQVM *v=sq_open(1024); SQJitContext &ctx=sqjit_context(v->_sharedstate);
         ctx.enabled=enabled!=0; ctx.threshold=1; ctx.trace=ctx.trace_stats=false; sqjit_observe_enable(v);
         sq_pushroottable(v); sqstd_register_mathlib(v); sq_pop(v,1);
+#if SQJIT_HAS_EXTERNAL_NATIVE
+        // Invoke the generated entry directly. The interpreter must never
+        // hide a failed guard or a partially published result here.
+        if(enabled) {
+            CHECK(run(v,R"sq(
+                function private_buffer(n, key) {
+                    local data = array(1, 11), view = data
+                    for (local i=0; i<n; ++i) data.append(i+7)
+                    view[0] += data.len()
+                    local last = view.pop()
+                    return data[key] + last*3
+                }
+                function private_rows(n, k) {
+                    local rows = array(n, null)
+                    for (local i=0; i<n; ++i) rows[i] = [i, i+3]
+                    return rows[k][1]
+                }
+                function repeated_arrays(n, k) {
+                    local sum = 0
+                    for (local i=0; i<n; ++i) {
+                        local tmp = [i, i+1]
+                        sum += tmp[k]
+                    }
+                    return sum
+                }
+            )sq"),"array arena definitions");
+            SQJitExecutionScope execution(ctx,v);
+            for(const char *name : {"private_buffer","private_rows","repeated_arrays"}) {
+                auto *fn = closure(v,name);
+                if(!fn) { CHECK(false,"array arena closure"); continue; }
+                SQObjectPtr frame[MAX_FUNC_STACKSIZE];
+                frame[0]=v->_roottable; frame[1]=SQInteger(9); frame[2]=SQInteger(0);
+                SQJitNative code;
+                auto result=sqjit_backend_compile_proto(fn->_function,frame,fn,&code,true);
+                CHECK(result && code._code && !code._requires_vm_frame && code._stack_storage_slots==3,
+                      "array arena compiles with only its arguments on the VM stack");
+                if(!result || !code._code || code._requires_vm_frame) continue;
+                auto entry=(SQJitNativeObjectFn)code._code.Entry();
+                auto probe=[&](SQInteger n,SQInteger key,bool success,SQInteger expected=0) {
+                    frame[1]=n; frame[2]=key;
+                    SQObjectPtr out(SQInteger(-123));
+                    CHECK(entry(frame,&out,fn)==(success?SQ_JIT_NATIVE_RETURNED:SQ_JIT_NATIVE_GUARD_FAILED),
+                          "private array operation returns the expected status");
+                    CHECK(sq_type(out)==OT_INTEGER && _integer(out)==(success?expected:-123),
+                          "private writes publish only the successful scalar result");
+                    CHECK(sq_type(frame[1])==OT_INTEGER && _integer(frame[1])==n &&
+                          sq_type(frame[2])==OT_INTEGER && _integer(frame[2])==key &&
+                          sq_type(frame[3])==OT_NULL,"guard and success preserve caller slots");
+                };
+                if(std::string(name)=="private_buffer") {
+                    probe(129,0,true,11+130+135*3);
+                    probe(129,128,true,134+135*3);
+                    probe(129,129,false);
+                    probe(4,-1,false);
+                    probe(0,0,false);
+                    frame[0] = SQTable::Create(v->_sharedstate, 0);
+                    probe(9,0,false);
+                    frame[0] = v->_roottable;
+                    SQObjectPtr out(SQInteger(-123));
+                    frame[1] = SQFloat(9.0);
+                    CHECK(entry(frame,&out,fn)==SQ_JIT_NATIVE_GUARD_FAILED && _integer(out)==-123,
+                          "changed argument type rejects without publishing");
+                    for(const char *key : {"append","len","pop","array"}) {
+                        auto *table=!strcmp(key,"array") ? _table(v->_roottable) :
+                            _table(v->_sharedstate->_array_default_delegate);
+                        SQObjectPtr field=SQString::Create(v->_sharedstate,key), saved;
+                        CHECK(table->Get(field,saved) && table->Set(field,SQObjectPtr(fn)),
+                              "replace array binding");
+                        probe(9,0,false);
+                        CHECK(table->Set(field,saved),"restore array binding");
+                        if(!strcmp(key,"pop") && sq_type(saved)==OT_NATIVECLOSURE) {
+                            auto *pop = _nativeclosure(saved);
+                            const SQInteger arity = pop->_nparamscheck;
+                            pop->_nparamscheck = 2;
+                            probe(9,0,false);
+                            pop->_nparamscheck = arity;
+                        }
+                        probe(9,0,true,21+15*3);
+                    }
+                } else if(std::string(name)=="private_rows") {
+                    probe(24,3,true,6);
+                    probe(24,23,true,26);
+                    probe(24,24,false);
+                    probe(40,0,false); // Descriptors are still live and cannot move.
+                    probe(-1,0,false);
+                    probe(1,0,true,3);
+                } else {
+                    probe(4099,1,true,4099*4100/2);
+                    probe(4099,2,false);
+                    probe(0,2,true,0);
+                }
+            }
+        }
+#endif
         CHECK(run(v,definitions.c_str()),"load real Vec3 kernels");
         size_t sample=0;
         for(const char *name:names) {

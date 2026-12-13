@@ -108,6 +108,33 @@ struct SQJitArenaPlan {
     bool mixed_values = false;
     bool optional_fields = false;
     static bool optional_number(const AType &t) { return t.kind == AK_FLOAT && t.nullable; }
+    bool analyzeTemporary(bool &overwritten) const {
+        overwritten = true;
+        // A private loop can precede the first guaranteed overwrite. Follow
+        // both successors until every path either replaces the temporary or
+        // reaches a return. An empty foreach must take the exit edge here too.
+        auto *p = units.front().proto;
+        std::vector<bool> seen(p->_ninstructions);
+        std::vector<SQInteger> pending(1, 0);
+        while(!pending.empty()) {
+            SQInteger ip = pending.back();
+            pending.pop_back();
+            if(ip < 0 || ip >= p->_ninstructions || units[0].state[ip].empty()) return false;
+            if(seen[ip]) continue;
+            seen[ip] = true;
+            const auto &i = p->_instructions[ip];
+            if(i.op == _OP_PREPCALL || i.op == _OP_JCMP ||
+               (i.op == _OP_PREPCALLK && units[0].state[ip][i._arg2].kind != AK_ARR)) continue;
+            const auto &facts = units[0].analysis.facts[ip];
+            if(i.op == _OP_TAILCALL || (!facts.fallthrough && facts.target < 0)) {
+                overwritten = false;
+                break;
+            }
+            if(facts.target >= 0) pending.push_back(facts.target);
+            if(facts.fallthrough) pending.push_back(ip+1);
+        }
+        return true;
+    }
     bool Analyze(SQFunctionProto *p, SQObjectPtr *stack, SQClosure *closure,
                  SQJitNative *native, SQJitCompileAttempt &attempt);
 };

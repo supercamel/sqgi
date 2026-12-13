@@ -143,6 +143,24 @@ static SQInteger arena_arr_append(SQJitObjArena *a, SQInteger arr_idx, SQInteger
     return 1;
 }
 
+static SQInteger arena_filled_array(SQJitObjArena *a, SQInteger count, SQInteger value)
+{
+    if(count < 0 || count > (1 << 20)) return 0;
+    auto id = arena_alloc_arr(a);
+    if(!id) return 0;
+    auto &arr = a->arrs[id];
+    if(count > arr.cap) {
+        if(!arena_reserve(a, count * sizeof(SQInteger))) return 0;
+        auto *data = (SQInteger *)std::malloc(count * sizeof(SQInteger));
+        if(!data) return 0;
+        arr.cap = count;
+        arr.data = data;
+    }
+    arr.len = count;
+    std::fill_n(arr.data, count, value);
+    return id;
+}
+
 static SQInteger arena_alloc_tbl(SQJitObjArena *a) {
     if(a->tbl_len >= a->tbl_cap) {
         if(a->tbl_cap >= (1 << 16)) return 0;

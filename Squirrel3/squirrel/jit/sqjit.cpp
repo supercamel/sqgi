@@ -397,18 +397,23 @@ void sqjit_on_function_enter(SQVM *v, SQFunctionProto *proto)
     }
     SQInteger next_compile_hot = jit->_feedback ? jit->_feedback->next_compile_hot : 0;
     bool hot = jit->_hot_count >= effective_threshold;
-#if SQJIT_HAS_X64_NATIVE
+#if SQJIT_HAS_X64_NATIVE || SQJIT_HAS_EXTERNAL_NATIVE
     // Successful loop compilation removes the interpreted backedges that
     // normally heat the enclosing function. Try the whole frame on re-entry.
     // An interpreted first construction locks a class, so allow one immediate
     // retry after a transient rejection before resuming ordinary warmup.
     // Each invocation visits the header before its first backedge. A loop
     // warmed over several calls may therefore stop well below N-1 backedges.
-    hot = hot || (!jit->_entry && jit->_eligibility != SQ_JIT_NEVER &&
+    const bool hotLoop = !hot && !jit->_entry && jit->_eligibility != SQ_JIT_NEVER &&
         jit->_fail_count <= 1 && ctx.threshold > 1 &&
         (jit->_loop_backedge_count >= (SQUnsignedInteger)(ctx.threshold - 1) ||
-         (jit->_first_loop.has_succeeded && jit->_first_loop.hot_count >= ctx.threshold)) &&
-        !defer_early_promotion(proto, *jit));
+         (jit->_first_loop.has_succeeded && jit->_first_loop.hot_count >= ctx.threshold));
+#if SQJIT_HAS_X64_NATIVE
+    if(hotLoop) hot = !defer_early_promotion(proto, *jit);
+#else
+    // Keep unrelated ARM loops on their existing warmup policy.
+    if(hotLoop) hot = sqjit_a64_arena_candidate(proto, entry_stack);
+#endif
 #endif
     if(hot && jit->_hot_count >= next_compile_hot &&
        !jit->_entry && jit->_eligibility != SQ_JIT_NEVER) {
