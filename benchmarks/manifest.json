@@ -20,7 +20,8 @@
     "thresholds134": ["core", "extended", "steps", "records", "indexed", "trees", "graphs", "pools", "keys", "cycles", "ranges", "scalar", "updates", "buffers", "handoffs", "temporaries", "captures", "links", "thresholds"],
     "filters136": ["core", "extended", "steps", "records", "indexed", "trees", "graphs", "pools", "keys", "cycles", "ranges", "scalar", "updates", "buffers", "handoffs", "temporaries", "captures", "links", "thresholds", "filters"],
     "calls138": ["core", "extended", "steps", "records", "indexed", "trees", "graphs", "pools", "keys", "cycles", "ranges", "scalar", "updates", "buffers", "handoffs", "temporaries", "captures", "links", "thresholds", "filters", "calls"],
-    "maps140": ["core", "extended", "steps", "records", "indexed", "trees", "graphs", "pools", "keys", "cycles", "ranges", "scalar", "updates", "buffers", "handoffs", "temporaries", "captures", "links", "thresholds", "filters", "calls", "maps"]
+    "maps140": ["core", "extended", "steps", "records", "indexed", "trees", "graphs", "pools", "keys", "cycles", "ranges", "scalar", "updates", "buffers", "handoffs", "temporaries", "captures", "links", "thresholds", "filters", "calls", "maps"],
+    "traces142": ["core", "extended", "steps", "records", "indexed", "trees", "graphs", "pools", "keys", "cycles", "ranges", "scalar", "updates", "buffers", "handoffs", "temporaries", "captures", "links", "thresholds", "filters", "calls", "maps", "traces"]
   },
   "cases": [
     {
@@ -1255,6 +1256,24 @@
       "expected": 32010.75,
       "epsilon": 1e-09,
       "float": true
+    },
+    {
+      "name": "counter_banks",
+      "group": "columns",
+      "scale": 1,
+      "check_n": 4099,
+      "expected": 38300,
+      "epsilon": 0,
+      "float": false
+    },
+    {
+      "name": "ranked_feed",
+      "group": "columns",
+      "scale": 1,
+      "check_n": 4099,
+      "expected": 42731,
+      "epsilon": 0,
+      "float": false
     }
   ]
 }

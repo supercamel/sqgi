@@ -1,12 +1,14 @@
 # SQGI Cross-Runtime Benchmarks
 
-The suite compares SQGI with Node.js, GJS, Python, and an optimized C++ baseline. The default run includes **142 kernels**. The original 76 keep their source, order, scales, and correctness checks.
+The suite compares SQGI with Node.js, GJS, Python, and an optimized C++ baseline. The default run includes **144 kernels**. The original 76 keep their source, order, scales, and correctness checks.
 
 ## Choosing a workload
 
 | Flag | Cases | When to use it |
 |---|---:|---|
-| `--kernel-set all` | 142 | Default for new comparisons |
+| `--kernel-set all` | 144 | Default for new comparisons |
+| `--kernel-set traces142` | 142 | Replay the suite through channel mix and rollup tree |
+| `--kernel-set columns` | 2 | Exercise computed keys on mixed records and changing sort order |
 | `--kernel-set maps140` | 140 | Repeat the suite through order amendments and station totals |
 | `--kernel-set traces` | 2 | Exercise mixed numeric fields, shared receivers and recursive updates |
 | `--kernel-set calls138` | 138 | Repeat the suite through recursive calls and reductions |
@@ -63,6 +65,13 @@ python3 tools/run_sqgi_node_benchmarks.py --sqgi build-x64/sqgi \
 ```
 
 The warmed comparison drivers report each group separately in `summary`. They divide the median SQGI time per kernel by the reference median, then take an equal-weight geometric mean. For two SQGI builds the numerator is the candidate. Lower ratios are better. Wins count ratios below 1 and exclude ties. A group measured alone can differ from the same group in a full run because process history affects compilation and allocation. Compare like settings and check individual kernels as well as the mean.
+
+## Computed keys and changing sort order
+
+* [Counter banks](cases/counter_banks/counter_banks.nut) switches between two records whose fields were inserted in different orders. A rolling checksum selects the next counter. Each update uses the result of a compound assignment and reads the corresponding field through a second reference.
+* [Ranked feed](cases/ranked_feed/ranked_feed.nut) uses a mutable string field to choose a weight. It changes one entry, sorts six entries and reads the same entry through an alias. The serial number makes every rank unique, so tie ordering cannot affect the result.
+
+Use `--kernel-set columns` to run these two cases independently. Use `--kernel-set traces142` for comparisons with the previous suite.
 
 ## Changing receivers and recursive updates
 

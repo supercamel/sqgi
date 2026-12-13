@@ -35,7 +35,7 @@ bool GraphLoop::lower()
 {
     if(sizeof(SQObjectPtr) != 16 || sizeof(SQFloat) != 8) return false;
     SQJitA64Buffer buf = {};
-    // Leaf loops use volatile registers. Across helpers, keep the frame,
+    // Leaf loops prefer volatile registers. Across helpers, keep the frame,
     // exit context and hot integer slots in AAPCS64 nonvolatile registers.
     const bool helpers = hasAlloc || hasTableOps;
     const int frameReg = helpers ? 19 : 0, ctxReg = helpers ? 20 : 1;
@@ -50,6 +50,10 @@ bool GraphLoop::lower()
     // Unassigned slots spill to the private frame, never to the live VM.
     struct Slot { int gp = -1, fp = -1, ints = 0, floats = 0; };
     std::vector<Slot> slots(totalFrameSlots);
+    // Array traversals carry a base and often a length across each
+    // inlined call. Use more registers for those leaf loops. Keep the
+    // compact allocation for linked-object walks and for helper calls.
+    const bool wide = !helpers && usesArrays;
     std::vector<int> order;
     for(int i = 0; i < totalFrameSlots; ++i) order.push_back(i);
     for(const auto &u : units) {
@@ -58,8 +62,10 @@ bool GraphLoop::lower()
             for(int k = 0; k < u.proto->_stacksize; ++k) {
                 if(!u.analysis.facts[pc].reads.test(k)) continue;
                 Slot &s = slots[u.baseSlot + k];
-                if(u.inState[pc][k].kind == GT_FLOAT) ++s.floats;
-                else ++s.ints;
+                const auto kind = u.inState[pc][k].kind;
+                if(kind == GT_FLOAT) ++s.floats;
+                else if(!wide || kind == GT_INT || kind == GT_BOOL || kind == GT_INST ||
+                        kind == GT_TABLE || kind == GT_ARRAY) ++s.ints;
             }
         }
     }
@@ -68,9 +74,18 @@ bool GraphLoop::lower()
     std::stable_sort(order.begin(), order.end(), [&](int a, int b) { return slots[a].ints > slots[b].ints; });
     int next = helpers ? 23 : 2;
     for(int k : order) {
+        if(!slots[k].ints || next >= (helpers || wide ? 29 : 18)) break;
         if(next == 9) next = 12;
-        if(!slots[k].ints || next >= (helpers ? 29 : 18)) break;
+        if(next == 18) next = 19; // X18 is reserved by the platform ABI.
         slots[k].gp = next++;
+    }
+    // Inlined calls can exhaust the volatile pool. Save only the extra
+    // pairs used by a leaf body, once outside the loop. All exits share
+    // the same restore sequence after publishing the live slots.
+    const int savedPairs = helpers || next <= 19 ? 0 : (next - 18) / 2;
+    for(int k = 0; k < savedPairs; ++k) {
+        const unsigned r = 19 + 2*k;
+        if(!sqjit_a64_emit_u32(&buf, 0xa9bf03e0u | ((r+1) << 10) | r)) return false; // stp [sp, #-16]!
     }
     std::stable_sort(order.begin(), order.end(), [&](int a, int b) { return slots[a].floats > slots[b].floats; });
     next = helpers ? 32 : 2;
@@ -286,8 +301,11 @@ bool GraphLoop::lower()
                        std::find(carrySlots.begin(), carrySlots.end(), a) == carrySlots.end()) return false;
                     positiveDivisors.set(a);
                     const int right = gp(a, 10);
-                    if(!sqjit_a64_emit_sdiv_reg(&buf, 11, left, right) ||
-                       !sqjit_a64_emit_msub_reg(&buf, 9, 11, right, left)) return false;
+                    if(b == counterSlot && powerOfTwoDivisors.test(a)) {
+                        if(!sqjit_a64_emit_sub_imm(&buf, 11, right, 1) ||
+                           !sqjit_a64_emit_bitwise_reg(&buf, BW_AND, 9, left, 11)) return false;
+                    } else if(!sqjit_a64_emit_sdiv_reg(&buf, 11, left, right) ||
+                              !sqjit_a64_emit_msub_reg(&buf, 9, 11, right, left)) return false;
                 }
                 if(!put(dst, 9)) return false;
                 break;
@@ -401,7 +419,7 @@ bool GraphLoop::lower()
                     if(op == _OP_GETK) {
                         if(!sqjit_a64_emit_mov_imm_x(&buf, index, _integer(p->_literals[a]))) return false;
                     } else index = gp(base + b, 9);
-                    if(limit < 0 || limit >= requiredLength) {
+                    if((limit < 0 || limit >= requiredLength) && (uid || !cyclicReads.test(pc))) {
                         if(!sqjit_a64_emit_ldr_x(&buf, 10, ptr, SQArray::RawSizeOffset()) ||
                            !sqjit_a64_emit_str_x(&buf, index, ctxReg, offsetof(ExecCtx, errKey)) ||
                            !sqjit_a64_emit_cmp_reg(&buf, index, 10) ||
@@ -553,6 +571,10 @@ bool GraphLoop::lower()
         for(int r = 23; r <= 28; ++r)
             if(!sqjit_a64_emit_ldr_x(&buf, r, 31, (r - 23) * 8)) return false;
         if(!sqjit_a64_emit_restore(&buf, saveBytes)) return false;
+    }
+    for(int k = savedPairs; k > 0; --k) {
+        const unsigned r = 19 + 2*(k-1);
+        if(!sqjit_a64_emit_u32(&buf, 0xa8c103e0u | ((r+1) << 10) | r)) return false; // ldp [sp], #16
     }
     if(!sqjit_a64_emit_mov_reg(&buf, 0, 11) ||
        !sqjit_a64_emit_u32(&buf, 0xd65f03c0u)) return false;

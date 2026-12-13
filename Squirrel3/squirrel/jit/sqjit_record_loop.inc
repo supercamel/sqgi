@@ -935,11 +935,9 @@ struct RecordLoop {
         for(const auto &o : outputs) {
             const auto &v = old(o);
             if(!ISREFCOUNTED(sq_type(v))) continue;
-            // The VM may leave the previous label in temp_reg. An unshared
-            // temporary string has no release hook or intern-table entry.
-            // Normal SQObjectPtr publication still releases that owner.
-            if(sq_type(v) == OT_STRING && !_string(v)->_instringtable && !_string(v)->_weakref)
-                continue;
+            // A previous label may be interned. Normal SQObjectPtr
+            // publication still removes its entry on the last release.
+            if(sq_type(v) == OT_STRING && !_string(v)->_weakref) continue;
             SQUnsignedInteger lost = 0;
             for(const auto &other : outputs)
                 if(sq_type(old(other)) == sq_type(v) && _rawval(old(other)) == _rawval(v)) ++lost;

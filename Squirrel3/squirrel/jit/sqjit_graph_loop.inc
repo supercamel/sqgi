@@ -4,6 +4,7 @@
 #include "sqjit_intrinsics.h"
 #include "sqmembercache.h"
 #include <algorithm>
+#include <bitset>
 #include <memory>
 #include <deque>
 #include <functional>
@@ -200,6 +201,7 @@ struct GraphLoop {
 
     SQFunctionProto *root;
     int header, exit, extent;
+    int clearThrough = -1;
     int counterSlot = -1, boundSlot = -1;
     int callbackSlot = -1;
     SQClosure *callbackClosure = nullptr;
@@ -232,6 +234,9 @@ struct GraphLoop {
     std::vector<SQObjectPtr> witnesses;
 #if SQJIT_HAS_EXTERNAL_NATIVE
     SQSlotSet positiveDivisors;
+    SQSlotSet indexDivisors, powerOfTwoDivisors;
+    std::bitset<MaxTotalInsns> cyclicReads;
+    bool ascendingCounter = false;
 #endif
     std::vector<int> carrySlots; // Integer or double, excluding counter and bound.
     std::vector<int> arrayRoots;
@@ -474,6 +479,28 @@ struct GraphLoop {
         SQInteger mask = constant(definition(pos, write._arg1));
         return mask >= 0 ? mask : constant(definition(pos, write._arg2));
     }
+
+#if SQJIT_HAS_EXTERNAL_NATIVE
+    // For array[i % width], the width can change between entries. Guard
+    // it against the shortest reachable array, without baking in a size.
+    bool guardCyclicIndex(const Unit &u, int pc) {
+        if(!ascendingCounter || &u != &units.front() || pc == u.first || u.analysis.leaders[pc])
+            return false;
+        const auto &get = root->_instructions[pc];
+        const auto &mod = root->_instructions[pc-1];
+        if(get.op != _OP_GET || mod.op != _OP_MOD || mod._arg0 != get._arg2 ||
+           mod._arg2 != counterSlot || u.analysis.loop_written[header].test(mod._arg1) ||
+           std::find(carrySlots.begin(), carrySlots.end(), mod._arg1) == carrySlots.end() ||
+           sq_type(sampleStack[mod._arg1]) != OT_INTEGER) return false;
+        const auto width = _integer(sampleStack[mod._arg1]);
+        if(width <= 0 || width > sampledMinimum) return false;
+        cyclicReads.set(pc);
+        positiveDivisors.set(mod._arg1);
+        indexDivisors.set(mod._arg1);
+        if((width & (width - 1)) == 0) powerOfTwoDivisors.set(mod._arg1);
+        return true;
+    }
+#endif
 
     // Seed the field types of a newly allocated class from its defaults.
     // If the class is not yet locked (first iteration before first instantiation),
@@ -1002,8 +1029,12 @@ struct GraphLoop {
                 }
                 if(self.kind == GT_ARRAY && !prep && key.kind == GT_INT) {
                     SQInteger limit = indexLimit(u, pc);
-                    if(limit < 0 || limit >= sampledMinimum) hasSideExit = true;
-                    else requiredLength = std::max(requiredLength, limit + 1);
+                    if(limit >= 0 && limit < sampledMinimum) requiredLength = std::max(requiredLength, limit + 1);
+#if SQJIT_HAS_EXTERNAL_NATIVE
+                    else if(!guardCyclicIndex(u, pc)) hasSideExit = true;
+#else
+                    else hasSideExit = true;
+#endif
                     killSlot(d);
                     if(self.element == GT_INST) s[d] = makeInst(self.cls, false);
                     else if(self.element == GT_FLOAT) s[d] = makeFloat();
@@ -1383,6 +1414,17 @@ struct GraphLoop {
         u0.analysis = analysis;
         u0.first = header + 1;
         u0.last = exit - 1;
+#if SQJIT_HAS_EXTERNAL_NATIVE
+        // The header tests i < bound. If the only possible increment is
+        // immediately before the backedge, i cannot wrap or turn negative.
+        ascendingCounter = _integer(stack[counterSlot]) >= 0;
+        for(int pc = u0.first; pc < u0.last; ++pc) {
+            if(!analysis.facts[pc].writes.test(counterSlot)) continue;
+            const auto &step = root->_instructions[pc];
+            if(pc + 1 != u0.last || (step.op != _OP_INCL && step.op != _OP_PINCL) ||
+               step._arg1 != counterSlot || step._arg3 != 1) ascendingCounter = false;
+        }
+#endif
         u0.baseSlot = 0;
         u0.depth = 0;
         u0.entryArgs.resize(root->_stacksize);
@@ -1438,6 +1480,11 @@ struct GraphLoop {
             hasAlloc = false;
             hasSideExit = false;
             requiredLength = 0;
+#if SQJIT_HAS_EXTERNAL_NATIVE
+            indexDivisors.reset();
+            powerOfTwoDivisors.reset();
+            cyclicReads.reset();
+#endif
             hasCalls = false;
             usesTempReg = false;
             if(!analyzeUnit(0, schemaChanged, active)) return false;
@@ -1460,8 +1507,10 @@ struct GraphLoop {
         // overwritten scratch slots, including the argument windows cleared
         // by SQVM::Return.
         std::vector<bool> writtenScratch(root->_stacksize, false);
+        bool straight = !hasSideExit && !rootU.mayMutate;
         for(int pc = header + 1; pc < exit - 1; ++pc) {
             if(!rootU.reachable[pc]) continue;
+            if(analysis.facts[pc].target >= 0 || !analysis.facts[pc].fallthrough) straight = false;
             // An error after a store publishes the current scalar slots
             // with their entry tags. A temporary type change is unsafe.
             if(hasSideExit) {
@@ -1482,8 +1531,17 @@ struct GraphLoop {
             if(ins.op == _OP_CALL) {
                 int winEnd = ins._arg2 + ins._arg3;
                 auto cit = rootU.callUnit.find(pc);
-                if(cit != rootU.callUnit.end())
-                    winEnd = std::max(winEnd, ins._arg2 + (int)units[cit->second].proto->_stacksize);
+                if(cit != rootU.callUnit.end()) {
+                    auto *child = units[cit->second].proto;
+                    winEnd = std::max(winEnd, ins._arg2 + (int)child->_stacksize);
+                    // LeaveFrame clears the callee's top through the caller's
+                    // top, inclusive. Only count calls every trip must make.
+                    // A tail call can replace this frame with a smaller one.
+                    if(straight && winEnd >= root->_stacksize &&
+                       std::none_of(child->_instructions, child->_instructions + child->_ninstructions,
+                           [](const SQInstruction &i) { return i.op == _OP_TAILCALL; }))
+                        clearThrough = std::max(clearThrough, winEnd);
+                }
                 auto ctit = rootU.ctorUnit.find(pc);
                 if(ctit != rootU.ctorUnit.end() && ctit->second >= 0)
                     winEnd = std::max(winEnd, ins._arg2 + (int)units[ctit->second].proto->_stacksize);
@@ -1597,6 +1655,7 @@ struct GraphLoop {
         if(_integer(stack[counterSlot]) >= _integer(stack[boundSlot])) return false;
         frame[counterSlot] = _integer(stack[counterSlot]);
         frame[boundSlot] = _integer(stack[boundSlot]);
+        SQInteger minimumLength = requiredLength;
         for(int cs : carrySlots) {
             if(units[0].entryArgs[cs].kind == GT_FLOAT) {
                 if(sq_type(stack[cs]) != OT_FLOAT) return false;
@@ -1606,6 +1665,11 @@ struct GraphLoop {
                 frame[cs] = _integer(stack[cs]);
 #if SQJIT_HAS_EXTERNAL_NATIVE
                 if(positiveDivisors.test(cs) && frame[cs] <= 0) return false;
+                if(indexDivisors.test(cs)) {
+                    if(frame[counterSlot] < 0) return false;
+                    if(powerOfTwoDivisors.test(cs) && (frame[cs] & (frame[cs] - 1))) return false;
+                    minimumLength = std::max(minimumLength, frame[cs]);
+                }
 #endif
             }
         }
@@ -1685,19 +1749,23 @@ struct GraphLoop {
         }
         // The minimum is across all reachable arrays, so aliases and
         // a changed receiver cannot invalidate an elided bounds check.
-        if(scan.shortestArray < requiredLength) return false;
+        if(scan.shortestArray < minimumLength) return false;
         for(const auto &c : caches)
             if(sq_type(c.site->_owner) != OT_NULL &&
                (sq_type(c.site->_owner) != OT_CLASS || _class(c.site->_owner) != c.cls))
                 return false;
-        for(int i = root->_stacksize; i <= extent; ++i)
-            if(sq_type(stack[i]) != OT_NULL) return false;
+        for(int i = root->_stacksize; i <= extent; ++i) {
+            if(sq_type(stack[i]) == OT_NULL) continue;
+            if(i > clearThrough || !sq_isnumeric(stack[i])) return false;
+        }
         auto oldObj = [&](const OuterOutput &o) -> SQObjectPtr & { return o.slot < 0 ? vm->temp_reg : stack[o.slot]; };
         for(const auto &o : outputs) {
             const auto &v = oldObj(o);
             if(!ISREFCOUNTED(sq_type(v))) continue;
-            if(sq_type(v) == OT_STRING && !_string(v)->_instringtable && !_string(v)->_weakref)
-                continue;
+            // Interning does not add an owner or a release hook. The VM
+            // cannot observe removal until publication unless a weak
+            // reference can see the last owner disappear.
+            if(sq_type(v) == OT_STRING && !_string(v)->_weakref) continue;
             SQUnsignedInteger lost = 0;
             for(const auto &other : outputs)
                 if(sq_type(oldObj(other)) == sq_type(v) && _rawval(oldObj(other)) == _rawval(v)) ++lost;
@@ -1751,6 +1819,8 @@ struct GraphLoop {
             }
             return SQ_JIT_NATIVE_ERROR;
         }
+        // The entry guards and the native body have both succeeded.
+        for(int i = root->_stacksize; i <= clearThrough; ++i) stack[i].Null();
         for(const auto &o : outputs) {
             if(o.slot < 0) {
                 if(usesTempReg || ISREFCOUNTED(sq_type(vm->temp_reg))) vm->temp_reg = false;

@@ -62,6 +62,45 @@ static bool call_numeric(SQVM *v, const SQChar *name, SQFloat first, SQFloat sec
     return ok;
 }
 
+static int rounding_loop_contracts()
+{
+    int rc = 0;
+#if SQJIT_HAS_EXTERNAL_NATIVE
+    SQVM *v = sq_open(128);
+    sq_pushroottable(v); sqstd_register_mathlib(v); sq_pop(v, 1);
+    auto &ctx = sqjit_context(v->_sharedstate);
+    ctx.enabled = true;
+    ctx.threshold = 1;
+    sqjit_observe_enable(v);
+    CHECK(run(v, _SC(
+        "function downward(x,y) { local r=y; for(local i=0;i<3;i++) r=floor(x); return r }\n"
+        "function upward(x,y) { local r=y; for(local i=0;i<3;i++) r=ceil(x); return r }\n"
+    )), "compile rounding loops");
+    const SQFloat inf = std::numeric_limits<SQFloat>::infinity();
+    const SQFloat inputs[] = {0.0, -0.0, 0.125, -0.125, 7.0, -2.5, 4503599627370495.5,
+                              std::numeric_limits<SQFloat>::denorm_min(), -inf, inf,
+                              std::numeric_limits<SQFloat>::quiet_NaN()};
+    for(bool down : {true,false}) {
+        auto name = down ? _SC("downward") : _SC("upward");
+        for(auto x : inputs) {
+            SQFloat actual = 0, expected = down ? std::floor(x) : std::ceil(x);
+            CHECK(call_numeric(v,name,x,5,actual), "rounding result is a float");
+            CHECK((std::isnan(expected) && std::isnan(actual)) ||
+                  !std::memcmp(&actual,&expected,sizeof(expected)), "direction and signed zero");
+        }
+        CHECK(observe(v,name).frame.successes > 0, "rounding executes as a native frame");
+    }
+    const auto before = observe(v,_SC("downward")).frame.guard_failures;
+    CHECK(run(v, _SC("floor = ceil")), "replace guarded rounding function");
+    SQFloat actual = 0;
+    CHECK(call_numeric(v,_SC("downward"),-2.125,0,actual) && actual == -2,
+          "rebound floor executes the replacement");
+    CHECK(observe(v,_SC("downward")).frame.guard_failures > before, "rebind invalidates the frame");
+    sq_close(v);
+#endif
+    return rc;
+}
+
 static int native_closure_lifetime_contracts()
 {
     int rc = 0;
@@ -481,6 +520,7 @@ int main()
 {
     int rc = 0;
     rc += native_closure_lifetime_contracts();
+    rc += rounding_loop_contracts();
     for(int enabled = 0; enabled < 2; ++enabled) {
         SQVM *v = sq_open(64);
         sq_pushroottable(v); sqstd_register_mathlib(v); sq_pop(v, 1);

@@ -252,10 +252,18 @@ void sqjit_record_side_exit(SQFunctionProto *proto, bool inlined_callee_exit)
 // that never got hot, so it need not be the first header we encountered.
 static bool defer_early_promotion(SQFunctionProto *proto, const SQJitProto &jit)
 {
-    auto terminal = [proto](const SQJitLoopState &loop) {
+    auto terminal = [&](const SQJitLoopState &loop) {
         if(!loop.has_succeeded || loop.guard_fail_count || loop.exit < 0 ||
            loop.exit >= proto->_ninstructions) return false;
 #if SQJIT_HAS_EXTERNAL_NATIVE
+        // A fast final loop cannot cover an earlier hot loop rejected by
+        // OSR. Give the whole-function arena a chance to compile both.
+        auto missedSetup = [&](const SQJitLoopState &setup) {
+            return setup.fail_count && !setup.has_succeeded &&
+                setup.exit >= 0 && setup.exit <= loop.header;
+        };
+        if(missedSetup(jit._first_loop)) return false;
+        for(const auto &other : jit._other_loops) if(missedSetup(*other)) return false;
         // A short straight-line return expression still leaves the loop
         // doing the hot work. Calls and further control flow can benefit
         // from whole-function compilation.

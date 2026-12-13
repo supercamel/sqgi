@@ -415,7 +415,8 @@ static SQInteger arena_delegates_match(SQSharedState *ss, SQInteger flags) {
     return 1;
 }
 
-static bool arena_snapshot_class(SQClass *c, const SQObjectPtr &key, SQJitClassBinding &b) {
+static bool arena_snapshot_class(SQClass *c, const SQObjectPtr &key, SQJitClassBinding &b,
+                                 bool literal_defaults) {
     if(!c || !c->_locked || c->_udsize || c->_hook || c->_typetag || c->_defaultvalues.size() > 16) return false;
     for(SQInteger n = 0; n < MT_LAST; ++n) {
         if(sq_type(c->_metamethods[n]) != OT_NULL) return false;
@@ -428,7 +429,8 @@ static bool arena_snapshot_class(SQClass *c, const SQObjectPtr &key, SQJitClassB
     for(SQUnsignedInteger n = 0; n < c->_defaultvalues.size(); ++n) {
         const auto &v = c->_defaultvalues[n].val;
         auto t = sq_type(v);
-        if(t != OT_NULL && t != OT_INTEGER && t != OT_FLOAT && t != OT_BOOL) return false;
+        if(t != OT_NULL && t != OT_INTEGER && t != OT_FLOAT && t != OT_BOOL &&
+           !(literal_defaults && t == OT_STRING && _string(v)->_instringtable)) return false;
         b.defaults.push_back(v);
     }
     SQObjectPtr iter, member, index;

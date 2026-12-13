@@ -11,6 +11,56 @@ METHODS = 64
 PASSES = 40
 
 
+def record_inputs():
+    # The branch reads f0 twice overall. Count distinct inputs, not reads.
+    # Exceeding the projection limit must leave the original program intact.
+    lines = []
+    for n in (32, 33):
+        fields = ", ".join(f"f{i} = {i * 3 - 1}" for i in range(n))
+        total = " + ".join(f"cfg.f{i}" for i in range(n))
+        lines.extend([f"function fields{n}(cfg) {{",
+                      "if (cfg.f0 < -1000) return -1",
+                      "local row = { value = 7 }",
+                      f"row.value += {total}", "return row.value", "}",
+                      f"local config{n} = {{ {fields} }}",
+                      "for (local i = 0; i < 4; ++i) {",
+                      f"config{n}.f0 += 3",
+                      f'print("VALUE " + fields{n}(config{n}) + "\\n")', "}"])
+    return "\n".join(lines)
+
+
+def record_keys():
+    # Touch every identity, including the high bit. A further distinct key
+    # must still be readable even though the arena cannot describe the set.
+    lines = []
+    for n in (2, 32, 33):
+        keys = ", ".join(f'"p{i}"' for i in range(n))
+        fields = ", ".join(f"p{i} = {10 * i}" for i in range(n))
+        lines.extend([f"function keys{n}(index) {{",
+                      f"local names = [{keys}], row = {{ {fields} }}",
+                      f"local name = names[index % {n}]",
+                      "for (local j = 0; j < 3; ++j) row[name] += index", "return row[name] + row.p0", "}",
+                      f"for (local i = 0; i < {2 * n}; ++i)",
+                      f'    print("VALUE " + keys{n}(i) + "\\n")'])
+    return "\n".join(lines)
+
+
+def coefficient_loops():
+    # Leave room for repeated literals, then fill the volatile FP register
+    # bank and force spills. Compare all significant digits with the VM.
+    lines = []
+    for n in (4, 16, 32):
+        lines.append(f"function coefficients{n}(x, n) {{")
+        lines.extend(f"local v{i} = x + {i}.5" for i in range(n))
+        lines.extend(["for (local i = 0; i < n; ++i) {", "for (local j = 0; j < 3; ++j) {"])
+        for i in range(n):
+            lines.append(f"v{i} = v{i} * {(i + 1) / 37!r} + 0.00451")
+        lines.extend(["}}", "return " + " + ".join(f"v{i}" for i in range(n)), "}",
+                      "for (local i = 0; i < 8; ++i)",
+                      f'    printf("VALUE %.17g\\n", coefficients{n}((i - 4) * 0.3, i))'])
+    return "\n".join(lines)
+
+
 def field_spills():
     # Hold more doubles live than either architecture can keep in registers.
     # Negation and complement mix integer scratch with the spilled doubles.
@@ -91,7 +141,7 @@ def generate():
 
 def run(command, source, enabled, trace, methods, rows, loops=(), graphs=(), callbacks=(), *,
         threshold=1, ir=1, native=(), native_loops=(), arenas=(), objects=(), scalars=(), rejected_objects=(),
-        rejected_graphs=()):
+        rejected_graphs=(), records=(), rejected_records=()):
     env = {k: v for k, v in os.environ.items() if not k.startswith("SQGI_JIT")}
     env.update(SQGI_JIT=str(enabled), SQGI_JIT_TRACE=str(trace), SQGI_JIT_THRESHOLD=str(threshold),
                SQGI_JIT_IR=str(ir))
@@ -102,6 +152,10 @@ def run(command, source, enabled, trace, methods, rows, loops=(), graphs=(), cal
     if trace:
         for name in arenas:
             assert f"executed native array arena '{name}'" in output, name
+        for name in records:
+            assert f"executed native record arena '{name}'" in output, name
+        for name in rejected_records:
+            assert f"executed native record arena '{name}'" not in output, name
         for name in objects:
             assert f"executed native object arena '{name}'" in output, name
         for name in rejected_objects:
@@ -153,6 +207,10 @@ def main(command):
     objects = ["meter_total", "pair_total", "reading_total", "counter_total"]
     compare(runner, fixtures / "object_arena.nut", [], 72, objects=objects if is_arm else ())
     for threshold in ((1, 1000) if is_arm else (1,)):
+        compare(runner, fixtures / "record_arena.nut", [], 34, threshold=threshold,
+                records=("bin_changes", "total_stock", "select_slot") if is_arm else (),
+                loops=("total_stock",) if is_arm and threshold == 1000 else (),
+                rejected_records=("with_receiver", "apply_credit", "mixed_keys") if is_arm else ())
         compare(runner, fixtures / "mixed_members.nut", [], 20, threshold=threshold,
                 objects=["sample_cells", "numeric_fields", "numeric_difference"] if is_arm else (),
                 rejected_objects=("branching_cell", "returning_cell", "bitwise_cell", "nullable_cell")
@@ -163,6 +221,18 @@ def main(command):
     if is_arm:
         compare(runner, fixtures / "object_arena.nut", [], 72, objects=objects, threshold=1000)
     with tempfile.TemporaryDirectory() as folder:
+        source = Path(folder) / "record_inputs.nut"
+        source.write_text(record_inputs(), encoding="utf-8")
+        compare(runner, source, [], 8, records=("fields32",) if is_arm else (),
+                rejected_records=("fields33",) if is_arm else ())
+        source = Path(folder) / "record_keys.nut"
+        source.write_text(record_keys(), encoding="utf-8")
+        compare(runner, source, [], 134, records=("keys2", "keys32") if is_arm else (),
+                rejected_records=("keys33",) if is_arm else ())
+        source = Path(folder) / "coefficient_loops.nut"
+        source.write_text(coefficient_loops(), encoding="utf-8")
+        compare(runner, source, [], 24,
+                scalars=("coefficients4", "coefficients16", "coefficients32") if is_arm else ())
         source = Path(folder) / "array_spills.nut"
         source.write_text(array_spills(), encoding="utf-8")
         compare(runner, source, [], 7, arenas=["resize_spills"] if is_arm else ())
@@ -172,8 +242,8 @@ def main(command):
         graphs = ["alternating_readings", "conditional_reads", "join_field", "join_alias", "wide_values",
                   "bill_items", "issue_tickets"]
         for threshold in (1, 1000):
-            compare(runner, fixtures / "graph_modulo.nut", [], 12, threshold=threshold,
-                    graphs=["sum_residues", "process_readings"] if is_arm else ())
+            compare(runner, fixtures / "graph_modulo.nut", [], 24, threshold=threshold,
+                    graphs=["sum_residues", "process_readings", "read_window", "reset_cursor"] if is_arm else ())
         compare(runner, fixtures / "graph_updates.nut", [], 12, graphs=graphs)
         for threshold in (1, 1000):
             compare(runner, fixtures / "graph_links.nut", [], 16,

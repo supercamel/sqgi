@@ -44,6 +44,259 @@ SQInteger field(const SQObjectPtr &o, int slot)
     return _integer(v);
 }
 
+void check_call_window(SQVM *vm)
+{
+    SQInteger result = 0;
+    if(!script(vm, R"SQ(
+        function adjusted(x, i) {
+            if (i < 5) return x + 3
+            return x - 1
+        }
+        function accumulate(data, n) {
+            local sum = 0
+            for (local i = 0; i < n; ++i) sum += adjusted(data[i & 1], i)
+            return sum
+        }
+        function occasional(data, n) {
+            local sum = 0
+            for (local i = 0; i < n; ++i) {
+                if (i < 5) sum += adjusted(data[i & 1], i)
+            }
+            return sum
+        }
+        samples2 <- [4, 6]
+        return accumulate(samples2, 128) + occasional(samples2, 128)
+    )SQ", result)) { CHECK(false); return; }
+    CHECK(result == 512 + 20 + 39);
+    auto adjusted = root(vm,"adjusted");
+    const auto childSize = _closure(adjusted)->_function->_stacksize;
+    SQJitExecutionScope scope(sqjit_context(vm->_sharedstate),vm);
+    for(bool conditional : {false, true}) {
+        auto fn = root(vm,conditional ? "occasional" : "accumulate");
+        auto *p = _closure(fn)->_function;
+        if(!p->_jit || !p->_jit->_first_loop.code || !p->_jit->_first_loop.has_succeeded) {
+            CHECK(false); continue;
+        }
+        auto &loop = p->_jit->_first_loop;
+        auto entry = (SQJitNativeLoopFn)loop.code.Entry();
+        CHECK(vm->EnterFrame(0,p->_stacksize,false));
+        vm->ci->_closure = fn;
+        auto *s = vm->_stack._vals;
+        s[0] = vm->_roottable; s[1] = root(vm,"samples2"); s[2] = SQInteger(8);
+        s[3] = SQInteger(30); s[4] = SQInteger(5);
+        auto *spill = s + p->_stacksize;
+        SQInteger next = loop.header;
+        auto miss = [&]() {
+            CHECK(entry(s,&next,_closure(fn)) == SQ_JIT_NATIVE_GUARD_FAILED);
+            CHECK(next == loop.header && _integer(s[3]) == 30 && _integer(s[4]) == 5);
+        };
+        // A previous sibling call can leave a scalar above the frame.
+        // An optional callee, a retained object or a later failed check
+        // must leave that part of the caller's stack untouched.
+        spill[0] = SQArray::Create(vm->_sharedstate,0);
+        miss();
+        CHECK(sq_type(spill[0]) == OT_ARRAY);
+        spill[0] = SQFloat(2.5);
+        if(conditional) {
+            miss();
+            CHECK(sq_type(spill[0]) == OT_FLOAT && _float(spill[0]) == 2.5);
+        } else {
+            // The private graph frame can be larger than the VM call window.
+            spill[childSize] = SQInteger(91);
+            miss();
+            CHECK(sq_type(spill[0]) == OT_FLOAT && _float(spill[0]) == 2.5);
+            CHECK(sq_type(spill[childSize]) == OT_INTEGER && _integer(spill[childSize]) == 91);
+            spill[childSize].Null();
+            CHECK(entry(s,&next,_closure(fn)) == SQ_JIT_NATIVE_RETURNED);
+            CHECK(next == loop.exit && _integer(s[3]) == 43 && _integer(s[4]) == 8);
+            CHECK(sq_type(spill[0]) == OT_NULL);
+        }
+        spill[0].Null();
+        vm->LeaveFrame();
+    }
+}
+
+#if SQJIT_HAS_EXTERNAL_NATIVE
+void check_key_choices(SQVM *vm)
+{
+    SQInteger result = 0;
+    if(!script(vm, R"SQ(
+        class Selector { column = "east" }
+        function choose_column(which) {
+            local row = { east = 10, west = 40, label = "row" }
+            local alias = row, selector = Selector()
+            local key = selector.column
+            if (which == 1) key = "west"
+            if (which == 2) key = "absent"
+            local value = (row[key] += 3)
+            return value + alias.east * 10 + alias.west
+        }
+        selector_instance <- Selector()
+        return 1
+    )SQ", result)) { CHECK(false); return; }
+    auto fn = root(vm,"choose_column"), selector = root(vm,"Selector");
+    auto *cl = _closure(fn);
+    SQObjectPtr frame[] = {vm->_roottable, SQObjectPtr(SQInteger(0))};
+    SQJitNative code;
+    if(!sqjit_backend_compile_proto(cl->_function, frame, cl, &code, true) ||
+       !code._code.Entry() || code._stack_storage_slots != 2) {
+        CHECK(false);
+        return;
+    }
+    SQJitExecutionScope scope(sqjit_context(vm->_sharedstate),vm);
+    auto entry = (SQJitNativeObjectFn)code._code.Entry();
+    auto run = [&](SQInteger choice, SQInteger expected) {
+        frame[1] = choice;
+        SQObjectPtr out(SQInteger(-1));
+        const auto status = entry(frame,&out,cl);
+        CHECK(status == (expected < 0 ? SQ_JIT_NATIVE_GUARD_FAILED : SQ_JIT_NATIVE_RETURNED));
+        CHECK(sq_type(out) == OT_INTEGER && _integer(out) == expected);
+        CHECK(sq_type(frame[1]) == OT_INTEGER && _integer(frame[1]) == choice);
+    };
+    run(0,183);
+    run(1,186);
+    run(2,-1); // A valid literal can still name an absent field.
+    run(1,186);
+    auto &initial = _class(selector)->_defaultvalues[0].val;
+    SQObjectPtr saved = initial;
+    initial = SQString::Create(vm->_sharedstate,"west");
+    run(0,-1);
+    initial = saved;
+    run(0,183);
+}
+
+void check_cyclic_index(SQVM *vm)
+{
+    SQInteger result = 0;
+    if(!script(vm, R"SQ(
+        class Reader {
+            visits = 0
+            function accept(value) {
+                this.visits = this.visits + 1
+                return value
+            }
+        }
+        function sample_window(data, reader, n, width) {
+            local sum = 0
+            for (local i = 0; i < n; ++i) sum += reader.accept(data[i % width])
+            return sum
+        }
+        readings <- [2, 5, 11, 17]
+        short_readings <- [7, 9]
+        reader <- Reader()
+        return sample_window(readings, reader, 1024, 4)
+    )SQ", result)) { CHECK(false); return; }
+    CHECK(result == 8960);
+    auto fn = root(vm, "sample_window"), reader = root(vm, "reader");
+    auto *p = _closure(fn)->_function;
+    if(!p->_jit || !p->_jit->_first_loop.code || !p->_jit->_first_loop.has_succeeded) {
+        CHECK(false);
+        return;
+    }
+    auto &loop = p->_jit->_first_loop;
+    auto entry = (SQJitNativeLoopFn)loop.code.Entry();
+    SQJitExecutionScope scope(sqjit_context(vm->_sharedstate), vm);
+    CHECK(vm->EnterFrame(0, p->_stacksize, false));
+    vm->ci->_closure = fn;
+    auto *s = vm->_stack._vals;
+    s[0] = vm->_roottable;
+    s[1] = root(vm, "readings");
+    s[2] = reader;
+    s[3] = SQInteger(13);
+    s[5] = SQInteger(19);
+    vm->temp_reg = SQInteger(42);
+    SQInteger next = loop.header;
+    auto miss = [&](SQInteger width, SQInteger start) {
+        s[4] = width;
+        s[6] = start;
+        CHECK(entry(s, &next, _closure(fn)) == SQ_JIT_NATIVE_GUARD_FAILED);
+        CHECK(next == loop.header && field(reader, 0) == 1024 && _integer(vm->temp_reg) == 42);
+        CHECK(_integer(s[5]) == 19 && _integer(s[6]) == start);
+    };
+    // Even an in-bounds non-power-of-two divisor invalidates a masked index.
+    miss(3, 0);
+    miss(0, 0);
+    miss(-4, 0);
+    miss(4, -1);
+    s[1] = root(vm, "short_readings");
+    miss(4, 0);
+    // Accept a different power of two and resume at an odd index.
+    s[4] = SQInteger(2);
+    s[6] = SQInteger(3);
+    // Formatting between calls can leave an interned string in a dead
+    // argument slot. Only the weakly observed last owner needs a guard.
+    s[7] = SQString::Create(vm->_sharedstate, "previous formatted reading");
+    CHECK(_string(s[7])->_instringtable && _string(s[7])->_uiRef == 1);
+    {
+        SQObjectPtr observer(_string(s[7])->GetWeakRef(OT_STRING));
+        miss(2, 3);
+        CHECK(sq_type(_weakref(observer)->_obj) == OT_STRING);
+    }
+    CHECK(entry(s, &next, _closure(fn)) == SQ_JIT_NATIVE_RETURNED);
+    CHECK(next == loop.exit && _integer(s[5]) == 99 && _integer(s[6]) == 13);
+    CHECK(sq_type(s[7]) == OT_NULL);
+    CHECK(field(reader, 0) == 1034);
+    vm->LeaveFrame();
+}
+
+void check_record_inputs(SQVM *vm)
+{
+    SQInteger result = 0;
+    if(!script(vm, R"SQ(
+        function quote_line(opts, empty) {
+            local row = { units = opts.quantity }
+            if (opts.discount) row.units -= opts.delta
+            if (empty) row = {}
+            row.units *= 2
+            return row.units * opts.price
+        }
+        prices <- { quantity = 7, delta = 3, discount = true, price = 0.5 }
+        updated <- { price = 0.25, discount = false, delta = 13, quantity = 18 }
+        quotes <- [quote_line]
+        return 1
+    )SQ", result)) { CHECK(false); return; }
+    auto fn = root(vm, "quote_line");
+    auto *cl = _closure(fn);
+    SQObjectPtr frame[] = {root(vm, "quotes"), root(vm, "prices"), SQObjectPtr(false)};
+    SQJitNative code;
+    if(!sqjit_backend_compile_proto(cl->_function, frame, cl, &code, true) ||
+       !code._code.Entry() || code._stack_storage_slots != 3) {
+        CHECK(false);
+        return;
+    }
+    SQJitExecutionScope scope(sqjit_context(vm->_sharedstate), vm);
+    auto entry = (SQJitNativeObjectFn)code._code.Entry();
+    SQObjectPtr out;
+    auto hit = [&](SQFloat expected) {
+        CHECK(entry(frame, &out, cl) == SQ_JIT_NATIVE_RETURNED);
+        CHECK(sq_type(out) == OT_FLOAT && _float(out) == expected);
+    };
+    auto miss = [&]() {
+        out = SQInteger(123);
+        CHECK(entry(frame, &out, cl) == SQ_JIT_NATIVE_GUARD_FAILED);
+        CHECK(sq_type(out) == OT_INTEGER && _integer(out) == 123);
+    };
+    hit(4);
+    frame[1] = root(vm, "updated");
+    hit(9);
+    // The private compound store must guard the presence bit, even if
+    // another allocation site populated the same field on this path.
+    frame[2] = true;
+    miss();
+    frame[2] = false;
+    SQObjectPtr key(SQString::Create(vm->_sharedstate, "quantity"));
+    auto *options = _table(frame[1]);
+    CHECK(options->Set(key, SQObjectPtr(SQFloat(22))));
+    miss();
+    options->Remove(key);
+    miss();
+    CHECK(options->NewSlot(key, SQObjectPtr(SQInteger(22))));
+    hit(11);
+    frame[1] = frame[0];
+    miss();
+}
+#endif
+
 void check_array_receiver(SQVM *vm, bool enabled)
 {
     SQInteger result = 0;
@@ -489,12 +742,21 @@ void check_labels(SQVM *vm)
     SQObjectPtr saved = *format;
     *format = measure; miss(); *format = saved;
     // A previous label can be the last string owner in the VM scratch slot.
-    vm->temp_reg = SQString::CreateUninterned(ss,1);
-    _string(vm->temp_reg)->_val[0] = 'x';
-    SQInteger next = loop.header;
-    CHECK(fn(s,&next,_closure(measure)) == SQ_JIT_NATIVE_RETURNED);
-    CHECK(next == loop.exit && _integer(s[3]) == sum && _integer(s[4]) == 256);
-    for(int k = 0; k < 256; ++k) CHECK(field(rows[k],2) == expected[k]);
+    for(bool interned : {false, true}) {
+        s[3] = s[4] = SQInteger(0);
+        for(int k = 0; k < 256; ++k) _instance(rows[k])->_values[2] = SQInteger(-1);
+        vm->temp_reg = interned ? SQString::Create(ss,"previous formatted label") : SQString::CreateUninterned(ss,1);
+        if(!interned) _string(vm->temp_reg)->_val[0] = 'x';
+        {
+            SQObjectPtr observer(_string(vm->temp_reg)->GetWeakRef(OT_STRING));
+            miss();
+            CHECK(sq_type(_weakref(observer)->_obj) == OT_STRING);
+        }
+        SQInteger next = loop.header;
+        CHECK(fn(s,&next,_closure(measure)) == SQ_JIT_NATIVE_RETURNED);
+        CHECK(next == loop.exit && _integer(s[3]) == sum && _integer(s[4]) == 256);
+        for(int k = 0; k < 256; ++k) CHECK(field(rows[k],2) == expected[k]);
+    }
     vm->LeaveFrame();
 }
 
@@ -859,6 +1121,12 @@ int main()
         bool ok = script(vm,source.str(),result[enabled]);
         CHECK(ok);
         if(ok && enabled) {
+            check_call_window(vm);
+#if SQJIT_HAS_EXTERNAL_NATIVE
+            check_key_choices(vm);
+            check_record_inputs(vm);
+            check_cyclic_index(vm);
+#endif
             check_entries(vm);
             check_tables(vm);
             check_labels(vm);

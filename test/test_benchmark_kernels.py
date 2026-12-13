@@ -64,7 +64,10 @@ class BenchmarkKernels(unittest.TestCase):
         maps = self.selection('maps140')
         self.assertEqual(len(maps), 140)
         self.assertEqual(list(maps), list(calls) + list(self.selection('maps')))
-        self.assertEqual(list(all_cases), list(maps) + list(self.selection('traces')))
+        traces = self.selection('traces142')
+        self.assertEqual(len(traces), 142)
+        self.assertEqual(list(traces), list(maps) + list(self.selection('traces')))
+        self.assertEqual(list(all_cases), list(traces) + list(self.selection('columns')))
         methods = [c['trace_method'] for c in steps.values() if c['trace_method'] is not None]
         self.assertEqual(len(set(methods)), len(methods))
         self.assertEqual(list(self.selection('steps', 'brush_history')), ['brush_history'])
@@ -148,6 +151,9 @@ class BenchmarkKernels(unittest.TestCase):
     def test_traces(self):
         self.compare('traces')
 
+    def test_columns(self):
+        self.compare('columns')
+
     def test_maps(self):
         self.compare('maps')
 
@@ -155,8 +161,11 @@ class BenchmarkKernels(unittest.TestCase):
         self.compare('core', 'oo_dynamic_ast')
         self.compare('core', 'oo_expr_ast_eval')
 
+    def test_nested_numeric_loops(self):
+        self.compare('core', 'biquad_dsp')
+
     def test_private_containers(self):
-        for name in ('dynamic_key_get_set', 'hash_table_churn', 'table_nested_index', 'oo_lru_cache',
+        for name in ('dynamic_key_get_set', 'dynamic_member', 'hash_table_churn', 'table_nested_index', 'oo_lru_cache',
                      'array_sort_objects', 'regex_nfa_match', 'shunting_yard_eval'):
             with self.subTest(name=name):
                 self.compare('core', name)
@@ -196,7 +205,7 @@ class BenchmarkKernels(unittest.TestCase):
         if backend == 'x64' or (backend == 'aarch64' and group in (
                 'core', 'extended', 'steps', 'graphs', 'links', 'thresholds', 'scalar', 'ranges',
                 'updates', 'buffers', 'handoffs', 'temporaries', 'captures', 'filters', 'calls', 'maps', 'keys',
-                'persistent', 'traces')):
+                'persistent', 'traces', 'columns')):
             modes.append(('1', '1'))
         for jit, trace in modes:
             env = dict(os.environ, SQGI_JIT=jit, SQGI_JIT_THRESHOLD='1000', SQGI_JIT_TRACE=trace)
@@ -216,7 +225,7 @@ class BenchmarkKernels(unittest.TestCase):
                             'string_split_join'):
                         self.assertIn(f"executed native array arena '{name}_kernel'", output)
                     if trace == '1' and backend == 'aarch64' and name in (
-                            'table_nested_index', 'hash_table_churn', 'order_amendments', 'station_totals',
+                            'hash_table_churn', 'order_amendments', 'station_totals',
                             'template_render', 'word_freq_index', 'trigram_rank', 'session_expiry'):
                         self.assertIn(f"executed native table arena '{name}_kernel'", output)
                     if trace == '1' and backend == 'aarch64' and name in (
@@ -224,10 +233,11 @@ class BenchmarkKernels(unittest.TestCase):
                         self.assertIn(f"executed native object arena '{name}_kernel'", output)
                     if trace == '1' and backend == 'aarch64' and name in (
                             'undo_history', 'brush_history', 'record_shapes', 'object_member_write_fallback',
-                            'packet_queue', 'spatial_grid'):
+                            'packet_queue', 'spatial_grid', 'dynamic_member', 'table_nested_index',
+                            'counter_banks', 'ranked_feed'):
                         self.assertIn(f"executed native record arena '{name}_kernel'", output)
                     if trace == '1' and backend == 'aarch64' and name in (
-                            'fsm_dispatch', 'mandelbrot', 'window_match', 'stereo_dynamics',
+                            'interval_bins', 'biquad_dsp', 'fsm_dispatch', 'mandelbrot', 'window_match', 'stereo_dynamics',
                             'ray_reflect', 'rk4_oscillator', 'recursive_tak', 'closure_pipeline'):
                         self.assertIn(f"executed native scalar arena '{name}_kernel'", output)
                         if name in ('stereo_dynamics', 'ray_reflect'):
