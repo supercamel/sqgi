@@ -527,6 +527,20 @@ static bool sqjit_compile_numeric_select_proto(SQFunctionProto *proto,
         return true;
     };
 
+#if SQJIT_HAS_X64_NATIVE || SQJIT_HAS_EXTERNAL_NATIVE
+    // A compare followed by an immediate return can use the same numeric
+    // selector as a ternary. Preserve operand order and the exact argument
+    // returned on ties (including its numeric tag).
+    auto returns_if = [&](SQInteger test, SQInteger arm, SQInteger next,
+                          CmpOP cmp, SQInteger rhs, SQInteger result) {
+        const auto &branch = proto->_instructions[test];
+        const SQInteger target = sqjit_native_branch_target(test, branch);
+        return branch.op == _OP_JCMP && branch._arg2 == 1 && branch._arg0 == rhs &&
+            branch._arg3 == cmp && target > arm && target <= next &&
+            sqjit_return_matches_slot(proto->_instructions[arm], result);
+    };
+#endif
+
     if(proto->_nparameters == 2) {
         SQInteger ip0 = sqjit_next_effective_ip(proto, 0);
         SQInteger ip1 = sqjit_next_effective_ip(proto, ip0 + 1);
@@ -561,6 +575,16 @@ static bool sqjit_compile_numeric_select_proto(SQFunctionProto *proto,
         SQInteger ip0 = sqjit_next_effective_ip(proto, 0);
         SQInteger ip1 = sqjit_next_effective_ip(proto, ip0 + 1);
         SQInteger ip2 = sqjit_next_effective_ip(proto, ip1 + 1);
+#if SQJIT_HAS_X64_NATIVE || SQJIT_HAS_EXTERNAL_NATIVE
+        if(ip2 < proto->_ninstructions && proto->_stacksize >= proto->_nparameters &&
+            sqjit_return_matches_slot(proto->_instructions[ip2], 2) &&
+            sqjit_tail_is_only_null_returns(proto, ip2 + 1)) {
+            if(returns_if(ip0, ip1, ip2, CMP_L, 2, 1))
+                return set_numeric_native(SQ_JIT_NATIVE_NUMERIC_MIN);
+            if(returns_if(ip0, ip1, ip2, CMP_G, 2, 1))
+                return set_numeric_native(SQ_JIT_NATIVE_NUMERIC_MAX);
+        }
+#endif
         SQInteger ip3 = sqjit_next_effective_ip(proto, ip2 + 1);
         SQInteger ip4 = sqjit_next_effective_ip(proto, ip3 + 1);
         if(ip4 < proto->_ninstructions &&
@@ -592,6 +616,15 @@ static bool sqjit_compile_numeric_select_proto(SQFunctionProto *proto,
         SQInteger ip2 = sqjit_next_effective_ip(proto, ip1 + 1);
         SQInteger ip3 = sqjit_next_effective_ip(proto, ip2 + 1);
         SQInteger ip4 = sqjit_next_effective_ip(proto, ip3 + 1);
+#if SQJIT_HAS_X64_NATIVE || SQJIT_HAS_EXTERNAL_NATIVE
+        if(ip4 < proto->_ninstructions && proto->_stacksize >= proto->_nparameters &&
+            returns_if(ip0, ip1, ip2, CMP_L, 2, 2) &&
+            returns_if(ip2, ip3, ip4, CMP_G, 3, 3) &&
+            sqjit_return_matches_slot(proto->_instructions[ip4], 1) &&
+            sqjit_tail_is_only_null_returns(proto, ip4 + 1)) {
+            return set_numeric_native(SQ_JIT_NATIVE_NUMERIC_CLAMP);
+        }
+#endif
         SQInteger ip5 = sqjit_next_effective_ip(proto, ip4 + 1);
         SQInteger ip6 = sqjit_next_effective_ip(proto, ip5 + 1);
         SQInteger ip7 = sqjit_next_effective_ip(proto, ip6 + 1);

@@ -57,6 +57,17 @@ struct SQJitLoopState {
 struct SQJitProto {
     SQJitProto();
     ~SQJitProto();
+    // Keep the fields consulted on every call and conditional jump together.
+    SQJitNative *_entry;
+    SQJitEligibility _eligibility;
+#if SQJIT_HAS_X64_NATIVE || SQJIT_HAS_EXTERNAL_NATIVE
+    // A permanently rejected function can still have independently compiled
+    // loops. Once a loop watches a callback, keep checking it on entry.
+    bool _watches_callback = false;
+#endif
+    // Bytecode is immutable: rejected regions must not be rediscovered when
+    // a branch-heavy function exceeds a small eviction cache. One bit per IP.
+    std::vector<unsigned char> _loop_rejected;
     SQJitProto(const SQJitProto &) = delete;
     SQJitProto &operator=(const SQJitProto &) = delete;
 #if SQJIT_HAS_X64_NATIVE
@@ -71,7 +82,6 @@ struct SQJitProto {
         return lo >= hi || (SQUnsignedInteger)hi - (SQUnsignedInteger)lo < 8;
     }
 #endif
-    SQJitNative *_entry;
 #if SQJIT_HAS_EXTERNAL_NATIVE
     std::vector<unsigned char> _streaming_store_headers;
     static bool LongStoreRange(const SQObject &counter, const SQObject &bound) {
@@ -90,9 +100,6 @@ struct SQJitProto {
     SQJitLoopState *FindLoop(SQInteger header);
     SQJitLoopState *AddLoop(SQInteger header);
 #endif
-    // Bytecode is immutable: rejected regions must not be rediscovered when
-    // a branch-heavy function exceeds a small eviction cache. One bit per IP.
-    std::vector<unsigned char> _loop_rejected;
     struct LoopRegion { SQInteger header, start, end, exit; };
     std::vector<LoopRegion> _loop_regions;
     bool MayEnterLoop(SQInteger header) const {
@@ -114,7 +121,6 @@ struct SQJitProto {
     static void MarkHeader(std::vector<unsigned char> &bits, SQInteger header);
     bool RejectedLoop(SQInteger header) const { return HasHeader(_loop_rejected, header); }
     SQInteger _version;
-    SQJitEligibility _eligibility;
     SQJitFeedback *_feedback;
     SQInteger _compile_gen;
     SQInteger _side_exit_count;

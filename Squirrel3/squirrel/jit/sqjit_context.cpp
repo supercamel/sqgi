@@ -1,6 +1,9 @@
 #include "sqpcheader.h"
 #include "sqstate.h"
 #include "sqjit_context.h"
+#if SQJIT_HAS_X64_NATIVE || SQJIT_HAS_EXTERNAL_NATIVE
+#include "sqjit_dispatch.h"
+#endif
 #include "sqjit_diagnostics.h"
 #include <limits>
 #include <stdlib.h>

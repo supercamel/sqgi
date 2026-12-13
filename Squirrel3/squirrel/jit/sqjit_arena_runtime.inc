@@ -316,7 +316,12 @@ static SQInteger arena_tbl_newslot(SQJitObjArena *a, SQInteger tbl_idx, SQIntege
             t->count++;
             return 1;
         }
-        if(st == 1 && t->keys[slot] == key) {
+        // Deletion keeps the key. A matching tombstone can be revived
+        // immediately: every insertion probes past unrelated tombstones
+        // and stops at the first matching key, so no later copy is live.
+        if(t->keys[slot] == key) {
+            t->count += (st == 2);
+            t->states[slot] = 1;
             t->vals[slot] = val;
             return 1;
         }

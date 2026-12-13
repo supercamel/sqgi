@@ -3,6 +3,11 @@
 #define _SQJIT_CONTEXT_H_
 #include "squirrel.h"
 #include <cstdint>
+#include "sqjit_platform.h"
+#if SQJIT_HAS_X64_NATIVE || SQJIT_HAS_EXTERNAL_NATIVE
+#include <memory>
+struct SQJitDispatch;
+#endif
 struct SQSharedState;
 struct SQVM;
 struct SQFunctionProto;
@@ -17,6 +22,9 @@ struct SQJitContext {
     SQJitContext();
     ~SQJitContext();
     SQJitDiagnostics &Diagnostics();
+#if SQJIT_HAS_X64_NATIVE || SQJIT_HAS_EXTERNAL_NATIVE
+    std::unique_ptr<SQJitDispatch> dispatch;
+#endif
     SQJitDiagnostics *ExistingDiagnostics() { return diagnostics; }
     bool enabled;
     bool precise_exits; // Experimental whole-function side-exit compiler.

@@ -18,8 +18,10 @@
 #include "sqmemberslot.h"
 #ifdef SQ_ENABLE_JIT
 #include "jit/sqjit.h"
+#include "jit/sqjit_context.h"
 #include "jit/sqjit_feedback.h"
 #if SQJIT_HAS_X64_NATIVE || SQJIT_HAS_EXTERNAL_NATIVE
+#include "jit/sqjit_dispatch.h"
 // The handwritten compiler specializes from the live frame at compilation.
 #define SQ_JIT_FB_CUR() static_cast<SQJitFeedback *>(nullptr)
 #else
@@ -885,11 +887,56 @@ bool SQVM::IsFalse(SQObjectPtr &o)
     return false;
 }
 extern SQInstructionDesc g_InstrDesc[];
+#ifdef SQ_ENABLE_JIT
+#if defined(__GNUC__) || defined(__clang__)
+__attribute__((always_inline))
+#endif
+static inline SQJitExecResult sq_vm_enter_jit(SQVM *vm, SQObjectPtr &out)
+{
+    SQFunctionProto *proto = _closure(vm->ci->_closure)->_function;
+#if SQJIT_HAS_X64_NATIVE || SQJIT_HAS_EXTERNAL_NATIVE
+    SQJitContext &ctx = *vm->_sharedstate->_jit_context;
+    SQJitProto *jit = proto->_jit;
+    if(jit && jit->_eligibility == SQ_JIT_NEVER && !jit->_watches_callback &&
+       !ctx.collect_stats && !vm->_debughook) {
+        // Backoff counts all frame entries, even ones without native code.
+        ++ctx.proto_tick;
+        return SQ_JIT_EXEC_NOT_EXECUTED;
+    }
+#endif
+    sqjit_on_function_enter(vm, proto);
+#if SQJIT_HAS_X64_NATIVE || SQJIT_HAS_EXTERNAL_NATIVE
+    // Heating may have installed an entry on this call.
+    if(proto->_jit && !proto->_jit->_entry && !ctx.collect_stats && !vm->_debughook) {
+        ++ctx.proto_tick;
+        return SQ_JIT_EXEC_NOT_EXECUTED;
+    }
+#endif
+    return sqjit_try_execute_current(vm, out);
+}
+#endif
+
+#if defined(SQ_ENABLE_JIT) && (SQJIT_HAS_X64_NATIVE || SQJIT_HAS_EXTERNAL_NATIVE)
+// Select once per VM entry. Keep the processing of native call sites and
+// loop backedges out of the interpreter when runtime compilation is off.
+bool SQVM::Execute(SQObjectPtr &closure, SQInteger nargs, SQInteger stackbase,SQObjectPtr &outres, SQBool raiseerror,ExecutionType et)
+{
+    if(sqjit_runtime_enabled(this))
+        return ExecuteImpl<true>(closure, nargs, stackbase, outres, raiseerror, et);
+    return ExecuteImpl<false>(closure, nargs, stackbase, outres, raiseerror, et);
+}
+
+template<bool jit_enabled>
+#endif
 #if defined(SQ_VM_THREADED) && defined(__GNUC__) && !defined(__clang__)
 // Keep per-opcode dispatch branches distinct; merging them defeats threading.
 __attribute__((optimize("no-crossjumping", "no-tree-tail-merge")))
 #endif
+#if defined(SQ_ENABLE_JIT) && (SQJIT_HAS_X64_NATIVE || SQJIT_HAS_EXTERNAL_NATIVE)
+bool SQVM::ExecuteImpl(SQObjectPtr &closure, SQInteger nargs, SQInteger stackbase,SQObjectPtr &outres, SQBool raiseerror,ExecutionType et)
+#else
 bool SQVM::Execute(SQObjectPtr &closure, SQInteger nargs, SQInteger stackbase,SQObjectPtr &outres, SQBool raiseerror,ExecutionType et)
+#endif
 {
     if ((_nnativecalls + 1) > MAX_NATIVE_CALLS) { Raise_Error(_SC("Native stack overflow")); return false; }
     _nnativecalls++;
@@ -897,9 +944,16 @@ bool SQVM::Execute(SQObjectPtr &closure, SQInteger nargs, SQInteger stackbase,SQ
     SQInteger traps = 0;
     CallInfo *prevci = ci;
 #ifdef SQ_ENABLE_JIT
-    const bool jit_enabled = sqjit_runtime_enabled(this);
 #if SQJIT_HAS_X64_NATIVE || SQJIT_HAS_EXTERNAL_NATIVE
+    SQJitDispatch *sites = nullptr;
+    if(jit_enabled) {
+        auto &cache = _sharedstate->_jit_context->dispatch;
+        if(!cache) cache.reset(new (std::nothrow) SQJitDispatch());
+        sites = cache.get();
+    }
     const bool force_osr = jit_enabled && sqjit_hot_threshold(this) <= 1;
+#else
+    const bool jit_enabled = sqjit_runtime_enabled(this);
 #endif
 #endif
 #ifdef SQ_VM_THREADED
@@ -926,8 +980,7 @@ bool SQVM::Execute(SQObjectPtr &closure, SQInteger nargs, SQInteger stackbase,SQ
             ci->_root = SQTrue;
 #ifdef SQ_ENABLE_JIT
             if(jit_enabled) {
-                sqjit_on_function_enter(this, _closure(ci->_closure)->_function);
-                switch(sqjit_try_execute_current(this, outres)) {
+                switch(sq_vm_enter_jit(this, outres)) {
                     case SQ_JIT_EXEC_ROOT_RETURNED:
                         return true;
                     case SQ_JIT_EXEC_FRAME_RETURNED:
@@ -1004,8 +1057,7 @@ exception_restore:
                     // Tail calls have entered the callee just like ordinary
                     // calls. Heat and execute that real frame too; otherwise a
                     // function reached only through tail calls never compiles.
-                    sqjit_on_function_enter(this, _closure(ci->_closure)->_function);
-                    switch(sqjit_try_execute_current(this, outres)) {
+                    if(jit_enabled) switch(sq_vm_enter_jit(this, outres)) {
                         case SQ_JIT_EXEC_ROOT_RETURNED:
                             return true;
                         case SQ_JIT_EXEC_FRAME_RETURNED:
@@ -1031,7 +1083,7 @@ exception_restore:
                         {
                             SQClosure *jitclosure = _closure(clo);
                             SQFunctionProto *jitproto = jitclosure->_function;
-                            if(jitproto && jitproto->_jit && jitproto->_jit->_entry) {
+                            if(jit_enabled && jitproto && jitproto->_jit && jitproto->_jit->_entry) {
                                 SQObjectPtr jitres;
                                 if(sqjit_try_execute_vm_call(this, jitclosure, _stackbase + arg2, arg3, jitres)) {
                                     if(sarg0 != -1) {
@@ -1045,8 +1097,7 @@ exception_restore:
                         _GUARD(StartCall(_closure(clo), sarg0, arg3, _stackbase+arg2, false));
 #ifdef SQ_ENABLE_JIT
                         if(jit_enabled) {
-                            sqjit_on_function_enter(this, _closure(ci->_closure)->_function);
-                            switch(sqjit_try_execute_current(this, outres)) {
+                            switch(sq_vm_enter_jit(this, outres)) {
                                 case SQ_JIT_EXEC_ROOT_RETURNED:
                                     return true;
                                 case SQ_JIT_EXEC_FRAME_RETURNED:
@@ -1308,6 +1359,13 @@ exception_restore:
                             SQ_VM_NEXT(_OP_PREPCALLK);
                         }
                     }
+#if defined(SQ_ENABLE_JIT) && (SQJIT_HAS_X64_NATIVE || SQJIT_HAS_EXTERNAL_NATIVE)
+                    if(sites && _i_.op == _OP_PREPCALLK && sites->Read(ci->_ip, o, key, temp_reg)) {
+                        STK(arg3) = o;
+                        _Swap(TARGET,temp_reg);
+                        SQ_VM_NEXT(_OP_PREPCALLK);
+                    }
+#endif
                     SQMemberCache *member_cache = _i_.op == _OP_PREPCALLK ?
                         sq_vm_member_cache_for(_closure(ci->_closure)->_function,
                         (SQInteger)((ci->_ip - 1) -
@@ -1317,6 +1375,13 @@ exception_restore:
                         sq_member_cache_fill(member_cache, o, key, temp_reg, _ss(this)))) {
                         STK(arg3) = o;
                         _Swap(TARGET,temp_reg);
+#if defined(SQ_ENABLE_JIT) && (SQJIT_HAS_X64_NATIVE || SQJIT_HAS_EXTERNAL_NATIVE)
+                        if(sites) {
+                            sites->Learn(ci->_ip, member_cache);
+                            if(member_cache->_kind == SQ_MEMBER_CACHE_NUMBER_DELEGATE_SLOT)
+                                sqjit_try_number_call(this, _i_);
+                        }
+#endif
                         SQ_VM_NEXT(_OP_PREPCALLK);
                     }
                     if (!Get(o, key, temp_reg,0,arg2)) {
@@ -1330,6 +1395,12 @@ exception_restore:
                 {
                 SQObjectPtr &key = ci->_literals[arg1];
                 SQObjectPtr &recv = STK(arg2);
+#if defined(SQ_ENABLE_JIT) && (SQJIT_HAS_X64_NATIVE || SQJIT_HAS_EXTERNAL_NATIVE)
+                if(sites && sites->Read(ci->_ip, recv, key, temp_reg)) {
+                    _Swap(TARGET,temp_reg);
+                    SQ_VM_NEXT(_OP_GETK);
+                }
+#endif
                 if(sq_type(key) == OT_INTEGER) {
                     SQInteger index = _integer(key);
                     if(sq_type(recv) == OT_ARRAY) {
@@ -1373,6 +1444,9 @@ exception_restore:
                     SQ_THROW();
                 }
 #ifdef SQ_ENABLE_JIT
+#if SQJIT_HAS_X64_NATIVE || SQJIT_HAS_EXTERNAL_NATIVE
+                if(sites) sites->Learn(ci->_ip, member_cache);
+#endif
                 if(SQJitFeedback *fb = SQ_JIT_FB_CUR()) sqjit_feedback_record_member_get(fb, SQ_JIT_FB_IP(), recv, key, temp_reg);
 #endif
                 _Swap(TARGET,temp_reg);//TARGET = temp_reg;

@@ -356,6 +356,7 @@ static void note_callback_target(SQFunctionProto *proto, SQObjectPtr *stack,
         loop.callback_hint = loop.code ? callback_param_hint(proto, stack)
                                        : (SQUnsignedInteger)(uintptr_t)p;
         loop.callback_slot = slot;
+        proto->_jit->_watches_callback = true;
     } catch(const std::bad_alloc &) {
         loop.callback_slot = -1;
     }
@@ -412,7 +413,7 @@ void sqjit_on_function_enter(SQVM *v, SQFunctionProto *proto)
     SQClosure *closure = (v && v->ci) ? _closure(v->ci->_closure) : NULL;
     SQObjectPtr *entry_stack = (v && v->ci) ? &v->_stack._vals[v->_stackbase] : NULL;
 #if SQJIT_HAS_X64_NATIVE || SQJIT_HAS_EXTERNAL_NATIVE
-    if(entry_stack && (jit->_first_loop.callback_slot >= 0 || !jit->_other_loops.empty())) {
+    if(entry_stack && jit->_watches_callback) {
         reconsider_callback(jit, jit->_first_loop, entry_stack, proto);
         for(auto &loop : jit->_other_loops) reconsider_callback(jit, *loop, entry_stack, proto);
     }

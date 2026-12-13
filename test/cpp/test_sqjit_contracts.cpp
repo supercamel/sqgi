@@ -15,6 +15,9 @@
 #include "jit/sqjit_observe.h"
 #include "jit/sqjit_write_log.h"
 #include "jit/sqjit_platform.h"
+#if SQJIT_HAS_X64_NATIVE || SQJIT_HAS_EXTERNAL_NATIVE
+#include "jit/sqjit_dispatch.h"
+#endif
 #if SQJIT_HAS_EXTERNAL_NATIVE
 #include "jit/sqjit_backend_aarch64_emit.h"
 #endif
@@ -1789,9 +1792,184 @@ static void check_x64_long_branches(SQVM *v, int &rc)
 }
 #endif
 
+#if SQJIT_HAS_X64_NATIVE || SQJIT_HAS_EXTERNAL_NATIVE
+static void check_handwritten_dispatch(int &rc)
+{
+    SQVM *v = sq_open(64);
+    CHECK(v, "open dispatch VM");
+    if(!v) return;
+    auto &ctx = sqjit_context(v->_sharedstate);
+    ctx.enabled = true;
+    ctx.collect_stats = false;
+    ctx.threshold = 1000;
+    CHECK(run(v, _SC(R"SQ(
+        function identity(n) { if(n < 0) return -n; return n }
+        function lower(a,b) { if(a < b) return a; return b }
+        function upper(a,b) { if(a > b) return a; return b }
+        function bounded(x,a,b) { if(x < a) return a; if(x > b) return b; return x }
+        function inclusive(x,a,b) { if(x <= a) return a; if(x > b) return b; return x }
+    )SQ")), "define dispatch helpers");
+    // Keep these sites below the whole-function threshold.
+    CHECK(run(v, _SC(R"SQ(
+        function lookup(t) { return t.value }
+        function invoke(t) { local r=t.read(); return r }
+        local t={value=3, read=function(){return this.value}}
+        for(local i=0; i<4; ++i) {
+            t.value=i
+            if(lookup(t)!=i || invoke(t)!=i) throw "stale value"
+        }
+        for(local i=0; i<100; ++i) t[i] <- i
+        if(lookup(t)!=3 || invoke(t)!=3) throw "rehash"
+        delete t.value
+        t.setdelegate({value=17})
+        if(lookup(t)!=17 || invoke(t)!=17) throw "delegate"
+        t.value <- 41
+        t.read = function(){return this.value+1}
+        if(lookup(t)!=41 || invoke(t)!=42) throw "replacement"
+        local other={value=19}
+        if(lookup(other)!=19) throw "receiver"
+        local obj={id=9}
+        other.value=obj.weakref()
+        if(lookup(other)!=obj || lookup(other).id!=9) throw "weak"
+        local caught=false
+        try { lookup({other=1}) } catch(e) { caught=true }
+        if(!caught) throw "missing field"
+    )SQ")), "checked lookup follows live keys, methods and delegates");
+    auto *lookup = proto(v, _SC("lookup"));
+    bool trained = false;
+    if(ctx.dispatch && lookup) {
+        for(SQInteger ip=0; ip<lookup->_ninstructions; ++ip) {
+            const auto *ins = lookup->_instructions + ip;
+            if(ins->op == _OP_GETK && ctx.dispatch->Hint(ins+1)) trained = true;
+        }
+    }
+    CHECK(trained, "interpreted table access trains a JIT slot hint");
+    sq_pushroottable(v);
+    sq_pushstring(v, _SC("numbers"), -1);
+    sq_getdefaultdelegate(v, OT_INTEGER);
+    CHECK(SQ_SUCCEEDED(sq_newslot(v, -3, SQFalse)), "expose live numeric delegate");
+    sq_pop(v, 1);
+    CHECK(run(v, _SC(R"SQ(
+        function convert(n) { local r=n.tofloat(); return r }
+        local original=numbers.tofloat
+        if(convert(4)!=4.0 || typeof convert(3)!="float" || convert(-0.25)!=-0.25) throw 1
+        numbers.tofloat=function(){return 18}
+        if(convert(2)!=18) throw 2
+        numbers.tofloat=original
+        if(convert(2)!=2.0 || convert("1.5")!=1.5) throw 3
+        local caught=false
+        try { convert("bad") } catch(e) { caught=true }
+        if(!caught) throw 4
+    )SQ")), "numeric call checks the current target and preserves string conversions");
+    // Reject the whole function independently of its loop. With stats off,
+    // changing the callback must still reopen the rejected header.
+    ctx.threshold = 16;
+    CHECK(run(v, _SC(R"SQ(
+        function trapped(i) { try { return i } catch(e) { return 0 } }
+        function reduce(fn,n) {
+            local sum = 0
+            for(local i=0; i<n; ++i) sum += fn(i)
+            return sum
+        }
+    )SQ")), "define loop with a replaceable callback");
+    auto *reduce = proto(v, _SC("reduce"));
+    auto *loop_jit = reduce ? sqjit_ensure_proto(reduce) : nullptr;
+    CHECK(loop_jit, "allocate loop dispatch state");
+    if(loop_jit) {
+        loop_jit->_eligibility = SQ_JIT_NEVER;
+        CHECK(run(v, _SC("if(reduce(trapped,64)!=2016) throw 1")), "reject unsupported callback");
+        const auto header = loop_jit->_first_loop.header;
+        CHECK(header >= 0 && loop_jit->RejectedLoop(header), "initial callback rejected");
+        CHECK(run(v, _SC("if(reduce(identity,0)!=0) throw 1")), "replace callback without heating loop");
+        CHECK(!loop_jit->RejectedLoop(header), "new callback permits a fresh attempt");
+    }
+    ctx.threshold = 1000;
+    auto *p = proto(v, _SC("identity"));
+    auto *jit = p ? sqjit_ensure_proto(p) : nullptr;
+    CHECK(jit, "allocate a rejected function");
+    if(jit) {
+        jit->_eligibility = SQ_JIT_NEVER;
+        const auto tick = ctx.proto_tick;
+        CHECK(run(v, _SC("if(identity(-3)!=3 || identity(4)!=4) throw 1")),
+            "permanent rejection retains interpreter results");
+        CHECK(ctx.proto_tick == tick + 3 && jit->_hot_count == 0,
+            "cold root and two rejected calls advance backoff without reheating rejected code");
+        sqjit_observe_enable(v);
+        CHECK(run(v, _SC("identity(8)")), "observe a rejected call");
+        SQJitObservation o{};
+        CHECK(sqjit_observe_proto(p, o) && o.frame.attempts == 1 && o.compile_attempts == 0,
+            "diagnostics still see rejected frames");
+    }
+    ctx.threshold = 1;
+    CHECK(run(v, _SC(R"SQ(
+        if(lower(2.0,4.0)!=2 || upper(5.0,3.0)!=5 || bounded(0.5,0.0,1.0)!=0.5) throw 1
+        if(lower(5,2)!=2 || upper(2,8)!=8 || bounded(8,-1,3)!=3) throw 2
+        if(typeof lower(1,1.0)!="float" || typeof upper(1.0,1)!="integer") throw 3
+        if(typeof bounded(1,1.0,2.0)!="integer" || typeof inclusive(1,1.0,2.0)!="float") throw 4
+        if(bounded(-1,0.0,1)!=0 || bounded(3,7,2)!=7 || bounded(9,1,2.5)!=2.5) throw 5
+    )SQ")), "early returns preserve ties, selected argument tags and comparison order");
+    for(auto name : {_SC("lower"), _SC("upper"), _SC("bounded")}) {
+        SQJitObservation o{};
+        CHECK(sqjit_observe_proto(proto(v,name), o) && o.compilation.backend == SQ_JIT_BACKEND_CPP &&
+            o.direct.successes >= 2 && !o.direct.guard_failures && !o.frame.guard_failures,
+            "numeric selectors accept integer and float arguments without guard churn");
+    }
+    CHECK(run(v, _SC(R"SQ(
+        if(lower("z","a")!="a" || upper("b","z")!="z" || bounded("z","a","c")!="c") throw 6
+        if(bounded(-1,0,{})!=0) throw 7
+    )SQ")), "nonnumeric arguments retain comparison and short-circuit semantics");
+    // These three integer keys share their initial bucket in a 32-slot
+    // arena table. An unrelated tombstone must not hide a live replacement.
+    CHECK(run(v, _SC(R"SQ(
+        function reinsert(n) {
+            local t={}, total=0, a=0, b=50, c=57
+            t[a] <- 1
+            t[b] <- 2
+            t[c] <- 3
+            for(local i=0; i<n; ++i) {
+                delete t[a]
+                delete t[b]
+                t[c] <- i
+                t[b] <- i+1
+                t[a] <- i+2
+                total += t[a] + t[b] + t[c]
+            }
+            return total
+        }
+        function recount(n) {
+            local t={}, total=0, key="label"
+            t[key] <- 0
+            for(local i=0; i<n; ++i) {
+                delete t[key]
+                total += t.len()
+                t[key] <- i
+                t[key] <- i+1
+                total += t.len()
+            }
+            return total
+        }
+        for(local n=1; n<=64; ++n) {
+            if(reinsert(n)!=3*n*(n+1)/2) throw "colliding keys"
+            if(recount(n)!=n) throw "slot count"
+        }
+    )SQ")), "arena reinsertion preserves colliding keys, live updates and length");
+#if SQJIT_HAS_EXTERNAL_NATIVE
+    for(auto name : {_SC("reinsert"), _SC("recount")}) {
+        SQJitObservation o{};
+        CHECK(sqjit_observe_proto(proto(v,name), o) && o.direct.successes > 0,
+            "table reinsertion executes in the ARM64 arena");
+    }
+#endif
+    sq_close(v);
+}
+#endif
+
 int main()
 {
     int rc = 0;
+#if SQJIT_HAS_X64_NATIVE || SQJIT_HAS_EXTERNAL_NATIVE
+    check_handwritten_dispatch(rc);
+#endif
     entry_guard_tests(rc);
     loop_variant_tests(rc);
 #if SQJIT_HAS_EXTERNAL_NATIVE
