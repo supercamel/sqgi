@@ -202,6 +202,25 @@ bool GraphLoop::lower()
                 if(!put(base + a, src)) return false;
                 break;
             }
+            case _OP_MOD: {
+                const int left = gp(base + b, 9);
+                const auto divisor = sqjit_a64_precise_positive_divisor(p, u.analysis, pc, a);
+                if(divisor) {
+                    if((left != 9 && !sqjit_a64_emit_mov_reg(&buf, 9, left)) ||
+                       !sqjit_a64_emit_divmod_constant(&buf, divisor, true)) return false;
+                } else {
+                    // A zero divisor can throw after a store. Only accept a
+                    // loop invariant checked before the first iteration.
+                    if(uid != 0 || u.analysis.loop_written[header].test(a) ||
+                       std::find(carrySlots.begin(), carrySlots.end(), a) == carrySlots.end()) return false;
+                    positiveDivisors.set(a);
+                    const int right = gp(a, 10);
+                    if(!sqjit_a64_emit_sdiv_reg(&buf, 11, left, right) ||
+                       !sqjit_a64_emit_msub_reg(&buf, 9, 11, right, left)) return false;
+                }
+                if(!put(dst, 9)) return false;
+                break;
+            }
             case _OP_ADD: case _OP_SUB: case _OP_MUL: case _OP_DIV: case _OP_BITW:
                 if(st[a].kind == GT_FLOAT || st[b].kind == GT_FLOAT) {
                     int left = number(b, 0), right = number(a, 1);

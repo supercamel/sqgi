@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(sqgi VERSION 0.3.10 LANGUAGES C CXX)
+project(sqgi VERSION 0.3.11 LANGUAGES C CXX)
 set(SQGI_VERSION "${PROJECT_VERSION}")
 
 # Single-configuration generators otherwise silently build without optimisation.
@@ -332,7 +332,7 @@ if(SQ_ENABLE_JIT)
         list(APPEND SQUIRREL3_SRC
             Squirrel3/squirrel/jit/sqjit_backend_x64.cpp
             Squirrel3/squirrel/jit/sqjit_backend_x64_scalar.cpp
-            Squirrel3/squirrel/jit/sqjit_backend_x64_trace.cpp
+            Squirrel3/squirrel/jit/sqjit_method_trace.cpp
             Squirrel3/squirrel/jit/sqjit_backend_x64_emit.cpp
             Squirrel3/squirrel/jit/sqjit_backend_x64_calls.cpp
             Squirrel3/squirrel/jit/sqjit_backend_x64_leaf.cpp
@@ -343,6 +343,7 @@ if(SQ_ENABLE_JIT)
         list(APPEND SQUIRREL3_SRC
             Squirrel3/squirrel/jit/sqjit_backend_aarch64_emit.cpp
             Squirrel3/squirrel/jit/sqjit_backend_aarch64.cpp
+            Squirrel3/squirrel/jit/sqjit_method_trace.cpp
         )
     else()
         list(APPEND SQUIRREL3_SRC Squirrel3/squirrel/jit/sqjit_backend_none.cpp)

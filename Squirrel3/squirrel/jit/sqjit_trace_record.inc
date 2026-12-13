@@ -315,22 +315,22 @@ Value Builder::arithmetic(int op, Value a, Value b, int top, int depth)
     if(a.numeric() && b.numeric()) {
         double x = a.number(), y = b.number();
         Value r;
-        unsigned char opcode;
+        SQOpcode opcode;
         switch(op) {
         case '+':
-            opcode = 0x58;
+            opcode = _OP_ADD;
             r = floating(x + y);
             break;
         case '-':
-            opcode = 0x5c;
+            opcode = _OP_SUB;
             r = floating(x - y);
             break;
         case '*':
-            opcode = 0x59;
+            opcode = _OP_MUL;
             r = floating(x * y);
             break;
         case '/':
-            opcode = 0x5e;
+            opcode = _OP_DIV;
             r = floating(x / y);
             break;
         default: return invalid(__LINE__);
@@ -1065,6 +1065,6 @@ bool Builder::build(SQClosure *cl, SQObjectPtr *stack)
             _SC("[sqjit] trace built %s/%d ops=%d inputs=%d checks=%d objects=%d escapes=%d live=%d bytes=%d fp=%d fast=%d\n"),
             sqjit_diag_proto_name(p), (int)p->_ninstructions, t.operations, (int)t.inputs.size(),
             (int)machine.misses.size(), (int)objects.size(), (int)t.create.size(), t.limit,
-            (int)machine.bytes.size(), (int)t.usesFP, (int)t.fastScalar);
+            (int)machine.codeSize(), (int)t.usesFP, (int)t.fastScalar);
     return true;
 }

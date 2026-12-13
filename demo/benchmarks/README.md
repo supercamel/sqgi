@@ -49,7 +49,7 @@ For a warmed SQGI JIT versus Node.js comparison using the JIT regression kernels
 python3 tools/run_sqgi_node_benchmarks.py --sqgi build-jit-release/sqgi --runs 5 --cpu 0
 ```
 
-This runs [140 matching algorithms](../../benchmarks/README.md), gives each kernel five full warmups per process,
+This runs [142 matching algorithms](../../benchmarks/README.md), gives each kernel five full warmups per process,
 alternates runtime order, and checks integer results exactly and double results
 within a tight tolerance. It requires SQGI's int64/double configuration. Omit
 `--cpu` when Linux `taskset` is unavailable. `--output results.json` saves metadata,
@@ -72,6 +72,8 @@ raw output and samples. Use `--kernel-set classic` for the original 76 and 16 ex
 `--kernel-set thresholds` for two [workloads with changing thresholds](../../benchmarks/README.md#changing-thresholds),
 `--kernel-set filters` for [time windows and packet queues](../../benchmarks/README.md#time-windows-and-packet-queues),
 or `--kernel-set calls` for [recursive calls and callbacks](../../benchmarks/README.md#recursive-calls-and-callbacks).
+Use `--kernel-set traces` for channel mixing and a recursive rollup.
+Use `--kernel-set maps140` to repeat the 140 cases through the two table workloads.
 Use `--kernel-set maps` for order amendments and station totals.
 Use `--kernel-set calls138` to repeat the 138 cases through recursive calls and reductions.
 Use `--kernel-set filters136` to repeat the 136 cases through the time window and queue workloads.

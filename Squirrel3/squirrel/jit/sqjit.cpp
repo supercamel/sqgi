@@ -30,6 +30,23 @@ SQJitProto *sqjit_ensure_proto(SQFunctionProto *proto)
     return proto->_jit;
 }
 
+#if SQJIT_HAS_EXTERNAL_NATIVE
+// A method trace can forward an object from one call to the next and
+// commit their writes together. A direct native call cannot replay those
+// writes when a later guard fails. Keep loops on the loop compiler.
+static bool prefer_method_trace(const SQFunctionProto *proto, const SQObjectPtr *stack)
+{
+    if(sq_type(stack[0]) != OT_INSTANCE) return false;
+    int calls = 0;
+    for(SQInteger i = 0; i < proto->_ninstructions; ++i) {
+        const auto &ins = proto->_instructions[i];
+        if(ins.op == _OP_JMP && ins._arg1 < 0) return false;
+        if(ins.op == _OP_CALL || ins.op == _OP_TAILCALL) ++calls;
+    }
+    return calls > 1;
+}
+#endif
+
 static bool sqjit_compile_proto(SQFunctionProto *proto, SQObjectPtr *entry_stack, SQClosure *closure,
     SQJitProto *jit, SQInteger caller_live)
 {
@@ -107,10 +124,18 @@ static bool sqjit_compile_proto(SQFunctionProto *proto, SQObjectPtr *entry_stack
                 result = SQJitCompileResult{false, true, SQ_JIT_BACKEND_NONE,
                     SQ_JIT_REJECT_OTHER, -1, "object plan awaits class lock"};
             } else {
-                result = sqjit_backend_compile_proto(proto, entry_stack, closure, native, true);
-#if SQJIT_HAS_X64_NATIVE
-                if(!result && sqjit_x64_try_trace(proto, entry_stack, closure, native, caller_live))
-                    result = SQJitCompileResult::Success(SQ_JIT_BACKEND_X64);
+#if SQJIT_HAS_EXTERNAL_NATIVE
+                const bool preferTrace = prefer_method_trace(proto, entry_stack);
+                if(preferTrace && sqjit_try_method_trace(proto, entry_stack, closure, native, caller_live))
+                    result = SQJitCompileResult::Success(SQ_JIT_BACKEND_AARCH64);
+#elif SQJIT_HAS_X64_NATIVE
+                constexpr bool preferTrace = false;
+#endif
+                if(!result) result = sqjit_backend_compile_proto(proto, entry_stack, closure, native, true);
+#if SQJIT_HAS_X64_NATIVE || SQJIT_HAS_EXTERNAL_NATIVE
+                if(!result && !preferTrace && sqjit_try_method_trace(proto, entry_stack, closure, native, caller_live))
+                    result = SQJitCompileResult::Success(SQJIT_HAS_X64_NATIVE ?
+                        SQ_JIT_BACKEND_X64 : SQ_JIT_BACKEND_AARCH64);
 #endif
                 if(!result && plan->retryable) result.retryable = true;
             }
@@ -972,7 +997,7 @@ SQJitExecResult sqjit_try_execute_current(SQVM *v, SQObjectPtr &outres)
         return SQ_JIT_EXEC_NOT_EXECUTED;
     }
 
-#if SQJIT_HAS_X64_NATIVE
+#if SQJIT_HAS_X64_NATIVE || SQJIT_HAS_EXTERNAL_NATIVE
     if(native->_method_trace) return SQ_JIT_EXEC_NOT_EXECUTED;
 #endif
     SQObjectPtr *stack = &v->_stack._vals[v->_stackbase];

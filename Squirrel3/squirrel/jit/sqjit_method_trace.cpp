@@ -30,7 +30,12 @@
 #include <map>
 #include <set>
 #include <tuple>
+#include <memory>
+#if SQJIT_HAS_X64_NATIVE
 #include <xmmintrin.h>
+#else
+#include "sqjit_backend_aarch64_emit.h"
+#endif
 
 extern SQFUNCTION sq_native_base_assert();
 extern int sq_stdmath_extra_kind(SQFUNCTION);
@@ -372,9 +377,13 @@ static int traceCppInput(ExecCtx *ctx, int inputIndex)
     return 1;
 }
 
+#include "sqjit_trace_ir.inc"
+#if SQJIT_HAS_X64_NATIVE
 #include "sqjit_backend_x64_trace_emit.inc"
-
-#include "sqjit_backend_x64_trace_record.inc"
+#else
+#include "sqjit_backend_aarch64_trace_emit.inc"
+#endif
+#include "sqjit_trace_record.inc"
 
 bool Trace::reusable()
 {
@@ -656,6 +665,7 @@ int Trace::execute(SQVM *vm, SQObjectPtr *stack, SQObjectPtr *out, SQInteger liv
 // A speculative libm call or conversion must not leak errno or FP status
 // on a guard failure. Never speculate with enabled traps or custom rounding.
 struct FPState {
+#if SQJIT_HAS_X64_NATIVE
     unsigned state = _mm_getcsr();
     int saved = errno;
     ~FPState()
@@ -664,6 +674,21 @@ struct FPState {
         errno = saved;
     }
     bool normal() const { return (state & ~63u) == 0x1f80; }
+#else
+    uint64_t control, status;
+    int saved = errno;
+    FPState()
+    {
+        __asm__ volatile("mrs %0, fpcr" : "=r"(control) : : "memory");
+        __asm__ volatile("mrs %0, fpsr" : "=r"(status) : : "memory");
+    }
+    ~FPState()
+    {
+        __asm__ volatile("msr fpsr, %0" : : "r"(status) : "memory");
+        errno = saved;
+    }
+    bool normal() const { return control == 0; }
+#endif
 };
 
 struct Method {
@@ -724,8 +749,8 @@ struct Method {
 };
 } // namespace
 
-bool sqjit_x64_try_trace(SQFunctionProto *p, SQObjectPtr *stack, SQClosure *cl, SQJitNative *native,
-                         SQInteger live)
+bool sqjit_try_method_trace(SQFunctionProto *p, SQObjectPtr *stack, SQClosure *cl, SQJitNative *native,
+                            SQInteger live)
 {
     if(sizeof(SQFloat) != 8 || sizeof(SQInteger) != 8 || !p || !cl || cl->_function != p || !stack ||
        p->_nparameters < 1 || p->_nparameters > p->_stacksize || p->_stacksize > MAX_FUNC_STACKSIZE ||
@@ -739,6 +764,7 @@ bool sqjit_x64_try_trace(SQFunctionProto *p, SQObjectPtr *stack, SQClosure *cl, 
     } catch(const std::bad_alloc &) {
         return false;
     }
+#if SQJIT_HAS_X64_NATIVE
     unsigned char stub[] = {SQJIT_ABI_WIN64 ? 0x49 : 0x48,
                             0xb9,
                             0,
@@ -765,6 +791,14 @@ bool sqjit_x64_try_trace(SQFunctionProto *p, SQObjectPtr *stack, SQClosure *cl, 
     memcpy(stub + 2, &owner, 8);
     memcpy(stub + 12, &fn, 8);
     if(!method->entry.Install(stub, sizeof(stub))) return false;
+#else
+    // Append the owner as argument four and tail-call the common dispatcher.
+    SQJitA64Buffer stub = {};
+    if(!sqjit_a64_emit_mov_imm_x(&stub, 3, (SQInteger)(intptr_t)method.get()) ||
+       !sqjit_a64_emit_mov_imm_x(&stub, 16, (SQInteger)(intptr_t)Method::run) ||
+       !sqjit_a64_emit_u32(&stub, 0xd61f0200u) || // br x16
+       !method->entry.Install(stub.bytes, stub.size)) return false;
+#endif
     void *entry = method->entry.Entry();
     native->_code.SetExternal(entry, method.release(), [](void *x) { delete static_cast<Method *>(x); });
     native->_stack_live_slots = p->_nparameters;

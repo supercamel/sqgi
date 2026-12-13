@@ -44,6 +44,74 @@ SQInteger field(const SQObjectPtr &o, int slot)
     return _integer(v);
 }
 
+void check_array_receiver(SQVM *vm, bool enabled)
+{
+    SQInteger result = 0;
+    CHECK(script(vm, R"SQ(
+        class VisitCount { count = 0 }
+        function add_visit(counter, i) {
+            counter.count = counter.count + 1
+            return i + 1
+        }
+        function skip_visit(counter, i) { return 7 }
+        function visit_all(counter, n) {
+            local total = 0
+            for (local i = 0; i < n; ++i) total += add_visit(counter, i)
+            return total
+        }
+        visits <- VisitCount()
+        commands <- ["visit", visit_all, null]
+        return commands[1](visits, 64)
+    )SQ", result));
+    CHECK(result == 2080);
+    auto loopFn = root(vm, "visit_all"), visits = root(vm, "visits");
+    CHECK(field(visits, 0) == 64);
+    if(enabled) {
+        SQJitObservation stats{};
+        auto *p = _closure(loopFn)->_function;
+        CHECK(sqjit_observe_proto(p, stats) && stats.loop.successes > 0);
+        if(!p->_jit || !p->_jit->_first_loop.code) {
+            CHECK(false);
+            return;
+        }
+        auto &loop = p->_jit->_first_loop;
+        auto fn = (SQJitNativeLoopFn)loop.code.Entry();
+        SQJitExecutionScope scope(sqjit_context(vm->_sharedstate), vm);
+        CHECK(vm->EnterFrame(0, p->_stacksize, false));
+        vm->ci->_closure = loopFn;
+        auto *s = vm->_stack._vals;
+        s[0] = vm->_roottable;
+        s[1] = visits;
+        s[2] = SQInteger(9);
+        s[3] = SQInteger(17);
+        s[4] = SQInteger(6);
+        SQInteger next = loop.header;
+        CHECK(fn(s, &next, _closure(loopFn)) == SQ_JIT_NATIVE_GUARD_FAILED);
+        CHECK(next == loop.header && _integer(s[3]) == 17 && _integer(s[4]) == 6 && field(visits, 0) == 64);
+        s[0] = root(vm, "commands");
+        CHECK(fn(s, &next, _closure(loopFn)) == SQ_JIT_NATIVE_RETURNED);
+        CHECK(next == loop.exit && _integer(s[3]) == 41 && _integer(s[4]) == 9 && field(visits, 0) == 67);
+        vm->LeaveFrame();
+    }
+    // Replacing the root function or shadowing it on the array delegate
+    // must change even a previously compiled loop's behavior.
+    CHECK(script(vm, R"SQ(
+        local saved = add_visit
+        ::add_visit = skip_visit
+        local answer = commands[1](visits, 64)
+        ::add_visit = saved
+        return answer
+    )SQ", result));
+    CHECK(result == 448);
+    sq_getdefaultdelegate(vm, OT_ARRAY);
+    sq_pushstring(vm, _SC("add_visit"), -1);
+    sq_pushobject(vm, root(vm, "skip_visit"));
+    CHECK(SQ_SUCCEEDED(sq_rawset(vm, -3)));
+    sq_pop(vm, 1);
+    CHECK(script(vm, "return commands[1](visits, 64)", result));
+    CHECK(result == 448 && field(visits, 0) == (enabled ? 67 : 64));
+}
+
 void check_constructor_shadow(SQVM *vm, bool enabled)
 {
     SQInteger result = 0;
@@ -804,6 +872,7 @@ int main()
             check_graph(vm);
             check_float_arrays(vm);
         }
+        check_array_receiver(vm, enabled != 0);
         check_constructor_shadow(vm, enabled != 0);
         sq_close(vm);
     }

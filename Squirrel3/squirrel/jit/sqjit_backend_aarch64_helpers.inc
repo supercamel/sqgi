@@ -476,7 +476,7 @@ static SQInteger sqjit_a64_helper_call_native_closure(SQClosure *callee,
     SQJitNative *native = proto->_jit->_entry;
     const SQInteger storage_slots = native->_stack_storage_slots < 0 ? proto->_stacksize : native->_stack_storage_slots;
     if(!native || native->_ninstructions != proto->_ninstructions ||
-        !native->_code.Entry() || native->_requires_vm_frame ||
+        !native->_code.Entry() || native->_requires_vm_frame || native->_method_trace ||
         native->_native_kind == SQ_JIT_NATIVE_SETTER ||
         storage_slots > MAX_FUNC_STACKSIZE - arg_base ||
         !sqjit_native_call_fits_stack(sqjit_context(proto->_sharedstate).active_vm,
@@ -1833,7 +1833,7 @@ static SQInteger sqjit_a64_helper_call_class(SQClass *klass, SQObjectPtr *stack,
     SQJitNative *native = proto->_jit->_entry;
     const SQInteger storage_slots = native->_stack_storage_slots < 0 ? proto->_stacksize : native->_stack_storage_slots;
     if(!native || native->_ninstructions != proto->_ninstructions ||
-        !native->_code.Entry() || native->_requires_vm_frame ||
+        !native->_code.Entry() || native->_requires_vm_frame || native->_method_trace ||
         native->_native_kind == SQ_JIT_NATIVE_SETTER ||
         storage_slots > MAX_FUNC_STACKSIZE - arg_base ||
         !sqjit_native_call_fits_stack(sqjit_context(proto->_sharedstate).active_vm,

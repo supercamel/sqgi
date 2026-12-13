@@ -107,7 +107,7 @@ SQInteger checkpoint(HSQUIRRELVM vm)
         auto *entry = proto->_jit ? proto->_jit->_entry : nullptr;
         c.compiled = entry != nullptr;
         // A successful helper or a single warmup hit must not mask fallback.
-#if SQJIT_HAS_X64_NATIVE
+#if SQJIT_HAS_X64_NATIVE || SQJIT_HAS_EXTERNAL_NATIVE
         bool hit = entry && entry->_method_trace && stats.direct.successes == c.direct + 1;
         if(c.steps == Span) c.transition = stats.direct.guard_failures > c.guards;
 #else
@@ -160,7 +160,7 @@ bool execute(const std::string &source, Run &run)
         if(!run.observe) continue;
         printf("%-24s direct=%lld frame=%lld guards=%lld steady=%d/%d/%d\n", c.name.c_str(),
                (long long)c.direct, (long long)c.frame, (long long)c.guards, c.hits[0], c.hits[1], c.hits[2]);
-#if SQJIT_HAS_X64_NATIVE
+#if SQJIT_HAS_X64_NATIVE || SQJIT_HAS_EXTERNAL_NATIVE
         // These transitions must actually exercise the guarded replay path.
         if(!c.transition && (strcmp(id, "N05") == 0 || strcmp(id, "S03") == 0 ||
            strcmp(id, "S05") == 0 || strcmp(id, "S06") == 0 || strcmp(id, "I01") == 0)) {
@@ -168,7 +168,7 @@ bool execute(const std::string &source, Run &run)
             ok = false;
         }
 #endif
-#if SQJIT_HAS_X64_NATIVE || defined(SQJIT_BACKEND_LLVM)
+#if SQJIT_HAS_X64_NATIVE || SQJIT_HAS_EXTERNAL_NATIVE || defined(SQJIT_BACKEND_LLVM)
         for(int phase = 0; phase < Phases; ++phase) {
             if(c.hits[phase] != Steady) {
                 printf("FAIL %s: %s in phase %d\n", id, c.compiled ? "native execution gap" : "compilation gap", phase);

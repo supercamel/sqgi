@@ -1,12 +1,14 @@
 # SQGI Cross-Runtime Benchmarks
 
-The suite compares SQGI with Node.js, GJS, Python, and an optimized C++ baseline. The default run includes **140 kernels**. The original 76 keep their source, order, scales, and correctness checks.
+The suite compares SQGI with Node.js, GJS, Python, and an optimized C++ baseline. The default run includes **142 kernels**. The original 76 keep their source, order, scales, and correctness checks.
 
 ## Choosing a workload
 
 | Flag | Cases | When to use it |
 |---|---:|---|
-| `--kernel-set all` | 140 | Default for new comparisons |
+| `--kernel-set all` | 142 | Default for new comparisons |
+| `--kernel-set maps140` | 140 | Repeat the suite through order amendments and station totals |
+| `--kernel-set traces` | 2 | Exercise mixed numeric fields, shared receivers and recursive updates |
 | `--kernel-set calls138` | 138 | Repeat the suite through recursive calls and reductions |
 | `--kernel-set maps` | 2 | Exercise changing tables and arrays retained in tables |
 | `--kernel-set filters136` | 136 | Repeat the suite through the time window and queue workloads |
@@ -61,6 +63,13 @@ python3 tools/run_sqgi_node_benchmarks.py --sqgi build-x64/sqgi \
 ```
 
 The warmed comparison drivers report each group separately in `summary`. They divide the median SQGI time per kernel by the reference median, then take an equal-weight geometric mean. For two SQGI builds the numerator is the candidate. Lower ratios are better. Wins count ratios below 1 and exclude ties. A group measured alone can differ from the same group in a full run because process history affects compilation and allocation. Compare like settings and check individual kernels as well as the mean.
+
+## Changing receivers and recursive updates
+
+* [Channel mix](cases/channel_mix/channel_mix.nut) samples two of four channels in order. The first call stores an integer and the second stores a float. When both calls select the same channel, the second must see the first write.
+* [Rollup tree](cases/rollup_tree/rollup_tree.nut) updates a ten-node tree. The three branches have one, two and three leaves. Each node mixes the previous input into its new subtotal before visiting the children.
+
+Run the pair with `--kernel-set traces`. The tests compare both kernels with Python and the interpreter at 4,099 iterations and require a direct native hit on each nested method on ARM64 and x86-64. A hit establishes that the method ran natively at least once. The separate [method-tree suite](../test/cpp/test_sqjit_method_trees.cpp) checks sustained execution across changes in state.
 
 ## Changing tables and retained arrays
 

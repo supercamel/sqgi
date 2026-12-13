@@ -227,8 +227,12 @@ struct GraphLoop {
     std::vector<GlobalRef> globals;
     std::vector<std::pair<int, SQWeakRef *>> borrowedRoots;
     std::set<SQString *> absentKeys;
+    std::set<SQString *> absentArrayKeys;
     SQObjectPtr *sampleStack = nullptr;
     std::vector<SQObjectPtr> witnesses;
+#if SQJIT_HAS_EXTERNAL_NATIVE
+    SQSlotSet positiveDivisors;
+#endif
     std::vector<int> carrySlots; // Integer or double, excluding counter and bound.
     std::vector<int> arrayRoots;
     SQObjectPtr conversionKey;
@@ -530,12 +534,23 @@ struct GraphLoop {
                        int &outFieldIdx, bool &schemaChanged) {
         outFieldIdx = -1;
         SQObjectPtr keyObj(keyStr);
-        // Free-function roottable global class or closure lookup when `this` is root table.
+        // A string lookup on an array checks its default delegate before
+        // consulting the function's root. The elements cannot shadow it.
+        const bool arrayReceiver = self.borrowedSlot == 0 && sampleStack && sq_type(sampleStack[0]) == OT_ARRAY;
         if(!isStore && isReceiverZero && self.kind == GT_BORROWED && sampleStack &&
            self.borrowedSlot >= 0 && self.borrowedSlot < root->_stacksize &&
            callerCl && callerCl->_root && sq_type(callerCl->_root->_obj) == OT_TABLE &&
-           sq_type(sampleStack[self.borrowedSlot]) == OT_TABLE &&
-           _table(sampleStack[self.borrowedSlot]) == _table(callerCl->_root->_obj)) {
+           (arrayReceiver || (sq_type(sampleStack[self.borrowedSlot]) == OT_TABLE &&
+            _table(sampleStack[self.borrowedSlot]) == _table(callerCl->_root->_obj)))) {
+            if(arrayReceiver) {
+                if(_table(root->_sharedstate->_array_default_delegate)->GetRawSlot(keyObj)) return false;
+                absentArrayKeys.insert(keyStr);
+            } else {
+                bool seenB = false;
+                for(const auto &br : borrowedRoots)
+                    if(br.first == self.borrowedSlot && br.second == callerCl->_root) { seenB = true; break; }
+                if(!seenB) borrowedRoots.push_back({self.borrowedSlot, callerCl->_root});
+            }
             SQObjectPtr *gval = _table(callerCl->_root->_obj)->GetRawSlot(keyObj);
             if(!gval) return false;
             if(sq_type(*gval) == OT_CLASS) {
@@ -546,10 +561,6 @@ struct GraphLoop {
                 for(const auto &gr : globals)
                     if(gr.closure == callerCl && _string(gr.key) == keyStr) { seenG = true; break; }
                 if(!seenG) globals.push_back({callerCl, callerCl->_root, keyObj, -1, gcls, nullptr, nullptr});
-                bool seenB = false;
-                for(const auto &br : borrowedRoots)
-                    if(br.first == self.borrowedSlot && br.second == callerCl->_root) { seenB = true; break; }
-                if(!seenB) borrowedRoots.push_back({self.borrowedSlot, callerCl->_root});
                 outType = makeClass(gcls);
                 return true;
             }
@@ -562,10 +573,6 @@ struct GraphLoop {
                 for(const auto &gr : globals)
                     if(gr.closure == callerCl && _string(gr.key) == keyStr) { seenG = true; break; }
                 if(!seenG) globals.push_back({callerCl, callerCl->_root, keyObj, -1, nullptr, gcl, nullptr});
-                bool seenB = false;
-                for(const auto &br : borrowedRoots)
-                    if(br.first == self.borrowedSlot && br.second == callerCl->_root) { seenB = true; break; }
-                if(!seenB) borrowedRoots.push_back({self.borrowedSlot, callerCl->_root});
                 outType = makeClosure(gcl);
                 return true;
             }
@@ -938,6 +945,9 @@ struct GraphLoop {
                 s[d] = fp ? makeFloat() : makeInt();
                 break;
             }
+#if SQJIT_HAS_EXTERNAL_NATIVE
+            case _OP_MOD: // The ARM64 emitter must prove or guard the divisor.
+#endif
             case _OP_BITW:
                 if(s[b].kind != GT_INT || s[a].kind != GT_INT) return fail();
                 killSlot(d);
@@ -1389,7 +1399,19 @@ struct GraphLoop {
                 u0.entryArgs[i] = makeFloat();
                 carrySlots.push_back(i);
             } else if(sq_type(v) == OT_ARRAY) {
-                arrayRoots.push_back(i);
+                // A callback read from a list can receive the list itself
+                // as this. If it only looks up names, keep the receiver
+                // opaque. Typed element loads still require a full scan.
+                bool namesOnly = i == 0;
+                for(int pc = u0.first; namesOnly && pc < u0.last; ++pc) {
+                    if(!analysis.facts[pc].reads.test(i)) continue;
+                    const auto &op = root->_instructions[pc];
+                    namesOnly = op.op == _OP_PREPCALLK && op._arg2 == i;
+                }
+                if(namesOnly) {
+                    u0.entryArgs[i] = makeBorrowed(i);
+                    usesArrays = true;
+                } else arrayRoots.push_back(i);
             } else if(sq_type(v) == OT_CLOSURE) {
                 addWitness(_closure(v), OT_CLOSURE);
                 u0.entryArgs[i] = makeClosure(_closure(v));
@@ -1559,6 +1581,10 @@ struct GraphLoop {
                _table(stack[br.first]) != _table(br.second->_obj))
                 return false;
         }
+        for(SQString *key : absentArrayKeys) {
+            if(sq_type(stack[0]) != OT_ARRAY || _table(ss->_array_default_delegate)->GetRawSlot(SQObjectPtr(key)))
+                return false;
+        }
         for(SQString *ak : absentKeys) {
             if(_table(ss->_instance_default_delegate)->GetRawSlot(SQObjectPtr(ak))) return false;
         }
@@ -1578,6 +1604,9 @@ struct GraphLoop {
             } else {
                 if(sq_type(stack[cs]) != OT_INTEGER) return false;
                 frame[cs] = _integer(stack[cs]);
+#if SQJIT_HAS_EXTERNAL_NATIVE
+                if(positiveDivisors.test(cs) && frame[cs] <= 0) return false;
+#endif
             }
         }
 

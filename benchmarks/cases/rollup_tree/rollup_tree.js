@@ -1,0 +1,27 @@
+class RollupNode {
+  constructor(weight, children) {
+    this.weight = weight;
+    this.last = 0.0;
+    this.children = children;
+  }
+  rollup(x) {
+    let subtotal = x * this.weight + this.last * 0.125;
+    this.last = x;
+    for (let j = 0; j < this.children.length; ++j)
+      subtotal += this.children[j].rollup(x + j + 1);
+    return subtotal;
+  }
+}
+
+function rollup_tree_kernel(n) {
+  const groups = [];
+  for (let j = 1; j <= 3; ++j) {
+    const leaves = [];
+    for (let k = 0; k < j; ++k) leaves.push(new RollupNode(0.25 * (k + 1), []));
+    groups.push(new RollupNode(-0.5 * j, leaves));
+  }
+  const root = new RollupNode(0.75, groups);
+  let total = 0;
+  for (let i = 0; i < n; ++i) total += root.rollup(((i * 7) & 31) * 0.25 - 4.0);
+  return total;
+}

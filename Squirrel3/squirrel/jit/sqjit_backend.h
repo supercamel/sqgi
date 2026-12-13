@@ -112,10 +112,12 @@ struct SQJitNative {
     ~SQJitNative();
     SQJitObjectPlan *_object_plan;
     bool _scalarized;
-#if SQJIT_HAS_X64_NATIVE
+#if SQJIT_HAS_X64_NATIVE || SQJIT_HAS_EXTERNAL_NATIVE
     // A method trace borrows the caller's argument area. It cannot run
     // after StartCall has already installed a new VM frame.
     bool _method_trace = false;
+#endif
+#if SQJIT_HAS_X64_NATIVE
     // The scalar wrapper supplies a second private output for caught errors.
     bool _caught_output = false;
     // Frame-only entries can publish their real RETURN operand. This keeps
@@ -157,8 +159,10 @@ struct SQJitNative {
 
 SQJitCompileResult sqjit_backend_compile_proto(SQFunctionProto *proto, SQObjectPtr *entry_stack,
     SQClosure *closure, SQJitNative *native, bool allow_side_exits = false);
+#if SQJIT_HAS_X64_NATIVE || SQJIT_HAS_EXTERNAL_NATIVE
+bool sqjit_try_method_trace(SQFunctionProto *proto, SQObjectPtr *stack, SQClosure *closure, SQJitNative *native, SQInteger live);
+#endif
 #if SQJIT_HAS_X64_NATIVE
-bool sqjit_x64_try_trace(SQFunctionProto *proto, SQObjectPtr *stack, SQClosure *closure, SQJitNative *native, SQInteger live);
 bool sqjit_x64_try_arena(SQFunctionProto *proto, SQObjectPtr *stack, SQClosure *closure,
     SQJitNative *native);
 #elif SQJIT_HAS_EXTERNAL_NATIVE

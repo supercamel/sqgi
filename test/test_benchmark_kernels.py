@@ -61,7 +61,10 @@ class BenchmarkKernels(unittest.TestCase):
         self.assertEqual(list(filters), list(thresholds) + list(self.selection('filters')))
         calls = self.selection('calls138')
         self.assertEqual(list(calls), list(filters) + list(self.selection('calls')))
-        self.assertEqual(list(all_cases), list(calls) + list(self.selection('maps')))
+        maps = self.selection('maps140')
+        self.assertEqual(len(maps), 140)
+        self.assertEqual(list(maps), list(calls) + list(self.selection('maps')))
+        self.assertEqual(list(all_cases), list(maps) + list(self.selection('traces')))
         methods = [c['trace_method'] for c in steps.values() if c['trace_method'] is not None]
         self.assertEqual(len(set(methods)), len(methods))
         self.assertEqual(list(self.selection('steps', 'brush_history')), ['brush_history'])
@@ -142,6 +145,9 @@ class BenchmarkKernels(unittest.TestCase):
     def test_calls(self):
         self.compare('calls')
 
+    def test_traces(self):
+        self.compare('traces')
+
     def test_maps(self):
         self.compare('maps')
 
@@ -189,7 +195,8 @@ class BenchmarkKernels(unittest.TestCase):
         backend = os.environ.get('SQGI_TEST_JIT_BACKEND')
         if backend == 'x64' or (backend == 'aarch64' and group in (
                 'core', 'extended', 'steps', 'graphs', 'links', 'thresholds', 'scalar', 'ranges',
-                'updates', 'buffers', 'handoffs', 'temporaries', 'captures', 'filters', 'calls', 'maps', 'keys')):
+                'updates', 'buffers', 'handoffs', 'temporaries', 'captures', 'filters', 'calls', 'maps', 'keys',
+                'persistent', 'traces')):
             modes.append(('1', '1'))
         for jit, trace in modes:
             env = dict(os.environ, SQGI_JIT=jit, SQGI_JIT_THRESHOLD='1000', SQGI_JIT_TRACE=trace)
@@ -235,7 +242,8 @@ class BenchmarkKernels(unittest.TestCase):
                         if backend == 'aarch64':
                             self.assertNotIn(f"executed native object arena '{loop}'", output)
                     if trace == '1' and (group in ('records', 'indexed', 'trees', 'graphs', 'links', 'thresholds', 'pools', 'ranges', 'updates') or
-                                         (group == 'persistent' and name != 'persist_scene_graph')):
+                                         (group == 'persistent' and name != 'persist_scene_graph' and
+                                          (backend == 'x64' or name != 'persist_lru_cache'))):
                         if group == 'persistent':
                             loop = 'run_persist_float_loop' if name in floats else 'run_persist_int_loop'
                         else:
@@ -249,7 +257,8 @@ class BenchmarkKernels(unittest.TestCase):
                             self.assertNotIn(f"backing off native loop in proto '{loop}'", output)
                         if group == 'persistent':
                             self.assertIn(f'executed {compiler} callback {name}_step', output)
-                    if trace == '1' and name in ('persist_ecs_particles', 'persist_scene_graph'):
+                    if trace == '1' and (name == 'persist_scene_graph' or
+                                         (backend == 'x64' and name == 'persist_ecs_particles')):
                         self.assertIn(f'trace built {name}_step/', output)
                         self.assertIn(f"executed native proto '{name}_step' by direct call", output)
                     if trace == '1' and backend == 'x64' and (group == 'keys' or name == 'word_freq_index'):
@@ -266,6 +275,10 @@ class BenchmarkKernels(unittest.TestCase):
                     if trace == '1' and group == 'cycles':
                         loop = cases[name]['native_loop']
                         self.assertIn(f"executed native loop in proto '{loop}'", output)
+                    if trace == '1' and group == 'traces':
+                        method = {'channel_mix': 'mixPair', 'rollup_tree': 'rollup'}[name]
+                        self.assertIn(f'trace built {method}/', output)
+                        self.assertIn(f"executed native proto '{method}' by direct call", output)
                     if trace == '1' and group == 'steps' and backend == 'x64':
                         # Verify the enclosing loop as well as each eligible
                         # direct method trace during the initial warmup.

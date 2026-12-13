@@ -159,6 +159,9 @@ def main(command):
         graphs = ["alternating_readings", "conditional_reads", "join_field", "join_alias", "wide_values"]
         if not is_arm:
             graphs.extend(["bill_items", "issue_tickets"])
+        for threshold in (1, 1000):
+            compare(runner, fixtures / "graph_modulo.nut", [], 12, threshold=threshold,
+                    graphs=["sum_residues", "process_readings"] if is_arm else ())
         compare(runner, fixtures / "graph_updates.nut", [], 12, graphs=graphs)
         for threshold in (1, 1000):
             compare(runner, fixtures / "graph_links.nut", [], 16,
@@ -169,6 +172,13 @@ def main(command):
             source = Path(folder) / "spills.nut"
             source.write_text(field_spills(), encoding="utf-8")
             compare(runner, source, [], 3, graphs=["accumulate"])
+        with tempfile.TemporaryDirectory() as folder:
+            source = Path(folder) / "mixed.nut"
+            source.write_text(generate(), encoding="utf-8")
+            compare(runner, source, [f"mix{i}" for i in range(METHODS)], PASSES * METHODS)
+        compare(runner, fixtures / "trace_integers.nut",
+                ["shiftTrace", "clampTrace", "mixedTrace", "orderTrace", "divisionTrace"], 32)
+        compare(runner, fixtures / "trace_bindings.nut", ["publishSample", "callSelected"], 192)
     if command[0] == "--aarch64-floats":
         # Boxed nulls and native instance pointers meet in the same live
         # temporary in T10 and R11. Both paths must stay safe even
@@ -202,10 +212,6 @@ def main(command):
     compare(command, order, [], 81, native=invalid + ["choose_gt", "choose_le"], native_loops=["count_steps"])
     with tempfile.TemporaryDirectory() as folder:
         source = Path(folder) / "mixed.nut"
-        source.write_text(generate(), encoding="utf-8")
-        compare(command, source, [f"mix{i}" for i in range(METHODS)], PASSES * METHODS)
-        source.write_text((Path(__file__).parent / "cpp" / "trace_integers.nut").read_text(), encoding="utf-8")
-        compare(command, source, ["shiftTrace", "clampTrace", "mixedTrace", "orderTrace", "divisionTrace"], 32)
         source.write_text((Path(__file__).parent / "cpp" / "record_key_paths.nut").read_text(), encoding="utf-8")
         compare(command, source, [], 24, loops=["post_entries"])
         source.write_text((Path(__file__).parent / "cpp" / "record_callback_paths.nut").read_text(), encoding="utf-8")

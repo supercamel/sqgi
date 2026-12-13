@@ -2358,7 +2358,7 @@ static bool sqjit_a64_compile_integer_proto_impl(SQFunctionProto *proto, SQObjec
         SQJitNative *callee_native = callee_proto->_jit->_entry;
         return callee_native &&
             callee_native->_ninstructions == callee_proto->_ninstructions &&
-            callee_native->_code.Entry() && !callee_native->_requires_vm_frame &&
+            callee_native->_code.Entry() && !callee_native->_requires_vm_frame && !callee_native->_method_trace &&
             callee_native->_native_kind != SQ_JIT_NATIVE_SETTER;
     };
 
@@ -2560,7 +2560,7 @@ static bool sqjit_a64_compile_integer_proto_impl(SQFunctionProto *proto, SQObjec
         SQJitNative *callee_native = callee_proto->_jit->_entry;
         if(!callee_native ||
             callee_native->_ninstructions != callee_proto->_ninstructions ||
-            !callee_native->_code.Entry() || callee_native->_requires_vm_frame ||
+            !callee_native->_code.Entry() || callee_native->_requires_vm_frame || callee_native->_method_trace ||
             callee_native->_native_kind == SQ_JIT_NATIVE_SETTER) {
             return false;
         }
