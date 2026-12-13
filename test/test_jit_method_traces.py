@@ -40,6 +40,26 @@ def array_spills():
     return "\n".join(lines)
 
 
+def nested_spills():
+    # Both caller frames have live values when the inner method grows
+    # an array and calls a math helper. Writes to parameters stay local.
+    lines = ["class Processor {", "function sample(n, x) {",
+             "local data = [x]", "n += 2", "x *= 0.5",
+             "for (local i=0; i<n; ++i) data.append(x + i)",
+             "return data[n] + sin(x)", "}",
+             "function process(n, x) {", "local delta = x + 5.0",
+             "local result = this.sample(n, x)",
+             "return result + delta + n + x", "}", "}",
+             "function nested_spills(n, x) {", "local p = Processor()"]
+    for i in range(26):
+        lines.extend([f"local f{i} = x + {i}.125", f"local k{i} = n - {i}"])
+    lines.append("local sum = p.process(n, x)")
+    lines.append("return sum + " + "+".join(f"f{i} * k{i}" for i in range(26)))
+    lines.extend(["}", "foreach(n in [13, 14, 15, 62, 63, 127, 4099])",
+                  '    printf("VALUE %d %d\\n", n, castf2i(nested_spills(n, -2.75)))'])
+    return "\n".join(lines)
+
+
 def generate():
     # Using every local in the final sum keeps values live across math calls.
     # Repeated operands exercise both register reuse and spills.
@@ -70,7 +90,7 @@ def generate():
 
 
 def run(command, source, enabled, trace, methods, rows, loops=(), graphs=(), callbacks=(), *,
-        threshold=1, ir=1, native=(), native_loops=(), arenas=()):
+        threshold=1, ir=1, native=(), native_loops=(), arenas=(), objects=()):
     env = {k: v for k, v in os.environ.items() if not k.startswith("SQGI_JIT")}
     env.update(SQGI_JIT=str(enabled), SQGI_JIT_TRACE=str(trace), SQGI_JIT_THRESHOLD=str(threshold),
                SQGI_JIT_IR=str(ir))
@@ -81,6 +101,8 @@ def run(command, source, enabled, trace, methods, rows, loops=(), graphs=(), cal
     if trace:
         for name in arenas:
             assert f"executed native array arena '{name}'" in output, name
+        for name in objects:
+            assert f"executed native object arena '{name}'" in output, name
         for name in native:
             assert f"executed native proto '{name}'" in output, name
         for name in native_loops:
@@ -117,10 +139,16 @@ def main(command):
     arrays = ["retain_previous", "resize_alias", "switch_buffers", "signed_updates",
               "read_after_pop", "empty_pop", "previous_fill", "array_order"]
     compare(runner, fixtures / "array_arena.nut", [], 123, arenas=arrays if is_arm else ())
+    objects = ["meter_total", "pair_total", "reading_total", "counter_total"]
+    compare(runner, fixtures / "object_arena.nut", [], 72, objects=objects if is_arm else ())
+    if is_arm:
+        compare(runner, fixtures / "object_arena.nut", [], 72, objects=objects, threshold=1000)
     with tempfile.TemporaryDirectory() as folder:
         source = Path(folder) / "array_spills.nut"
         source.write_text(array_spills(), encoding="utf-8")
         compare(runner, source, [], 7, arenas=["resize_spills"] if is_arm else ())
+        source.write_text(nested_spills(), encoding="utf-8")
+        compare(runner, source, [], 7, objects=["nested_spills"] if is_arm else ())
     if command[0] != "--llvm-graphs":
         compare(runner, updates, [], 32, loops=["alternate_signs"],
                 graphs=["advance_channels", "apply_steps"])

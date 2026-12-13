@@ -308,6 +308,7 @@ if(SQ_ENABLE_JIT)
         Squirrel3/squirrel/jit/sqjit_intrinsics.cpp
         Squirrel3/squirrel/jit/sqjit_leaf.cpp
         Squirrel3/squirrel/jit/sqjit_object_plan.cpp
+        Squirrel3/squirrel/jit/sqjit_object_inline.cpp
         Squirrel3/squirrel/jit/sqjit_specialize.cpp
         Squirrel3/squirrel/jit/sqjit_feedback.cpp
     )
@@ -317,8 +318,7 @@ if(SQ_ENABLE_JIT)
             Squirrel3/squirrel/jit/sqjit_local_closure.cpp
             Squirrel3/squirrel/jit/sqjit_local_array.cpp
             Squirrel3/squirrel/jit/sqjit_local_graph.cpp
-            Squirrel3/squirrel/jit/sqjit_numeric.cpp
-            Squirrel3/squirrel/jit/sqjit_object_inline.cpp)
+            Squirrel3/squirrel/jit/sqjit_numeric.cpp)
     endif()
     if(SQGI_JIT_BACKEND STREQUAL "llvm")
         list(APPEND SQUIRREL3_SRC Squirrel3/squirrel/jit/sqjit_backend_llvm.cpp

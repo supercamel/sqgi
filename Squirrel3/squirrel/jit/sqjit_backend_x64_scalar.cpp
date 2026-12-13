@@ -320,22 +320,6 @@ bool SQJitX64ScalarPlan::Build(SQFunctionProto *p, SQObjectPtr *entry, SQClosure
         helpers.Lowered() && sq_type(local_closures) == OT_FUNCPROTO);
 }
 
-bool sqjit_x64_numbers_match(const std::vector<SQJitNumericBinding> &numbers, SQObjectPtr *stack, SQClosure *closure)
-{
-    for(const auto &binding : numbers) {
-        if(binding.kind > 0) {
-            SQObjectPtr target;
-            if(!_table(stack[0])->GetRaw(binding.key, target) || sq_type(target) != OT_NATIVECLOSURE ||
-                _nativeclosure(target)->_env) return false;
-            const auto *spec = sqjit_math_spec(_nativeclosure(target));
-            if(!spec || spec->kind != binding.kind) return false;
-        } else if(sqjit_number_delegate_guard(closure, &binding.key, binding.kind == SQ_JIT_TO_INTEGER ?
-                sq_native_number_tointeger() : sq_native_number_tofloat()) != SQ_JIT_NATIVE_RETURNED)
-            return false;
-    }
-    return true;
-}
-
 bool SQJitX64ScalarPlan::Guard(SQObjectPtr *entry, SQClosure *closure) const
 {
     if(!closure || closure->_env || sq_type(entry[0]) != OT_TABLE || !closure->_root ||
@@ -351,7 +335,7 @@ bool SQJitX64ScalarPlan::Guard(SQObjectPtr *entry, SQClosure *closure) const
     if(vm && ISREFCOUNTED(sq_type(vm->temp_reg)) &&
         (!replaces_temporary || ctx.active_logs || !SQJitWriteLog::CanReleaseInContext(ctx, vm->temp_reg))) return false;
     if(!numbers.empty() && ((_mm_getcsr() & 0xffc0) != 0x1f80 ||
-        !sqjit_x64_numbers_match(numbers, entry, closure))) return false;
+        !sqjit_numbers_match(numbers, entry, closure))) return false;
     if(!sqjit_class_bindings_match(classes, entry, closure)) return false;
     if(array_stages && !array_methods_match(p->_sharedstate, array_stages)) return false;
     if(graph_flags && !sqjit_graph_lengths_match(p->_sharedstate, graph_flags)) return false;

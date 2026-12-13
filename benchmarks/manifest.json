@@ -11,7 +11,8 @@
     "cycles116": ["core", "extended", "steps", "records", "indexed", "trees", "graphs", "pools", "keys", "cycles"],
     "ranges118": ["core", "extended", "steps", "records", "indexed", "trees", "graphs", "pools", "keys", "cycles", "ranges"],
     "scalar120": ["core", "extended", "steps", "records", "indexed", "trees", "graphs", "pools", "keys", "cycles", "ranges", "scalar"],
-    "updates122": ["core", "extended", "steps", "records", "indexed", "trees", "graphs", "pools", "keys", "cycles", "ranges", "scalar", "updates"]
+    "updates122": ["core", "extended", "steps", "records", "indexed", "trees", "graphs", "pools", "keys", "cycles", "ranges", "scalar", "updates"],
+    "buffers124": ["core", "extended", "steps", "records", "indexed", "trees", "graphs", "pools", "keys", "cycles", "ranges", "scalar", "updates", "buffers"]
   },
   "cases": [
     {
@@ -1080,6 +1081,24 @@
       "expected": 308932155,
       "epsilon": 0,
       "float": false
+    },
+    {
+      "name": "relay_chain",
+      "group": "handoffs",
+      "scale": 1,
+      "check_n": 4099,
+      "expected": 8142846,
+      "epsilon": 0,
+      "float": false
+    },
+    {
+      "name": "peak_hold",
+      "group": "handoffs",
+      "scale": 1,
+      "check_n": 4099,
+      "expected": 24643.39453125,
+      "epsilon": 1e-09,
+      "float": true
     }
   ]
 }

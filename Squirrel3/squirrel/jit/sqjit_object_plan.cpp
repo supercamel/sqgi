@@ -645,7 +645,7 @@ bool SQJitObjectPlan::Guard(SQObjectPtr *entry,SQClosure *closure) const
     if(vm && ISREFCOUNTED(sq_type(vm->temp_reg)) &&
        (!clear_temporary || ctx.active_logs || !SQJitWriteLog::CanReleaseInContext(ctx,vm->temp_reg))) return false;
     if(!impl->numbers.empty() && (sq_type(entry[0])!=OT_TABLE || (_mm_getcsr() & 0xffc0)!=0x1f80 ||
-        !sqjit_x64_numbers_match(impl->numbers,entry,closure))) return false;
+        !sqjit_numbers_match(impl->numbers,entry,closure))) return false;
 #endif
     const SQObject &root=_weakref(impl->root)->_obj;
     if(sq_type(root)!=OT_TABLE || sq_type(entry[0])!=OT_TABLE || _table(entry[0])!=_table(root) ||

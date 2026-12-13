@@ -95,6 +95,8 @@ struct SQJitArenaPlan {
     std::vector<SQJitScalarBinding> func_bindings;
     std::vector<SQJitNumericBinding> num_bindings;
     std::map<SQClass *, SQJitClassBinding> base_bindings;
+    std::map<SQInteger,std::vector<SQInteger>> initializers;
+    void find_initializers();
     SQObjectPtr array_constructor;
     SQObjectPtr split_key;
     unsigned text_methods = 0;
@@ -138,6 +140,39 @@ struct SQJitArenaPlan {
     bool Analyze(SQFunctionProto *p, SQObjectPtr *stack, SQClosure *closure,
                  SQJitNative *native, SQJitCompileAttempt &attempt);
 };
+
+// A constructor consisting only of direct parameter stores has no
+// observable intermediate state. Initialize each field exactly once from
+// the caller's arguments or its declared default, without a private call.
+template<class UnitCode>
+void SQJitArenaPlan<UnitCode>::find_initializers()
+{
+    for(size_t k=0; k<classes.size(); ++k) {
+        const auto &ci=classes[k];
+        if(ci.ctor_unit<0) continue;
+        const auto &u=units[ci.ctor_unit];
+        auto *p=u.proto;
+        std::vector<SQInteger> fields(ci.field_types.size(),-1);
+        for(SQInteger ip=0; ip<p->_ninstructions; ++ip) {
+            if(u.state[ip].empty()) break;
+            const auto &i=p->_instructions[ip];
+            if(i.op==_OP_RETURN) {
+                if(i._arg0==255) initializers.emplace(k,std::move(fields));
+                break;
+            }
+            if(i.op==_OP_LINE) continue;
+            if(i.op==_OP_LOAD || i.op==_OP_DLOAD) {
+                if(i._arg0<p->_nparameters || (i.op==_OP_DLOAD && i._arg2<p->_nparameters)) break;
+                continue;
+            }
+            if(i.op!=_OP_SET || i._arg0!=255 || i._arg1!=0 || i._arg3==0 || i._arg3>=p->_nparameters) break;
+            auto key=u.state[ip][i._arg2].str_lit;
+            auto it=ci.field_map.find(key);
+            if(!key || it==ci.field_map.end() || optional_number(ci.field_types[it->second])) break;
+            fields[it->second]=i._arg3;
+        }
+    }
+}
 
 template<class UnitCode>
 bool SQJitArenaPlan<UnitCode>::Analyze(SQFunctionProto *p, SQObjectPtr *stack, SQClosure *closure,

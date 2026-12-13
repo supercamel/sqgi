@@ -6,6 +6,23 @@
 #include "sqmembercache.h"
 #include "sqjit_backend.h"
 #include "sqjit_intrinsics.h"
+#include "sqjit_numeric.h"
+
+bool sqjit_numbers_match(const std::vector<SQJitNumericBinding> &numbers, SQObjectPtr *stack, SQClosure *closure)
+{
+    for(const auto &binding : numbers) {
+        if(binding.kind > 0) {
+            SQObjectPtr target;
+            if(!_table(stack[0])->GetRaw(binding.key, target) || sq_type(target) != OT_NATIVECLOSURE ||
+                _nativeclosure(target)->_env) return false;
+            const auto *spec = sqjit_math_spec(_nativeclosure(target));
+            if(!spec || spec->kind != binding.kind) return false;
+        } else if(sqjit_number_delegate_guard(closure, &binding.key, binding.kind == SQ_JIT_TO_INTEGER ?
+                sq_native_number_tointeger() : sq_native_number_tofloat()) != SQ_JIT_NATIVE_RETURNED)
+            return false;
+    }
+    return true;
+}
 
 const SQNativeMathSpec *sqjit_math_spec(SQNativeClosure *closure)
 {

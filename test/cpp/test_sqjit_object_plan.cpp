@@ -84,6 +84,18 @@ int main()
         // hide a failed guard or a partially published result here.
         if(enabled) {
             CHECK(run(v,R"sq(
+                class ArenaCell {
+                    value = 0
+                    constructor(v) { this.value = v }
+                    function fetch(items, k) { return this.value + items[k].value }
+                }
+                // Lock the class before compiling the root directly.
+                ArenaCell(0)
+                function private_cells(n, key) {
+                    local held = ArenaCell(17), cells = [held]
+                    for (local i=0; i<n; ++i) cells[0] = ArenaCell(i+9)
+                    return held.fetch(cells, key)
+                }
                 function private_buffer(n, key) {
                     local data = array(1, 11), view = data
                     for (local i=0; i<n; ++i) data.append(i+7)
@@ -106,7 +118,7 @@ int main()
                 }
             )sq"),"array arena definitions");
             SQJitExecutionScope execution(ctx,v);
-            for(const char *name : {"private_buffer","private_rows","repeated_arrays"}) {
+            for(const char *name : {"private_buffer","private_rows","private_cells","repeated_arrays"}) {
                 auto *fn = closure(v,name);
                 if(!fn) { CHECK(false,"array arena closure"); continue; }
                 SQObjectPtr frame[MAX_FUNC_STACKSIZE];
@@ -158,6 +170,28 @@ int main()
                         }
                         probe(9,0,true,21+15*3);
                     }
+                } else if(std::string(name)=="private_cells") {
+                    probe(0,0,true,34);
+                    probe(12000,0,true,12025);
+                    probe(12000,1,false); // Discard private writes after several block allocations.
+                    SQObjectPtr key=SQString::Create(v->_sharedstate,"ArenaCell"), saved;
+                    auto *root = _table(v->_roottable);
+                    CHECK(root->Get(key,saved) && sq_type(saved)==OT_CLASS,"find arena class");
+                    if(sq_type(saved)!=OT_CLASS) continue;
+                    CHECK(root->Set(key,SQObjectPtr(fn)),"replace arena class");
+                    probe(3,0,false);
+                    CHECK(root->Set(key,saved),"restore arena class");
+                    auto *cls = _class(saved);
+                    SQObjectPtr methodKey = SQString::Create(v->_sharedstate,"fetch");
+                    auto *slot = cls->_members->GetRawSlot(methodKey);
+                    CHECK(slot && _ismethod(*slot),"find arena method");
+                    if(!slot || !_ismethod(*slot)) continue;
+                    auto &method = cls->_methods[_member_idx(*slot)].val;
+                    SQObjectPtr original = method;
+                    method = SQObjectPtr(fn);
+                    probe(3,0,false);
+                    method = original;
+                    probe(3,0,true,28);
                 } else if(std::string(name)=="private_rows") {
                     probe(24,3,true,6);
                     probe(24,23,true,26);

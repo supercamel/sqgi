@@ -4,7 +4,6 @@
 #include "sqjit_scalar_inline.h"
 
 void sqjit_x64_simplify_object_copies(std::vector<SQInstruction> &code, SQInteger slots);
-bool sqjit_x64_numbers_match(const std::vector<SQJitNumericBinding> &numbers, SQObjectPtr *stack, SQClosure *closure);
 
 // Dependencies of a whole function whose allocations and calls were eliminated.
 // Only scalar values, strings and weak identities survive compilation.

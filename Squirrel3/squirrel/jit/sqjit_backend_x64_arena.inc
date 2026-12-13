@@ -114,7 +114,7 @@ struct ArenaArtifact {
                 !_table(stack[0])->GetRaw(binding.key, value) || sq_type(value) != OT_CLOSURE ||
                 _closure(value) != _closure(expected)) return SQ_JIT_NATIVE_GUARD_FAILED;
         }
-        if(!sqjit_x64_numbers_match(a->numbers, stack, closure)) return SQ_JIT_NATIVE_GUARD_FAILED;
+        if(!sqjit_numbers_match(a->numbers, stack, closure)) return SQ_JIT_NATIVE_GUARD_FAILED;
         SQInteger args[8];
         ArenaString inputs[8];
         for(SQInteger n = 1; n < p->_nparameters; ++n) {
@@ -399,8 +399,6 @@ struct X64Arena : SQJitArenaPlan<ArenaOffset> {
         return k == AK_FLOAT ? OT_FLOAT : k == AK_BOOL ? OT_BOOL : is_text(k) ? OT_STRING : OT_INTEGER;
     }
     void bridge(SQInteger uid);
-    std::map<SQInteger,std::vector<SQInteger>> initializers;
-    void find_initializers();
     unsigned register_count = 0;
     std::map<std::pair<uint32_t,SQString *>, unsigned> register_fields;
     void find_register_fields();
@@ -580,38 +578,6 @@ void X64Arena::find_register_fields()
         for(size_t f=0; f<c.field_types.size() && register_count<8; ++f) {
             if(c.field_types[f].kind == AK_FLOAT && !c.field_types[f].nullable)
                 register_fields[std::make_pair(1u << k,_string(c.binding.fields[f]))]=register_count++;
-        }
-    }
-}
-
-// A constructor consisting only of direct parameter stores has no
-// observable intermediate state. Initialize each field exactly once from
-// the caller's arguments or its declared default, without a private call.
-void X64Arena::find_initializers()
-{
-    for(size_t k=0; k<classes.size(); ++k) {
-        const auto &ci=classes[k];
-        if(ci.ctor_unit<0) continue;
-        const auto &u=units[ci.ctor_unit];
-        auto *p=u.proto;
-        std::vector<SQInteger> fields(ci.field_types.size(),-1);
-        for(SQInteger ip=0; ip<p->_ninstructions; ++ip) {
-            if(u.state[ip].empty()) break;
-            const auto &i=p->_instructions[ip];
-            if(i.op==_OP_RETURN) {
-                if(i._arg0==255) initializers.emplace(k,std::move(fields));
-                break;
-            }
-            if(i.op==_OP_LINE) continue;
-            if(i.op==_OP_LOAD || i.op==_OP_DLOAD) {
-                if(i._arg0<p->_nparameters || (i.op==_OP_DLOAD && i._arg2<p->_nparameters)) break;
-                continue;
-            }
-            if(i.op!=_OP_SET || i._arg0!=255 || i._arg1!=0 || i._arg3==0 || i._arg3>=p->_nparameters) break;
-            auto key=u.state[ip][i._arg2].str_lit;
-            auto it=ci.field_map.find(key);
-            if(!key || it==ci.field_map.end() || optional_number(ci.field_types[it->second])) break;
-            fields[it->second]=i._arg3;
         }
     }
 }
