@@ -243,7 +243,6 @@ struct X64Arena : SQJitArenaPlan<ArenaOffset> {
     void plan_lifetimes();
     bool saved_pins = false;
     SQInteger array_walk(const ArenaUnit &u) const;
-    void callees(const AType &fn, std::vector<SQInteger> &pending) const;
     void compact_objects();
     SQInteger inline_depth = 0;
     SQInteger inline_budget = 384;
@@ -394,7 +393,6 @@ struct X64Arena : SQJitArenaPlan<ArenaOffset> {
         return x;
     }
     static bool numeric(AKind k) { return k == AK_INT || k == AK_FLOAT; }
-    static bool handle(AKind k) { return k == AK_OBJ || k == AK_ARR || k == AK_TBL; }
     static SQObjectType tag(AKind k) {
         return k == AK_FLOAT ? OT_FLOAT : k == AK_BOOL ? OT_BOOL : is_text(k) ? OT_STRING : OT_INTEGER;
     }
@@ -1361,33 +1359,9 @@ bool X64Arena::emit(ArenaUnit &u, SQInteger ip, SQJitX64FloatLoops &loops, bool 
         else patch = jump(cc);
         branches.push_back({patch, target});
     };
-    // A field key is resolved to a displacement at compile time. It needs
-    // no runtime slot if that access is its only use in this basic block.
-    auto field_key = [&](SQInteger slot) {
-        for(SQInteger n=ip+1; n<u.proto->_ninstructions && n<=ip+24; ++n) {
-            if(u.analysis.leaders[n] || u.state[n].empty()) break;
-            const auto &f = u.analysis.facts[n];
-            if(f.reads.test(slot)) {
-                const auto &use = u.proto->_instructions[n];
-                if(use.op == _OP_COMPARITH)
-                    return use._arg2 == slot && u.state[n][(uint32_t)use._arg1>>16].kind == AK_OBJ &&
-                        (f.kills.test(slot) || !u.analysis.live_in[n+1].test(slot));
-                if(use.op == _OP_PREPCALL)
-                    return use._arg1 == slot && use._arg2 != slot &&
-                        (f.kills.test(slot) || !u.analysis.live_in[n+1].test(slot));
-                return (use.op == _OP_GET || use.op == _OP_SET) &&
-                    use._arg2 == slot && use._arg1 != slot &&
-                    (use.op != _OP_SET || use._arg3 != slot) &&
-                    u.state[n][use._arg1].kind == AK_OBJ &&
-                    (f.kills.test(slot) || !u.analysis.live_in[n+1].test(slot));
-            }
-            if(f.writes.test(slot)) break;
-        }
-        return false;
-    };
     auto literal_value = [&](SQInteger dst, SQInteger id) {
         const auto &v = u.proto->_literals[id];
-        if(sq_type(v) == OT_STRING && field_key(dst)) return;
+        if(sq_type(v) == OT_STRING && field_key(u,ip,dst)) return;
         if(buf.cache_floats && sq_type(v) == OT_FLOAT)
             float_literal(dst,bits(v));
         else constant(dst, bits(v));
@@ -2004,21 +1978,6 @@ SQInteger X64Arena::invariant_body(const ArenaUnit &u, SQInteger start) const
     return test+1;
 }
 
-void X64Arena::callees(const AType &fn, std::vector<SQInteger> &pending) const
-{
-    switch(fn.kind) {
-    case AK_PREP_CTOR:
-        if(classes[fn.ref_id].ctor_unit >= 0) pending.push_back(classes[fn.ref_id].ctor_unit);
-        break;
-    case AK_PREP_METHOD:
-        for(size_t k = 0; k < classes.size(); ++k)
-            if(fn.mask & (1u << k)) pending.push_back(classes[k].method_unit.at(fn.str_lit));
-        break;
-    case AK_PREP_BASE: case AK_PREP_FREE: pending.push_back(fn.ref_id); break;
-    default: break;
-    }
-}
-
 // Walk a stable array by address when only the value is observed. Require
 // one entrance and one exit to balance the two saved caller registers.
 // Guard failures unwind the entire physical frame, including its saved pins.
@@ -2075,59 +2034,12 @@ SQInteger X64Arena::array_walk(const ArenaUnit &u) const
     return head;
 }
 
-// Examine the loop's transitive callees, excluding setup-only constructors.
-// A store through any alias counts as publication, even when the destination
-// may itself be local. This makes the cheap rewind deliberately conservative.
 void X64Arena::plan_lifetimes()
 {
-    if(classes.empty() || (!tbl_val_types.empty() && record_fields.empty())) return;
-    const auto &root = units[0];
-    SQInteger head = -1;
-    for(SQInteger ip = 0; ip < root.proto->_ninstructions; ++ip) {
-        auto edge = root.analysis.facts[ip].target;
-        if(edge >= 0 && edge <= ip) {
-            if(head >= 0) return;
-            head = edge;
-        }
-    }
-    if(head < 0 || root.state[head].empty() || !root.analysis.leaders[head]) return;
-    // Save a rewind mark only on the unique fallthrough from the prefix.
-    for(SQInteger ip = 0; ip < head; ++ip)
-        if(root.analysis.facts[ip].target >= 0 || !root.analysis.facts[ip].fallthrough) return;
-    bool creates = false, escapes = false;
-    std::vector<bool> seen(units.size());
-    std::vector<SQInteger> pending(1,0);
-    while(!pending.empty()) {
-        auto id = pending.back();
-        pending.pop_back();
-        if(seen[id]) continue;
-        seen[id] = true;
-        auto &u = units[id];
-        for(SQInteger ip = id ? 0 : head; ip < u.proto->_ninstructions; ++ip) {
-            auto &st = u.state[ip];
-            if(st.empty()) continue;
-            const auto &i = u.proto->_instructions[ip];
-            if(i.op == _OP_NEWOBJ && i._arg3 == NOT_TABLE) creates = true;
-            if(i.op == _OP_SET || i.op == _OP_NEWSLOT) escapes |= handle(st[i._arg3].kind);
-            if(i.op == _OP_APPENDARRAY && i._arg2 == AAT_STACK) escapes |= handle(st[i._arg1].kind);
-            if(i.op != _OP_CALL && i.op != _OP_TAILCALL) continue;
-            const auto &fn = st[i._arg1];
-            if(fn.kind == AK_PREP_CTOR) creates = true;
-            if(fn.kind == AK_PREP_ARRAY_CTOR || fn.kind == AK_PREP_ARR) escapes = true;
-            callees(fn,pending);
-        }
-    }
-    if(!creates) return;
     auto &layout = artifact->survivors;
-    for(SQInteger r = 0; r < root.proto->_stacksize; ++r) {
-        if(!root.analysis.live_in[head].test(r)) continue;
-        auto kind = root.state[head][r].kind;
-        if(kind == AK_TBL || kind == AK_CONFLICT || kind == AK_UNSET) return;
-        if(kind == AK_OBJ) {
-            layout.roots.push_back(r);
-            if(root.analysis.loop_written[head].test(r)) escapes = true;
-        }
-    }
+    bool escapes;
+    const auto head = object_lifetime_header(escapes, &layout.roots);
+    if(head < 0) return;
     if(!escapes) {
         rewind_header = head;
         return;

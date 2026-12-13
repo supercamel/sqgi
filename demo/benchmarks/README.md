@@ -49,7 +49,7 @@ For a warmed SQGI JIT versus Node.js comparison using the JIT regression kernels
 python3 tools/run_sqgi_node_benchmarks.py --sqgi build-jit-release/sqgi --runs 5 --cpu 0
 ```
 
-This runs [126 matching algorithms](../../benchmarks/README.md), gives each kernel five full warmups per process,
+This runs [128 matching algorithms](../../benchmarks/README.md), gives each kernel five full warmups per process,
 alternates runtime order, and checks integer results exactly and double results
 within a tight tolerance. It requires SQGI's int64/double configuration. Omit
 `--cpu` when Linux `taskset` is unavailable. `--output results.json` saves metadata,
@@ -65,7 +65,9 @@ raw output and samples. Use `--kernel-set classic` for the original 76 and 16 ex
 `--kernel-set scalar` for two [scalar math workloads](../../benchmarks/README.md#scalar-math),
 `--kernel-set updates` for two [method updates](../../benchmarks/README.md#method-updates),
 `--kernel-set buffers` for two [private buffer workloads](../../benchmarks/README.md#private-buffers),
-or `--kernel-set handoffs` for two [object handoffs](../../benchmarks/README.md#object-handoffs).
+`--kernel-set handoffs` for two [object handoffs](../../benchmarks/README.md#object-handoffs),
+or `--kernel-set temporaries` for two [numeric workloads](../../benchmarks/README.md#numeric-temporaries).
+Use `--kernel-set handoffs126` to replay the 126 cases through the object handoffs.
 Use `--kernel-set buffers124` to run the 124 cases through the private buffers.
 Use `--kernel-set updates122` to reproduce the 122-case suite before the buffers were added.
 `--kernel-set prior`, `--kernel-set records104`, `--kernel-set indexed106`, `--kernel-set trees108`, `--kernel-set graphs110`, `--kernel-set pools112`, `--kernel-set keys114`, `--kernel-set cycles116`, `--kernel-set ranges118` and `--kernel-set scalar120` repeat the earlier 102, 104, 106, 108, 110, 112, 114, 116, 118 and 120 kernels respectively.

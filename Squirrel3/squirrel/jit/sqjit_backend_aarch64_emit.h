@@ -67,8 +67,12 @@ bool sqjit_a64_emit_scvtf_float_x(SQJitA64Buffer *buf, unsigned sd, unsigned rn)
 bool sqjit_a64_emit_fop_float(SQJitA64Buffer *buf, SQOpcode op, unsigned rd, unsigned rn, unsigned rm);
 bool sqjit_a64_emit_fneg_float(SQJitA64Buffer *buf, unsigned rd, unsigned rn);
 bool sqjit_a64_emit_fcmp_float(SQJitA64Buffer *buf, unsigned rn, unsigned rm);
-// Compare two guarded floats in D0 and D1 as SQVM::ObjCmp. Clobbers X9 and X10.
-bool sqjit_a64_emit_float_compare(SQJitA64Buffer *buf, CmpOP op, unsigned *false_cond);
+// A single instruction for +0.0 or an exactly encodable double. Otherwise
+// leave the buffer unchanged so the caller can load the full bit pattern.
+bool sqjit_a64_emit_fmov_imm(SQJitA64Buffer *buf, unsigned rd, uint64_t bits);
+// Compare two guarded floats as SQVM::ObjCmp. Clobbers X9 and X10.
+bool sqjit_a64_emit_float_compare(SQJitA64Buffer *buf, CmpOP op, unsigned *false_cond,
+                                  unsigned left = 0, unsigned right = 1);
 bool sqjit_a64_emit_cmp_reg(SQJitA64Buffer *buf, unsigned rn, unsigned rm);
 bool sqjit_a64_emit_cmp_imm(SQJitA64Buffer *buf, unsigned rn, SQInteger imm);
 bool sqjit_a64_emit_cset(SQJitA64Buffer *buf, unsigned rd, unsigned cond);

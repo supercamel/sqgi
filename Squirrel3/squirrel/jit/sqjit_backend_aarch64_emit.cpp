@@ -323,9 +323,22 @@ bool sqjit_a64_emit_fcmp_float(SQJitA64Buffer *buf, unsigned rn, unsigned rm)
     return sqjit_a64_emit_u32(buf, 0x1E602000u | (rm << 16) | (rn << 5));
 }
 
-bool sqjit_a64_emit_float_compare(SQJitA64Buffer *buf, CmpOP op, unsigned *false_cond)
+bool sqjit_a64_emit_fmov_imm(SQJitA64Buffer *buf, unsigned rd, uint64_t bits)
 {
-    if(!false_cond) return false;
+    if(rd >= 32) return false;
+    if(!bits) return sqjit_a64_emit_u32(buf, 0x9e6703e0u | rd); // fmov Dd, xzr
+    // VFPExpandImm encodes one sign bit, exponents -3 through 4 and
+    // the top four fraction bits. Preserve every bit, including -0.0.
+    unsigned exp = (bits >> 52) & 0x7ff;
+    if(exp < 0x3fc || exp > 0x403 || (bits & 0xffffffffffffULL)) return false;
+    unsigned imm = ((bits >> 56) & 0x80) | ((bits >> 48) & 0x7f);
+    return sqjit_a64_emit_u32(buf, 0x1e601000u | (imm << 13) | rd);
+}
+
+bool sqjit_a64_emit_float_compare(SQJitA64Buffer *buf, CmpOP op, unsigned *false_cond,
+                                  unsigned left, unsigned right)
+{
+    if(!false_cond || left >= 32 || right >= 32) return false;
     switch(op) {
         case CMP_L:  *false_cond = SQ_JIT_A64_PL; break;
         case CMP_GE: *false_cond = SQ_JIT_A64_MI; break;
@@ -335,13 +348,13 @@ bool sqjit_a64_emit_float_compare(SQJitA64Buffer *buf, CmpOP op, unsigned *false
     }
 
     // FCMP sets N only for ordered less-than. Unordered inputs clear N.
-    if(!sqjit_a64_emit_fcmp_float(buf, 0, 1)) return false;
+    if(!sqjit_a64_emit_fcmp_float(buf, left, right)) return false;
     if(op == CMP_L || op == CMP_GE) return true;
 
     // ObjCmp tests raw equality first. For <= and >, set Z on ordered less
     // or identical bits, distinguishing signed zeros and NaN payloads.
-    return sqjit_a64_emit_u32(buf, 0x9e660009u) && // fmov x9, d0
-        sqjit_a64_emit_u32(buf, 0x9e66002au) &&    // fmov x10, d1
+    return sqjit_a64_emit_u32(buf, 0x9e660009u | (left << 5)) &&
+        sqjit_a64_emit_u32(buf, 0x9e66000au | (right << 5)) &&
         sqjit_a64_emit_u32(buf, 0xfa4a5124u);      // ccmp x9, x10, #4, pl
 }
 

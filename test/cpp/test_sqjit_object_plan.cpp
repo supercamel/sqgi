@@ -88,6 +88,16 @@ int main()
                     value = 0
                     constructor(v) { this.value = v }
                     function fetch(items, k) { return this.value + items[k].value }
+                    function publish(items, k) { items[k] = this }
+                    function subtotal(width) {
+                        local sum = this.value, prev = ArenaCell(3)
+                        for (local k=0; k<width; ++k) {
+                            local next = ArenaCell(k)
+                            sum += prev.value
+                            prev = next
+                        }
+                        return sum + prev.value
+                    }
                 }
                 // Lock the class before compiling the root directly.
                 ArenaCell(0)
@@ -95,6 +105,19 @@ int main()
                     local held = ArenaCell(17), cells = [held]
                     for (local i=0; i<n; ++i) cells[0] = ArenaCell(i+9)
                     return held.fetch(cells, key)
+                }
+                function published_cells(n, key) {
+                    local first = ArenaCell(17), items = [first, first]
+                    for (local i=0; i<n; ++i) {
+                        local current = ArenaCell(i+9)
+                        current.publish(items, i & 1)
+                    }
+                    return items[key].value * 3 + items[1-key].value
+                }
+                function scratch_cells(n, width) {
+                    local origin = ArenaCell(7), sum = 0
+                    for (local i=0; i<n; ++i) sum += origin.subtotal(width)
+                    return sum + origin.value
                 }
                 function private_buffer(n, key) {
                     local data = array(1, 11), view = data
@@ -118,7 +141,7 @@ int main()
                 }
             )sq"),"array arena definitions");
             SQJitExecutionScope execution(ctx,v);
-            for(const char *name : {"private_buffer","private_rows","private_cells","repeated_arrays"}) {
+            for(const char *name : {"private_buffer","private_rows","private_cells","published_cells","scratch_cells","repeated_arrays"}) {
                 auto *fn = closure(v,name);
                 if(!fn) { CHECK(false,"array arena closure"); continue; }
                 SQObjectPtr frame[MAX_FUNC_STACKSIZE];
@@ -170,6 +193,20 @@ int main()
                         }
                         probe(9,0,true,21+15*3);
                     }
+                } else if(std::string(name)=="published_cells") {
+                    // A nested method publishes alternating references. Both
+                    // slots must keep their own instance across backedges.
+                    probe(0,1,true,68);
+                    probe(1,0,true,44);
+                    probe(12000,0,true,12007*3+12008);
+                    probe(12000,1,true,12008*3+12007);
+                    probe(12000,2,false);
+                } else if(std::string(name)=="scratch_cells") {
+                    probe(0,600,true,7);
+                    probe(2,0,true,27);
+                    // One iteration crosses the inline boundary. Together the
+                    // objects would exceed 64 MiB without a safe loop rewind.
+                    probe(7400,600,true,7 + 7400LL * (10 + 599 * 600 / 2));
                 } else if(std::string(name)=="private_cells") {
                     probe(0,0,true,34);
                     probe(12000,0,true,12025);

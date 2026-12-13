@@ -36,6 +36,42 @@ static void *executable_copy(const SQJitA64Buffer &code)
 }
 #endif
 
+static int float_immediate_tests()
+{
+    int rc = 0;
+    SQJitA64Buffer buf = {};
+    CHECK(!sqjit_a64_emit_fmov_imm(&buf, 32, 0), "reject invalid FP register");
+    for(uint64_t bits : {0x8000000000000000ULL, 0x3ff0000000000001ULL,
+                         0x3fb0000000000000ULL, 0x4040000000000000ULL,
+                         0x7ff0000000000000ULL, 0x7ff8000000001234ULL})
+        CHECK(!sqjit_a64_emit_fmov_imm(&buf, 0, bits) && !buf.size,
+              "inexact and special values need full bit patterns");
+    CHECK(sqjit_a64_emit_fmov_imm(&buf, 2, 0) && word_at(buf,0)==0x9e6703e2u,
+          "positive zero uses XZR");
+    buf.size = 0;
+    uint64_t expected[256];
+    for(unsigned n=0; n<256; ++n) {
+        // All signed multiples of 1/16 in [1,2), scaled by 2^(-3..4).
+        uint64_t exp = 0x3fc + ((n >> 4) & 7);
+        expected[n] = (uint64_t(n >> 7) << 63) | (exp << 52) | (uint64_t(n & 15) << 48);
+        CHECK(sqjit_a64_emit_fmov_imm(&buf, 31, expected[n]) &&
+              sqjit_a64_emit_str_float(&buf, 31, 0, n*8), "encode all FP immediates");
+        CHECK(word_at(buf, n*2) == (0x1e60101fu | ((n ^ 64u) << 13)), "FP immediate bits");
+    }
+#if defined(__aarch64__) && defined(__linux__)
+    CHECK(sqjit_a64_emit_u32(&buf, 0xd65f03c0u), "end immediate stores");
+    void *mapping = executable_copy(buf);
+    CHECK(mapping != MAP_FAILED, "map immediate stores");
+    if(mapping != MAP_FAILED) {
+        uint64_t out[256] = {};
+        ((void(*)(uint64_t *))mapping)(out);
+        CHECK(!memcmp(expected, out, sizeof(out)), "native immediates are bit exact");
+        munmap(mapping, sizeof(buf.bytes));
+    }
+#endif
+    return rc;
+}
+
 static int float_comparison_tests()
 {
     int rc = 0;
@@ -45,6 +81,12 @@ static int float_comparison_tests()
         "three-way comparison cannot use a single condition");
     CHECK(!sqjit_a64_emit_float_compare(&buf, CMP_L, nullptr) && buf.size == 0,
         "comparison requires a branch condition");
+    CHECK(!sqjit_a64_emit_float_compare(&buf, CMP_G, &cond, 32, 0) &&
+          !sqjit_a64_emit_float_compare(&buf, CMP_G, &cond, 0, 32) && !buf.size,
+          "reject invalid floating-point operands");
+    CHECK(sqjit_a64_emit_float_compare(&buf, CMP_LE, &cond, 30, 17) &&
+          word_at(buf,0)==0x1e7123c0u && word_at(buf,1)==0x9e6603c9u &&
+          word_at(buf,2)==0x9e66022au, "compare and bit test use the same source registers");
     for(CmpOP op : {CMP_L, CMP_GE, CMP_LE, CMP_G}) {
         buf.size = 0;
         CHECK(sqjit_a64_emit_float_compare(&buf, op, &cond), "emit float comparison");
@@ -500,6 +542,7 @@ int main(void)
     CHECK(sqjit_a64_local_disp(3) == 3 * (SQInteger)sizeof(SQInteger),
         "local displacement");
 
+    rc |= float_immediate_tests();
     rc |= float_comparison_tests();
     rc |= bitwise_tests();
     rc |= forwarding_encoding_tests();

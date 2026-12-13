@@ -80,6 +80,105 @@ struct SQJitArenaPlan {
         std::vector<SQInteger> tbl_site_at; // per-ip tbl site id or -1
     };
 
+    static bool handle(AKind k) { return k == AK_OBJ || k == AK_ARR || k == AK_TBL; }
+
+    void callees(const AType &fn, std::vector<SQInteger> &pending) const
+    {
+        switch(fn.kind) {
+        case AK_PREP_CTOR:
+            if(classes[fn.ref_id].ctor_unit >= 0) pending.push_back(classes[fn.ref_id].ctor_unit);
+            break;
+        case AK_PREP_METHOD:
+            for(size_t k = 0; k < classes.size(); ++k)
+                if(fn.mask & (1u << k)) pending.push_back(classes[k].method_unit.at(fn.str_lit));
+            break;
+        case AK_PREP_BASE: case AK_PREP_FREE: pending.push_back(fn.ref_id); break;
+        default: break;
+        }
+    }
+
+    // Examine the loop's transitive callees, excluding setup-only constructors.
+    // A store through any alias counts as publication, even when the destination
+    // may itself be local. This makes the cheap rewind deliberately conservative.
+    SQInteger object_lifetime_header(bool &escapes, std::vector<SQInteger> *roots) const
+    {
+        if(classes.empty() || (!tbl_val_types.empty() && record_fields.empty())) return -1;
+        const auto &root = units[0];
+        SQInteger head = -1;
+        for(SQInteger ip = 0; ip < root.proto->_ninstructions; ++ip) {
+            auto edge = root.analysis.facts[ip].target;
+            if(edge >= 0 && edge <= ip) {
+                if(head >= 0) return -1;
+                head = edge;
+            }
+        }
+        if(head < 0 || root.state[head].empty() || !root.analysis.leaders[head]) return -1;
+        // Save a rewind mark only on the unique fallthrough from the prefix.
+        for(SQInteger ip = 0; ip < head; ++ip)
+            if(root.analysis.facts[ip].target >= 0 || !root.analysis.facts[ip].fallthrough) return -1;
+        bool creates = false;
+        escapes = false;
+        std::vector<bool> seen(units.size());
+        std::vector<SQInteger> pending(1,0);
+        while(!pending.empty()) {
+            auto id = pending.back();
+            pending.pop_back();
+            if(seen[id]) continue;
+            seen[id] = true;
+            auto &u = units[id];
+            for(SQInteger ip = id ? 0 : head; ip < u.proto->_ninstructions; ++ip) {
+                auto &st = u.state[ip];
+                if(st.empty()) continue;
+                const auto &i = u.proto->_instructions[ip];
+                if(i.op == _OP_NEWOBJ && i._arg3 == NOT_TABLE) creates = true;
+                if(i.op == _OP_SET || i.op == _OP_NEWSLOT) escapes |= handle(st[i._arg3].kind);
+                if(i.op == _OP_APPENDARRAY && i._arg2 == AAT_STACK) escapes |= handle(st[i._arg1].kind);
+                if(i.op != _OP_CALL && i.op != _OP_TAILCALL) continue;
+                const auto &fn = st[i._arg1];
+                if(fn.kind == AK_PREP_CTOR) creates = true;
+                if(fn.kind == AK_PREP_ARRAY_CTOR || fn.kind == AK_PREP_ARR) escapes = true;
+                callees(fn,pending);
+            }
+        }
+        if(!creates) return -1;
+        for(SQInteger r = 0; r < root.proto->_stacksize; ++r) {
+            if(!root.analysis.live_in[head].test(r)) continue;
+            auto kind = root.state[head][r].kind;
+            if(kind == AK_TBL || kind == AK_CONFLICT || kind == AK_UNSET) return -1;
+            if(kind == AK_OBJ) {
+                if(roots) roots->push_back(r);
+                if(root.analysis.loop_written[head].test(r)) escapes = true;
+            }
+        }
+        return head;
+    }
+
+    // A field key is resolved to a displacement at compile time. It needs
+    // no runtime slot if that access is its only use in this basic block.
+    static bool field_key(const ArenaUnit &u, SQInteger ip, SQInteger slot) {
+        for(SQInteger n=ip+1; n<u.proto->_ninstructions && n<=ip+24; ++n) {
+            if(u.analysis.leaders[n] || u.state[n].empty()) break;
+            const auto &f = u.analysis.facts[n];
+            if(f.reads.test(slot)) {
+                if(n+1 >= u.proto->_ninstructions) return false;
+                const auto &use = u.proto->_instructions[n];
+                if(use.op == _OP_COMPARITH)
+                    return use._arg2 == slot && u.state[n][(uint32_t)use._arg1>>16].kind == AK_OBJ &&
+                        (f.kills.test(slot) || !u.analysis.live_in[n+1].test(slot));
+                if(use.op == _OP_PREPCALL)
+                    return use._arg1 == slot && use._arg2 != slot &&
+                        (f.kills.test(slot) || !u.analysis.live_in[n+1].test(slot));
+                return (use.op == _OP_GET || use.op == _OP_SET) &&
+                    use._arg2 == slot && use._arg1 != slot &&
+                    (use.op != _OP_SET || use._arg3 != slot) &&
+                    u.state[n][use._arg1].kind == AK_OBJ &&
+                    (f.kills.test(slot) || !u.analysis.live_in[n+1].test(slot));
+            }
+            if(f.writes.test(slot)) break;
+        }
+        return false;
+    }
+
     std::vector<ClassInfo> classes;
     std::vector<ArenaUnit> units;
 
