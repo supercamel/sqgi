@@ -25,6 +25,8 @@ public:
 #if SQJIT_HAS_X64_NATIVE
     // A shadow-owner miss can lazily install a version using canonical slots.
     std::unique_ptr<SQJitCode> checked_slots;
+#endif
+#if SQJIT_HAS_X64_NATIVE || SQJIT_HAS_EXTERNAL_NATIVE
     // A specialised loop can inline calls the whole-frame tier cannot.
     bool prefer_loop_entry = false;
 #endif

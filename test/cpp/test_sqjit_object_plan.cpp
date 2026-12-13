@@ -178,6 +178,81 @@ int main()
                     for (local i=0; i<n; ++i) rows[i] = [i, i+3]
                     return rows[k][1]
                 }
+                function descend_left(state, depth, index) {
+                    state[0] = state[0] + 1
+                    if (depth <= 0) return state[index]
+                    local before = state[0]
+                    return before + descend_right(state, depth-1, index)
+                }
+                function descend_right(state, depth, index) {
+                    state[0] = state[0] + 2
+                    if (depth <= 0) return state[index]
+                    local before = state[0]
+                    return before - descend_left(state, depth-1, index)
+                }
+                function descend_start(state, depth, index) {
+                    return depth + descend_left(state, depth, index)
+                }
+                function private_descent(n, key) {
+                    local state = [0, 20], alias = state
+                    local value = descend_start(state, n, key)
+                    return alias[0]*100 + value
+                }
+                function split_count(n, weight) {
+                    if (n <= 0) return weight
+                    return split_count(n-1, weight+1) + split_count(n-1, weight-1)
+                }
+                function tail_steps(n, value) {
+                    if (n <= 0) return value
+                    return tail_steps(n-1, value+2)
+                }
+                function weighted_depth(depth, seed) {
+                    if (depth <= 0) return seed
+                    local part = seed + depth * 0.5
+                    return part + weighted_depth(depth-1, seed + 0.5)
+                }
+                function depth_score(n, key) {
+                    return (weighted_depth(n, key * 0.5) * 2.0).tointeger()
+                }
+                function private_stages(n, key) {
+                    local make = function(bias) {
+                        local state = bias
+                        return function(x) { state = state + x; return state + bias }
+                    }
+                    local stages = [make(1), make(3)]
+                    local total = 0
+                    for (local i=0; i<n; ++i) {
+                        if (i == 1) stages[key] = make(5)
+                        local v = i
+                        foreach (stage in stages) v = stage(v)
+                        total += v
+                    }
+                    return total
+                }
+                function private_fold(n, key) {
+                    local values = [n, n, n]
+                    local keep = function(i,x) { return i < x }
+                    local twice = function(x) { x = x + 2; return x * 2 }
+                    local append = function(a,b) { return a * 10 + b }
+                    local filtered = values.filter(keep)
+                    local mapped = filtered.map(twice)
+                    local s = mapped.reduce(append,1)
+                    return s + values[0] + key
+                }
+                function private_bytes(choice, index) {
+                    local values = ["", "a", "ab\x00c", "old", "\xc3\x96", "longer", "x", "bb"]
+                    local alias = values
+                    alias[3] = (choice & 1) ? "\xff" : "zz"
+                    local text = values[choice & 7]
+                    return text[index] + text.len()*513
+                }
+                function record_label(choice, index) {
+                    local name = "code", row = {}
+                    row[name] <- name
+                    if (choice) row[name] = "ok"
+                    if (name in row) return row[name][index] + name.len()*1000
+                    return -1
+                }
                 function repeated_arrays(n, k) {
                     local sum = 0
                     for (local i=0; i<n; ++i) {
@@ -342,7 +417,9 @@ int main()
             }
             for(const char *name : {"private_buffer","private_rows","private_cells","published_cells",
                                     "scratch_cells","repeated_arrays","private_counters","private_record",
-                                    "record_chain","record_buffers","short_select"}) {
+                                    "record_chain","record_buffers","short_select","private_bytes","record_label",
+                                    "private_descent","split_count","depth_score","tail_steps",
+                                    "private_stages","private_fold"}) {
                 auto *fn = closure(v,name);
                 if(!fn) { CHECK(false,"private arena closure"); continue; }
                 SQObjectPtr frame[MAX_FUNC_STACKSIZE];
@@ -364,7 +441,86 @@ int main()
                           sq_type(frame[2])==OT_INTEGER && _integer(frame[2])==key &&
                           sq_type(frame[3])==OT_NULL,"guard and success preserve caller slots");
                 };
-                if(std::string(name)=="private_record") {
+                if(std::string(name)=="private_descent") {
+                    probe(0,0,true,101);
+                    probe(1,1,true,322);
+                    probe(2,0,true,402);
+                    probe(5,2,false); // Fail inside a callee after private writes.
+                    probe(4096,0,false); // Exhaust the private frame area.
+                    probe(1,0,true,305);
+                    auto *root = _table(v->_roottable);
+                    SQObjectPtr field=SQString::Create(v->_sharedstate,"descend_right"), saved;
+                    CHECK(root->Get(field,saved) && root->Set(field,SQObjectPtr(fn)),
+                          "replace an indirect recursive target");
+                    probe(1,0,false);
+                    CHECK(root->Set(field,saved),"restore recursive target");
+                    probe(1,0,true,305);
+                } else if(std::string(name)=="split_count") {
+                    for(int n=0; n<=9; ++n) probe(n,-7,true,-7*(1<<n));
+                    probe(4096,1,false);
+                    probe(5,3,true,96);
+                } else if(std::string(name)=="tail_steps") {
+                    probe(0,8,true,8);
+                    probe(50000,-3,true,99997); // Reuse a single private call frame.
+                } else if(std::string(name)=="depth_score") {
+                    for(int n=0; n<=12; ++n) probe(n,7,true,(n+1)*(n+7));
+                    probe(4096,3,false);
+                    probe(3,-9,true,-24);
+                } else if(std::string(name)=="private_stages") {
+                    probe(1,2,true,8); // No replacement yet.
+                    probe(2,2,false);
+                    probe(3,-1,false);
+                    for(int k=0; k<=1; ++k) {
+                        SQInteger bias[2]={1,3}, state[2]={1,3}, total=0;
+                        for(int i=0; i<20; ++i) {
+                            if(i==1) bias[k]=state[k]=5;
+                            SQInteger value=i;
+                            for(int j=0; j<2; ++j) {
+                                state[j]+=value;
+                                value=state[j]+bias[j];
+                            }
+                            total+=value;
+                            probe(i+1,k,true,total);
+                        }
+                    }
+                } else if(std::string(name)=="private_fold") {
+                    probe(0,5,true,6); // No elements pass, retain the seed.
+                    probe(2,1,true,191);
+                    auto *delegate = _table(v->_sharedstate->_array_default_delegate);
+                    for(const char *method : {"filter", "map", "reduce"}) {
+                        SQObjectPtr field=SQString::Create(v->_sharedstate,method), saved;
+                        CHECK(delegate->Get(field,saved) && delegate->Set(field,SQObjectPtr(fn)),
+                              "replace fused array method");
+                        probe(3,0,false);
+                        CHECK(delegate->Set(field,saved),"restore fused array method");
+                        if(sq_type(saved)==OT_NATIVECLOSURE) {
+                            auto *native=_nativeclosure(saved);
+                            const auto arity=native->_nparamscheck;
+                            native->_nparamscheck=0;
+                            probe(3,0,false);
+                            native->_nparamscheck=arity;
+                        }
+                        probe(3,0,true,2113);
+                    }
+                } else if(std::string(name)=="private_bytes") {
+                    const std::string strings[]={"", "a", std::string("ab\0c",4), "\xff",
+                                                 "\xc3\x96", "longer", "x", "bb"};
+                    for(SQInteger n=0; n<8; ++n) {
+                        const auto &text = strings[n];
+                        const auto size = (SQInteger)text.size();
+                        for(SQInteger key=-2; key<=size+1; ++key) {
+                            bool hit = key>=0 && key<size;
+                            probe(n,key,hit,hit ? size*513+(unsigned char)text[key] : 0);
+                        }
+                    }
+                    probe(3,0,true,768); // Valid after repeated bounds failures.
+                } else if(std::string(name)=="record_label") {
+                    // A field key can itself be the stored value and remain live.
+                    probe(0,3,true,4101);
+                    probe(1,1,true,4107);
+                    probe(1,2,false);
+                    probe(0,0,true,4099);
+                } else if(std::string(name)=="private_record") {
                     probe(7,1,true,19);
                     probe(7,0,false); // A former occupant of this address had opt.
                     probe(7,2,false); // SET cannot create a missing field.

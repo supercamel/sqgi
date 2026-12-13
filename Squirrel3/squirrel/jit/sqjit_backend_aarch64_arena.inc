@@ -2,6 +2,7 @@
 // No operation in a compiled body can call the VM or mutate a user object,
 // so on failure it is safe to discard all scratch and replay from the start.
 #include "sqjit_scalar_inline.h"
+#include "sqjit_leaf.h"
 #include "sqjit_numeric_ops.h"
 #include "sqjit_object_inline.h"
 #include <algorithm>
@@ -16,6 +17,7 @@ extern bool sq_nativeclosure_is_array_append(SQNativeClosure *);
 extern bool sq_nativeclosure_is_array_pop(SQNativeClosure *);
 extern bool sq_nativeclosure_is_array_sort(SQNativeClosure *);
 extern SQFUNCTION sq_std_string_split_fn();
+#include "sqjit_array_reduce.inc"
 
 namespace {
 #include "sqjit_arena_runtime.inc"
@@ -97,6 +99,7 @@ struct A64ArenaArtifact {
     SQObjectType parameters[8], result;
     SQObjectPtr arrayConstructor;
     SQInteger delegates, fixedWords;
+    unsigned arrayStages;
     std::vector<SQJitClassBinding> classes;
     std::vector<SQJitNumericBinding> numbers;
     std::vector<SQJitScalarBinding> functions;
@@ -131,6 +134,8 @@ struct A64ArenaArtifact {
             if(fpcr != 0) return SQ_JIT_NATIVE_GUARD_FAILED;
         }
         if(!arena_delegates_match(ss, a->delegates)) return SQ_JIT_NATIVE_GUARD_FAILED;
+        if(a->arrayStages && !array_methods_match(ss, a->arrayStages))
+            return SQ_JIT_NATIVE_GUARD_FAILED;
         if(a->stringLength && !arena_length_matches(ss->_string_default_delegate, _RT_STRING))
             return SQ_JIT_NATIVE_GUARD_FAILED;
         if(a->delegates & 8) {
@@ -198,7 +203,12 @@ struct A64ArenaCompiler : SQJitArenaPlan<A64ArenaOptions> {
     int savedFP = 0;
     int slotBase = 0;
     int offset(int k) const { return (slotBase+k)*8; }
-    uint64_t active = 1;
+    uint64_t active = 1, recursive = 0;
+    struct CallSite { SQInteger offset; int target; bool tail; };
+    std::vector<CallSite> calls;
+    // Internal calls use only scratch registers for incoming raw payloads.
+    // X9 computes the next frame address. X28 bounds the entire frame.
+    const int argument[8] = {0, 1, 2, 3, 10, 11, 16, 17};
     int budget = 2048;
     SQInteger rewindHeader = -1;
     int fixedWords = 0;
@@ -209,11 +219,12 @@ struct A64ArenaCompiler : SQJitArenaPlan<A64ArenaOptions> {
         str(10, 20, tag(k));
     }
     bool nested = false;
+    unsigned arrayStages = 0;
+    SQInteger reductionStart = -1;
     int cachedArray = -1;
 
-    static bool liveAcrossMath(const ArenaUnit &u, int ip, int k) {
-        // The new result is assigned after the call. Argument slots whose
-        // last use was the call are already in D0/D1.
+    static bool liveAcrossCall(const ArenaUnit &u, int ip, int k) {
+        // The result is assigned after the call, replacing the old slot.
         return ip+1 < u.proto->_ninstructions && !u.analysis.facts[ip].writes.test(k) &&
                u.analysis.live_in[ip+1].test(k);
     }
@@ -234,7 +245,7 @@ struct A64ArenaCompiler : SQJitArenaPlan<A64ArenaOptions> {
                 i._arg3 != SQ_NATIVE_MATH_SQRT && i._arg3 != SQ_NATIVE_MATH_FABS;
             calls |= external;
             for(int k : order) {
-                if(external && liveAcrossMath(u, ip, k)) ++across[k];
+                if(external && liveAcrossCall(u, ip, k)) ++across[k];
                 if(f.reads.test(k) || f.writes.test(k)) ++visits[k];
                 if(f.reads.test(k)) {
                     // The VM reuses temporary slots for different types.
@@ -251,7 +262,7 @@ struct A64ArenaCompiler : SQJitArenaPlan<A64ArenaOptions> {
         regs.assign(order.size(), -1);
         fpRegs.assign(order.size(), -1);
         const int pool[] = {21,22,23,24,25,26,27,28,4,5,6,7,8,12,13,14,15};
-        uint32_t occupied = 0, occupiedFP = 0;
+        uint32_t occupied = recursive ? 1u << 28 : 0, occupiedFP = 0;
         for(auto &v : ancestors) {
             if(v.reg >= 0) occupied |= 1u << v.reg;
             if(v.fp >= 0) occupiedFP |= 1u << v.fp;
@@ -323,32 +334,34 @@ struct A64ArenaCompiler : SQJitArenaPlan<A64ArenaOptions> {
     void guard(int cond) {
         failures.push_back({jump(cond),-1,(unsigned char)cond,true});
     }
+    enum class CallKind { Storage, Math, Internal };
+    void preserve(const ArenaUnit &u, int ip, CallKind kind, bool store) {
+        // The registers pinned by inline callers are live as well. External
+        // helpers obey AAPCS64, internal calls can reuse the entire pool.
+        auto transfer = [&](const Live &v) {
+            if(v.fp >= 0) {
+                if(v.fp >= 8 && v.fp < 16) return; // Only assigned in the root.
+                if(store) ok &= sqjit_a64_emit_str_float(&code, v.fp, 20, v.offset);
+                else ok &= sqjit_a64_emit_ldr_float(&code, v.fp, 20, v.offset);
+            } else if(v.reg >= 0 && (kind == CallKind::Internal || v.reg < 19)) {
+                if(store) str(v.reg, 20, v.offset);
+                else ldr(v.reg, 20, v.offset);
+            }
+        };
+        for(const auto &v : ancestors) transfer(v);
+        for(size_t k = 0; k < regs.size(); ++k)
+            if(u.analysis.live_in[ip].test(k) && (kind == CallKind::Storage || liveAcrossCall(u, ip, k)))
+                transfer({regs[k], fpRegs[k], offset(k)});
+    }
     void call(const void *fn, const ArenaUnit &u, int ip, bool math = false) {
         cachedArray = -1;
-        // A helper can occur inside several inlined calls. Preserve live
-        // registers in each caller, including the cold edge of append.
-        auto save = [&](bool store) {
-            auto transfer = [&](const Live &v) {
-                if(v.fp >= 0) {
-                    if(v.fp >= 8 && v.fp < 16) return;
-                    if(store) ok &= sqjit_a64_emit_str_float(&code, v.fp, 20, v.offset);
-                    else ok &= sqjit_a64_emit_ldr_float(&code, v.fp, 20, v.offset);
-                } else if(v.reg >= 0 && v.reg < 19) {
-                    if(store) str(v.reg, 20, v.offset);
-                    else ldr(v.reg, 20, v.offset);
-                }
-            };
-            for(const auto &v : ancestors) transfer(v);
-            for(size_t k = 0; k < regs.size(); ++k)
-                if(u.analysis.live_in[ip].test(k) && (!math || liveAcrossMath(u, ip, k)))
-                    transfer({regs[k], fpRegs[k], offset(k)});
-        };
-        save(true);
+        const auto kind = math ? CallKind::Math : CallKind::Storage;
+        preserve(u, ip, kind, true);
         if(!math) mov(0, 19);
         imm(16, (SQInteger)(intptr_t)fn);
         ok &= sqjit_a64_emit_blr_x16(&code);
         if(!math) { zero(0); guard(SQ_JIT_A64_EQ); }
-        save(false);
+        preserve(u, ip, kind, false);
     }
     // Return the address in X0. Object headers hold the class number,
     // record headers hold a bitmap of initialized fields.
@@ -533,6 +546,8 @@ struct A64ArenaCompiler : SQJitArenaPlan<A64ArenaOptions> {
         return ok;
     }
     bool emit(const ArenaUnit &u, int ip);
+    int planCalls();
+    bool emitCallees();
     bool body(const ArenaUnit &u);
     bool expand(const ArenaUnit &u, int ip, int uid, bool ctor = false);
     bool invoke(const ArenaUnit &u, int ip);
@@ -543,19 +558,101 @@ struct A64ArenaCompiler : SQJitArenaPlan<A64ArenaOptions> {
         branch(-2);
     }
     bool build(SQFunctionProto *p, SQObjectPtr *stack, SQClosure *cl, SQJitNative *native,
-               SQJitCompileAttempt &analysis, SQFunctionProto *original = nullptr);
+               SQJitCompileAttempt &analysis, SQFunctionProto *original = nullptr, bool scalarCalls = false);
 };
 
-// Expand only closed, acyclic method trees. Caller and callee slots use
-// distinct spill ranges. Caller values live at the call pin their registers.
+// The planner caps the graph at 48 units. Compute reachability once so
+// each member of a cycle gets one body, even with several incoming edges.
+int A64ArenaCompiler::planCalls()
+{
+    if(units.size() == 1) return 0;
+    std::vector<uint64_t> reach(units.size());
+    std::vector<SQInteger> targets;
+    int words = 0;
+    for(size_t n = 0; n < units.size(); ++n) {
+        const auto &u = units[n];
+        // Each acyclic inline path uses a unit at most once, plus one
+        // scratch word per unit for a constructor or the return address.
+        words += u.proto->_stacksize + 1;
+        targets.clear();
+        for(int ip = 0; ip < u.proto->_ninstructions; ++ip) {
+            const auto &i = u.proto->_instructions[ip];
+            if(!u.state[ip].empty() && (i.op == _OP_CALL || i.op == _OP_TAILCALL))
+                callees(u.state[ip][i._arg1], targets);
+        }
+        for(auto target : targets) reach[n] |= 1ull << target;
+    }
+    for(size_t k = 0; k < units.size(); ++k)
+        for(auto &mask : reach)
+            if(mask & (1ull << k)) mask |= reach[k];
+    for(size_t k = 0; k < units.size(); ++k)
+        recursive |= reach[k] & (1ull << k);
+    return recursive ? words : 0;
+}
+
+bool A64ArenaCompiler::emitCallees()
+{
+    if(!recursive) return true;
+    struct Label { SQInteger entry, resume; };
+    std::vector<Label> labels(units.size());
+    // BL only changes LR. The physical SP stays at the root so a guard at
+    // any depth can discard all private frames via the same failure exit.
+    slotBase = 1;
+    repeated = true;
+    for(size_t k = 0; k < units.size(); ++k) {
+        active = 1ull << k;
+        if(!(recursive & active)) continue;
+        const auto &u = units[k];
+        if(u.kind == U_CTOR || u.proto->_nparameters > 8) return false;
+        allocate(u);
+        labels[k].entry = code.size;
+        str(30, 20, 0);
+        labels[k].resume = code.size;
+        for(int n = 0; n < u.proto->_nparameters; ++n)
+            if(u.analysis.live_in[0].test(n)) put(n, argument[n]);
+        if(!body(u)) return false;
+        ldr(30, 20, 0);
+        word(0xd65f03c0u); // ret
+    }
+    for(const auto &site : calls) {
+        const auto &label = labels[site.target];
+        if(site.tail) ok &= sqjit_a64_patch_branch(&code, site.offset, label.resume, false, 0);
+        else ok &= sqjit_a64_patch_call(&code, site.offset, label.entry);
+    }
+    return ok;
+}
+
+// Inline acyclic calls with distinct spill ranges and pinned caller slots.
 bool A64ArenaCompiler::expand(const ArenaUnit &u, int ip, int uid, bool ctor)
 {
-    if(uid < 0 || (size_t)uid >= units.size() || (active & (1ull << uid))) return false;
+    if(uid < 0 || (size_t)uid >= units.size()) return false;
     const auto &callee = units[uid];
     const auto &i = u.proto->_instructions[ip];
     const int base = i._arg2, extent = u.proto->_stacksize;
     if(callee.proto->_nparameters != i._arg3 ||
        slotBase + extent + 1 + callee.proto->_stacksize >= 512) return false;
+    if(recursive & (1ull << uid)) {
+        if(ctor || i._arg3 > 8) return false;
+        // A tail call from the outermost unit of a private frame can
+        // reuse its space and the already saved return address.
+        const bool tail = slotBase == 1 && i.op == _OP_TAILCALL;
+        const int bytes = offset(extent);
+        if(!tail) {
+            ok &= sqjit_a64_emit_add_imm(&code, 9, 20, bytes);
+            cmp(9, 28);
+            guard(SQ_JIT_A64_HI);
+            preserve(u, ip, CallKind::Internal, true);
+        }
+        for(int k = 0; k < i._arg3; ++k)
+            if(callee.analysis.live_in[0].test(k)) mov(argument[k], get(base+k, argument[k]));
+        if(!tail) mov(20, 9);
+        calls.push_back({jump(-1), uid, tail});
+        if(tail) return ok;
+        ok &= sqjit_a64_emit_sub_imm(&code, 20, 20, bytes);
+        preserve(u, ip, CallKind::Internal, false);
+        return ok;
+    }
+    if(active & (1ull << uid)) return false;
     const auto pinned = ancestors.size();
     for(int k = 0; k < extent; ++k)
         if(u.analysis.live_in[ip].test(k) && (regs[k] >= 0 || fpRegs[k] >= 0))
@@ -663,8 +760,9 @@ bool A64ArenaCompiler::invoke(const ArenaUnit &u, int ip)
         if(!expand(u, ip, fn.ref_id)) return false;
         break;
     case AK_PREP_STRING_LEN:
-        if(recv.kind != AK_STR_LIT) return false;
-        mov(0, get(base, 9));
+        if(recv.kind != AK_STR_LIT || recv.nullable) return false;
+        if(recv.str_lit) imm(0, recv.str_lit->_len);
+        else ldr(0, get(base, 9), offsetof(SQString, _len));
         break;
     case AK_PREP_NUM:
         if(recv.kind != AK_INT && recv.kind != AK_FLOAT) return false;
@@ -833,6 +931,21 @@ bool A64ArenaCompiler::emit(const ArenaUnit &u, int ip)
     };
     switch(op) {
     case _OP_LINE: break;
+    case SQJIT_OP_CELL_SET: {
+        // A small private array of closures has one slot per capture and
+        // element. Keep the cells in their assigned registers across updates.
+        mov(9, get(a, 9));
+        ok &= sqjit_a64_emit_cmp_imm(&code, 9, c);
+        guard(SQ_JIT_A64_HS);
+        mov(10, get(d, 10));
+        for(int n = 0; n < c; ++n) {
+            ok &= sqjit_a64_emit_cmp_imm(&code, 9, n);
+            int old = get(b+n, 11), dst = output(b+n, 11);
+            word(0x9a800000u | (old << 16) | (10 << 5) | dst); // csel dst,x10,old,eq
+            put(b+n, dst);
+        }
+        break;
+    }
     case SQJIT_OP_TOFLOAT: case SQJIT_OP_MATH:
         if(op == SQJIT_OP_TOFLOAT) toFP(0, get(a,9), st[a].kind);
         else if(!math(u, ip, sq_native_math_spec((SQNativeMathKind)c), a, b)) return false;
@@ -845,15 +958,12 @@ bool A64ArenaCompiler::emit(const ArenaUnit &u, int ip)
         for(int n = 0; n < a; ++n) put(d+n, 31);
         break;
     case _OP_DLOAD: case _OP_LOAD: {
-        // Keys and constant subscripts resolve against the prototype.
-        // The only runtime operation on merged literals is guarded len(),
-        // so carry the length through moves, field stores and branch joins.
+        // A branch or private array can select between literals of different
+        // lengths. Carry the actual string owned by the guarded prototype.
+        // A key used only for a resolved field needs no runtime value.
         auto literal = [&](int slot, const SQObjectPtr &v) {
-            if(sq_type(v) != OT_STRING) constant(slot, bits(v));
-            else if(!field_key(u, ip, slot)) {
-                if(string_length) constant(slot, _string(v)->_len);
-                else put(slot, 31);
-            }
+            if(sq_type(v) != OT_STRING || !field_key(u, ip, slot, !record_fields.empty()))
+                constant(slot, bits(v));
         };
         literal(d, u.proto->_literals[a]);
         if(op == _OP_DLOAD) literal(b, u.proto->_literals[c]);
@@ -1049,15 +1159,22 @@ bool A64ArenaCompiler::emit(const ArenaUnit &u, int ip)
             return field(u, ip, receiver, key);
         }
         if(op == _OP_GETK && st[b].kind == AK_BASE) { put(d, 31); break; }
-        if(op == _OP_GET && st[a].kind == AK_STR_LIT && st[a].str_lit) {
-            // Literal strings belong to the compiled prototype. Negative
-            // indices and out-of-range accesses replay in the interpreter.
-            if(sizeof(SQChar) != 1) return false;
-            int index = get(b, 10);
-            imm(11, st[a].str_lit->_len);
+        if(op == _OP_GET && st[a].kind == AK_STR_LIT) {
+            if(sizeof(SQChar) != 1 || st[a].nullable) return false;
+            const int index = get(b, 10);
+            const auto *literal = st[a].str_lit;
+            int text = -1;
+            if(literal) imm(11, literal->_len);
+            else {
+                text = get(a, 9);
+                ldr(11, text, offsetof(SQString, _len));
+            }
+            // Negative indices have VM wraparound semantics. An unsigned
+            // comparison sends them and out-of-bounds indices to replay.
             cmp(index, 11);
             guard(SQ_JIT_A64_HS);
-            imm(11, (SQInteger)(intptr_t)st[a].str_lit->_val);
+            if(literal) imm(11, (SQInteger)(intptr_t)literal->_val);
+            else ok &= sqjit_a64_emit_add_imm(&code, 11, text, offsetof(SQString, _val));
             word(0x38606969u | (index << 16)); // ldrb w9, [x11, index]
             put(d, 9);
             break;
@@ -1187,7 +1304,7 @@ static bool sqjit_a64_scalar_body(const SQFunctionProto *p, bool lowered = false
 {
     for(SQInteger ip = 0; ip < p->_ninstructions; ++ip) {
         switch(p->_instructions[ip].op) {
-        case SQJIT_OP_TOFLOAT: case SQJIT_OP_MATH:
+        case SQJIT_OP_CELL_SET: case SQJIT_OP_TOFLOAT: case SQJIT_OP_MATH:
             if(!lowered) return false;
             break;
         case _OP_LINE: case _OP_LOADINT: case _OP_LOADBOOL: case _OP_LOADNULLS:
@@ -1204,11 +1321,11 @@ static bool sqjit_a64_scalar_body(const SQFunctionProto *p, bool lowered = false
 }
 
 bool A64ArenaCompiler::build(SQFunctionProto *p, SQObjectPtr *stack, SQClosure *cl, SQJitNative *native,
-                             SQJitCompileAttempt &analysis, SQFunctionProto *original)
+                             SQJitCompileAttempt &analysis, SQFunctionProto *original, bool scalarCalls)
 {
     // Inlining may introduce private arrays, for example for varargs.
     // Such a body must pass the ordinary container analysis and use storage.
-    const bool scalar = sqjit_a64_scalar_body(p, original != nullptr);
+    const bool scalar = scalarCalls || sqjit_a64_scalar_body(p, original != nullptr);
     if(!Analyze(p, stack, cl, native, analysis, scalar, /*record_arrays_and_literals=*/true) ||
        (!tbl_val_types.empty() && record_fields.empty()) ||
        text_methods || text_storage ||
@@ -1216,9 +1333,23 @@ bool A64ArenaCompiler::build(SQFunctionProto *p, SQObjectPtr *stack, SQClosure *
     for(const auto &v : arr_elem_types) {
         if(v.kind == AK_ARR) nested = true;
         else if(v.kind != AK_OBJ && v.kind != AK_TBL && v.kind != AK_INT && v.kind != AK_FLOAT && v.kind != AK_BOOL &&
-                v.kind != AK_NULL && v.kind != AK_MIXED && v.kind != AK_UNSET) return false;
+                v.kind != AK_NULL && v.kind != AK_MIXED && v.kind != AK_STR_LIT && v.kind != AK_UNSET) return false;
     }
     for(auto &a : root_args) if(a.kind == AK_VIEW) return false;
+    if(arrayStages) {
+        // The fused loop begins with a length lookup on the original
+        // receiver. Only a private array with standard methods is eligible.
+        if(reductionStart < 0 || reductionStart >= p->_ninstructions ||
+           units[0].state[reductionStart].empty() || !(arr_del_flags & 2) ||
+           units[0].state[reductionStart][p->_instructions[reductionStart]._arg2].kind != AK_ARR ||
+           !array_methods_match(p->_sharedstate, arrayStages)) return false;
+    }
+    const int reserve = planCalls();
+    if(reserve >= 512 || (recursive && (optional_fields || mixed_values))) return false;
+    // A scalar caller can reach an allocating helper. Require a closed
+    // recursive graph without any storage sites before passing a null arena.
+    if(scalarCalls && (!recursive || !classes.empty() || !arr_elem_types.empty() ||
+                       !tbl_val_types.empty() || sq_type(array_constructor) != OT_NULL)) return false;
     if(!scalar) {
         find_initializers();
         bool escapes;
@@ -1232,6 +1363,7 @@ bool A64ArenaCompiler::build(SQFunctionProto *p, SQObjectPtr *stack, SQClosure *
     if(!sqjit_a64_emit_prologue(&code, frameBytes)) return false;
     for(int k = 0; k < savedFP; ++k) ok &= sqjit_a64_emit_str_float(&code, 8+k, 31, 48+k*8);
     for(int r = 23; r <= 28; ++r) str(r, 31, (r-23)*8);
+    if(recursive) ok &= sqjit_a64_emit_add_imm(&code, 28, 20, (512-reserve)*8);
     for(int k = 1; k < p->_nparameters; ++k) {
         if(mixed_values && u.state[0][k].kind == AK_MIXED) setTag(k,root_args[k].kind);
         if(regs[k] >= 0) ldr(regs[k], 20, offset(k));
@@ -1248,13 +1380,14 @@ bool A64ArenaCompiler::build(SQFunctionProto *p, SQObjectPtr *stack, SQClosure *
     restore(0);
     bind(success, -1);
     restore(1);
-    if(!ok) return false;
+    if(!ok || !emitCallees()) return false;
     for(auto &b : failures)
         if(!sqjit_a64_patch_branch(&code, b.patch_offset, fail, true, b.cond)) return false;
 
     std::unique_ptr<A64ArenaArtifact> a(new A64ArenaArtifact);
     if(!a->body.Install(code.bytes, code.size)) return false;
     a->delegates = arr_del_flags;
+    a->arrayStages = arrayStages;
     a->fixedWords = fixedWords;
     a->scalar = scalar;
     a->records = !record_fields.empty();
@@ -1348,6 +1481,19 @@ static bool sqjit_a64_try_arena(SQFunctionProto *p, SQObjectPtr *stack, SQClosur
     const auto kind = sqjit_a64_private_kind(p, stack);
     if(kind == A64PrivateKind::None) return false;
     A64ArenaCompiler compiler;
+    if(kind == A64PrivateKind::Container && p->_nfunctions && !p->_noutervalues &&
+       !p->_bgenerator && !p->_varparams && !p->_ndefaultparams &&
+       p->_nparameters >= 1 && p->_nparameters <= p->_stacksize) {
+        SQObjectPtr lowered;
+        std::vector<SQInteger> writes;
+        if(lower_array_reduce(p, stack, lowered, compiler.arrayStages, writes)) {
+            compiler.reductionStart = writes.front();
+            return compiler.build(_funcproto(lowered), stack, cl, native, analysis, p);
+        }
+        if(sqjit_lower_local_closures(p, stack, cl, compiler.func_bindings, writes, lowered, true))
+            return compiler.build(_funcproto(lowered), stack, cl, native, analysis, p);
+        return false;
+    }
     if(kind == A64PrivateKind::Container || kind == A64PrivateKind::Predicate)
         return compiler.build(p, stack, cl, native, analysis);
 
@@ -1360,8 +1506,9 @@ static bool sqjit_a64_try_arena(SQFunctionProto *p, SQObjectPtr *stack, SQClosur
     SQJitScalarInlinePlan helpers;
     std::vector<SQInteger> writes;
     if(helpers.Build(p, stack, cl, true)) {
-        if(helpers.param_closure.param >= 0 || helpers.has_self_calls)
-            return false;
+        if(helpers.param_closure.param >= 0) return false;
+        if(helpers.has_self_calls)
+            return compiler.build(p, stack, cl, native, analysis, nullptr, true);
         compiler.num_bindings = std::move(helpers.numeric_bindings);
         compiler.func_bindings = std::move(helpers.bindings);
         writes = std::move(helpers.temporary_writes);
@@ -1370,6 +1517,6 @@ static bool sqjit_a64_try_arena(SQFunctionProto *p, SQObjectPtr *stack, SQClosur
     SQObjectPtr cells;
     if(sqjit_lower_local_closures(p, stack, cl, compiler.func_bindings, writes, cells))
         p = _funcproto(cells);
-    if(p == original) return false;
+    if(p == original) return compiler.build(p, stack, cl, native, analysis, nullptr, true);
     return compiler.build(p, stack, cl, native, analysis, original);
 }

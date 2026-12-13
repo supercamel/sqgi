@@ -469,6 +469,14 @@ int main(void)
         "conditional branch encoding");
     CHECK(!sqjit_a64_patch_branch(&branch_buf, cond_patch, cond_patch + 2, true,
         SQ_JIT_A64_NE), "unaligned branch target is rejected");
+    CHECK(sqjit_a64_patch_call(&branch_buf, branch_patch, cond_patch) &&
+          word_at(branch_buf, 0) == 0x94000002u, "forward BL to a shared body");
+    CHECK(sqjit_a64_patch_call(&branch_buf, cond_patch, branch_patch) &&
+          word_at(branch_buf, 2) == 0x97fffffeu, "backward BL to a recursive body");
+    CHECK(!sqjit_a64_patch_call(&branch_buf, cond_patch, cond_patch + 2) &&
+          !sqjit_a64_patch_call(&branch_buf, cond_patch, cond_patch + (1 << 27)) &&
+          !sqjit_a64_patch_call(&branch_buf, cond_patch, cond_patch - (1 << 27) - 4) &&
+          word_at(branch_buf, 2) == 0x97fffffeu, "invalid BL leaves the site unchanged");
 
     SQJitA64Buffer bits = {};
     SQInteger bit_patch = -1;

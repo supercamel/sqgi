@@ -18,7 +18,7 @@
 #include <algorithm>
 
 extern bool sq_nativeclosure_is_base_array(SQNativeClosure *);
-#include "sqjit_backend_x64_reduce.inc"
+#include "sqjit_array_reduce.inc"
 #include "sqjit_backend_x64_affine.inc"
 
 // Inlining leaves chains of moves and branches, especially where several

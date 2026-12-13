@@ -78,6 +78,8 @@ void SQJitCode::Reset()
 {
 #if SQJIT_HAS_X64_NATIVE
     checked_slots.reset();
+#endif
+#if SQJIT_HAS_X64_NATIVE || SQJIT_HAS_EXTERNAL_NATIVE
     prefer_loop_entry = false;
 #endif
     if(dispose) dispose(owner);

@@ -89,6 +89,7 @@ bool sqjit_a64_emit_scalar_get_skip(SQJitA64Buffer *buf, SQInteger slot,
     SQInteger active_vm_address, SQInteger temp_type_offset, SQInteger *skip);
 bool sqjit_a64_patch_branch(SQJitA64Buffer *buf, SQInteger patch_offset, SQInteger target_offset,
     bool conditional, unsigned cond);
+bool sqjit_a64_patch_call(SQJitA64Buffer *buf, SQInteger patch_offset, SQInteger target_offset);
 bool sqjit_a64_record_reloc(SQJitA64Reloc *relocs, SQInteger *nrelocs, SQInteger maxrelocs,
     SQInteger patch_offset, SQInteger target_ip, bool conditional, unsigned cond);
 

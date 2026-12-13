@@ -57,7 +57,9 @@ class BenchmarkKernels(unittest.TestCase):
         thresholds = self.selection('thresholds134')
         self.assertEqual(len(thresholds), 134)
         self.assertEqual(list(thresholds), list(self.selection('links132')) + list(self.selection('thresholds')))
-        self.assertEqual(list(all_cases), list(thresholds) + list(self.selection('filters')))
+        filters = self.selection('filters136')
+        self.assertEqual(list(filters), list(thresholds) + list(self.selection('filters')))
+        self.assertEqual(list(all_cases), list(filters) + list(self.selection('calls')))
         methods = [c['trace_method'] for c in steps.values() if c['trace_method'] is not None]
         self.assertEqual(len(set(methods)), len(methods))
         self.assertEqual(list(self.selection('steps', 'brush_history')), ['brush_history'])
@@ -135,6 +137,9 @@ class BenchmarkKernels(unittest.TestCase):
     def test_filters(self):
         self.compare('filters')
 
+    def test_calls(self):
+        self.compare('calls')
+
     def test_dynamic_tree(self):
         self.compare('core', 'oo_dynamic_ast')
         self.compare('core', 'oo_expr_ast_eval')
@@ -167,7 +172,7 @@ class BenchmarkKernels(unittest.TestCase):
         backend = os.environ.get('SQGI_TEST_JIT_BACKEND')
         if backend == 'x64' or (backend == 'aarch64' and group in (
                 'core', 'extended', 'steps', 'graphs', 'links', 'thresholds', 'scalar', 'ranges',
-                'updates', 'buffers', 'handoffs', 'temporaries', 'captures', 'filters')):
+                'updates', 'buffers', 'handoffs', 'temporaries', 'captures', 'filters', 'calls')):
             modes.append(('1', '1'))
         for jit, trace in modes:
             env = dict(os.environ, SQGI_JIT=jit, SQGI_JIT_THRESHOLD='1000', SQGI_JIT_TRACE=trace)
@@ -178,14 +183,19 @@ class BenchmarkKernels(unittest.TestCase):
             self.assertEqual(list(rows), list(cases))
             for name, row in rows.items():
                 with self.subTest(jit=jit, trace=trace, kernel=name):
-                    if trace == '1' and backend == 'aarch64' and name == 'mixed_samples':
+                    if trace == '1' and backend == 'aarch64' and name in (
+                            'mixed_samples', 'csv_quoted', 'string_hash_parse', 'string_glob_match',
+                            'recursive_descent_expr', 'json_mini_parse', 'quicksort_recursive',
+                            'closure_event_bus', 'array_higher_order', 'burst_gate'):
                         self.assertIn(f"executed native array arena '{name}_kernel'", output)
+                    if trace == '1' and backend == 'aarch64' and name == 'subtree_score':
+                        self.assertIn(f"executed native object arena '{name}_kernel'", output)
                     if trace == '1' and backend == 'aarch64' and name in (
                             'undo_history', 'brush_history', 'record_shapes', 'object_member_write_fallback', 'packet_queue'):
                         self.assertIn(f"executed native record arena '{name}_kernel'", output)
                     if trace == '1' and backend == 'aarch64' and name in (
                             'fsm_dispatch', 'mandelbrot', 'window_match', 'stereo_dynamics',
-                            'ray_reflect', 'rk4_oscillator'):
+                            'ray_reflect', 'rk4_oscillator', 'recursive_tak', 'closure_pipeline'):
                         self.assertIn(f"executed native scalar arena '{name}_kernel'", output)
                         if name in ('stereo_dynamics', 'ray_reflect'):
                             self.assertIn(f"scalarized '{name}_kernel'", output)
@@ -194,6 +204,8 @@ class BenchmarkKernels(unittest.TestCase):
                         self.assertIn(f'record loop {loop} ', output)
                         self.assertIn(f"executed native loop in proto '{loop}'", output)
                         self.assertNotIn(f"backing off native loop in proto '{loop}'", output)
+                        if backend == 'aarch64':
+                            self.assertNotIn(f"executed native object arena '{loop}'", output)
                     if trace == '1' and (group in ('records', 'indexed', 'trees', 'graphs', 'links', 'thresholds', 'pools', 'ranges', 'updates') or
                                          (group == 'persistent' and name != 'persist_scene_graph')):
                         if group == 'persistent':

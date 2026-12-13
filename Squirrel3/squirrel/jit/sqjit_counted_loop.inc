@@ -43,7 +43,10 @@ struct CountedLoopHub {
             return record ? record->callbackSlots() : graph->callbackSlots();
         }
         bool preferLoopEntry() const {
-            return record ? record->linked : (graph != nullptr);
+            // The ARM whole-function emitter can keep private graphs in its
+            // arena. A linked record loop can also specialise every receiver
+            // in a method tree, avoiding repeated dynamic dispatch.
+            return record ? record->linked : (SQJIT_HAS_X64_NATIVE && graph != nullptr);
         }
         SQInteger execute(SQVM *vm, SQObjectPtr *stack, SQInteger *next, SQJitContext &ctx) {
             if(record) return record->execute(vm, stack, next, ctx);
@@ -145,9 +148,7 @@ struct CountedLoopHub {
             if(!analysis.Build(root->_instructions, root->_ninstructions, root->_stacksize)) return nullptr;
             Variant v;
             if(!buildVariant(stack, closure, analysis, v, true, ctx)) return nullptr;
-#if SQJIT_HAS_X64_NATIVE
             if(ownerCode && v.preferLoopEntry()) ownerCode->prefer_loop_entry = true;
-#endif
             variants.push_back(std::move(v));
             return &variants.back();
         } catch(const std::bad_alloc &) {
@@ -199,9 +200,7 @@ bool compile_counted_loop(SQFunctionProto *p, SQObjectPtr *stack, SQClosure *clo
         CountedLoopHub::Variant first;
         if(!hub->buildVariant(stack, closure, analysis, first, false, ctx)) return false;
         hub->callbackSlots = first.callbackSlots();
-#if SQJIT_HAS_X64_NATIVE
-        bool prefer = first.preferLoopEntry();
-#endif
+        const bool prefer = first.preferLoopEntry();
         hub->variants.push_back(std::move(first));
         // Append the hub as argument four, then tail-call the checked entry.
 #if SQJIT_HAS_X64_NATIVE
@@ -220,9 +219,7 @@ bool compile_counted_loop(SQFunctionProto *p, SQObjectPtr *stack, SQClosure *clo
 #endif
         void *entry = hub->entry.Entry();
         code.SetExternal(entry, hub.release(), [](void *x) { delete static_cast<CountedLoopHub *>(x); });
-#if SQJIT_HAS_X64_NATIVE
         code.prefer_loop_entry = prefer;
-#endif
         return true;
     } catch(const std::bad_alloc &) {
         return false;

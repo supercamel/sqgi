@@ -439,8 +439,8 @@ bool sqjit_a64_emit_scalar_get_skip(SQJitA64Buffer *buf, SQInteger slot,
         sqjit_a64_patch_test_branch(buf, owning_slot, buf->size);
 }
 
-bool sqjit_a64_patch_branch(SQJitA64Buffer *buf, SQInteger patch_offset, SQInteger target_offset,
-    bool conditional, unsigned cond)
+static bool sqjit_a64_patch_jump(SQJitA64Buffer *buf, SQInteger patch_offset, SQInteger target_offset,
+    bool conditional, unsigned cond, bool link)
 {
     SQInteger rel = target_offset - patch_offset;
     if((rel & 3) != 0) {
@@ -458,7 +458,18 @@ bool sqjit_a64_patch_branch(SQJitA64Buffer *buf, SQInteger patch_offset, SQInteg
         return false;
     }
     return sqjit_a64_patch_u32(buf, patch_offset,
-        0x14000000u | ((uint32_t)words & 0x03FFFFFFu));
+        (link ? 0x94000000u : 0x14000000u) | ((uint32_t)words & 0x03FFFFFFu));
+}
+
+bool sqjit_a64_patch_branch(SQJitA64Buffer *buf, SQInteger patch_offset, SQInteger target_offset,
+    bool conditional, unsigned cond)
+{
+    return sqjit_a64_patch_jump(buf, patch_offset, target_offset, conditional, cond, false);
+}
+
+bool sqjit_a64_patch_call(SQJitA64Buffer *buf, SQInteger patch_offset, SQInteger target_offset)
+{
+    return sqjit_a64_patch_jump(buf, patch_offset, target_offset, false, 0, true);
 }
 
 bool sqjit_a64_record_reloc(SQJitA64Reloc *relocs, SQInteger *nrelocs, SQInteger maxrelocs,

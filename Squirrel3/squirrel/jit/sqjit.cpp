@@ -221,7 +221,7 @@ void sqjit_record_side_exit(SQFunctionProto *proto, bool inlined_callee_exit)
     }
 }
 
-#if SQJIT_HAS_X64_NATIVE
+#if SQJIT_HAS_X64_NATIVE || SQJIT_HAS_EXTERNAL_NATIVE
 // Keep a successful native loop until ordinary call counts justify a
 // second compilation. A specialised final loop can follow setup loops
 // that never got hot, so it need not be the first header we encountered.
@@ -231,13 +231,22 @@ static bool defer_early_promotion(SQFunctionProto *proto, const SQJitProto &jit)
         return loop.has_succeeded && !loop.guard_fail_count && loop.exit >= 0 &&
             loop.exit < proto->_ninstructions && proto->_instructions[loop.exit].op == _OP_RETURN;
     };
+    auto preferred = [](const SQJitLoopState &loop) {
+#if SQJIT_HAS_EXTERNAL_NATIVE
+        if(loop.prefer_alternate) return loop.alternate_code.prefer_loop_entry;
+#endif
+        return loop.code.prefer_loop_entry;
+    };
     for(const auto &other : jit._other_loops)
-        if(other->code.prefer_loop_entry && terminal(*other)) return true;
+        if(preferred(*other) && terminal(*other)) return true;
     const auto &loop = jit._first_loop;
     if(!terminal(loop)) return false;
     // A successful final loop may inline an entire method tree. Replacing
     // it just to compile the setup can reintroduce calls on every trip.
-    if(loop.code.prefer_loop_entry) return true;
+    if(preferred(loop)) return true;
+#if SQJIT_HAS_EXTERNAL_NATIVE
+    return false;
+#else
     for(SQInteger ip = 0; ip < loop.header; ++ip) {
         switch(proto->_instructions[ip].op) {
         case _OP_LINE: case _OP_LOAD: case _OP_LOADINT: case _OP_LOADFLOAT: case _OP_LOADBOOL: break;
@@ -245,6 +254,7 @@ static bool defer_early_promotion(SQFunctionProto *proto, const SQJitProto &jit)
         }
     }
     return true;
+#endif
 }
 
 #endif
@@ -412,7 +422,7 @@ void sqjit_on_function_enter(SQVM *v, SQFunctionProto *proto)
     if(hotLoop) hot = !defer_early_promotion(proto, *jit);
 #else
     // Keep unrelated ARM loops on their existing warmup policy.
-    if(hotLoop) hot = sqjit_a64_arena_candidate(proto, entry_stack);
+    if(hotLoop) hot = sqjit_a64_arena_candidate(proto, entry_stack) && !defer_early_promotion(proto, *jit);
 #endif
 #endif
     if(hot && jit->_hot_count >= next_compile_hot &&

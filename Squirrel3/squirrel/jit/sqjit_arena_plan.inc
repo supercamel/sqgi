@@ -155,7 +155,7 @@ struct SQJitArenaPlan {
 
     // A field key is resolved to a displacement at compile time. It needs
     // no runtime slot if that access is its only use in this basic block.
-    static bool field_key(const ArenaUnit &u, SQInteger ip, SQInteger slot) {
+    static bool field_key(const ArenaUnit &u, SQInteger ip, SQInteger slot, bool fixed_records = false) {
         for(SQInteger n=ip+1; n<u.proto->_ninstructions && n<=ip+24; ++n) {
             if(u.analysis.leaders[n] || u.state[n].empty()) break;
             const auto &f = u.analysis.facts[n];
@@ -168,11 +168,15 @@ struct SQJitArenaPlan {
                 if(use.op == _OP_PREPCALL)
                     return use._arg1 == slot && use._arg2 != slot &&
                         (f.kills.test(slot) || !u.analysis.live_in[n+1].test(slot));
-                return (use.op == _OP_GET || use.op == _OP_SET) &&
-                    use._arg2 == slot && use._arg1 != slot &&
-                    (use.op != _OP_SET || use._arg3 != slot) &&
-                    u.state[n][use._arg1].kind == AK_OBJ &&
-                    (f.kills.test(slot) || !u.analysis.live_in[n+1].test(slot));
+                // A fixed record resolves both the offset and the presence
+                // bit at compile time. A dynamic table still needs the key.
+                const bool store = use.op == _OP_SET || use.op == _OP_NEWSLOT;
+                if(use.op != _OP_GET && use.op != _OP_EXISTS && !store) return false;
+                if(use._arg2 != slot || use._arg1 == slot || (store && use._arg3 == slot)) return false;
+                const auto receiver = u.state[n][use._arg1].kind;
+                const bool resolved = (receiver == AK_OBJ && (use.op == _OP_GET || use.op == _OP_SET)) ||
+                                      (fixed_records && receiver == AK_TBL);
+                return resolved && (f.kills.test(slot) || !u.analysis.live_in[n+1].test(slot));
             }
             if(f.writes.test(slot)) break;
         }
@@ -691,6 +695,17 @@ bool SQJitArenaPlan<UnitCode>::Analyze(SQFunctionProto *p, SQObjectPtr *stack, S
                 case _OP_LINE:
                 case _OP_JMP:
                     break;
+                case SQJIT_OP_CELL_SET: {
+                    // Only the private closure pass can replace captured
+                    // integer cells. All possible destinations remain live.
+                    if(!scalar || up != p || up == closure->_function || i._arg3 > 8 ||
+                       operand(i._arg0).kind != AK_INT || operand(i._arg1).kind != AK_INT) return false;
+                    for(int n = i._arg2; n < i._arg2+i._arg3; ++n) {
+                        if(operand(n).kind != AK_INT) return false;
+                        out[n] = make_scalar(AK_INT);
+                    }
+                    break;
+                }
                 case SQJIT_OP_MATH: case SQJIT_OP_TOFLOAT: {
                     // Only the guarded scalar lowering passes can introduce
                     // internal numeric instructions. Never accept them in a VM body.

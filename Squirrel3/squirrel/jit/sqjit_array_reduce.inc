@@ -1,6 +1,6 @@
 // A private array and pure callbacks make intermediate arrays unobservable.
-// Fold an optional filter and map into a seeded reduction. The graph pass
-// must still prove that the source is a local array and lower every access.
+// Fold an optional filter and map into a seeded reduction. The backend
+// must still prove that the source is a local array and guard its delegates.
 extern bool sq_nativeclosure_is_array_filter(SQNativeClosure *);
 extern bool sq_nativeclosure_is_array_map(SQNativeClosure *);
 extern bool sq_nativeclosure_is_array_reduce(SQNativeClosure *);
@@ -21,6 +21,11 @@ bool array_methods_match(SQSharedState *ss, unsigned mask)
         if(!_table(ss->_array_default_delegate)->GetStr(name, scstrlen(name), method) ||
            sq_type(method) != OT_NATIVECLOSURE || _nativeclosure(method)->_env ||
            !matches[stage](_nativeclosure(method))) return false;
+        const auto *fn = _nativeclosure(method);
+        const bool seeded = stage == Reduce;
+        if(fn->_nparamscheck != (seeded ? -2 : 2) || fn->_typecheck.size() != (seeded ? 3 : 2) ||
+           fn->_typecheck[0] != _RT_ARRAY || fn->_typecheck[1] != (_RT_CLOSURE | _RT_NATIVECLOSURE) ||
+           (seeded && fn->_typecheck[2] != -1)) return false;
     }
     return true;
 }

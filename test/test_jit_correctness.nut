@@ -820,6 +820,41 @@ function loop_region_float_write_then_guard(values, n, x) {
     return loop_region_marker(values[0])
 }
 
+function update_down(items, n) {
+    if (n <= 0) return items[0]
+    items[0] += 2
+    return update_down(items, n - 1) + 1
+}
+
+function private_recursion(n) {
+    local items = [7]
+    local value = update_down(items, n)
+    return items[0] * 1000 + value
+}
+
+function observed_callbacks(n) {
+    local source = [n, 2, 4]
+    local calls = 0
+    local keep = function(i, x) { ++calls; return x > i }
+    local adjust = function(x) { return x + calls }
+    local add = function(a, b) { return a + b }
+    local kept = source.filter(keep)
+    local mapped = kept.map(adjust)
+    local total = mapped.reduce(add, 1)
+    // The whole filter must finish before the first map call. Both
+    // intermediate arrays are still observable after the reduction.
+    return total + kept[0] * 100 + mapped[0] * 1000
+}
+
+for (local i = 0; i < 6; ++i) {
+    // Alternate a shallow call with a private frame overflow and a retry.
+    local depth = i == 3 ? 96 : i
+    check(private_recursion(depth) == (7 + depth * 2) * 1001 + depth,
+        "deep fallback replays private changes exactly once")
+    check(observed_callbacks(1) == 4117, "callback order and live intermediate arrays")
+    check(observed_callbacks(0) == 5213, "changed filter result and captured state")
+}
+
 check(integer_math_kernel(2000) == 1167537359, "integer math")
 // Binary64 reference, independently reproduced with Python arithmetic.
 approx(float_math_kernel(750), 3185.654087152315, 0.000000001, "float math")

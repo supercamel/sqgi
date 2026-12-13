@@ -49,7 +49,7 @@ For a warmed SQGI JIT versus Node.js comparison using the JIT regression kernels
 python3 tools/run_sqgi_node_benchmarks.py --sqgi build-jit-release/sqgi --runs 5 --cpu 0
 ```
 
-This runs [136 matching algorithms](../../benchmarks/README.md), gives each kernel five full warmups per process,
+This runs [138 matching algorithms](../../benchmarks/README.md), gives each kernel five full warmups per process,
 alternates runtime order, and checks integer results exactly and double results
 within a tight tolerance. It requires SQGI's int64/double configuration. Omit
 `--cpu` when Linux `taskset` is unavailable. `--output results.json` saves metadata,
@@ -70,7 +70,9 @@ raw output and samples. Use `--kernel-set classic` for the original 76 and 16 ex
 `--kernel-set captures` for two [mutable capture workloads](../../benchmarks/README.md#mutable-captures),
 `--kernel-set links` for two [workloads that change object links](../../benchmarks/README.md#changing-object-links),
 `--kernel-set thresholds` for two [workloads with changing thresholds](../../benchmarks/README.md#changing-thresholds),
-or `--kernel-set filters` for [time windows and packet queues](../../benchmarks/README.md#time-windows-and-packet-queues).
+`--kernel-set filters` for [time windows and packet queues](../../benchmarks/README.md#time-windows-and-packet-queues),
+or `--kernel-set calls` for [recursive calls and callbacks](../../benchmarks/README.md#recursive-calls-and-callbacks).
+Use `--kernel-set filters136` to repeat the 136 cases through the time window and queue workloads.
 Use `--kernel-set thresholds134` to repeat the 134 cases through the pricing and sensor workloads.
 Use `--kernel-set links132` to replay the 132 cases through the object link updates.
 Use `--kernel-set captures130` to replay the 130 cases through the mutable closures.

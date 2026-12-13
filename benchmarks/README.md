@@ -1,12 +1,14 @@
 # SQGI Cross-Runtime Benchmarks
 
-The suite compares SQGI with Node.js, GJS, Python, and an optimized C++ baseline. The default run includes **136 kernels**. The original 76 keep their source, order, scales, and correctness checks.
+The suite compares SQGI with Node.js, GJS, Python, and an optimized C++ baseline. The default run includes **138 kernels**. The original 76 keep their source, order, scales, and correctness checks.
 
 ## Choosing a workload
 
 | Flag | Cases | When to use it |
 |---|---:|---|
-| `--kernel-set all` | 136 | Default for new comparisons |
+| `--kernel-set all` | 138 | Default for new comparisons |
+| `--kernel-set filters136` | 136 | Repeat the suite through the time window and queue workloads |
+| `--kernel-set calls` | 2 | Exercise recursive methods and seeded reductions |
 | `--kernel-set thresholds134` | 134 | Replay the suite through the pricing and sensor workloads |
 | `--kernel-set links132` | 132 | Replay the suite through the object link updates |
 | `--kernel-set captures130` | 130 | Repeat the comparison through the mutable closures |
@@ -57,6 +59,13 @@ python3 tools/run_sqgi_node_benchmarks.py --sqgi build-x64/sqgi \
 ```
 
 The warmed comparison drivers report each group separately in `summary`. They divide the median SQGI time per kernel by the reference median, then take an equal-weight geometric mean. For two SQGI builds the numerator is the candidate. Lower ratios are better. Wins count ratios below 1 and exclude ties. A group measured alone can differ from the same group in a full run because process history affects compilation and allocation. Compare like settings and check individual kernels as well as the mean.
+
+## Recursive calls and callbacks
+
+* `subtree_score` walks a variable-depth binary tree. The left result determines the next right branch. A field on the shared receiver counts every visit, including early exits.
+* `burst_gate` filters a ring of readings by position, then folds the selected values in order. Quiet intervals empty the filter, so the result must equal the seed. The result affects the next burst.
+
+Run both with `--kernel-set calls`. The ARM64 tests check native execution and compare both results with the interpreter and Python.
 
 ## Time windows and packet queues
 
