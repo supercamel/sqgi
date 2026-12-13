@@ -970,6 +970,7 @@ bool LLVMArenaPlan::Emit(SQFunctionProto *p, SQJitNative *native, SQJitCompileAt
         return attempt.Reject(-1, SQ_JIT_REJECT_RESOURCE, msg.c_str());
     }
     LLVMDisposeMessage(error);
+    if(uses_float) checked(sqjit_llvm_fold_float_chains(ir.module));
     checked(artifact->shared_jit->run_o2_passes(ir.module));
     auto module = LLVMOrcCreateNewThreadSafeModule(ir.module, ir.thread);
     ir.module = nullptr;

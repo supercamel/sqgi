@@ -1,0 +1,7895 @@
+{
+  "date": "2026-12-13",
+  "base_commit": "749d880f2494779cb9afdf8bf8b36f55985c7ed3",
+  "device": "Linux AArch64, pinned CPU 7, 2.304 GHz maximum, ondemand governor",
+  "build": "Release, GCC 13.3.0, default dispatch, int64 and double",
+  "versions": {
+    "node": "18.19.1",
+    "python": "3.12.3",
+    "gjs": "1.80.2",
+    "llvm": "18.1.3"
+  },
+  "baseline": "Handwritten ARM with loop replay, restored inputs and float ordering fixes, before the integer and loop policy changes.",
+  "method": {
+    "iterations": 4099,
+    "runs": 3,
+    "warmups": 2,
+    "threshold": 1000,
+    "seed": 17,
+    "order": "rotating runtime order, one fresh process per runtime per round",
+    "kernel_set": "all"
+  },
+  "notes": [
+    "Each sample times the kernel after warmup. Runtimes rotate in the order SQGI, baseline, Node, GJS, Python, C++. LLVM ran in a separate three-round block with the same inputs and CPU.",
+    "All rows match an untimed interpreter reference. Integer checksums compare exactly. Float absolute and relative tolerances are 1e-10.",
+    "Ratios use the median per case, then equal weight per case. Lower is faster. Some checks and builds ran on other cores. Small differences can be noise.",
+    "Trace checks use 1301 iterations and one warmup. Counts are execution trace messages in the combined run. They do not count fully compiled cases."
+  ],
+  "sha256": {
+    "arm": "f6cae913d848d880400a51cdfb0460407919b22abe7cb73818d83a004485a39f",
+    "baseline": "ca81886cbad13464a6c91854b2857631cb5a3f6000b928d0eccf4fd2d3451be1",
+    "cpp": "7d9084ba4756863d0f1febde47abb1c0637dc6476148bac5b714365c292b4760",
+    "llvm": "8cdc94586b6c02188e231578a0f5a38efb9d477115b4cb052b9d0e230af4ecc9",
+    "manifest": "14a8a8339595804bd57eed1a38ba2d36ab8d0d5b5e411412c38cae71ac4f0f5f"
+  },
+  "source_sha256": {
+    "Squirrel3/squirrel/jit/sqjit_backend_aarch64.cpp": "940e04ecf36e9f81f26444552a1a9fa4c2bf80324f809ba7bacd97a9ebea5e6f",
+    "Squirrel3/squirrel/jit/sqjit_backend_aarch64_compile_loop.inc": "e3dd1fc0b9e531be6d11a8239fb1c8da7c33386f16a7fd86b478a1bc61fa4504",
+    "Squirrel3/squirrel/jit/sqjit_backend_aarch64_compile_proto.inc": "4e06ed6ce631498ff31754d792e56638f9ca17120b7cff178f87a04cd79ecd4a",
+    "Squirrel3/squirrel/jit/sqjit_backend_aarch64_emit.cpp": "f23c9b0076e0bfb1429f25bc5422f0dd4912dafe62b2b9243d59f8dbc3367b02",
+    "Squirrel3/squirrel/jit/sqjit_backend_aarch64_emit.h": "652014cd562a4c60437fe0f18452497d63cdc5ce61132a1340841dfab1047e2b",
+    "Squirrel3/squirrel/jit/sqjit_backend_aarch64_helpers.inc": "a93568185f84247addac902f73d2b914dadda859d1ca11fb1d650aa9435f9aae",
+    "Squirrel3/squirrel/jit/sqjit_backend_aarch64_integer_loop.inc": "56704fcba0c1f63912b216daa43a411b0e3b6558245bd48bf60fe153d12096f8",
+    "Squirrel3/squirrel/jit/sqjit_backend_aarch64_precise.inc": "7e451b803e50052c005f6940ab0dc661e30654f5759c7c4637f5a38527bee056",
+    "Squirrel3/squirrel/jit/sqjit_backend_aarch64_private.h": "fd7d34fc38c7f614d9c29265bd9e0ef01950894e430b86cf7883689fb3a86ade",
+    "Squirrel3/squirrel/sqvm.cpp": "a0e290f7f580fecd299a11bbc8aa06ed0a19b2082cd9e35988a60ace35d1d4c4",
+    "Squirrel3/squirrel/jit/sqjit.cpp": "636c38813743b707d6ac304fd3d5d3a971cd9e61169a196fafaf2641faafe075",
+    "Squirrel3/squirrel/jit/sqjit.h": "95a1aef3507e8a20ccbc6b4e121f5bfc079c4d62a85b16c68e0367df636eef53",
+    "Squirrel3/squirrel/jit/sqjit_artifact.cpp": "d0412dc7a7570ec52e908892408e92ee113250ed2dfa1006605185e576ba9d2b"
+  },
+  "summary": {
+    "baseline": {
+      "geomean_arm_over_other": 0.864326,
+      "median_ratio": 0.930837,
+      "wins": 109,
+      "ties": 0
+    },
+    "node": {
+      "geomean_arm_over_other": 8.357577,
+      "median_ratio": 11.386806,
+      "wins": 9,
+      "ties": 0
+    },
+    "cpp": {
+      "geomean_arm_over_other": 44.791996,
+      "median_ratio": 65.925173,
+      "wins": 0,
+      "ties": 0
+    },
+    "python": {
+      "geomean_arm_over_other": 0.731643,
+      "median_ratio": 0.871378,
+      "wins": 72,
+      "ties": 0
+    },
+    "gjs": {
+      "geomean_arm_over_other": 10.277648,
+      "median_ratio": 12.967363,
+      "wins": 1,
+      "ties": 0
+    },
+    "llvm": {
+      "geomean_arm_over_other": 2.269452,
+      "median_ratio": 1.814908,
+      "wins": 39,
+      "ties": 0
+    }
+  },
+  "traces": {
+    "baseline_1": {
+      "matched_combined": 118,
+      "matched_isolated": 118,
+      "executed_loop_messages": 20,
+      "executed_proto_messages": 74,
+      "register_loop_messages": 0
+    },
+    "arm_1": {
+      "matched_combined": 118,
+      "matched_isolated": 118,
+      "executed_loop_messages": 44,
+      "executed_proto_messages": 91,
+      "register_loop_messages": 8
+    },
+    "baseline_1000": {
+      "matched_combined": 118,
+      "matched_isolated": 118,
+      "executed_loop_messages": 24,
+      "executed_proto_messages": 59,
+      "register_loop_messages": 0
+    },
+    "arm_1000": {
+      "matched_combined": 118,
+      "matched_isolated": 118,
+      "executed_loop_messages": 46,
+      "executed_proto_messages": 73,
+      "register_loop_messages": 11
+    }
+  },
+  "qemu_coverage": {
+    "method": "GCC 13 gcov, -O0 --coverage. Count each executable source line once per file, merging template instantiations. Excludes shared VM and policy files.",
+    "tests": [
+      "sqmembercache",
+      "sqjit_member_plan",
+      "sqjit_side_exit",
+      "sqjit_intrinsics",
+      "sqjit_contracts",
+      "sqjit_leaf",
+      "sqjit_method_trees",
+      "sqjit_aarch64_emit",
+      "sqjit_arithmetic",
+      "sqjit_aarch64_backend_invalid"
+    ],
+    "files": {
+      "sqjit_backend_aarch64.cpp": {
+        "covered_lines": 238,
+        "executable_lines": 264
+      },
+      "sqjit_backend_aarch64_compile_loop.inc": {
+        "covered_lines": 1973,
+        "executable_lines": 3785
+      },
+      "sqjit_backend_aarch64_compile_proto.inc": {
+        "covered_lines": 2308,
+        "executable_lines": 3604
+      },
+      "sqjit_backend_aarch64_emit.cpp": {
+        "covered_lines": 423,
+        "executable_lines": 433
+      },
+      "sqjit_backend_aarch64_helpers.inc": {
+        "covered_lines": 637,
+        "executable_lines": 1382
+      },
+      "sqjit_backend_aarch64_integer_loop.inc": {
+        "covered_lines": 150,
+        "executable_lines": 151
+      },
+      "sqjit_backend_aarch64_precise.inc": {
+        "covered_lines": 817,
+        "executable_lines": 888
+      },
+      "sqjit_backend_aarch64_private.h": {
+        "covered_lines": 193,
+        "executable_lines": 212
+      }
+    },
+    "covered_lines": 6739,
+    "executable_lines": 10719
+  },
+  "warmup": {
+    "options": {
+      "iterations": 1301,
+      "passes": 2,
+      "runs": 3,
+      "threshold": 1000,
+      "case": null,
+      "cpu": 7,
+      "kernel_set": "all"
+    },
+    "medians": {
+      "aarch64": {
+        "pass_ms": [
+          1149.226,
+          1116.23
+        ],
+        "all_calls_ms": 2266.132,
+        "process_ms": 2330.039851,
+        "compile_first_ms": 13.196913,
+        "compile_all_ms": 16.180934
+      },
+      "llvm": {
+        "pass_ms": [
+          2208.893,
+          966.258
+        ],
+        "all_calls_ms": 3169.699,
+        "process_ms": 3243.588038,
+        "compile_first_ms": 1237.890102,
+        "compile_all_ms": 1753.40662
+      }
+    },
+    "sha256": {
+      "aarch64": "f6cae913d848d880400a51cdfb0460407919b22abe7cb73818d83a004485a39f",
+      "llvm": "8cdc94586b6c02188e231578a0f5a38efb9d477115b4cb052b9d0e230af4ecc9",
+      "harness": "0eeae3c934628e00e3e491f1ac89c5896f243c820fea84fbbb226dd8fae958db",
+      "loader": "bf90c6c00af381ac2f2bd7bd410855285b55365cf39ef930e907123a06952220",
+      "manifest": "14a8a8339595804bd57eed1a38ba2d36ab8d0d5b5e411412c38cae71ac4f0f5f",
+      "driver": "273a42c8af7cbd535dd29a4c27e9f49bda160ea69aaf045eed934d8703614e50"
+    },
+    "samples": {
+      "aarch64": {
+        "latency": [
+          {
+            "process_ns": 2325662270,
+            "pass_us": [
+              1149226,
+              1114366
+            ]
+          },
+          {
+            "process_ns": 2330039851,
+            "pass_us": [
+              1144904,
+              1121228
+            ]
+          },
+          {
+            "process_ns": 2341688613,
+            "pass_us": [
+              1157027,
+              1116230
+            ]
+          }
+        ],
+        "compile_first": [
+          {
+            "process_ns": 1222084548,
+            "proto_ns": 6549903,
+            "loop_ns": 7207595,
+            "checked_ns": 0,
+            "total_ns": 13757498,
+            "proto_attempts": 164,
+            "loop_attempts": 287,
+            "checked_attempts": 0
+          },
+          {
+            "process_ns": 1211306108,
+            "proto_ns": 6000696,
+            "loop_ns": 7196217,
+            "checked_ns": 0,
+            "total_ns": 13196913,
+            "proto_attempts": 164,
+            "loop_attempts": 287,
+            "checked_attempts": 0
+          },
+          {
+            "process_ns": 1211223274,
+            "proto_ns": 5434281,
+            "loop_ns": 7047183,
+            "checked_ns": 0,
+            "total_ns": 12481464,
+            "proto_attempts": 164,
+            "loop_attempts": 287,
+            "checked_attempts": 0
+          }
+        ],
+        "compile_all": [
+          {
+            "process_ns": 2323974984,
+            "proto_ns": 7910506,
+            "loop_ns": 6835430,
+            "checked_ns": 0,
+            "total_ns": 14745936,
+            "proto_attempts": 200,
+            "loop_attempts": 299,
+            "checked_attempts": 0
+          },
+          {
+            "process_ns": 2322297038,
+            "proto_ns": 8072378,
+            "loop_ns": 8250003,
+            "checked_ns": 0,
+            "total_ns": 16322381,
+            "proto_attempts": 200,
+            "loop_attempts": 299,
+            "checked_attempts": 0
+          },
+          {
+            "process_ns": 2325257718,
+            "proto_ns": 8869789,
+            "loop_ns": 7311145,
+            "checked_ns": 0,
+            "total_ns": 16180934,
+            "proto_attempts": 200,
+            "loop_attempts": 299,
+            "checked_attempts": 0
+          }
+        ]
+      },
+      "llvm": {
+        "latency": [
+          {
+            "process_ns": 3365572092,
+            "pass_us": [
+              2272079,
+              1015797
+            ]
+          },
+          {
+            "process_ns": 3233693636,
+            "pass_us": [
+              2208893,
+              960806
+            ]
+          },
+          {
+            "process_ns": 3243588038,
+            "pass_us": [
+              2182598,
+              966258
+            ]
+          }
+        ],
+        "compile_first": [
+          {
+            "process_ns": 2307702184,
+            "proto_ns": 497454059,
+            "loop_ns": 740436043,
+            "checked_ns": 0,
+            "total_ns": 1237890102,
+            "proto_attempts": 130,
+            "loop_attempts": 21,
+            "checked_attempts": 0
+          },
+          {
+            "process_ns": 2292617035,
+            "proto_ns": 522376163,
+            "loop_ns": 714125337,
+            "checked_ns": 0,
+            "total_ns": 1236501500,
+            "proto_attempts": 130,
+            "loop_attempts": 21,
+            "checked_attempts": 0
+          },
+          {
+            "process_ns": 2327079455,
+            "proto_ns": 525247002,
+            "loop_ns": 740052795,
+            "checked_ns": 0,
+            "total_ns": 1265299797,
+            "proto_attempts": 130,
+            "loop_attempts": 21,
+            "checked_attempts": 0
+          }
+        ],
+        "compile_all": [
+          {
+            "process_ns": 3245004641,
+            "proto_ns": 1041587760,
+            "loop_ns": 705730375,
+            "checked_ns": 0,
+            "total_ns": 1747318135,
+            "proto_attempts": 173,
+            "loop_attempts": 21,
+            "checked_attempts": 0
+          },
+          {
+            "process_ns": 3255456415,
+            "proto_ns": 1010272105,
+            "loop_ns": 743134515,
+            "checked_ns": 0,
+            "total_ns": 1753406620,
+            "proto_attempts": 173,
+            "loop_attempts": 21,
+            "checked_attempts": 0
+          },
+          {
+            "process_ns": 3257447892,
+            "proto_ns": 1053815186,
+            "loop_ns": 705865120,
+            "checked_ns": 0,
+            "total_ns": 1759680306,
+            "proto_attempts": 173,
+            "loop_attempts": 21,
+            "checked_attempts": 0
+          }
+        ]
+      }
+    },
+    "description": "Separate fresh processes for untraced calls, first-pass compiler timers and both-pass compiler timers. All checksums matched the interpreter."
+  },
+  "cases_saved": 118,
+  "cases": {
+    "direct_call": {
+      "iterations": 81980,
+      "interpreter_checksum": 704779,
+      "samples_us": {
+        "arm": [
+          0.028239,
+          0.028263,
+          0.028226
+        ],
+        "baseline": [
+          0.029117,
+          0.028678,
+          0.030227
+        ],
+        "node": [
+          0.007375201,
+          0.00759223,
+          0.008307331
+        ],
+        "gjs": [
+          0.010343986,
+          0.010990485,
+          0.01031959
+        ],
+        "python": [
+          0.331439485,
+          0.335036363,
+          0.330005709
+        ],
+        "cpp": [
+          0.011206904,
+          0.012110551,
+          0.019272298
+        ],
+        "llvm": [
+          0.010271,
+          0.010149,
+          0.010149
+        ]
+      }
+    },
+    "branch_call": {
+      "iterations": 81980,
+      "interpreter_checksum": 34010,
+      "samples_us": {
+        "arm": [
+          0.028641,
+          0.02675,
+          0.026811
+        ],
+        "baseline": [
+          0.027104,
+          0.026775,
+          0.028373
+        ],
+        "node": [
+          0.00501998,
+          0.006261625,
+          0.004998634
+        ],
+        "gjs": [
+          0.006684557,
+          0.006696755,
+          0.006599171
+        ],
+        "python": [
+          0.246676214,
+          0.246046499,
+          0.250436753
+        ],
+        "cpp": [
+          0.009143413,
+          0.010239192,
+          0.010922274
+        ],
+        "llvm": [
+          0.00938,
+          0.00938,
+          0.009356
+        ]
+      }
+    },
+    "float_call": {
+      "iterations": 81980,
+      "interpreter_checksum": 3.763779527559055,
+      "samples_us": {
+        "arm": [
+          0.013076,
+          0.014882,
+          0.013101
+        ],
+        "baseline": [
+          0.013357,
+          0.013308,
+          0.013284
+        ],
+        "node": [
+          0.002771481,
+          0.002764369,
+          0.002892449
+        ],
+        "gjs": [
+          0.009892657,
+          0.009721883,
+          0.009624299
+        ],
+        "python": [
+          0.146468785,
+          0.14670716,
+          0.146426092
+        ],
+        "cpp": [
+          0.002497536,
+          0.002718114,
+          0.003024079
+        ],
+        "llvm": [
+          0.005233,
+          0.005526,
+          0.005257
+        ]
+      }
+    },
+    "numeric_loop": {
+      "iterations": 81980,
+      "interpreter_checksum": 268400283,
+      "samples_us": {
+        "arm": [
+          0.016931,
+          0.016894,
+          0.016248
+        ],
+        "baseline": [
+          0.027775,
+          0.026531,
+          0.026543
+        ],
+        "node": [
+          0.00768829,
+          0.007695401,
+          0.007745218
+        ],
+        "gjs": [
+          0.013295926,
+          0.012490851,
+          0.012332276
+        ],
+        "python": [
+          0.245039656,
+          0.245132154,
+          0.246459197
+        ],
+        "cpp": [
+          0.012541059,
+          0.016177068,
+          0.013555013
+        ],
+        "llvm": [
+          0.016089,
+          0.016248,
+          0.016504
+        ]
+      }
+    },
+    "vector": {
+      "iterations": 4099,
+      "interpreter_checksum": 0.03442359019744928,
+      "samples_us": {
+        "arm": [
+          13.458892,
+          13.560625,
+          13.42547
+        ],
+        "baseline": [
+          13.729202,
+          13.875823,
+          13.757746
+        ],
+        "node": [
+          0.661811661,
+          0.657044157,
+          0.745845572
+        ],
+        "gjs": [
+          0.828250793,
+          0.832642108,
+          0.813125152
+        ],
+        "python": [
+          6.206129544,
+          6.22861454,
+          6.179802391
+        ],
+        "cpp": [
+          0.019638936,
+          0.022484996,
+          0.019638692
+        ],
+        "llvm": [
+          8.217858,
+          8.132959,
+          8.12564
+        ]
+      }
+    },
+    "dynamic_member": {
+      "iterations": 4099,
+      "interpreter_checksum": 559713,
+      "samples_us": {
+        "arm": [
+          0.786045,
+          0.788973,
+          0.820688
+        ],
+        "baseline": [
+          0.84362,
+          0.851671,
+          0.843376
+        ],
+        "node": [
+          0.117476702,
+          0.117476702,
+          0.116551842
+        ],
+        "gjs": [
+          0.079775555,
+          0.080019517,
+          0.081971212
+        ],
+        "python": [
+          0.895840205,
+          0.902884362,
+          0.881324713
+        ],
+        "cpp": [
+          0.085670407,
+          0.099403513,
+          0.085243474
+        ],
+        "llvm": [
+          0.776775,
+          0.778239,
+          0.881191
+        ]
+      }
+    },
+    "dynamic_key_get_set": {
+      "iterations": 4099,
+      "interpreter_checksum": 7975020,
+      "samples_us": {
+        "arm": [
+          0.180532,
+          0.180288,
+          0.180288
+        ],
+        "baseline": [
+          0.222249,
+          0.223957,
+          0.222493
+        ],
+        "node": [
+          0.068735545,
+          0.067241278,
+          0.067952915
+        ],
+        "gjs": [
+          0.031715052,
+          0.032446938,
+          0.031227129
+        ],
+        "python": [
+          0.409282996,
+          0.406507929,
+          0.430985118
+        ],
+        "cpp": [
+          0.059698951,
+          0.068878019,
+          0.059414247
+        ],
+        "llvm": [
+          0.234935,
+          0.236399,
+          0.231764
+        ]
+      }
+    },
+    "object_member_write_fallback": {
+      "iterations": 4099,
+      "interpreter_checksum": 80089,
+      "samples_us": {
+        "arm": [
+          0.481337,
+          0.482801,
+          0.504025
+        ],
+        "baseline": [
+          0.533057,
+          0.533545,
+          0.543303
+        ],
+        "node": [
+          0.017859722,
+          0.016365455,
+          0.016436692
+        ],
+        "gjs": [
+          0.041717492,
+          0.041961454,
+          0.04147353
+        ],
+        "python": [
+          0.678604294,
+          0.670777263,
+          0.683798487
+        ],
+        "cpp": [
+          0.018642596,
+          0.021132959,
+          0.018571359
+        ],
+        "llvm": [
+          0.493779,
+          0.494023,
+          0.49939
+        ]
+      }
+    },
+    "array_append": {
+      "iterations": 4099,
+      "interpreter_checksum": 74731,
+      "samples_us": {
+        "arm": [
+          0.101976,
+          0.097585,
+          0.093681
+        ],
+        "baseline": [
+          0.099293,
+          0.098561,
+          0.100756
+        ],
+        "node": [
+          0.751039766,
+          0.745062942,
+          0.684082947
+        ],
+        "gjs": [
+          0.029519395,
+          0.019516955,
+          0.01756526
+        ],
+        "python": [
+          0.224636009,
+          0.226272505,
+          0.223283972
+        ],
+        "cpp": [
+          0.011028788,
+          0.012523298,
+          0.010957795
+        ],
+        "llvm": [
+          0.154916,
+          0.154428,
+          0.161991
+        ]
+      }
+    },
+    "array_write": {
+      "iterations": 4099,
+      "interpreter_checksum": 30433,
+      "samples_us": {
+        "arm": [
+          0.033911,
+          0.033911,
+          0.033911
+        ],
+        "baseline": [
+          0.033667,
+          0.034399,
+          0.034399
+        ],
+        "node": [
+          1.525703342,
+          1.701242498,
+          1.513393267
+        ],
+        "gjs": [
+          0.007806782,
+          0.008294706,
+          0.01000244
+        ],
+        "python": [
+          0.190766284,
+          0.191549158,
+          0.190410344
+        ],
+        "cpp": [
+          0.003486704,
+          0.00398463,
+          0.003486704
+        ],
+        "llvm": [
+          0.067333,
+          0.06709,
+          0.066358
+        ]
+      }
+    },
+    "array_read": {
+      "iterations": 81980,
+      "interpreter_checksum": 204950,
+      "samples_us": {
+        "arm": [
+          0.003245,
+          0.003172,
+          0.003367
+        ],
+        "baseline": [
+          0.013198,
+          0.013211,
+          0.013198
+        ],
+        "node": [
+          0.003810344,
+          0.002714565,
+          0.002711003
+        ],
+        "gjs": [
+          0.003805806,
+          0.00378141,
+          0.003891193
+        ],
+        "python": [
+          0.089356306,
+          0.091017773,
+          0.088961405
+        ],
+        "cpp": [
+          0.000846743,
+          0.000960588,
+          0.000843193
+        ],
+        "llvm": [
+          0.040461,
+          0.041315,
+          0.040583
+        ]
+      }
+    },
+    "array_float": {
+      "iterations": 81980,
+      "interpreter_checksum": 163960.0,
+      "samples_us": {
+        "arm": [
+          0.007233,
+          0.007294,
+          0.007209
+        ],
+        "baseline": [
+          0.00738,
+          0.007246,
+          0.007209
+        ],
+        "node": [
+          0.002284069,
+          0.002269834,
+          0.002273396
+        ],
+        "gjs": [
+          0.003171505,
+          0.003183703,
+          0.003378873
+        ],
+        "python": [
+          0.080070603,
+          0.079287887,
+          0.079490681
+        ],
+        "cpp": [
+          0.000896548,
+          0.001017504,
+          0.000892986
+        ],
+        "llvm": [
+          0.050927,
+          0.053086,
+          0.050964
+        ]
+      }
+    },
+    "math_intrinsic": {
+      "iterations": 4099,
+      "interpreter_checksum": 61875.72372962637,
+      "samples_us": {
+        "arm": [
+          0.118078,
+          0.120029,
+          0.118566
+        ],
+        "baseline": [
+          0.120029,
+          0.120029,
+          0.120273
+        ],
+        "node": [
+          0.043120029,
+          0.042692852,
+          0.042764089
+        ],
+        "gjs": [
+          0.010978287,
+          0.010978287,
+          0.010490364
+        ],
+        "python": [
+          0.589304708,
+          0.588522079,
+          0.586387412
+        ],
+        "cpp": [
+          0.022698463,
+          0.025686997,
+          0.022556233
+        ],
+        "llvm": [
+          0.922176,
+          0.923152,
+          0.930471
+        ]
+      }
+    },
+    "math_variable": {
+      "iterations": 4099,
+      "interpreter_checksum": 7977.690890563914,
+      "samples_us": {
+        "arm": [
+          0.144425,
+          0.145889,
+          0.14223
+        ],
+        "baseline": [
+          0.142962,
+          0.142962,
+          0.142962
+        ],
+        "node": [
+          0.163442791,
+          0.157821664,
+          0.157394486
+        ],
+        "gjs": [
+          0.112710417,
+          0.109782874,
+          0.11051476
+        ],
+        "python": [
+          0.543908026,
+          0.526474994,
+          0.523913394
+        ],
+        "cpp": [
+          0.079195414,
+          0.089939741,
+          0.079124421
+        ],
+        "llvm": [
+          0.771408,
+          0.771164,
+          0.782142
+        ]
+      }
+    },
+    "matrix": {
+      "iterations": 4099,
+      "interpreter_checksum": -0.14902078105035416,
+      "samples_us": {
+        "arm": [
+          0.292754,
+          0.32325,
+          0.299097
+        ],
+        "baseline": [
+          0.290315,
+          0.293974,
+          0.293974
+        ],
+        "node": [
+          0.02419273,
+          0.0240505,
+          0.023765797
+        ],
+        "gjs": [
+          0.062210295,
+          0.061722371,
+          0.061478409
+        ],
+        "python": [
+          1.19974262,
+          1.197252257,
+          1.201236887
+        ],
+        "cpp": [
+          0.014302269,
+          0.016507929,
+          0.014302025
+        ],
+        "llvm": [
+          1.565504,
+          1.585997,
+          1.575262
+        ]
+      }
+    },
+    "mandelbrot": {
+      "iterations": 4099,
+      "interpreter_checksum": 44682,
+      "samples_us": {
+        "arm": [
+          1.756282,
+          1.751159,
+          1.747499
+        ],
+        "baseline": [
+          1.88363,
+          1.926811,
+          1.896072
+        ],
+        "node": [
+          0.074072213,
+          0.073929983,
+          0.07400122
+        ],
+        "gjs": [
+          0.063186143,
+          0.062698219,
+          0.062454257
+        ],
+        "python": [
+          2.336655526,
+          2.308051232,
+          2.338718956
+        ],
+        "cpp": [
+          0.049666016,
+          0.054362283,
+          0.049381313
+        ],
+        "llvm": [
+          0.103684,
+          0.100268,
+          0.100024
+        ]
+      }
+    },
+    "nbody_step": {
+      "iterations": 4099,
+      "interpreter_checksum": -49.786566173054844,
+      "samples_us": {
+        "arm": [
+          5.031471,
+          5.174921,
+          5.018297
+        ],
+        "baseline": [
+          5.598439,
+          5.637717,
+          5.625762
+        ],
+        "node": [
+          0.119611369,
+          0.119611369,
+          0.119540376
+        ],
+        "gjs": [
+          0.332032203,
+          0.332764089,
+          0.334471822
+        ],
+        "python": [
+          5.783113686,
+          5.823316419,
+          5.803962186
+        ],
+        "cpp": [
+          0.106590144,
+          0.120038302,
+          0.106162967
+        ],
+        "llvm": [
+          5.430349,
+          5.423762,
+          5.440595
+        ]
+      }
+    },
+    "sieve_primes": {
+      "iterations": 4099,
+      "interpreter_checksum": 1600173,
+      "samples_us": {
+        "arm": [
+          8.281776,
+          8.200781,
+          8.167846
+        ],
+        "baseline": [
+          9.271042,
+          9.298365,
+          9.206636
+        ],
+        "node": [
+          0.354066602,
+          0.346951208,
+          0.34083191
+        ],
+        "gjs": [
+          0.562576238,
+          0.567699439,
+          0.561112466
+        ],
+        "python": [
+          6.467695048,
+          6.455171749,
+          6.478652598
+        ],
+        "cpp": [
+          0.100114906,
+          0.101893877,
+          0.096699439
+        ],
+        "llvm": [
+          0.833862,
+          0.808002,
+          0.828007
+        ]
+      }
+    },
+    "gcd_collatz": {
+      "iterations": 4099,
+      "interpreter_checksum": 170328,
+      "samples_us": {
+        "arm": [
+          0.526226,
+          0.546719,
+          0.525494
+        ],
+        "baseline": [
+          0.518175,
+          0.518907,
+          0.525006
+        ],
+        "node": [
+          0.302194682,
+          0.296288851,
+          0.300273725
+        ],
+        "gjs": [
+          0.324469383,
+          0.324225421,
+          0.323249573
+        ],
+        "python": [
+          4.37332203,
+          4.374175653,
+          4.395806782
+        ],
+        "cpp": [
+          0.102249573,
+          0.106376677,
+          0.102249573
+        ],
+        "llvm": [
+          0.255916,
+          0.254208,
+          0.257624
+        ]
+      }
+    },
+    "rk4_oscillator": {
+      "iterations": 4099,
+      "interpreter_checksum": -13.553066612841492,
+      "samples_us": {
+        "arm": [
+          2.081727,
+          2.106367,
+          2.114418
+        ],
+        "baseline": [
+          2.159063,
+          2.173457,
+          2.168578
+        ],
+        "node": [
+          0.096343742,
+          0.097339839,
+          0.096699683
+        ],
+        "gjs": [
+          0.089046109,
+          0.086850451,
+          0.087582337
+        ],
+        "python": [
+          1.37827031,
+          1.383464504,
+          1.382752867
+        ],
+        "cpp": [
+          0.05585655,
+          0.058133447,
+          0.055785313
+        ],
+        "llvm": [
+          1.089534,
+          1.107343,
+          1.096365
+        ]
+      }
+    },
+    "bitwise_crc32": {
+      "iterations": 4099,
+      "interpreter_checksum": 134791670,
+      "samples_us": {
+        "arm": [
+          1.262747,
+          1.223713,
+          1.221761
+        ],
+        "baseline": [
+          7.714077,
+          7.707246,
+          7.70749
+        ],
+        "node": [
+          0.347235667,
+          0.320552818,
+          0.324537448
+        ],
+        "gjs": [
+          0.955354965,
+          0.937545743,
+          0.936569895
+        ],
+        "python": [
+          17.232220298,
+          17.241541596,
+          17.360655038
+        ],
+        "cpp": [
+          0.05365089,
+          0.055714077,
+          0.05343718
+        ],
+        "llvm": [
+          0.113198,
+          0.112466,
+          0.112222
+        ]
+      }
+    },
+    "heapsort_small": {
+      "iterations": 4099,
+      "interpreter_checksum": 338730074,
+      "samples_us": {
+        "arm": [
+          32.726763,
+          32.689924,
+          33.849963
+        ],
+        "baseline": [
+          38.208831,
+          38.347402,
+          38.227616
+        ],
+        "node": [
+          1.782003172,
+          1.822276653,
+          1.782643328
+        ],
+        "gjs": [
+          2.478409368,
+          2.50622103,
+          2.485240303
+        ],
+        "python": [
+          37.836613564,
+          38.041468163,
+          37.911396926
+        ],
+        "cpp": [
+          1.022851427,
+          1.021641864,
+          1.01993413
+        ],
+        "llvm": [
+          2.497438,
+          2.521347,
+          2.507197
+        ]
+      }
+    },
+    "fsm_dispatch": {
+      "iterations": 4099,
+      "interpreter_checksum": 544660,
+      "samples_us": {
+        "arm": [
+          7.816785,
+          7.891437,
+          7.78019
+        ],
+        "baseline": [
+          8.887778,
+          8.949256,
+          8.913881
+        ],
+        "node": [
+          0.198593315,
+          0.189912418,
+          0.190695048
+        ],
+        "gjs": [
+          0.252988534,
+          0.252744572,
+          0.252988534
+        ],
+        "python": [
+          8.59849939,
+          8.565839229,
+          8.587612588
+        ],
+        "cpp": [
+          0.073289583,
+          0.075139546,
+          0.075353013
+        ],
+        "llvm": [
+          0.388387,
+          0.388631,
+          0.39595
+        ]
+      }
+    },
+    "biquad_dsp": {
+      "iterations": 4099,
+      "interpreter_checksum": 677.4545530164398,
+      "samples_us": {
+        "arm": [
+          0.762869,
+          0.766772,
+          0.765797
+        ],
+        "baseline": [
+          0.760673,
+          0.781898,
+          0.765553
+        ],
+        "node": [
+          0.156327153,
+          0.159529397,
+          0.155900464
+        ],
+        "gjs": [
+          0.145157355,
+          0.148084899,
+          0.14442547
+        ],
+        "python": [
+          6.371422542,
+          6.394405465,
+          6.343814345
+        ],
+        "cpp": [
+          0.142096365,
+          0.140104172,
+          0.131352037
+        ],
+        "llvm": [
+          0.234935,
+          0.224201,
+          0.221273
+        ]
+      }
+    },
+    "recursive_tak": {
+      "iterations": 4099,
+      "interpreter_checksum": 9565,
+      "samples_us": {
+        "arm": [
+          70.030007,
+          70.125152,
+          70.052208
+        ],
+        "baseline": [
+          76.818736,
+          76.883142,
+          76.762625
+        ],
+        "node": [
+          3.85680849,
+          3.849123689,
+          3.827990973
+        ],
+        "gjs": [
+          4.439863381,
+          4.455232984,
+          4.44474262
+        ],
+        "python": [
+          35.252125396,
+          35.263723591,
+          35.028058551
+        ],
+        "cpp": [
+          0.621751403,
+          0.6278707,
+          0.642457429
+        ],
+        "llvm": [
+          2.987802,
+          3.007563,
+          2.976092
+        ]
+      }
+    },
+    "fft_radix2": {
+      "iterations": 4099,
+      "interpreter_checksum": 262336.0,
+      "samples_us": {
+        "arm": [
+          21.85777,
+          21.949988,
+          21.820688
+        ],
+        "baseline": [
+          24.147841,
+          24.209075,
+          24.262015
+        ],
+        "node": [
+          4.356458404,
+          4.394454989,
+          4.265308856
+        ],
+        "gjs": [
+          1.927299341,
+          1.944132715,
+          1.929738961
+        ],
+        "python": [
+          30.093751647,
+          30.225530373,
+          30.04785655
+        ],
+        "cpp": [
+          0.565254452,
+          0.561625518,
+          0.560558185
+        ],
+        "llvm": [
+          1.630398,
+          1.67675,
+          1.63796
+        ]
+      }
+    },
+    "ray_sphere": {
+      "iterations": 4099,
+      "interpreter_checksum": 306.9794798678197,
+      "samples_us": {
+        "arm": [
+          1.315199,
+          1.320078,
+          1.317394
+        ],
+        "baseline": [
+          1.502562,
+          1.500122,
+          1.501342
+        ],
+        "node": [
+          0.043475726,
+          0.043475726,
+          0.043333496
+        ],
+        "gjs": [
+          0.069285192,
+          0.06904123,
+          0.071236887
+        ],
+        "python": [
+          1.986858014,
+          1.977252013,
+          2.016743108
+        ],
+        "cpp": [
+          0.032660161,
+          0.032660161,
+          0.032660161
+        ],
+        "llvm": [
+          1.491827,
+          1.497438,
+          1.498658
+        ]
+      }
+    },
+    "levenshtein_dp": {
+      "iterations": 4099,
+      "interpreter_checksum": 38258,
+      "samples_us": {
+        "arm": [
+          44.187607,
+          44.224201,
+          44.198341
+        ],
+        "baseline": [
+          46.740912,
+          46.970725,
+          46.9717
+        ],
+        "node": [
+          1.726146621,
+          1.72130788,
+          1.723584777
+        ],
+        "gjs": [
+          2.508904611,
+          2.520370822,
+          2.52768968
+        ],
+        "python": [
+          39.546109783,
+          39.731823859,
+          39.483066114
+        ],
+        "cpp": [
+          0.261636741,
+          0.26113857,
+          0.260569163
+        ],
+        "llvm": [
+          1.547695,
+          1.547695,
+          1.549158
+        ]
+      }
+    },
+    "closure_map_reduce": {
+      "iterations": 4099,
+      "interpreter_checksum": 3442168,
+      "samples_us": {
+        "arm": [
+          4.191998,
+          3.768724,
+          4.175653
+        ],
+        "baseline": [
+          3.966333,
+          3.927787,
+          3.89656
+        ],
+        "node": [
+          1.274028544,
+          1.466929251,
+          1.254887778
+        ],
+        "gjs": [
+          0.053915589,
+          0.054159551,
+          0.053915589
+        ],
+        "python": [
+          2.152293242,
+          2.113727251,
+          2.081849963
+        ],
+        "cpp": [
+          0.012309832,
+          0.012309832,
+          0.012309832
+        ],
+        "llvm": [
+          0.208587,
+          0.208831,
+          0.216394
+        ]
+      }
+    },
+    "string_hash_parse": {
+      "iterations": 4099,
+      "interpreter_checksum": 196456944,
+      "samples_us": {
+        "arm": [
+          0.991461,
+          1.006343,
+          0.994389
+        ],
+        "baseline": [
+          1.072457,
+          1.09173,
+          1.074408
+        ],
+        "node": [
+          0.041269822,
+          0.040985362,
+          0.040842889
+        ],
+        "gjs": [
+          0.050012198,
+          0.051963894,
+          0.049280312
+        ],
+        "python": [
+          2.157202732,
+          2.135571603,
+          2.132227373
+        ],
+        "cpp": [
+          0.015440595,
+          0.015511832,
+          0.015511588
+        ],
+        "llvm": [
+          0.094413,
+          0.098561,
+          0.095145
+        ]
+      }
+    },
+    "string_concat_build": {
+      "iterations": 4099,
+      "interpreter_checksum": 990459,
+      "samples_us": {
+        "arm": [
+          1.67919,
+          1.674799,
+          1.707246
+        ],
+        "baseline": [
+          1.905099,
+          1.858014,
+          1.827519
+        ],
+        "node": [
+          0.507191998,
+          0.528680898,
+          0.514378629
+        ],
+        "gjs": [
+          0.750914857,
+          0.795071969,
+          1.027079776
+        ],
+        "python": [
+          2.140908514,
+          2.129452549,
+          2.10860405
+        ],
+        "cpp": [
+          0.36182264,
+          0.360470847,
+          0.360185899
+        ],
+        "llvm": [
+          0.247133,
+          0.243962,
+          0.245426
+        ]
+      }
+    },
+    "string_slice_search": {
+      "iterations": 4099,
+      "interpreter_checksum": 4268082,
+      "samples_us": {
+        "arm": [
+          2.912662,
+          2.916809,
+          2.944133
+        ],
+        "baseline": [
+          3.123201,
+          3.127836,
+          3.100756
+        ],
+        "node": [
+          0.3697919,
+          0.375982435,
+          0.417323494
+        ],
+        "gjs": [
+          0.609660893,
+          0.616247865,
+          0.608197121
+        ],
+        "python": [
+          4.169889973,
+          4.138083679,
+          4.129260551
+        ],
+        "cpp": [
+          0.181302757,
+          0.185144913,
+          0.180804586
+        ],
+        "llvm": [
+          0.303245,
+          0.30666,
+          0.298365
+        ]
+      }
+    },
+    "string_case_ascii": {
+      "iterations": 4099,
+      "interpreter_checksum": 1362950,
+      "samples_us": {
+        "arm": [
+          0.425714,
+          0.421566,
+          0.423274
+        ],
+        "baseline": [
+          0.453037,
+          0.454989,
+          0.460844
+        ],
+        "node": [
+          0.122457429,
+          0.120323006,
+          0.137684801
+        ],
+        "gjs": [
+          0.172237131,
+          0.169309588,
+          0.164430349
+        ],
+        "python": [
+          0.517794096,
+          0.534373262,
+          0.517936326
+        ],
+        "cpp": [
+          0.122315443,
+          0.124378629,
+          0.122315199
+        ],
+        "llvm": [
+          0.487192,
+          0.448646,
+          0.449134
+        ]
+      }
+    },
+    "string_split_join": {
+      "iterations": 4099,
+      "interpreter_checksum": 1459249,
+      "samples_us": {
+        "arm": [
+          1.018785,
+          1.01171,
+          1.011954
+        ],
+        "baseline": [
+          1.033667,
+          1.06465,
+          1.026836
+        ],
+        "node": [
+          0.830092949,
+          0.837564284,
+          0.797219322
+        ],
+        "gjs": [
+          0.881434496,
+          0.679921932,
+          0.653086119
+        ],
+        "python": [
+          0.7806404,
+          0.78206343,
+          0.788396194
+        ],
+        "cpp": [
+          0.530673335,
+          0.527115394,
+          0.535938522
+        ],
+        "llvm": [
+          1.020493,
+          1.050744,
+          1.036838
+        ]
+      }
+    },
+    "string_glob_match": {
+      "iterations": 4099,
+      "interpreter_checksum": 14350,
+      "samples_us": {
+        "arm": [
+          8.885582,
+          8.892657,
+          8.938278
+        ],
+        "baseline": [
+          9.865089,
+          9.891681,
+          10.071237
+        ],
+        "node": [
+          0.620186143,
+          0.617482069,
+          0.622534033
+        ],
+        "gjs": [
+          0.688704562,
+          0.673090998,
+          0.671139302
+        ],
+        "python": [
+          11.514640156,
+          11.555625274,
+          11.632116858
+        ],
+        "cpp": [
+          0.138182727,
+          0.138111491,
+          0.137827031
+        ],
+        "llvm": [
+          1.01049,
+          0.976824,
+          0.979751
+        ]
+      }
+    },
+    "string_rle_encode": {
+      "iterations": 4099,
+      "interpreter_checksum": 1038119,
+      "samples_us": {
+        "arm": [
+          3.608685,
+          3.675531,
+          3.63918
+        ],
+        "baseline": [
+          3.95072,
+          3.978775,
+          3.948036
+        ],
+        "node": [
+          0.686431325,
+          0.70059112,
+          0.680525494
+        ],
+        "gjs": [
+          0.50500122,
+          0.687972676,
+          0.491095389
+        ],
+        "python": [
+          3.968165894,
+          3.98759112,
+          4.01768968
+        ],
+        "cpp": [
+          0.176037082,
+          0.171269822,
+          0.176108563
+        ],
+        "llvm": [
+          0.626738,
+          0.587948,
+          0.609905
+        ]
+      }
+    },
+    "binary_search": {
+      "iterations": 4099,
+      "interpreter_checksum": 284195,
+      "samples_us": {
+        "arm": [
+          9.549158,
+          9.577214,
+          9.523054
+        ],
+        "baseline": [
+          11.010246,
+          11.018053,
+          10.988046
+        ],
+        "node": [
+          0.412342767,
+          0.402807758,
+          0.410350329
+        ],
+        "gjs": [
+          0.413759454,
+          0.406440595,
+          0.405708709
+        ],
+        "python": [
+          14.573233228,
+          14.328175897,
+          14.300353989
+        ],
+        "cpp": [
+          0.207701147,
+          0.20478385,
+          0.20827031
+        ],
+        "llvm": [
+          0.858014,
+          0.87192,
+          0.860942
+        ]
+      }
+    },
+    "hash_table_churn": {
+      "iterations": 4099,
+      "interpreter_checksum": 33759364,
+      "samples_us": {
+        "arm": [
+          1.535253,
+          1.53696,
+          1.526958
+        ],
+        "baseline": [
+          1.698707,
+          1.650159,
+          1.647231
+        ],
+        "node": [
+          0.668998292,
+          0.736239571,
+          0.721225909
+        ],
+        "gjs": [
+          0.858258112,
+          0.880946572,
+          0.848255672
+        ],
+        "python": [
+          2.281154672,
+          2.341209319,
+          2.280443035
+        ],
+        "cpp": [
+          0.623672603,
+          0.629720908,
+          0.622534277
+        ],
+        "llvm": [
+          0.236155,
+          0.237131,
+          0.261039
+        ]
+      }
+    },
+    "bfs_grid_path": {
+      "iterations": 4099,
+      "interpreter_checksum": 57386,
+      "samples_us": {
+        "arm": [
+          26.395462,
+          25.855575,
+          26.005367
+        ],
+        "baseline": [
+          29.317394,
+          29.447914,
+          28.6687
+        ],
+        "node": [
+          2.40154867,
+          2.822856794,
+          2.458187851
+        ],
+        "gjs": [
+          1.299341303,
+          1.297389607,
+          1.307392047
+        ],
+        "python": [
+          21.249981459,
+          21.265635521,
+          21.192986094
+        ],
+        "cpp": [
+          0.36168041,
+          0.36039961,
+          0.344176141
+        ],
+        "llvm": [
+          1.719444,
+          1.726763,
+          1.724567
+        ]
+      }
+    },
+    "lu_solve_4x4": {
+      "iterations": 4099,
+      "interpreter_checksum": 22763.29327329768,
+      "samples_us": {
+        "arm": [
+          9.001708,
+          9.0283,
+          8.999756
+        ],
+        "baseline": [
+          9.431081,
+          9.464991,
+          9.366431
+        ],
+        "node": [
+          2.481740181,
+          2.866901927,
+          2.511411808
+        ],
+        "gjs": [
+          0.425957551,
+          0.432056599,
+          0.429373018
+        ],
+        "python": [
+          9.633304952,
+          9.588121493,
+          9.685959502
+        ],
+        "cpp": [
+          0.040202488,
+          0.040131252,
+          0.039846792
+        ],
+        "llvm": [
+          0.369358,
+          0.371554,
+          0.367407
+        ]
+      }
+    },
+    "shunting_yard_eval": {
+      "iterations": 4099,
+      "interpreter_checksum": 150640,
+      "samples_us": {
+        "arm": [
+          8.511344,
+          8.521103,
+          8.412296
+        ],
+        "baseline": [
+          9.39595,
+          9.361796,
+          9.384484
+        ],
+        "node": [
+          0.840552818,
+          0.867520615,
+          0.852151012
+        ],
+        "gjs": [
+          1.228104416,
+          1.216638204,
+          1.199316907
+        ],
+        "python": [
+          9.936994145,
+          9.999539156,
+          9.95954989
+        ],
+        "cpp": [
+          0.15305416,
+          0.153481093,
+          0.15910222
+        ],
+        "llvm": [
+          1.031959,
+          1.038546,
+          1.056599
+        ]
+      }
+    },
+    "json_mini_parse": {
+      "iterations": 4099,
+      "interpreter_checksum": 572571935,
+      "samples_us": {
+        "arm": [
+          17.977068,
+          18.048548,
+          17.998292
+        ],
+        "baseline": [
+          20.476214,
+          20.59112,
+          20.289339
+        ],
+        "node": [
+          1.365889241,
+          1.372293242,
+          1.333157843
+        ],
+        "gjs": [
+          1.581361308,
+          1.570626982,
+          1.59673091
+        ],
+        "python": [
+          18.024672603,
+          18.054272749,
+          18.024743352
+        ],
+        "cpp": [
+          0.165434984,
+          0.188489388,
+          0.162731154
+        ],
+        "llvm": [
+          1.298121,
+          1.291291,
+          1.296902
+        ]
+      }
+    },
+    "ini_config_parse": {
+      "iterations": 4099,
+      "interpreter_checksum": 4469982,
+      "samples_us": {
+        "arm": [
+          5.861918,
+          5.872896,
+          5.836302
+        ],
+        "baseline": [
+          6.381556,
+          6.500122,
+          6.310808
+        ],
+        "node": [
+          0.757016833,
+          0.694471578,
+          0.669211759
+        ],
+        "gjs": [
+          1.045620883,
+          1.072456697,
+          1.038058063
+        ],
+        "python": [
+          8.257952183,
+          8.375784582,
+          8.247065138
+        ],
+        "cpp": [
+          0.147148329,
+          0.157465723,
+          0.147005855
+        ],
+        "llvm": [
+          6.34423,
+          6.363503,
+          6.34545
+        ]
+      }
+    },
+    "bytecode_stack_vm": {
+      "iterations": 4099,
+      "interpreter_checksum": 5105699,
+      "samples_us": {
+        "arm": [
+          47.710417,
+          47.73335,
+          47.559161
+        ],
+        "baseline": [
+          56.492315,
+          53.481337,
+          53.344474
+        ],
+        "node": [
+          1.66644767,
+          1.690569163,
+          1.689857526
+        ],
+        "gjs": [
+          2.47231032,
+          2.464503537,
+          2.465235423
+        ],
+        "python": [
+          42.330471822,
+          42.338583313,
+          42.266930227
+        ],
+        "cpp": [
+          0.757443767,
+          0.758084167,
+          0.753032203
+        ],
+        "llvm": [
+          3.105879,
+          3.120273,
+          3.136131
+        ]
+      }
+    },
+    "dijkstra_small": {
+      "iterations": 4099,
+      "interpreter_checksum": 567476,
+      "samples_us": {
+        "arm": [
+          30.233716,
+          30.151744,
+          30.13857
+        ],
+        "baseline": [
+          31.273237,
+          31.330324,
+          31.393999
+        ],
+        "node": [
+          1.421532569,
+          1.386239571,
+          1.429857526
+        ],
+        "gjs": [
+          1.738960722,
+          1.701146621,
+          1.754818248
+        ],
+        "python": [
+          24.755925348,
+          24.873117102,
+          24.879734569
+        ],
+        "cpp": [
+          0.300985118,
+          0.309025616,
+          0.305112222
+        ],
+        "llvm": [
+          2.458404,
+          2.50183,
+          2.522323
+        ]
+      }
+    },
+    "knapsack_01_dp": {
+      "iterations": 4099,
+      "interpreter_checksum": 751163,
+      "samples_us": {
+        "arm": [
+          53.08002,
+          53.013418,
+          52.836545
+        ],
+        "baseline": [
+          59.590388,
+          59.574286,
+          59.47719
+        ],
+        "node": [
+          2.740103684,
+          2.710005367,
+          2.753338375
+        ],
+        "gjs": [
+          4.021468651,
+          4.014881678,
+          4.46108807
+        ],
+        "python": [
+          52.476376433,
+          52.518856062,
+          52.299058307
+        ],
+        "cpp": [
+          0.619047573,
+          0.644449866,
+          0.618122713
+        ],
+        "llvm": [
+          4.787265,
+          4.865333,
+          4.813857
+        ]
+      }
+    },
+    "lz77_compress": {
+      "iterations": 4099,
+      "interpreter_checksum": 10785073,
+      "samples_us": {
+        "arm": [
+          29.540864,
+          29.573798,
+          29.478897
+        ],
+        "baseline": [
+          33.47231,
+          34.134911,
+          33.596487
+        ],
+        "node": [
+          1.856360088,
+          1.843979019,
+          1.884608441
+        ],
+        "gjs": [
+          2.544035131,
+          2.541107587,
+          2.486704074
+        ],
+        "python": [
+          40.521572335,
+          40.28427031,
+          40.318709197
+        ],
+        "cpp": [
+          0.385161259,
+          0.376267138,
+          0.396973164
+        ],
+        "llvm": [
+          2.885094,
+          2.896316,
+          2.889241
+        ]
+      }
+    },
+    "base64_roundtrip": {
+      "iterations": 4099,
+      "interpreter_checksum": 1466242,
+      "samples_us": {
+        "arm": [
+          8.097341,
+          7.853867,
+          8.059527
+        ],
+        "baseline": [
+          8.522079,
+          8.494999,
+          8.528666
+        ],
+        "node": [
+          4.584651866,
+          5.066726519,
+          4.855538668
+        ],
+        "gjs": [
+          0.505489144,
+          0.501585753,
+          0.503537448
+        ],
+        "python": [
+          12.002833862,
+          11.953737009,
+          11.861093193
+        ],
+        "cpp": [
+          0.025686753,
+          0.025686753,
+          0.025544767
+        ],
+        "llvm": [
+          0.407904,
+          0.458404,
+          0.408392
+        ]
+      }
+    },
+    "mergesort_int": {
+      "iterations": 4099,
+      "interpreter_checksum": 107662488,
+      "samples_us": {
+        "arm": [
+          88.279336,
+          84.470847,
+          88.083435
+        ],
+        "baseline": [
+          90.31837,
+          90.381556,
+          90.868261
+        ],
+        "node": [
+          5.171466455,
+          5.181641376,
+          5.163141254
+        ],
+        "gjs": [
+          7.761649183,
+          7.778482557,
+          7.717248109
+        ],
+        "python": [
+          86.305119785,
+          86.289821176,
+          86.177324713
+        ],
+        "cpp": [
+          2.78884484,
+          2.762375213,
+          2.786994633
+        ],
+        "llvm": [
+          7.942181,
+          7.959502,
+          7.931203
+        ]
+      }
+    },
+    "regex_nfa_match": {
+      "iterations": 4099,
+      "interpreter_checksum": 10246,
+      "samples_us": {
+        "arm": [
+          42.330812,
+          42.262991,
+          42.296902
+        ],
+        "baseline": [
+          45.910954,
+          46.119785,
+          45.91193
+        ],
+        "node": [
+          3.076452793,
+          3.059517931,
+          3.196562088
+        ],
+        "gjs": [
+          3.558672847,
+          4.187118809,
+          3.644303489
+        ],
+        "python": [
+          44.941571603,
+          45.010805318,
+          44.937159551
+        ],
+        "cpp": [
+          0.75737253,
+          0.731401073,
+          0.745845572
+        ],
+        "llvm": [
+          2.931935,
+          2.964626,
+          2.930471
+        ]
+      }
+    },
+    "oo_shapes_polymorphic": {
+      "iterations": 4099,
+      "interpreter_checksum": 428.9999623456841,
+      "samples_us": {
+        "arm": [
+          4.709197,
+          4.68968,
+          4.699195
+        ],
+        "baseline": [
+          4.762625,
+          4.748475,
+          4.818492
+        ],
+        "node": [
+          0.040629422,
+          0.040344718,
+          0.040985362
+        ],
+        "gjs": [
+          0.249817029,
+          0.252012686,
+          0.254208343
+        ],
+        "python": [
+          1.607033179,
+          1.64716443,
+          1.674345938
+        ],
+        "cpp": [
+          0.026469627,
+          0.026540864,
+          0.026469627
+        ],
+        "llvm": [
+          2.611125,
+          2.55233,
+          2.523054
+        ]
+      }
+    },
+    "oo_entity_simulation": {
+      "iterations": 4099,
+      "interpreter_checksum": 98.5073717761466,
+      "samples_us": {
+        "arm": [
+          13.044645,
+          13.18102,
+          13.077092
+        ],
+        "baseline": [
+          13.61332,
+          13.665772,
+          13.559161
+        ],
+        "node": [
+          0.150065626,
+          0.149069529,
+          0.150421566
+        ],
+        "gjs": [
+          0.532568919,
+          0.52134667,
+          0.520370822
+        ],
+        "python": [
+          7.657760673,
+          7.456747987,
+          7.426009027
+        ],
+        "cpp": [
+          0.091291778,
+          0.091362771,
+          0.091078312
+        ],
+        "llvm": [
+          4.730666,
+          4.782874,
+          4.544767
+        ]
+      }
+    },
+    "oo_expr_ast_eval": {
+      "iterations": 4099,
+      "interpreter_checksum": 4956145,
+      "samples_us": {
+        "arm": [
+          4.193462,
+          4.162967,
+          4.114662
+        ],
+        "baseline": [
+          4.201269,
+          4.185167,
+          4.160283
+        ],
+        "node": [
+          0.124663576,
+          0.12459234,
+          0.126228836
+        ],
+        "gjs": [
+          0.021712613,
+          0.017077336,
+          0.017321298
+        ],
+        "python": [
+          1.624679678,
+          1.622046841,
+          1.64161454
+        ],
+        "cpp": [
+          0.030667968,
+          0.030738961,
+          0.030667724
+        ],
+        "llvm": [
+          1.784826,
+          1.789949,
+          1.723591
+        ]
+      }
+    },
+    "oo_bank_ledger": {
+      "iterations": 4099,
+      "interpreter_checksum": 139790,
+      "samples_us": {
+        "arm": [
+          1.224933,
+          1.213467,
+          1.213711
+        ],
+        "baseline": [
+          1.325689,
+          1.321298,
+          1.345206
+        ],
+        "node": [
+          0.02547353,
+          0.030952183,
+          0.02483313
+        ],
+        "gjs": [
+          0.057331056,
+          0.05781898,
+          0.057331056
+        ],
+        "python": [
+          1.048467431,
+          1.04220566,
+          1.047969261
+        ],
+        "cpp": [
+          0.005479141,
+          0.005336667,
+          0.005336667
+        ],
+        "llvm": [
+          0.634057,
+          0.620639,
+          0.634301
+        ]
+      }
+    },
+    "oo_ring_queue": {
+      "iterations": 4099,
+      "interpreter_checksum": 50326943,
+      "samples_us": {
+        "arm": [
+          7.810198,
+          7.955111,
+          7.838985
+        ],
+        "baseline": [
+          9.302757,
+          9.422054,
+          9.351793
+        ],
+        "node": [
+          0.062829715,
+          0.063683581,
+          0.064750915
+        ],
+        "gjs": [
+          0.155403757,
+          0.156135643,
+          0.156379605
+        ],
+        "python": [
+          4.63488729,
+          4.630404489,
+          4.530929983
+        ],
+        "cpp": [
+          0.011100024,
+          0.011100024,
+          0.011171261
+        ],
+        "llvm": [
+          16.678214,
+          16.012198,
+          15.927299
+        ]
+      }
+    },
+    "oo_state_machine": {
+      "iterations": 4099,
+      "interpreter_checksum": 517239670,
+      "samples_us": {
+        "arm": [
+          0.57819,
+          0.571603,
+          0.573067
+        ],
+        "baseline": [
+          0.615516,
+          0.612344,
+          0.635521
+        ],
+        "node": [
+          2.23846182,
+          2.538806538,
+          2.186589656
+        ],
+        "gjs": [
+          0.123688705,
+          0.12808002,
+          0.126372286
+        ],
+        "python": [
+          0.412698463,
+          0.413765797,
+          0.410563796
+        ],
+        "cpp": [
+          0.00476726,
+          0.004767504,
+          0.00476726
+        ],
+        "llvm": [
+          0.380093,
+          0.397414,
+          0.387899
+        ]
+      }
+    },
+    "oo_bst_dynamic": {
+      "iterations": 4099,
+      "interpreter_checksum": 64525,
+      "samples_us": {
+        "arm": [
+          1.013906,
+          1.009758,
+          1.02586
+        ],
+        "baseline": [
+          1.118566,
+          1.086119,
+          1.081727
+        ],
+        "node": [
+          1.555161503,
+          2.065057331,
+          1.503218102
+        ],
+        "gjs": [
+          0.047572579,
+          0.047328617,
+          0.048792388
+        ],
+        "python": [
+          0.634274701,
+          0.632993901,
+          0.62296121
+        ],
+        "cpp": [
+          0.012309832,
+          0.012381069,
+          0.012238595
+        ],
+        "llvm": [
+          0.565016,
+          0.567943,
+          0.56282
+        ]
+      }
+    },
+    "oo_lru_cache": {
+      "iterations": 4099,
+      "interpreter_checksum": 3660348,
+      "samples_us": {
+        "arm": [
+          1.754086,
+          1.78385,
+          1.753842
+        ],
+        "baseline": [
+          2.236155,
+          2.246158,
+          2.270066
+        ],
+        "node": [
+          1.702451818,
+          2.074307392,
+          1.675484264
+        ],
+        "gjs": [
+          0.181751647,
+          0.190046353,
+          0.17589656
+        ],
+        "python": [
+          1.033169066,
+          1.014099536,
+          1.013957307
+        ],
+        "cpp": [
+          0.057066114,
+          0.076064406,
+          0.056852891
+        ],
+        "llvm": [
+          1.40888,
+          1.376189,
+          1.379849
+        ]
+      }
+    },
+    "oo_particle_pool": {
+      "iterations": 4099,
+      "interpreter_checksum": 69.85225852724118,
+      "samples_us": {
+        "arm": [
+          3.888753,
+          3.86021,
+          3.87436
+        ],
+        "baseline": [
+          4.26665,
+          4.336424,
+          4.24323
+        ],
+        "node": [
+          0.05201415,
+          0.051943157,
+          0.051800683
+        ],
+        "gjs": [
+          0.13564284,
+          0.134666992,
+          0.136618687
+        ],
+        "python": [
+          2.510629178,
+          2.551045133,
+          2.461176384
+        ],
+        "cpp": [
+          0.023837033,
+          0.023623323,
+          0.023623323
+        ],
+        "llvm": [
+          1.878751,
+          1.891681,
+          1.8707
+        ]
+      }
+    },
+    "oo_dynamic_ast": {
+      "iterations": 4099,
+      "interpreter_checksum": 17282284,
+      "samples_us": {
+        "arm": [
+          4.031471,
+          4.063186,
+          4.056599
+        ],
+        "baseline": [
+          3.789705,
+          3.811417,
+          3.80727
+        ],
+        "node": [
+          0.121390095,
+          0.138965601,
+          0.86225494
+        ],
+        "gjs": [
+          0.144669432,
+          0.142229812,
+          0.142473774
+        ],
+        "python": [
+          1.48521615,
+          1.467213711,
+          1.473760185
+        ],
+        "cpp": [
+          0.036502318,
+          0.036502562,
+          0.036360088
+        ],
+        "llvm": [
+          1.946328,
+          1.943889,
+          1.959502
+        ]
+      }
+    },
+    "oo_scene_graph": {
+      "iterations": 4099,
+      "interpreter_checksum": 21.317250000000065,
+      "samples_us": {
+        "arm": [
+          7.847524,
+          7.889485,
+          7.813857
+        ],
+        "baseline": [
+          8.50305,
+          8.47597,
+          8.520371
+        ],
+        "node": [
+          4.337104172,
+          4.511362283,
+          3.941554038
+        ],
+        "gjs": [
+          0.441815077,
+          0.479385216,
+          0.444010734
+        ],
+        "python": [
+          4.761329593,
+          4.750656258,
+          4.82280727
+        ],
+        "cpp": [
+          0.057635521,
+          0.057706514,
+          0.057351061
+        ],
+        "llvm": [
+          3.493291,
+          3.364479,
+          3.495731
+        ]
+      }
+    },
+    "oo_method_loop": {
+      "iterations": 4099,
+      "interpreter_checksum": 62.965841132555525,
+      "samples_us": {
+        "arm": [
+          2.218346,
+          2.252501,
+          2.327397
+        ],
+        "baseline": [
+          5.079776,
+          5.065382,
+          5.070993
+        ],
+        "node": [
+          0.059129788,
+          0.059343254,
+          0.059485484
+        ],
+        "gjs": [
+          0.133447182,
+          0.133447182,
+          0.138082459
+        ],
+        "python": [
+          4.006233716,
+          3.996983655,
+          3.986097097
+        ],
+        "cpp": [
+          0.035506221,
+          0.034723591,
+          0.034581361
+        ],
+        "llvm": [
+          2.021957,
+          2.031471,
+          2.039278
+        ]
+      }
+    },
+    "foreach_array_table": {
+      "iterations": 4099,
+      "interpreter_checksum": 73490611,
+      "samples_us": {
+        "arm": [
+          1.080263,
+          1.076116,
+          1.083191
+        ],
+        "baseline": [
+          1.245182,
+          1.242986,
+          1.240303
+        ],
+        "node": [
+          0.3893596,
+          0.326600878,
+          0.291236887
+        ],
+        "gjs": [
+          0.42205416,
+          0.411563796,
+          0.465479385
+        ],
+        "python": [
+          2.218182484,
+          2.214482313,
+          2.255610149
+        ],
+        "cpp": [
+          0.027181264,
+          0.02739473,
+          0.02718102
+        ],
+        "llvm": [
+          7.429373,
+          7.361552,
+          6.970481
+        ]
+      }
+    },
+    "table_nested_index": {
+      "iterations": 4099,
+      "interpreter_checksum": 2347765,
+      "samples_us": {
+        "arm": [
+          0.372042,
+          0.37131,
+          0.37131
+        ],
+        "baseline": [
+          0.416931,
+          0.417419,
+          0.416687
+        ],
+        "node": [
+          0.044471822,
+          0.043546963,
+          0.045966089
+        ],
+        "gjs": [
+          0.086850451,
+          0.086850451,
+          0.086118566
+        ],
+        "python": [
+          0.585604782,
+          0.579556477,
+          0.580125884
+        ],
+        "cpp": [
+          0.043475726,
+          0.043546963,
+          0.043404489
+        ],
+        "llvm": [
+          0.415467,
+          0.420834,
+          0.44889
+        ]
+      }
+    },
+    "template_render": {
+      "iterations": 4099,
+      "interpreter_checksum": 1343956,
+      "samples_us": {
+        "arm": [
+          4.018053,
+          4.021957,
+          3.999268
+        ],
+        "baseline": [
+          4.232252,
+          4.291291,
+          4.216394
+        ],
+        "node": [
+          2.390306172,
+          2.407098805,
+          2.313957063
+        ],
+        "gjs": [
+          2.026103928,
+          2.073188583,
+          2.050500122
+        ],
+        "python": [
+          5.212878507,
+          5.216792144,
+          5.206403269
+        ],
+        "cpp": [
+          0.641959502,
+          0.641461332,
+          0.687427421
+        ],
+        "llvm": [
+          4.202244,
+          4.188583,
+          4.173701
+        ]
+      }
+    },
+    "closure_stateful_prng": {
+      "iterations": 4099,
+      "interpreter_checksum": 6257683,
+      "samples_us": {
+        "arm": [
+          0.478165,
+          0.483289,
+          0.475482
+        ],
+        "baseline": [
+          0.476946,
+          0.485484,
+          0.47719
+        ],
+        "node": [
+          0.08353574,
+          0.084532081,
+          0.083322274
+        ],
+        "gjs": [
+          0.014393755,
+          0.014637717,
+          0.014881678
+        ],
+        "python": [
+          0.636124665,
+          0.627515004,
+          0.638045865
+        ],
+        "cpp": [
+          0.006261771,
+          0.006261771,
+          0.006190534
+        ],
+        "llvm": [
+          0.529885,
+          0.520127,
+          0.517931
+        ]
+      }
+    },
+    "closure_event_bus": {
+      "iterations": 4099,
+      "interpreter_checksum": 931894851,
+      "samples_us": {
+        "arm": [
+          0.468651,
+          0.468407,
+          0.470359
+        ],
+        "baseline": [
+          0.48646,
+          0.519883,
+          0.48646
+        ],
+        "node": [
+          0.833650646,
+          0.917186631,
+          0.758439863
+        ],
+        "gjs": [
+          0.041961454,
+          0.041961454,
+          0.050012198
+        ],
+        "python": [
+          0.634986338,
+          0.633065138,
+          0.635128568
+        ],
+        "cpp": [
+          0.006546231,
+          0.006546231,
+          0.006474994
+        ],
+        "llvm": [
+          0.487192,
+          0.49817,
+          0.483777
+        ]
+      }
+    },
+    "array_higher_order": {
+      "iterations": 4099,
+      "interpreter_checksum": 12549616,
+      "samples_us": {
+        "arm": [
+          6.120517,
+          6.098317,
+          6.048061
+        ],
+        "baseline": [
+          8.585753,
+          8.529153,
+          8.478897
+        ],
+        "node": [
+          3.293262015,
+          3.273551842,
+          3.392949744
+        ],
+        "gjs": [
+          0.837033423,
+          0.819224201,
+          0.875091486
+        ],
+        "python": [
+          6.271520859,
+          6.324460112,
+          6.263053428
+        ],
+        "cpp": [
+          0.062474018,
+          0.061620151,
+          0.063327885
+        ],
+        "llvm": [
+          4.636253,
+          4.662845,
+          4.64284
+        ]
+      }
+    },
+    "grid_2d_life": {
+      "iterations": 4099,
+      "interpreter_checksum": 52160,
+      "samples_us": {
+        "arm": [
+          20.26665,
+          20.257136,
+          20.168578
+        ],
+        "baseline": [
+          23.687241,
+          23.687241,
+          23.673579
+        ],
+        "node": [
+          1.056792388,
+          1.056365455,
+          1.089239083
+        ],
+        "gjs": [
+          1.253476458,
+          1.26006343,
+          1.27006587
+        ],
+        "python": [
+          20.003632105,
+          20.081262259,
+          20.043763601
+        ],
+        "cpp": [
+          0.208412784,
+          0.208341547,
+          0.207985606
+        ],
+        "llvm": [
+          1.56282,
+          1.54989,
+          1.549158
+        ]
+      }
+    },
+    "array_sort_objects": {
+      "iterations": 4099,
+      "interpreter_checksum": 3099208,
+      "samples_us": {
+        "arm": [
+          10.631861,
+          10.627226,
+          10.557941
+        ],
+        "baseline": [
+          10.898512,
+          10.882898,
+          11.145157
+        ],
+        "node": [
+          1.337854111,
+          1.159041961,
+          1.129868505
+        ],
+        "gjs": [
+          1.075628202,
+          1.043181264,
+          1.064893877
+        ],
+        "python": [
+          3.353885826,
+          3.330120029,
+          3.323004635
+        ],
+        "cpp": [
+          0.108724567,
+          0.112709197,
+          0.108155404
+        ],
+        "llvm": [
+          15.668456,
+          13.744816,
+          15.672603
+        ]
+      }
+    },
+    "recursive_descent_expr": {
+      "iterations": 4099,
+      "interpreter_checksum": 320777,
+      "samples_us": {
+        "arm": [
+          8.135399,
+          8.303489,
+          8.226885
+        ],
+        "baseline": [
+          8.865821,
+          8.831178,
+          8.822884
+        ],
+        "node": [
+          0.286754086,
+          0.300629178,
+          0.291094657
+        ],
+        "gjs": [
+          0.642107831,
+          0.642839717,
+          0.637472554
+        ],
+        "python": [
+          6.852714077,
+          6.80048646,
+          6.871854843
+        ],
+        "cpp": [
+          0.060410588,
+          0.060481825,
+          0.060268114
+        ],
+        "llvm": [
+          0.684313,
+          0.67919,
+          0.690168
+        ]
+      }
+    },
+    "quicksort_recursive": {
+      "iterations": 4099,
+      "interpreter_checksum": 33748443,
+      "samples_us": {
+        "arm": [
+          9.070261,
+          9.08807,
+          9.010246
+        ],
+        "baseline": [
+          9.759454,
+          9.74628,
+          9.694072
+        ],
+        "node": [
+          0.75452647,
+          0.755949744,
+          0.751395706
+        ],
+        "gjs": [
+          1.182239571,
+          1.175652598,
+          1.177604294
+        ],
+        "python": [
+          9.925324713,
+          9.839013662,
+          9.860929495
+        ],
+        "cpp": [
+          0.420596487,
+          0.420169554,
+          0.422731154
+        ],
+        "llvm": [
+          0.961942,
+          0.947548,
+          0.946084
+        ]
+      }
+    },
+    "default_params_varargs": {
+      "iterations": 4099,
+      "interpreter_checksum": 104511253,
+      "samples_us": {
+        "arm": [
+          1.576482,
+          1.572091,
+          1.59112
+        ],
+        "baseline": [
+          1.735789,
+          1.726519,
+          1.717736
+        ],
+        "node": [
+          0.025188827,
+          0.024477434,
+          0.025188827
+        ],
+        "gjs": [
+          0.122468895,
+          0.0929495,
+          0.199072945
+        ],
+        "python": [
+          2.033322274,
+          2.034247377,
+          2.074449622
+        ],
+        "cpp": [
+          0.007471334,
+          0.007542327,
+          0.007471334
+        ],
+        "llvm": [
+          1.245182,
+          1.21737,
+          1.249817
+        ]
+      }
+    },
+    "try_catch_hot_guard": {
+      "iterations": 4099,
+      "interpreter_checksum": 4982794,
+      "samples_us": {
+        "arm": [
+          0.367163,
+          0.369114,
+          0.368139
+        ],
+        "baseline": [
+          0.70505,
+          0.707734,
+          0.707734
+        ],
+        "node": [
+          0.071368383,
+          0.083037814,
+          0.072649183
+        ],
+        "gjs": [
+          0.314710905,
+          0.215906319,
+          0.216150281
+        ],
+        "python": [
+          1.285768724,
+          1.277159307,
+          1.286409368
+        ],
+        "cpp": [
+          0.045112222,
+          0.046250549,
+          0.044614296
+        ],
+        "llvm": [
+          0.02586,
+          0.025616,
+          0.02586
+        ]
+      }
+    },
+    "generator_stream": {
+      "iterations": 4099,
+      "interpreter_checksum": 29446422,
+      "samples_us": {
+        "arm": [
+          2.951208,
+          2.911686,
+          2.998536
+        ],
+        "baseline": [
+          3.086119,
+          3.062454,
+          3.121737
+        ],
+        "node": [
+          0.449912174,
+          0.433546963,
+          0.436464016
+        ],
+        "gjs": [
+          2.28763113,
+          2.361063674,
+          2.318126372
+        ],
+        "python": [
+          2.805708465,
+          2.800656502,
+          2.795106367
+        ],
+        "cpp": [
+          0.014871432,
+          0.014728958,
+          0.014728958
+        ],
+        "llvm": [
+          0.030739,
+          0.030495,
+          0.030495
+        ]
+      }
+    },
+    "delegate_proxy_props": {
+      "iterations": 4099,
+      "interpreter_checksum": 1548380,
+      "samples_us": {
+        "arm": [
+          2.675775,
+          2.690412,
+          2.65455
+        ],
+        "baseline": [
+          2.757258,
+          2.774579,
+          2.79434
+        ],
+        "node": [
+          2.534679434,
+          2.590963162,
+          2.44972042
+        ],
+        "gjs": [
+          1.893144669,
+          1.904854843,
+          1.902415223
+        ],
+        "python": [
+          3.945040742,
+          3.992500854,
+          3.908467187
+        ],
+        "cpp": [
+          0.003202,
+          0.003202,
+          0.003202
+        ],
+        "llvm": [
+          3.063918,
+          3.02342,
+          3.008051
+        ]
+      }
+    },
+    "pointer_chase": {
+      "iterations": 16396,
+      "interpreter_checksum": 270369149,
+      "samples_us": {
+        "arm": [
+          0.400342,
+          0.389424,
+          0.609478
+        ],
+        "baseline": [
+          0.668029,
+          0.655099,
+          0.661564
+        ],
+        "node": [
+          0.069803001,
+          0.069251464,
+          0.071297207
+        ],
+        "gjs": [
+          0.088009271,
+          0.090631861,
+          0.093620395
+        ],
+        "python": [
+          1.423204562,
+          2.616187424,
+          1.306403757
+        ],
+        "cpp": [
+          0.043920346,
+          0.043831422,
+          0.043742437
+        ],
+        "llvm": [
+          0.090571,
+          0.088863,
+          0.088131
+        ]
+      }
+    },
+    "sparse_matvec": {
+      "iterations": 4099,
+      "interpreter_checksum": 11938.265625,
+      "samples_us": {
+        "arm": [
+          1.52403,
+          1.507441,
+          1.563796
+        ],
+        "baseline": [
+          1.5111,
+          1.494023,
+          1.488168
+        ],
+        "node": [
+          0.054220054,
+          0.052298853,
+          1.882758234
+        ],
+        "gjs": [
+          0.096121005,
+          0.095633081,
+          0.114418151
+        ],
+        "python": [
+          2.196409124,
+          2.020514272,
+          2.005571847
+        ],
+        "cpp": [
+          0.020777263,
+          0.020279336,
+          0.022129056
+        ],
+        "llvm": [
+          15.700415,
+          14.367895,
+          14.695779
+        ]
+      }
+    },
+    "window_distinct": {
+      "iterations": 4099,
+      "interpreter_checksum": 2961606,
+      "samples_us": {
+        "arm": [
+          0.268114,
+          0.266894,
+          0.263723
+        ],
+        "baseline": [
+          0.296658,
+          0.293486,
+          0.293486
+        ],
+        "node": [
+          0.016294462,
+          0.016294462,
+          0.016294462
+        ],
+        "gjs": [
+          0.024640156,
+          0.024396194,
+          0.024640156
+        ],
+        "python": [
+          0.506765065,
+          0.507191998,
+          0.537859966
+        ],
+        "cpp": [
+          0.004055867,
+          0.00398463,
+          0.00398463
+        ],
+        "llvm": [
+          0.294462,
+          0.294462,
+          0.292754
+        ]
+      }
+    },
+    "heat_stencil": {
+      "iterations": 4099,
+      "interpreter_checksum": 1033438.3427705351,
+      "samples_us": {
+        "arm": [
+          2.771164,
+          2.777019,
+          2.801659
+        ],
+        "baseline": [
+          3.345938,
+          3.352769,
+          3.345938
+        ],
+        "node": [
+          0.078412784,
+          0.08068968,
+          0.077843376
+        ],
+        "gjs": [
+          0.154915833,
+          0.156623567,
+          0.156623567
+        ],
+        "python": [
+          4.172523054,
+          4.175155404,
+          4.193584777
+        ],
+        "cpp": [
+          0.032659917,
+          0.032517687,
+          0.032161991
+        ],
+        "llvm": [
+          3.619175,
+          3.567455,
+          3.575018
+        ]
+      }
+    },
+    "word_freq_index": {
+      "iterations": 4099,
+      "interpreter_checksum": 255054,
+      "samples_us": {
+        "arm": [
+          0.718468,
+          0.712857,
+          0.722859
+        ],
+        "baseline": [
+          0.771408,
+          0.779946,
+          0.77092
+        ],
+        "node": [
+          0.366661137,
+          0.348516711,
+          0.428992925
+        ],
+        "gjs": [
+          0.24371798,
+          0.254940229,
+          0.244205904
+        ],
+        "python": [
+          0.940311783,
+          0.947285192,
+          0.930706026
+        ],
+        "cpp": [
+          0.066743352,
+          0.068735545,
+          0.066458648
+        ],
+        "llvm": [
+          0.730666,
+          0.709685,
+          0.741888
+        ]
+      }
+    },
+    "csv_quoted": {
+      "iterations": 4099,
+      "interpreter_checksum": 5640110,
+      "samples_us": {
+        "arm": [
+          1.924128,
+          1.933154,
+          1.925104
+        ],
+        "baseline": [
+          2.033911,
+          2.026836,
+          2.030251
+        ],
+        "node": [
+          0.071581849,
+          0.070941449,
+          0.07542425
+        ],
+        "gjs": [
+          0.080507441,
+          0.081971212,
+          0.079775555
+        ],
+        "python": [
+          2.179972432,
+          2.197974628,
+          2.214553794
+        ],
+        "cpp": [
+          0.028248597,
+          0.028248353,
+          0.02817736
+        ],
+        "llvm": [
+          0.145645,
+          0.144913,
+          0.152232
+        ]
+      }
+    },
+    "varint_delta": {
+      "iterations": 4099,
+      "interpreter_checksum": 718524476,
+      "samples_us": {
+        "arm": [
+          0.282508,
+          0.283972,
+          0.2808
+        ],
+        "baseline": [
+          0.296902,
+          0.297634,
+          0.295926
+        ],
+        "node": [
+          0.006830934,
+          0.006688705,
+          0.00683069
+        ],
+        "gjs": [
+          0.01000244,
+          0.010734325,
+          0.010734325
+        ],
+        "python": [
+          0.507191998,
+          0.517011222,
+          0.504844108
+        ],
+        "cpp": [
+          0.003059527,
+          0.003059527,
+          0.003059527
+        ],
+        "llvm": [
+          0.298365,
+          0.293974,
+          0.29617
+        ]
+      }
+    },
+    "path_normalize": {
+      "iterations": 4099,
+      "interpreter_checksum": 1284040,
+      "samples_us": {
+        "arm": [
+          3.679678,
+          3.676019,
+          3.676263
+        ],
+        "baseline": [
+          3.889241,
+          3.932667,
+          3.868505
+        ],
+        "node": [
+          0.361965113,
+          0.269747987,
+          0.341899244
+        ],
+        "gjs": [
+          0.32666504,
+          0.32910466,
+          0.431080751
+        ],
+        "python": [
+          2.593951696,
+          2.543004635,
+          2.613376921
+        ],
+        "cpp": [
+          0.254307636,
+          0.256726763,
+          0.26049817
+        ],
+        "llvm": [
+          2.708953,
+          2.673335,
+          2.681874
+        ]
+      }
+    },
+    "record_shapes": {
+      "iterations": 4099,
+      "interpreter_checksum": 2065432,
+      "samples_us": {
+        "arm": [
+          0.255916,
+          0.24567,
+          0.245914
+        ],
+        "baseline": [
+          0.261283,
+          0.260063,
+          0.260551
+        ],
+        "node": [
+          0.065177848,
+          0.064679922,
+          0.064679678
+        ],
+        "gjs": [
+          0.035374482,
+          0.036350329,
+          0.03513052
+        ],
+        "python": [
+          0.429775555,
+          0.421094413,
+          0.42024079
+        ],
+        "cpp": [
+          0.052939253,
+          0.02163113,
+          0.021773359
+        ],
+        "llvm": [
+          0.261527,
+          0.284948,
+          0.261527
+        ]
+      }
+    },
+    "mixed_samples": {
+      "iterations": 4099,
+      "interpreter_checksum": 446974.4375,
+      "samples_us": {
+        "arm": [
+          0.229324,
+          0.22908,
+          0.229568
+        ],
+        "baseline": [
+          0.254208,
+          0.252501,
+          0.249329
+        ],
+        "node": [
+          0.111499634,
+          0.184006587,
+          0.098691876
+        ],
+        "gjs": [
+          0.010246402,
+          0.010734325,
+          0.010490364
+        ],
+        "python": [
+          0.329162723,
+          0.33065699,
+          0.332364479
+        ],
+        "cpp": [
+          0.002846304,
+          0.002775067,
+          0.002774823
+        ],
+        "llvm": [
+          0.252989,
+          0.249573,
+          0.253964
+        ]
+      }
+    },
+    "closure_pipeline": {
+      "iterations": 4099,
+      "interpreter_checksum": 8567761,
+      "samples_us": {
+        "arm": [
+          0.849963,
+          0.868992,
+          0.847524
+        ],
+        "baseline": [
+          0.899,
+          0.876067,
+          0.8707
+        ],
+        "node": [
+          0.036075628,
+          0.036004391,
+          0.035933154
+        ],
+        "gjs": [
+          0.098560625,
+          0.094413272,
+          0.091241766
+        ],
+        "python": [
+          0.982364235,
+          0.982151012,
+          0.982008783
+        ],
+        "cpp": [
+          0.012096365,
+          0.012096365,
+          0.012025372
+        ],
+        "llvm": [
+          0.551354,
+          0.549646,
+          0.547939
+        ]
+      }
+    },
+    "undo_history": {
+      "iterations": 4099,
+      "interpreter_checksum": 135196176,
+      "samples_us": {
+        "arm": [
+          0.377409,
+          0.380093,
+          0.376677
+        ],
+        "baseline": [
+          0.39717,
+          0.396926,
+          0.393755
+        ],
+        "node": [
+          0.010673335,
+          0.008538424,
+          0.012736765
+        ],
+        "gjs": [
+          0.029275433,
+          0.029519395,
+          0.012929983
+        ],
+        "python": [
+          0.375199805,
+          0.370930471,
+          0.371784338
+        ],
+        "cpp": [
+          0.0253313,
+          0.025331056,
+          0.025188827
+        ],
+        "llvm": [
+          0.414979,
+          0.413028,
+          0.409612
+        ]
+      }
+    },
+    "union_find": {
+      "iterations": 4099,
+      "interpreter_checksum": 2054957,
+      "samples_us": {
+        "arm": [
+          0.491339,
+          0.495487,
+          0.4889
+        ],
+        "baseline": [
+          0.543791,
+          0.544279,
+          0.539644
+        ],
+        "node": [
+          0.025188827,
+          0.025188827,
+          0.029244694
+        ],
+        "gjs": [
+          0.038058063,
+          0.038302025,
+          0.038302025
+        ],
+        "python": [
+          0.571302513,
+          0.570021713,
+          0.567673579
+        ],
+        "cpp": [
+          0.008894364,
+          0.008965601,
+          0.008823128
+        ],
+        "llvm": [
+          0.524762,
+          0.527446,
+          0.518663
+        ]
+      }
+    },
+    "timer_heap": {
+      "iterations": 4099,
+      "interpreter_checksum": 259245864,
+      "samples_us": {
+        "arm": [
+          1.301293,
+          1.312759,
+          1.296658
+        ],
+        "baseline": [
+          1.569651,
+          1.528422,
+          1.548426
+        ],
+        "node": [
+          0.061762381,
+          0.061833618,
+          0.061620151
+        ],
+        "gjs": [
+          0.090997804,
+          0.09050988,
+          0.09050988
+        ],
+        "python": [
+          1.502222005,
+          1.502791169,
+          1.499304708
+        ],
+        "cpp": [
+          0.027607953,
+          0.027821664,
+          0.02753696
+        ],
+        "llvm": [
+          0.10222,
+          0.101976,
+          0.10222
+        ]
+      }
+    },
+    "spatial_grid": {
+      "iterations": 4099,
+      "interpreter_checksum": 197686,
+      "samples_us": {
+        "arm": [
+          3.01293,
+          3.036594,
+          3.001952
+        ],
+        "baseline": [
+          3.43718,
+          3.444255,
+          3.39839
+        ],
+        "node": [
+          0.265692364,
+          0.286825323,
+          0.280207856
+        ],
+        "gjs": [
+          0.626006343,
+          0.558916809,
+          0.632593315
+        ],
+        "python": [
+          4.86927153,
+          5.0004101,
+          4.832626494
+        ],
+        "cpp": [
+          0.16102342,
+          0.160667724,
+          0.162304465
+        ],
+        "llvm": [
+          11.983899,
+          11.471334,
+          11.321542
+        ]
+      }
+    },
+    "sheet_recalc": {
+      "iterations": 4099,
+      "interpreter_checksum": 66643928,
+      "samples_us": {
+        "arm": [
+          4.003415,
+          3.990242,
+          3.980727
+        ],
+        "baseline": [
+          4.61454,
+          4.585265,
+          4.605514
+        ],
+        "node": [
+          2.630098317,
+          2.580005367,
+          2.429299097
+        ],
+        "gjs": [
+          0.305928275,
+          0.305928275,
+          0.330080507
+        ],
+        "python": [
+          4.021034155,
+          4.027224445,
+          4.005095389
+        ],
+        "cpp": [
+          0.202151012,
+          0.20414345,
+          0.203360576
+        ],
+        "llvm": [
+          4.656502,
+          4.609905,
+          4.582581
+        ]
+      }
+    },
+    "stereo_dynamics": {
+      "iterations": 4099,
+      "interpreter_checksum": 2831.4840175396257,
+      "samples_us": {
+        "arm": [
+          3.419859,
+          3.454501,
+          3.366431
+        ],
+        "baseline": [
+          3.428641,
+          3.481093,
+          3.454013
+        ],
+        "node": [
+          1.790826299,
+          2.052391559,
+          1.643464504
+        ],
+        "gjs": [
+          0.147109051,
+          0.148816785,
+          0.160039034
+        ],
+        "python": [
+          2.656567699,
+          2.646037082,
+          2.710574286
+        ],
+        "cpp": [
+          0.015156136,
+          0.015084655,
+          0.015084655
+        ],
+        "llvm": [
+          1.597707,
+          1.622347,
+          1.693828
+        ]
+      }
+    },
+    "brush_history": {
+      "iterations": 4099,
+      "interpreter_checksum": 16077.218449373662,
+      "samples_us": {
+        "arm": [
+          1.263723,
+          1.272018,
+          1.287875
+        ],
+        "baseline": [
+          1.365943,
+          1.362527,
+          1.352281
+        ],
+        "node": [
+          0.02960039,
+          0.025900464,
+          0.031379361
+        ],
+        "gjs": [
+          0.042449378,
+          0.04269334,
+          0.042449378
+        ],
+        "python": [
+          1.127947304,
+          1.109802879,
+          1.108664308
+        ],
+        "cpp": [
+          0.007400098,
+          0.007257868,
+          0.007328861
+        ],
+        "llvm": [
+          0.904367,
+          0.852647,
+          0.854111
+        ]
+      }
+    },
+    "sensor_bank": {
+      "iterations": 4099,
+      "interpreter_checksum": 20019.388771139897,
+      "samples_us": {
+        "arm": [
+          2.442791,
+          2.452549,
+          2.533545
+        ],
+        "baseline": [
+          2.563064,
+          2.585265,
+          2.558429
+        ],
+        "node": [
+          2.03431837,
+          2.039370334,
+          1.872512076
+        ],
+        "gjs": [
+          0.160282996,
+          0.156379605,
+          0.19346182
+        ],
+        "python": [
+          1.283776531,
+          1.325259819,
+          1.271324469
+        ],
+        "cpp": [
+          0.015796292,
+          0.016579166,
+          0.015725299
+        ],
+        "llvm": [
+          0.748719,
+          0.73213,
+          0.736521
+        ]
+      }
+    },
+    "tariff_switch": {
+      "iterations": 4099,
+      "interpreter_checksum": 28578.40625,
+      "samples_us": {
+        "arm": [
+          0.676506,
+          0.662113,
+          0.698707
+        ],
+        "baseline": [
+          0.682362,
+          0.70627,
+          0.676506
+        ],
+        "node": [
+          1.084898756,
+          1.155270798,
+          1.005276165
+        ],
+        "gjs": [
+          0.040741644,
+          0.059770676,
+          0.040741644
+        ],
+        "python": [
+          0.515588436,
+          0.511888265,
+          0.510607465
+        ],
+        "cpp": [
+          0.005122957,
+          0.005123201,
+          0.005123201
+        ],
+        "llvm": [
+          0.457185,
+          0.477921,
+          0.441083
+        ]
+      }
+    },
+    "curve_length": {
+      "iterations": 4099,
+      "interpreter_checksum": 38061.22452634095,
+      "samples_us": {
+        "arm": [
+          54.311295,
+          54.418395,
+          54.082215
+        ],
+        "baseline": [
+          56.154916,
+          56.530861,
+          55.962186
+        ],
+        "node": [
+          1.88076604,
+          2.354942425,
+          1.673705294
+        ],
+        "gjs": [
+          2.652842157,
+          2.829958526,
+          3.004147353
+        ],
+        "python": [
+          45.728544767,
+          45.469967797,
+          45.285249329
+        ],
+        "cpp": [
+          0.323897048,
+          0.324039522,
+          0.324822152
+        ],
+        "llvm": [
+          4.150037,
+          4.157111,
+          4.146133
+        ]
+      }
+    },
+    "spring_ring": {
+      "iterations": 4099,
+      "interpreter_checksum": 551.495922242806,
+      "samples_us": {
+        "arm": [
+          10.158819,
+          10.240303,
+          10.054647
+        ],
+        "baseline": [
+          10.151988,
+          10.255428,
+          10.403269
+        ],
+        "node": [
+          0.389786533,
+          0.394980727,
+          0.432835326
+        ],
+        "gjs": [
+          0.432300561,
+          0.440351305,
+          0.472066358
+        ],
+        "python": [
+          6.792801659,
+          6.815571115,
+          6.708554282
+        ],
+        "cpp": [
+          0.017290803,
+          0.017361796,
+          0.017219322
+        ],
+        "llvm": [
+          1.124909,
+          1.124909,
+          1.15394
+        ]
+      }
+    },
+    "kinematic_arm": {
+      "iterations": 4099,
+      "interpreter_checksum": 16593.884010983595,
+      "samples_us": {
+        "arm": [
+          6.207856,
+          6.178824,
+          6.16809
+        ],
+        "baseline": [
+          6.424006,
+          6.444499,
+          6.427177
+        ],
+        "node": [
+          1.401253476,
+          1.538226397,
+          1.283420834
+        ],
+        "gjs": [
+          0.318858258,
+          0.309831666,
+          0.322517687
+        ],
+        "python": [
+          4.266945353,
+          4.247591364,
+          4.214717736
+        ],
+        "cpp": [
+          0.101893633,
+          0.100968773,
+          0.101964869
+        ],
+        "llvm": [
+          0.737497,
+          0.737985,
+          0.72969
+        ]
+      }
+    },
+    "parcel_batches": {
+      "iterations": 4099,
+      "interpreter_checksum": 58877.90625,
+      "samples_us": {
+        "arm": [
+          1.226153,
+          1.2303,
+          1.261039
+        ],
+        "baseline": [
+          1.264699,
+          1.267138,
+          1.261527
+        ],
+        "node": [
+          1.130508905,
+          1.268264943,
+          1.081198585
+        ],
+        "gjs": [
+          0.087094413,
+          0.084654794,
+          0.086118566
+        ],
+        "python": [
+          0.91220566,
+          0.905303733,
+          0.894417175
+        ],
+        "cpp": [
+          0.006261771,
+          0.006261771,
+          0.006190534
+        ],
+        "llvm": [
+          0.6182,
+          0.609905,
+          0.618687
+        ]
+      }
+    },
+    "drift_monitor": {
+      "iterations": 4099,
+      "interpreter_checksum": 3407.707333845242,
+      "samples_us": {
+        "arm": [
+          0.522566,
+          0.531593,
+          0.520127
+        ],
+        "baseline": [
+          0.559405,
+          0.559161,
+          0.558673
+        ],
+        "node": [
+          0.86431837,
+          0.936967553,
+          0.806967553
+        ],
+        "gjs": [
+          0.020492803,
+          0.020248841,
+          0.020004879
+        ],
+        "python": [
+          0.409567699,
+          0.410136863,
+          0.429846792
+        ],
+        "cpp": [
+          0.004055867,
+          0.004055867,
+          0.004055623
+        ],
+        "llvm": [
+          0.353989,
+          0.355209,
+          0.351305
+        ]
+      }
+    },
+    "ray_reflect": {
+      "iterations": 4099,
+      "interpreter_checksum": -9100.75929777696,
+      "samples_us": {
+        "arm": [
+          4.348378,
+          4.375701,
+          4.330812
+        ],
+        "baseline": [
+          4.427909,
+          4.388387,
+          4.363259
+        ],
+        "node": [
+          0.153125396,
+          0.200301049,
+          0.145511832
+        ],
+        "gjs": [
+          0.196145401,
+          0.178580141,
+          0.17589656
+        ],
+        "python": [
+          3.588839229,
+          3.616305196,
+          3.541378873
+        ],
+        "cpp": [
+          0.019282996,
+          0.020777263,
+          0.019211759
+        ],
+        "llvm": [
+          0.819956,
+          0.857038,
+          0.827763
+        ]
+      }
+    },
+    "histogram_decay": {
+      "iterations": 4099,
+      "interpreter_checksum": 107140,
+      "samples_us": {
+        "arm": [
+          0.688217,
+          0.664064,
+          0.668944
+        ],
+        "baseline": [
+          0.748231,
+          0.738961,
+          0.750671
+        ],
+        "node": [
+          0.016792388,
+          0.018357892,
+          0.016009758
+        ],
+        "gjs": [
+          0.014149793,
+          0.014637717,
+          0.014149793
+        ],
+        "python": [
+          0.570519883,
+          0.574291047,
+          0.568314223
+        ],
+        "cpp": [
+          0.003557697,
+          0.003628934,
+          0.003628934
+        ],
+        "llvm": [
+          0.364723,
+          0.364479,
+          0.364479
+        ]
+      }
+    },
+    "phase_wheel": {
+      "iterations": 4099,
+      "interpreter_checksum": 654373919,
+      "samples_us": {
+        "arm": [
+          0.346914,
+          0.343254,
+          0.347158
+        ],
+        "baseline": [
+          0.383996,
+          0.39595,
+          0.3818
+        ],
+        "node": [
+          0.018784826,
+          0.016009758,
+          0.014800195
+        ],
+        "gjs": [
+          0.014393755,
+          0.015613564,
+          0.014881678
+        ],
+        "python": [
+          0.428494755,
+          0.433546963,
+          0.428921688
+        ],
+        "cpp": [
+          0.003771164,
+          0.003771164,
+          0.003771164
+        ],
+        "llvm": [
+          0.311539,
+          0.30544,
+          0.326665
+        ]
+      }
+    },
+    "quota_refill": {
+      "iterations": 4099,
+      "interpreter_checksum": 74276047,
+      "samples_us": {
+        "arm": [
+          0.334228,
+          0.335448,
+          0.338619
+        ],
+        "baseline": [
+          0.357892,
+          0.357404,
+          0.356672
+        ],
+        "node": [
+          0.017717736,
+          0.018856062,
+          0.017575262
+        ],
+        "gjs": [
+          0.036106367,
+          0.036350329,
+          0.06782142
+        ],
+        "python": [
+          0.511603806,
+          0.531242254,
+          0.508330568
+        ],
+        "cpp": [
+          0.004554038,
+          0.004554038,
+          0.00462503
+        ],
+        "llvm": [
+          0.357404,
+          0.357404,
+          0.359112
+        ]
+      }
+    },
+    "bin_transfer": {
+      "iterations": 4099,
+      "interpreter_checksum": 4288322,
+      "samples_us": {
+        "arm": [
+          0.121005,
+          0.12686,
+          0.120517
+        ],
+        "baseline": [
+          0.312515,
+          0.313979,
+          0.311295
+        ],
+        "node": [
+          0.008965357,
+          0.008894364,
+          0.008823372
+        ],
+        "gjs": [
+          0.012686021,
+          0.013417907,
+          0.012929983
+        ],
+        "python": [
+          0.471614784,
+          0.468839717,
+          0.469978043
+        ],
+        "cpp": [
+          0.00270383,
+          0.00270383,
+          0.002704074
+        ],
+        "llvm": [
+          0.310808,
+          0.310564,
+          0.311539
+        ]
+      }
+    },
+    "signal_path": {
+      "iterations": 4099,
+      "interpreter_checksum": 101692012,
+      "samples_us": {
+        "arm": [
+          1.205416,
+          1.204196,
+          1.210783
+        ],
+        "baseline": [
+          1.224445,
+          1.200781,
+          1.197121
+        ],
+        "node": [
+          0.015298365,
+          0.015369358,
+          0.015298365
+        ],
+        "gjs": [
+          0.005855087,
+          0.00634301,
+          0.006099049
+        ],
+        "python": [
+          0.9087192,
+          0.907865333,
+          0.906513296
+        ],
+        "cpp": [
+          0.003130764,
+          0.003202,
+          0.003130764
+        ],
+        "llvm": [
+          0.605758,
+          0.655038,
+          0.604782
+        ]
+      }
+    },
+    "shared_meters": {
+      "iterations": 4099,
+      "interpreter_checksum": 530610245,
+      "samples_us": {
+        "arm": [
+          0.891681,
+          0.859722,
+          0.880703
+        ],
+        "baseline": [
+          0.934618,
+          0.898024,
+          0.89656
+        ],
+        "node": [
+          0.010175165,
+          0.010103928,
+          0.010459868
+        ],
+        "gjs": [
+          0.014881678,
+          0.01512564,
+          0.01512564
+        ],
+        "python": [
+          0.632495975,
+          0.628084167,
+          0.62772847
+        ],
+        "cpp": [
+          0.003059771,
+          0.003130764,
+          0.003059771
+        ],
+        "llvm": [
+          0.754574,
+          0.759941,
+          0.755794
+        ]
+      }
+    },
+    "decision_dag": {
+      "iterations": 4099,
+      "interpreter_checksum": 4125648,
+      "samples_us": {
+        "arm": [
+          1.890705,
+          1.90827,
+          1.938766
+        ],
+        "baseline": [
+          2.103684,
+          2.114662,
+          2.096365
+        ],
+        "node": [
+          0.033300561,
+          0.033229324,
+          0.033015858
+        ],
+        "gjs": [
+          0.078555745,
+          0.078555745,
+          0.078067821
+        ],
+        "python": [
+          1.76777214,
+          1.783212735,
+          1.770547207
+        ],
+        "cpp": [
+          0.017788729,
+          0.018073433,
+          0.017717736
+        ],
+        "llvm": [
+          0.871676,
+          0.847524,
+          0.845816
+        ]
+      }
+    },
+    "job_splice": {
+      "iterations": 4099,
+      "interpreter_checksum": 907519,
+      "samples_us": {
+        "arm": [
+          0.427909,
+          0.429861,
+          0.42425
+        ],
+        "baseline": [
+          0.500122,
+          0.530373,
+          0.529153
+        ],
+        "node": [
+          0.006830934,
+          0.006688705,
+          0.006332764
+        ],
+        "gjs": [
+          0.026835814,
+          0.027079776,
+          0.027079776
+        ],
+        "python": [
+          0.379397902,
+          0.326031715,
+          0.326316419
+        ],
+        "cpp": [
+          0.00220566,
+          0.00220566,
+          0.002205904
+        ],
+        "llvm": [
+          0.334716,
+          0.339839,
+          0.365211
+        ]
+      }
+    },
+    "envelope_bank": {
+      "iterations": 4099,
+      "interpreter_checksum": 1997.366598884748,
+      "samples_us": {
+        "arm": [
+          1.838009,
+          1.841913,
+          1.821176
+        ],
+        "baseline": [
+          1.916809,
+          1.93657,
+          1.911442
+        ],
+        "node": [
+          0.033158087,
+          0.033585021,
+          0.033229324
+        ],
+        "gjs": [
+          0.122956819,
+          0.123444743,
+          0.126616248
+        ],
+        "python": [
+          1.72450988,
+          1.750837277,
+          1.723158087
+        ],
+        "cpp": [
+          0.012452061,
+          0.012452061,
+          0.012594535
+        ],
+        "llvm": [
+          0.599171,
+          0.572823,
+          0.571115
+        ]
+      }
+    },
+    "stock_blend": {
+      "iterations": 4099,
+      "interpreter_checksum": 35874.02934725815,
+      "samples_us": {
+        "arm": [
+          0.605026,
+          0.605026,
+          0.608685
+        ],
+        "baseline": [
+          0.655038,
+          0.659185,
+          0.651134
+        ],
+        "node": [
+          0.014017565,
+          0.013875335,
+          0.013946328
+        ],
+        "gjs": [
+          0.01756526,
+          0.017077336,
+          0.016833374
+        ],
+        "python": [
+          0.540350329,
+          0.536080995,
+          0.533234935
+        ],
+        "cpp": [
+          0.003913637,
+          0.003842401,
+          0.003913637
+        ],
+        "llvm": [
+          0.514516,
+          0.517931,
+          0.540864
+        ]
+      }
+    },
+    "trigram_rank": {
+      "iterations": 4099,
+      "interpreter_checksum": 8302353,
+      "samples_us": {
+        "arm": [
+          0.394486,
+          0.39473,
+          0.393511
+        ],
+        "baseline": [
+          0.426933,
+          0.428153,
+          0.427177
+        ],
+        "node": [
+          1.141893633,
+          1.468779214,
+          1.084685045
+        ],
+        "gjs": [
+          0.143449622,
+          0.138326421,
+          0.146133203
+        ],
+        "python": [
+          0.428281288,
+          0.441018053,
+          0.472753111
+        ],
+        "cpp": [
+          0.046677726,
+          0.048242986,
+          0.047318126
+        ],
+        "llvm": [
+          0.42303,
+          0.420102,
+          0.423762
+        ]
+      }
+    },
+    "session_expiry": {
+      "iterations": 4099,
+      "interpreter_checksum": 99410,
+      "samples_us": {
+        "arm": [
+          0.458892,
+          0.458892,
+          0.457917
+        ],
+        "baseline": [
+          0.478165,
+          0.476946,
+          0.477677
+        ],
+        "node": [
+          0.427427421,
+          0.436250793,
+          0.408357892
+        ],
+        "gjs": [
+          0.317150525,
+          0.339107099,
+          0.308855818
+        ],
+        "python": [
+          0.518150037,
+          0.517509393,
+          0.513524762
+        ],
+        "cpp": [
+          0.135763357,
+          0.131494267,
+          0.133842157
+        ],
+        "llvm": [
+          0.479873,
+          0.476946,
+          0.518663
+        ]
+      }
+    },
+    "shock_absorber": {
+      "iterations": 4099,
+      "interpreter_checksum": 329340.89834173716,
+      "samples_us": {
+        "arm": [
+          0.059039,
+          0.062454,
+          0.057819
+        ],
+        "baseline": [
+          0.064894,
+          0.098561,
+          0.079044
+        ],
+        "node": [
+          0.011669432,
+          0.011669432,
+          0.011313491
+        ],
+        "gjs": [
+          0.011222249,
+          0.010246402,
+          0.009758478
+        ],
+        "python": [
+          0.244772871,
+          0.224565016,
+          0.216097341
+        ],
+        "cpp": [
+          0.0025616,
+          0.0025616,
+          0.0025616
+        ],
+        "llvm": [
+          0.168578,
+          0.172237,
+          0.19273
+        ]
+      }
+    },
+    "cycle_offsets": {
+      "iterations": 4099,
+      "interpreter_checksum": 1163700,
+      "samples_us": {
+        "arm": [
+          0.007319,
+          0.007563,
+          0.007319
+        ],
+        "baseline": [
+          0.086119,
+          0.086363,
+          0.08685
+        ],
+        "node": [
+          0.00476726,
+          0.004838497,
+          0.004482801
+        ],
+        "gjs": [
+          0.003415467,
+          0.003415467,
+          0.003415467
+        ],
+        "python": [
+          0.218089778,
+          0.226699683,
+          0.220153208
+        ],
+        "cpp": [
+          0.00270383,
+          0.00270383,
+          0.002704074
+        ],
+        "llvm": [
+          0.087582,
+          0.08807,
+          0.087826
+        ]
+      }
+    },
+    "segment_bounds": {
+      "iterations": 4099,
+      "interpreter_checksum": 73335.28125,
+      "samples_us": {
+        "arm": [
+          0.395218,
+          0.404733,
+          0.391315
+        ],
+        "baseline": [
+          0.461332,
+          0.45938,
+          0.465967
+        ],
+        "node": [
+          0.007186631,
+          0.00683069,
+          0.007044157
+        ],
+        "gjs": [
+          0.022444499,
+          0.022444499,
+          0.022200537
+        ],
+        "python": [
+          0.439452549,
+          0.436179556,
+          0.437744816
+        ],
+        "cpp": [
+          0.00334423,
+          0.003273237,
+          0.00334423
+        ],
+        "llvm": [
+          0.236887,
+          0.232252,
+          0.231764
+        ]
+      }
+    },
+    "taxicab_tracks": {
+      "iterations": 4099,
+      "interpreter_checksum": 56115.375,
+      "samples_us": {
+        "arm": [
+          0.488656,
+          0.496463,
+          0.490607
+        ],
+        "baseline": [
+          0.51232,
+          0.516955,
+          0.50988
+        ],
+        "node": [
+          0.007613564,
+          0.007613564,
+          0.007542327
+        ],
+        "gjs": [
+          0.029275433,
+          0.029275433,
+          0.029275433
+        ],
+        "python": [
+          0.584466211,
+          0.57791998,
+          0.592364479
+        ],
+        "cpp": [
+          0.004696023,
+          0.00490949,
+          0.004696267
+        ],
+        "llvm": [
+          0.403269,
+          0.396926,
+          0.399122
+        ]
+      }
+    }
+  },
+  "warmed_comparison": {
+    "device": "Orange Pi 5 Pro, Linux AArch64, CPU 7, ondemand, 2.304 GHz maximum",
+    "method": {
+      "node": "v18.19.1",
+      "v8": "10.2.154.26-node.28",
+      "runs": 3,
+      "iterations": 16384,
+      "warmups": 5,
+      "threshold": 1000,
+      "cpu": 7,
+      "kernel_set": "all",
+      "sqgi_sha256": "a74dc1715c4056a0fb7925276fcd9d0f0e52c8d860532ce73f16b7156ddc46aa",
+      "sqgi_integer_bytes": 8,
+      "sqgi_float_bytes": 8
+    },
+    "notes": [
+      "Same handwritten AArch64 sources as the earlier run. Release build with GCC 13.3.0 and typed kernels disabled.",
+      "A fresh process for each runtime in each pair. SQGI first in pairs one and three. All calls pinned to the same CPU. No QEMU timings.",
+      "Each harness times one invocation after five warmups. All six sets of measured checksums matched a separate interpreter run. Integers compare exactly and floats use absolute or relative tolerance 1e-10.",
+      "Equal-weight geometric mean of per-case ratios of median SQGI time to median Node time. Lower is faster.",
+      "In a separate pass each case ran in isolation at 16384 base iterations, one warmup and threshold 1000 with tracing. Loop means at least one native loop executed. Function only means only native function entries were seen. These categories cannot estimate native time fractions.",
+      "Each rejection reason counts only once per case. A kernel can have multiple rejection reasons and also execute native code. Long over short compares per-iteration medians from both runs of the 118 common kernels."
+    ],
+    "source_sha256": {
+      "benchmarks/manifest.json": "068ee583aa544103345c234c10ed799e67275f5314956f3d938ae656859f5772",
+      "tools/run_sqgi_node_benchmarks.py": "466a7e7a9196074901651340a4491653b59820b46a0baa2c5fd9cf4a8f74762f",
+      "benchmarks/harnesses/js_runner.js": "7b1fa997b04aad79ef3a9b2caef2d8fcc7cc2c4243bc6b3fb1a2e43ac9f3cab5",
+      "benchmarks/harnesses/sqgi_runner.nut": "93ec1ab5e6338802219727262faf227ae35a3274c7d02c567e120948f5470657"
+    },
+    "summary": {
+      "all": {
+        "count": 120,
+        "geomean_arm_over_node": 15.711713,
+        "median_ratio": 19.818658,
+        "wins": 2,
+        "ties": 0
+      },
+      "prior_118": {
+        "count": 118,
+        "geomean_arm_over_node": 16.16279,
+        "median_ratio": 19.906796,
+        "wins": 2,
+        "ties": 0
+      },
+      "classic": {
+        "count": 92,
+        "geomean_arm_over_node": 13.097401,
+        "median_ratio": 16.32044,
+        "wins": 2,
+        "ties": 0
+      }
+    },
+    "isolated_trace_groups": {
+      "loop": {
+        "count": 33,
+        "geomean_arm_over_node": 8.716304,
+        "median_ratio": 9.110997,
+        "wins": 1,
+        "ties": 0
+      },
+      "function_only": {
+        "count": 32,
+        "geomean_arm_over_node": 36.416862,
+        "median_ratio": 66.448526,
+        "wins": 1,
+        "ties": 0
+      },
+      "neither": {
+        "count": 55,
+        "geomean_arm_over_node": 13.719828,
+        "median_ratio": 16.990192,
+        "wins": 0,
+        "ties": 0
+      }
+    },
+    "cases": {
+      "direct_call": {
+        "iterations": 327680,
+        "interpreter_checksum": 901380,
+        "samples_us": {
+          "sqgi": [
+            0.028122,
+            0.028152,
+            0.028311
+          ],
+          "node": [
+            0.007209711,
+            0.00691687,
+            0.006948914
+          ]
+        },
+        "isolated_trace": "loop",
+        "rejections": []
+      },
+      "branch_call": {
+        "iterations": 327680,
+        "interpreter_checksum": 112544,
+        "samples_us": {
+          "sqgi": [
+            0.028323,
+            0.028513,
+            0.02796
+          ],
+          "node": [
+            0.004975589,
+            0.005579959,
+            0.004974698
+          ]
+        },
+        "isolated_trace": "loop",
+        "rejections": []
+      },
+      "float_call": {
+        "iterations": 327680,
+        "interpreter_checksum": 3.763779527559055,
+        "samples_us": {
+          "sqgi": [
+            0.013101,
+            0.013126,
+            0.013092
+          ],
+          "node": [
+            0.002701416,
+            0.002695187,
+            0.002684503
+          ]
+        },
+        "isolated_trace": "loop",
+        "rejections": []
+      },
+      "numeric_loop": {
+        "iterations": 327680,
+        "interpreter_checksum": 77260613,
+        "samples_us": {
+          "sqgi": [
+            0.016373,
+            0.016171,
+            0.01636
+          ],
+          "node": [
+            0.007579987,
+            0.007571976,
+            0.007796277
+          ]
+        },
+        "isolated_trace": "loop",
+        "rejections": []
+      },
+      "vector": {
+        "iterations": 16384,
+        "interpreter_checksum": 0.049488595117079454,
+        "samples_us": {
+          "sqgi": [
+            0.441833,
+            0.445679,
+            0.440125
+          ],
+          "node": [
+            0.627636414,
+            0.590039063,
+            0.566683228
+          ]
+        },
+        "isolated_trace": "function_only",
+        "rejections": [
+          "unsupported loop object preload"
+        ]
+      },
+      "dynamic_member": {
+        "iterations": 16384,
+        "interpreter_checksum": 1530314,
+        "samples_us": {
+          "sqgi": [
+            0.775146,
+            0.806213,
+            0.777222
+          ],
+          "node": [
+            0.111812866,
+            0.122155579,
+            0.111332153
+          ]
+        },
+        "isolated_trace": "function_only",
+        "rejections": [
+          "unsupported loop dynamic member SET"
+        ]
+      },
+      "dynamic_key_get_set": {
+        "iterations": 16384,
+        "interpreter_checksum": 18192120,
+        "samples_us": {
+          "sqgi": [
+            0.17981,
+            0.179077,
+            0.178589
+          ],
+          "node": [
+            0.064495728,
+            0.064566956,
+            0.064193176
+          ]
+        },
+        "isolated_trace": "neither",
+        "rejections": [
+          "unsupported SET dynamic member",
+          "unsupported loop dynamic member SET"
+        ]
+      },
+      "object_member_write_fallback": {
+        "iterations": 16384,
+        "interpreter_checksum": 268832,
+        "samples_us": {
+          "sqgi": [
+            0.486511,
+            0.487549,
+            0.486206
+          ],
+          "node": [
+            0.014490601,
+            0.013814148,
+            0.013547119
+          ]
+        },
+        "isolated_trace": "neither",
+        "rejections": [
+          "unsupported loop branch shape"
+        ]
+      },
+      "array_append": {
+        "iterations": 16384,
+        "interpreter_checksum": 379718,
+        "samples_us": {
+          "sqgi": [
+            0.079346,
+            0.078979,
+            0.079102
+          ],
+          "node": [
+            0.022768494,
+            0.022376831,
+            0.02570575
+          ]
+        },
+        "isolated_trace": "loop",
+        "rejections": [
+          "unsupported loop array append PREPCALLK"
+        ]
+      },
+      "array_write": {
+        "iterations": 16384,
+        "interpreter_checksum": 685666,
+        "samples_us": {
+          "sqgi": [
+            0.032898,
+            0.032898,
+            0.032776
+          ],
+          "node": [
+            0.005322693,
+            0.005661011,
+            0.014917847
+          ]
+        },
+        "isolated_trace": "loop",
+        "rejections": []
+      },
+      "array_read": {
+        "iterations": 327680,
+        "interpreter_checksum": 819200,
+        "samples_us": {
+          "sqgi": [
+            0.003265,
+            0.003171,
+            0.003168
+          ],
+          "node": [
+            0.002679163,
+            0.002700528,
+            0.002681836
+          ]
+        },
+        "isolated_trace": "loop",
+        "rejections": []
+      },
+      "array_float": {
+        "iterations": 327680,
+        "interpreter_checksum": 655360.0,
+        "samples_us": {
+          "sqgi": [
+            0.007092,
+            0.007086,
+            0.007098
+          ],
+          "node": [
+            0.00224035,
+            0.002241241,
+            0.002236789
+          ]
+        },
+        "isolated_trace": "function_only",
+        "rejections": []
+      },
+      "math_intrinsic": {
+        "iterations": 16384,
+        "interpreter_checksum": 247613.18708431112,
+        "samples_us": {
+          "sqgi": [
+            0.117126,
+            0.115173,
+            0.11792
+          ],
+          "node": [
+            0.046106567,
+            0.042439331,
+            0.043062439
+          ]
+        },
+        "isolated_trace": "loop",
+        "rejections": []
+      },
+      "math_variable": {
+        "iterations": 16384,
+        "interpreter_checksum": 32119.193446378595,
+        "samples_us": {
+          "sqgi": [
+            0.139709,
+            0.139282,
+            0.141357
+          ],
+          "node": [
+            0.157171692,
+            0.156940247,
+            0.157278503
+          ]
+        },
+        "isolated_trace": "loop",
+        "rejections": []
+      },
+      "matrix": {
+        "iterations": 16384,
+        "interpreter_checksum": -0.23362304544111678,
+        "samples_us": {
+          "sqgi": [
+            0.292664,
+            0.294739,
+            0.292847
+          ],
+          "node": [
+            0.023142273,
+            0.023213501,
+            0.023231323
+          ]
+        },
+        "isolated_trace": "loop",
+        "rejections": []
+      },
+      "mandelbrot": {
+        "iterations": 16384,
+        "interpreter_checksum": 178716,
+        "samples_us": {
+          "sqgi": [
+            1.749023,
+            1.746704,
+            1.739807
+          ],
+          "node": [
+            0.071972473,
+            0.0831698,
+            0.072239502
+          ]
+        },
+        "isolated_trace": "neither",
+        "rejections": [
+          "loop condition cannot be replayed at entry",
+          "unsupported loop branch shape",
+          "unsupported opcode _OP_CMP"
+        ]
+      },
+      "nbody_step": {
+        "iterations": 16384,
+        "interpreter_checksum": -188.333163715422,
+        "samples_us": {
+          "sqgi": [
+            5.002136,
+            5.03772,
+            4.984192
+          ],
+          "node": [
+            0.119360779,
+            0.126641724,
+            0.118381653
+          ]
+        },
+        "isolated_trace": "neither",
+        "rejections": [
+          "unsupported loop COMPARITH float",
+          "unsupported loop branch shape",
+          "unsupported loop opcode _OP_PREPCALL",
+          "unsupported opcode _OP_COMPARITH"
+        ]
+      },
+      "sieve_primes": {
+        "iterations": 16384,
+        "interpreter_checksum": 6396125,
+        "samples_us": {
+          "sqgi": [
+            8.05011,
+            8.080933,
+            8.055115
+          ],
+          "node": [
+            0.345086975,
+            0.337396667,
+            0.346101685
+          ]
+        },
+        "isolated_trace": "loop",
+        "rejections": [
+          "unsupported PREPCALLK member",
+          "unsupported loop branch shape"
+        ]
+      },
+      "gcd_collatz": {
+        "iterations": 16384,
+        "interpreter_checksum": 678441,
+        "samples_us": {
+          "sqgi": [
+            0.517578,
+            0.512939,
+            0.516663
+          ],
+          "node": [
+            0.293034607,
+            0.294227356,
+            0.296363586
+          ]
+        },
+        "isolated_trace": "function_only",
+        "rejections": [
+          "loop condition cannot be replayed at entry",
+          "unsupported loop branch shape"
+        ]
+      },
+      "rk4_oscillator": {
+        "iterations": 16384,
+        "interpreter_checksum": -9.287327820085098,
+        "samples_us": {
+          "sqgi": [
+            2.079102,
+            2.084351,
+            2.069885
+          ],
+          "node": [
+            0.096271912,
+            0.097553589,
+            0.097446838
+          ]
+        },
+        "isolated_trace": "function_only",
+        "rejections": [
+          "unsupported loop direct CALL"
+        ]
+      },
+      "bitwise_crc32": {
+        "iterations": 16384,
+        "interpreter_checksum": 534161761,
+        "samples_us": {
+          "sqgi": [
+            1.214966,
+            1.213013,
+            1.217896
+          ],
+          "node": [
+            0.308735779,
+            0.313257446,
+            0.310070923
+          ]
+        },
+        "isolated_trace": "function_only",
+        "rejections": [
+          "unsupported loop branch shape"
+        ]
+      },
+      "heapsort_small": {
+        "iterations": 16384,
+        "interpreter_checksum": 1354975697,
+        "samples_us": {
+          "sqgi": [
+            33.686279,
+            32.691467,
+            32.49762
+          ],
+          "node": [
+            1.755128235,
+            1.756570129,
+            1.764634338
+          ]
+        },
+        "isolated_trace": "loop",
+        "rejections": [
+          "unsupported PREPCALLK member",
+          "unsupported loop branch shape"
+        ]
+      },
+      "fsm_dispatch": {
+        "iterations": 16384,
+        "interpreter_checksum": 2177024,
+        "samples_us": {
+          "sqgi": [
+            7.80426,
+            7.911865,
+            7.951355
+          ],
+          "node": [
+            0.186224121,
+            0.19697644,
+            0.194715576
+          ]
+        },
+        "isolated_trace": "neither",
+        "rejections": [
+          "unsupported loop branch shape",
+          "unsupported opcode _OP_CMP"
+        ]
+      },
+      "biquad_dsp": {
+        "iterations": 16384,
+        "interpreter_checksum": 2708.4121374836964,
+        "samples_us": {
+          "sqgi": [
+            0.734924,
+            0.743591,
+            0.742615
+          ],
+          "node": [
+            0.155231323,
+            0.15521344,
+            0.161248291
+          ]
+        },
+        "isolated_trace": "loop",
+        "rejections": [
+          "unsupported loop branch shape"
+        ]
+      },
+      "recursive_tak": {
+        "iterations": 16384,
+        "interpreter_checksum": 38230,
+        "samples_us": {
+          "sqgi": [
+            70.399719,
+            70.51062,
+            70.349976
+          ],
+          "node": [
+            3.820469727,
+            3.83869873,
+            3.819098999
+          ]
+        },
+        "isolated_trace": "neither",
+        "rejections": [
+          "deferred CALL direct closure",
+          "unsupported CALL direct closure",
+          "unsupported loop direct CALL"
+        ]
+      },
+      "fft_radix2": {
+        "iterations": 16384,
+        "interpreter_checksum": 1048576.0,
+        "samples_us": {
+          "sqgi": [
+            21.483582,
+            22.227173,
+            21.688782
+          ],
+          "node": [
+            1.691700562,
+            1.71053479,
+            1.692216736
+          ]
+        },
+        "isolated_trace": "loop",
+        "rejections": [
+          "loop condition cannot be replayed at entry",
+          "unsupported PREPCALLK member",
+          "unsupported loop branch shape",
+          "unsupported loop opcode _OP_PREPCALL"
+        ]
+      },
+      "ray_sphere": {
+        "iterations": 16384,
+        "interpreter_checksum": 1235.3201755330172,
+        "samples_us": {
+          "sqgi": [
+            1.2995,
+            1.308533,
+            1.321899
+          ],
+          "node": [
+            0.042528381,
+            0.042724182,
+            0.042510559
+          ]
+        },
+        "isolated_trace": "neither",
+        "rejections": [
+          "unsupported loop branch shape"
+        ]
+      },
+      "levenshtein_dp": {
+        "iterations": 16384,
+        "interpreter_checksum": 152918,
+        "samples_us": {
+          "sqgi": [
+            44.207153,
+            43.621826,
+            43.367188
+          ],
+          "node": [
+            1.693872375,
+            1.711691895,
+            1.707223694
+          ]
+        },
+        "isolated_trace": "loop",
+        "rejections": [
+          "unsupported PREPCALLK member",
+          "unsupported loop branch shape"
+        ]
+      },
+      "closure_map_reduce": {
+        "iterations": 16384,
+        "interpreter_checksum": 13761552,
+        "samples_us": {
+          "sqgi": [
+            3.809692,
+            3.733032,
+            3.727051
+          ],
+          "node": [
+            0.047655334,
+            0.047548462,
+            0.047210266
+          ]
+        },
+        "isolated_trace": "function_only",
+        "rejections": [
+          "deferred CALL direct closure",
+          "unsupported CALL",
+          "unsupported loop branch shape",
+          "unsupported loop object preload"
+        ]
+      },
+      "string_hash_parse": {
+        "iterations": 16384,
+        "interpreter_checksum": 785321984,
+        "samples_us": {
+          "sqgi": [
+            0.985229,
+            0.989136,
+            0.990906
+          ],
+          "node": [
+            0.040730408,
+            0.040125122,
+            0.043667664
+          ]
+        },
+        "isolated_trace": "neither",
+        "rejections": [
+          "unsupported loop branch shape"
+        ]
+      },
+      "string_concat_build": {
+        "iterations": 16384,
+        "interpreter_checksum": 3958784,
+        "samples_us": {
+          "sqgi": [
+            1.671509,
+            1.691345,
+            1.677063
+          ],
+          "node": [
+            0.470749573,
+            0.470518127,
+            0.466423706
+          ]
+        },
+        "isolated_trace": "neither",
+        "rejections": [
+          "unsupported integer arithmetic operands",
+          "unsupported loop branch shape",
+          "unsupported loop object preload"
+        ]
+      },
+      "string_slice_search": {
+        "iterations": 16384,
+        "interpreter_checksum": 17059840,
+        "samples_us": {
+          "sqgi": [
+            2.882935,
+            2.902954,
+            2.868225
+          ],
+          "node": [
+            0.341989502,
+            0.365505554,
+            0.373712219
+          ]
+        },
+        "isolated_trace": "neither",
+        "rejections": [
+          "unsupported loop branch shape"
+        ]
+      },
+      "string_case_ascii": {
+        "iterations": 16384,
+        "interpreter_checksum": 5447680,
+        "samples_us": {
+          "sqgi": [
+            0.414795,
+            0.425598,
+            0.414917
+          ],
+          "node": [
+            0.120161804,
+            0.127193481,
+            0.127745361
+          ]
+        },
+        "isolated_trace": "neither",
+        "rejections": [
+          "unsupported PREPCALLK member",
+          "unsupported loop branch shape"
+        ]
+      },
+      "string_split_join": {
+        "iterations": 16384,
+        "interpreter_checksum": 5832704,
+        "samples_us": {
+          "sqgi": [
+            0.999634,
+            0.99762,
+            0.999268
+          ],
+          "node": [
+            0.686578003,
+            0.682252197,
+            0.711251221
+          ]
+        },
+        "isolated_trace": "neither",
+        "rejections": [
+          "unsupported PREPCALLK member",
+          "unsupported loop PREPCALLK"
+        ]
+      },
+      "string_glob_match": {
+        "iterations": 16384,
+        "interpreter_checksum": 57344,
+        "samples_us": {
+          "sqgi": [
+            8.877319,
+            8.988586,
+            8.893677
+          ],
+          "node": [
+            0.615940674,
+            0.621441345,
+            0.619216125
+          ]
+        },
+        "isolated_trace": "neither",
+        "rejections": [
+          "loop condition cannot be replayed at entry",
+          "unsupported CALL direct closure",
+          "unsupported loop branch shape",
+          "unsupported loop object preload",
+          "unsupported opcode _OP_CMP"
+        ]
+      },
+      "string_rle_encode": {
+        "iterations": 16384,
+        "interpreter_checksum": 4149248,
+        "samples_us": {
+          "sqgi": [
+            3.594177,
+            3.617798,
+            3.590637
+          ],
+          "node": [
+            0.646986938,
+            0.635807373,
+            0.672835022
+          ]
+        },
+        "isolated_trace": "neither",
+        "rejections": [
+          "loop condition cannot be replayed at entry",
+          "unsupported loop branch shape"
+        ]
+      },
+      "binary_search": {
+        "iterations": 16384,
+        "interpreter_checksum": 1135965,
+        "samples_us": {
+          "sqgi": [
+            9.527527,
+            9.592163,
+            9.531311
+          ],
+          "node": [
+            0.396551819,
+            0.399044067,
+            0.406485229
+          ]
+        },
+        "isolated_trace": "neither",
+        "rejections": [
+          "unsupported PREPCALLK member",
+          "unsupported loop branch shape"
+        ]
+      },
+      "hash_table_churn": {
+        "iterations": 16384,
+        "interpreter_checksum": 537493504,
+        "samples_us": {
+          "sqgi": [
+            1.526733,
+            1.543213,
+            1.525146
+          ],
+          "node": [
+            0.72451355,
+            0.770958313,
+            0.731865662
+          ]
+        },
+        "isolated_trace": "neither",
+        "rejections": [
+          "unsupported loop branch shape",
+          "unsupported loop opcode _OP_NEWSLOT",
+          "unsupported opcode _OP_EXISTS"
+        ]
+      },
+      "bfs_grid_path": {
+        "iterations": 16384,
+        "interpreter_checksum": 229376,
+        "samples_us": {
+          "sqgi": [
+            25.57843,
+            25.917847,
+            25.570496
+          ],
+          "node": [
+            0.814359009,
+            0.813362061,
+            0.808324158
+          ]
+        },
+        "isolated_trace": "loop",
+        "rejections": [
+          "unsupported PREPCALLK member",
+          "unsupported loop branch shape"
+        ]
+      },
+      "lu_solve_4x4": {
+        "iterations": 16384,
+        "interpreter_checksum": 90984.3148869227,
+        "samples_us": {
+          "sqgi": [
+            8.887756,
+            8.978088,
+            8.994263
+          ],
+          "node": [
+            0.191635864,
+            0.198720947,
+            0.19261499
+          ]
+        },
+        "isolated_trace": "loop",
+        "rejections": [
+          "unsupported PREPCALLK member",
+          "unsupported loop branch shape"
+        ]
+      },
+      "shunting_yard_eval": {
+        "iterations": 16384,
+        "interpreter_checksum": 602112,
+        "samples_us": {
+          "sqgi": [
+            8.346863,
+            8.427673,
+            8.368225
+          ],
+          "node": [
+            0.84111499,
+            0.857136597,
+            0.816815613
+          ]
+        },
+        "isolated_trace": "neither",
+        "rejections": [
+          "loop condition cannot be replayed at entry",
+          "unsupported CALL direct closure",
+          "unsupported PREPCALLK member",
+          "unsupported loop branch shape",
+          "unsupported loop direct CALL"
+        ]
+      },
+      "json_mini_parse": {
+        "iterations": 16384,
+        "interpreter_checksum": 895094784,
+        "samples_us": {
+          "sqgi": [
+            17.901367,
+            18.089844,
+            17.896973
+          ],
+          "node": [
+            0.731224792,
+            0.738131897,
+            0.721202393
+          ]
+        },
+        "isolated_trace": "neither",
+        "rejections": [
+          "loop condition cannot be replayed at entry",
+          "unsupported CALL direct closure",
+          "unsupported loop CALL",
+          "unsupported loop branch shape",
+          "unsupported opcode _OP_OR"
+        ]
+      },
+      "ini_config_parse": {
+        "iterations": 16384,
+        "interpreter_checksum": 17866752,
+        "samples_us": {
+          "sqgi": [
+            5.793701,
+            5.806152,
+            5.78894
+          ],
+          "node": [
+            0.622954529,
+            0.608926758,
+            0.685581055
+          ]
+        },
+        "isolated_trace": "neither",
+        "rejections": [
+          "loop condition cannot be replayed at entry",
+          "unsupported loop branch shape"
+        ]
+      },
+      "bytecode_stack_vm": {
+        "iterations": 16384,
+        "interpreter_checksum": 20414464,
+        "samples_us": {
+          "sqgi": [
+            48.584595,
+            48.775452,
+            48.466187
+          ],
+          "node": [
+            1.654281311,
+            1.651522034,
+            1.660725464
+          ]
+        },
+        "isolated_trace": "neither",
+        "rejections": [
+          "loop condition cannot be replayed at entry",
+          "unsupported PREPCALLK member",
+          "unsupported loop branch shape"
+        ]
+      },
+      "dijkstra_small": {
+        "iterations": 16384,
+        "interpreter_checksum": 2268160,
+        "samples_us": {
+          "sqgi": [
+            29.545959,
+            29.708984,
+            29.401306
+          ],
+          "node": [
+            1.357846497,
+            1.374615723,
+            1.369898254
+          ]
+        },
+        "isolated_trace": "loop",
+        "rejections": [
+          "unsupported PREPCALLK member",
+          "unsupported loop branch shape"
+        ]
+      },
+      "knapsack_01_dp": {
+        "iterations": 16384,
+        "interpreter_checksum": 3002368,
+        "samples_us": {
+          "sqgi": [
+            53.618713,
+            53.490967,
+            53.077454
+          ],
+          "node": [
+            2.66442395,
+            2.678238098,
+            2.677330139
+          ]
+        },
+        "isolated_trace": "loop",
+        "rejections": [
+          "unsupported PREPCALLK member",
+          "unsupported loop branch shape"
+        ]
+      },
+      "lz77_compress": {
+        "iterations": 16384,
+        "interpreter_checksum": 43110400,
+        "samples_us": {
+          "sqgi": [
+            29.546204,
+            29.484802,
+            29.289673
+          ],
+          "node": [
+            1.831355347,
+            1.832726074,
+            1.84550769
+          ]
+        },
+        "isolated_trace": "neither",
+        "rejections": [
+          "loop condition cannot be replayed at entry",
+          "unsupported loop branch shape"
+        ]
+      },
+      "base64_roundtrip": {
+        "iterations": 16384,
+        "interpreter_checksum": 5860608,
+        "samples_us": {
+          "sqgi": [
+            7.776245,
+            7.786194,
+            7.968872
+          ],
+          "node": [
+            0.285896118,
+            0.286501404,
+            0.28155249
+          ]
+        },
+        "isolated_trace": "loop",
+        "rejections": [
+          "unsupported PREPCALLK member",
+          "unsupported loop branch shape"
+        ]
+      },
+      "mergesort_int": {
+        "iterations": 16384,
+        "interpreter_checksum": 430340836,
+        "samples_us": {
+          "sqgi": [
+            83.841736,
+            83.535889,
+            83.517517
+          ],
+          "node": [
+            5.150011475,
+            5.149192566,
+            5.172192383
+          ]
+        },
+        "isolated_trace": "loop",
+        "rejections": [
+          "unsupported PREPCALLK member",
+          "unsupported loop branch shape"
+        ]
+      },
+      "regex_nfa_match": {
+        "iterations": 16384,
+        "interpreter_checksum": 40960,
+        "samples_us": {
+          "sqgi": [
+            41.899109,
+            42.319092,
+            41.652893
+          ],
+          "node": [
+            3.085755798,
+            3.079703247,
+            3.067028381
+          ]
+        },
+        "isolated_trace": "neither",
+        "rejections": [
+          "unsupported CALL direct closure",
+          "unsupported PREPCALLK member",
+          "unsupported loop branch shape",
+          "unsupported loop object preload"
+        ]
+      },
+      "oo_shapes_polymorphic": {
+        "iterations": 16384,
+        "interpreter_checksum": 1715.1772786161132,
+        "samples_us": {
+          "sqgi": [
+            4.648865,
+            4.663513,
+            4.603149
+          ],
+          "node": [
+            0.036849609,
+            0.036707214,
+            0.036564819
+          ]
+        },
+        "isolated_trace": "loop",
+        "rejections": [
+          "unsupported PREPCALLK member",
+          "unsupported loop branch shape"
+        ]
+      },
+      "oo_entity_simulation": {
+        "iterations": 16384,
+        "interpreter_checksum": 393.3598010240751,
+        "samples_us": {
+          "sqgi": [
+            12.863647,
+            12.772156,
+            12.754028
+          ],
+          "node": [
+            0.141417114,
+            0.141381531,
+            0.141630798
+          ]
+        },
+        "isolated_trace": "function_only",
+        "rejections": [
+          "deferred CALL direct closure",
+          "unsupported CALL class",
+          "unsupported CALL direct closure",
+          "unsupported loop branch shape",
+          "unsupported loop direct CALL",
+          "unsupported opcode _OP_GETBASE"
+        ]
+      },
+      "oo_expr_ast_eval": {
+        "iterations": 16384,
+        "interpreter_checksum": 19816960,
+        "samples_us": {
+          "sqgi": [
+            4.125549,
+            4.038025,
+            4.029236
+          ],
+          "node": [
+            0.064335571,
+            0.063854919,
+            0.064086304
+          ]
+        },
+        "isolated_trace": "function_only",
+        "rejections": [
+          "deferred CALL direct closure",
+          "unsupported CALL direct closure",
+          "unsupported loop direct CALL"
+        ]
+      },
+      "oo_bank_ledger": {
+        "iterations": 16384,
+        "interpreter_checksum": 352077,
+        "samples_us": {
+          "sqgi": [
+            1.214294,
+            1.195801,
+            1.189209
+          ],
+          "node": [
+            0.012888489,
+            0.012906311,
+            0.013244446
+          ]
+        },
+        "isolated_trace": "function_only",
+        "rejections": [
+          "deferred CALL direct closure",
+          "unsupported CALL class",
+          "unsupported CALL direct closure",
+          "unsupported PREPCALLK member",
+          "unsupported loop direct CALL",
+          "unsupported opcode _OP_CMP"
+        ]
+      },
+      "oo_ring_queue": {
+        "iterations": 16384,
+        "interpreter_checksum": 201535619,
+        "samples_us": {
+          "sqgi": [
+            7.859863,
+            7.651367,
+            7.792114
+          ],
+          "node": [
+            0.060436951,
+            0.061380432,
+            0.062021301
+          ]
+        },
+        "isolated_trace": "function_only",
+        "rejections": [
+          "loop condition cannot be replayed at entry",
+          "unsupported CALL class",
+          "unsupported loop array append PREPCALLK",
+          "unsupported loop branch shape"
+        ]
+      },
+      "oo_state_machine": {
+        "iterations": 16384,
+        "interpreter_checksum": 995197293,
+        "samples_us": {
+          "sqgi": [
+            0.57605,
+            0.57373,
+            0.568542
+          ],
+          "node": [
+            0.006070435,
+            0.006088196,
+            0.005803345
+          ]
+        },
+        "isolated_trace": "function_only",
+        "rejections": [
+          "deferred CALL direct closure",
+          "unsupported CALL class",
+          "unsupported CALL direct closure",
+          "unsupported loop branch shape"
+        ]
+      },
+      "oo_bst_dynamic": {
+        "iterations": 16384,
+        "interpreter_checksum": 579216,
+        "samples_us": {
+          "sqgi": [
+            1.007141,
+            0.995728,
+            1.002197
+          ],
+          "node": [
+            0.02171814,
+            0.021700378,
+            0.021807129
+          ]
+        },
+        "isolated_trace": "neither",
+        "rejections": [
+          "unsupported CALL class",
+          "unsupported loop branch shape"
+        ]
+      },
+      "oo_lru_cache": {
+        "iterations": 16384,
+        "interpreter_checksum": 14632167,
+        "samples_us": {
+          "sqgi": [
+            1.752686,
+            1.724915,
+            1.72113
+          ],
+          "node": [
+            0.087228577,
+            0.085573059,
+            0.091839233
+          ]
+        },
+        "isolated_trace": "neither",
+        "rejections": [
+          "unsupported CALL class",
+          "unsupported loop branch shape",
+          "unsupported opcode _OP_EXISTS"
+        ]
+      },
+      "oo_particle_pool": {
+        "iterations": 16384,
+        "interpreter_checksum": 278.6540575365306,
+        "samples_us": {
+          "sqgi": [
+            3.886902,
+            3.846497,
+            3.815308
+          ],
+          "node": [
+            0.052319336,
+            0.051091003,
+            0.050948608
+          ]
+        },
+        "isolated_trace": "neither",
+        "rejections": [
+          "unsupported GETK table read",
+          "unsupported PREPCALLK member",
+          "unsupported loop branch shape",
+          "unsupported loop direct CALL"
+        ]
+      },
+      "oo_dynamic_ast": {
+        "iterations": 16384,
+        "interpreter_checksum": 69124096,
+        "samples_us": {
+          "sqgi": [
+            4.030823,
+            3.932556,
+            3.945129
+          ],
+          "node": [
+            0.063570068,
+            0.056449402,
+            0.055844116
+          ]
+        },
+        "isolated_trace": "function_only",
+        "rejections": [
+          "deferred CALL direct closure",
+          "unsupported loop direct CALL"
+        ]
+      },
+      "oo_scene_graph": {
+        "iterations": 16384,
+        "interpreter_checksum": 85.24799999999965,
+        "samples_us": {
+          "sqgi": [
+            7.863831,
+            7.966125,
+            7.927185
+          ],
+          "node": [
+            0.513972229,
+            0.455618103,
+            0.482765747
+          ]
+        },
+        "isolated_trace": "neither",
+        "rejections": [
+          "unsupported PREPCALLK member",
+          "unsupported loop direct CALL"
+        ]
+      },
+      "oo_method_loop": {
+        "iterations": 16384,
+        "interpreter_checksum": 252.2792899947522,
+        "samples_us": {
+          "sqgi": [
+            2.237366,
+            2.202576,
+            2.196594
+          ],
+          "node": [
+            0.058728027,
+            0.05951123,
+            0.058621155
+          ]
+        },
+        "isolated_trace": "loop",
+        "rejections": [
+          "unsupported CALL class",
+          "unsupported loop direct CALL"
+        ]
+      },
+      "foreach_array_table": {
+        "iterations": 16384,
+        "interpreter_checksum": 294838272,
+        "samples_us": {
+          "sqgi": [
+            1.061096,
+            1.043396,
+            1.049377
+          ],
+          "node": [
+            0.319630432,
+            0.299763733,
+            0.299995117
+          ]
+        },
+        "isolated_trace": "neither",
+        "rejections": [
+          "unsupported loop branch shape",
+          "unsupported opcode _OP_FOREACH"
+        ]
+      },
+      "table_nested_index": {
+        "iterations": 16384,
+        "interpreter_checksum": 9395968,
+        "samples_us": {
+          "sqgi": [
+            0.382568,
+            0.366577,
+            0.366333
+          ],
+          "node": [
+            0.041851929,
+            0.047370483,
+            0.043685486
+          ]
+        },
+        "isolated_trace": "neither",
+        "rejections": [
+          "unsupported loop branch shape",
+          "unsupported opcode _OP_FOREACH"
+        ]
+      },
+      "template_render": {
+        "iterations": 16384,
+        "interpreter_checksum": 5371904,
+        "samples_us": {
+          "sqgi": [
+            3.993286,
+            3.966858,
+            3.962341
+          ],
+          "node": [
+            2.302478699,
+            2.345754761,
+            2.526104309
+          ]
+        },
+        "isolated_trace": "neither",
+        "rejections": [
+          "unsupported CALL array len",
+          "unsupported loop branch shape"
+        ]
+      },
+      "closure_stateful_prng": {
+        "iterations": 16384,
+        "interpreter_checksum": 25135111,
+        "samples_us": {
+          "sqgi": [
+            0.484741,
+            0.484497,
+            0.470032
+          ],
+          "node": [
+            0.014241455,
+            0.014579651,
+            0.0142948
+          ]
+        },
+        "isolated_trace": "neither",
+        "rejections": [
+          "deferred CALL direct closure",
+          "unsupported loop object preload",
+          "unsupported opcode _OP_SETOUTER"
+        ]
+      },
+      "closure_event_bus": {
+        "iterations": 16384,
+        "interpreter_checksum": 49111040,
+        "samples_us": {
+          "sqgi": [
+            0.467285,
+            0.463074,
+            0.458923
+          ],
+          "node": [
+            0.0287854,
+            0.030227356,
+            0.029550903
+          ]
+        },
+        "isolated_trace": "neither",
+        "rejections": [
+          "unsupported loop object preload",
+          "unsupported opcode _OP_CLOSURE",
+          "unsupported opcode _OP_SETOUTER"
+        ]
+      },
+      "array_higher_order": {
+        "iterations": 16384,
+        "interpreter_checksum": 50191720,
+        "samples_us": {
+          "sqgi": [
+            6.057373,
+            5.997192,
+            6.014465
+          ],
+          "node": [
+            0.303715698,
+            0.274342834,
+            0.368549683
+          ]
+        },
+        "isolated_trace": "function_only",
+        "rejections": [
+          "unsupported PREPCALLK member",
+          "unsupported loop object preload"
+        ]
+      },
+      "grid_2d_life": {
+        "iterations": 16384,
+        "interpreter_checksum": 205748,
+        "samples_us": {
+          "sqgi": [
+            20.270813,
+            20.025513,
+            20.020264
+          ],
+          "node": [
+            1.048558838,
+            1.049021667,
+            1.045995422
+          ]
+        },
+        "isolated_trace": "neither",
+        "rejections": [
+          "unsupported PREPCALLK member",
+          "unsupported loop branch shape"
+        ]
+      },
+      "array_sort_objects": {
+        "iterations": 16384,
+        "interpreter_checksum": 12385141,
+        "samples_us": {
+          "sqgi": [
+            10.574036,
+            10.467529,
+            10.409302
+          ],
+          "node": [
+            1.216304749,
+            1.148889526,
+            1.12989502
+          ]
+        },
+        "isolated_trace": "loop",
+        "rejections": [
+          "unsupported loop branch shape"
+        ]
+      },
+      "recursive_descent_expr": {
+        "iterations": 16384,
+        "interpreter_checksum": 1282048,
+        "samples_us": {
+          "sqgi": [
+            8.256531,
+            8.220215,
+            8.19043
+          ],
+          "node": [
+            0.285290833,
+            0.283065674,
+            0.283243713
+          ]
+        },
+        "isolated_trace": "neither",
+        "rejections": [
+          "deferred CALL direct closure",
+          "loop condition cannot be replayed at entry",
+          "unsupported CALL direct closure",
+          "unsupported loop branch shape",
+          "unsupported loop object preload",
+          "unsupported opcode _OP_CMP"
+        ]
+      },
+      "quicksort_recursive": {
+        "iterations": 16384,
+        "interpreter_checksum": 134889600,
+        "samples_us": {
+          "sqgi": [
+            8.886353,
+            8.927307,
+            8.869629
+          ],
+          "node": [
+            0.732791382,
+            0.73546167,
+            0.741086914
+          ]
+        },
+        "isolated_trace": "loop",
+        "rejections": [
+          "deferred CALL direct closure",
+          "unsupported PREPCALLK member",
+          "unsupported loop branch shape"
+        ]
+      },
+      "default_params_varargs": {
+        "iterations": 16384,
+        "interpreter_checksum": 417652096,
+        "samples_us": {
+          "sqgi": [
+            1.585754,
+            1.58197,
+            1.564148
+          ],
+          "node": [
+            0.023961182,
+            0.027610535,
+            0.025225098
+          ]
+        },
+        "isolated_trace": "neither",
+        "rejections": [
+          "unsupported CALL direct closure",
+          "unsupported function shape or instruction limit",
+          "unsupported loop direct CALL"
+        ]
+      },
+      "try_catch_hot_guard": {
+        "iterations": 16384,
+        "interpreter_checksum": 19905330,
+        "samples_us": {
+          "sqgi": [
+            0.364502,
+            0.368225,
+            0.364136
+          ],
+          "node": [
+            0.070815369,
+            0.070708557,
+            0.0703703
+          ]
+        },
+        "isolated_trace": "loop",
+        "rejections": [
+          "unsupported THROW",
+          "unsupported loop branch shape",
+          "unsupported opcode _OP_PUSHTRAP"
+        ]
+      },
+      "generator_stream": {
+        "iterations": 16384,
+        "interpreter_checksum": 117702656,
+        "samples_us": {
+          "sqgi": [
+            2.891418,
+            2.86499,
+            2.862488
+          ],
+          "node": [
+            0.411238281,
+            0.385532532,
+            0.396445007
+          ]
+        },
+        "isolated_trace": "neither",
+        "rejections": [
+          "deferred CALL direct closure",
+          "unsupported loop branch shape"
+        ]
+      },
+      "delegate_proxy_props": {
+        "iterations": 16384,
+        "interpreter_checksum": 6193152,
+        "samples_us": {
+          "sqgi": [
+            2.662598,
+            2.634155,
+            2.641052
+          ],
+          "node": [
+            0.662688049,
+            0.627404968,
+            0.669345886
+          ]
+        },
+        "isolated_trace": "neither",
+        "rejections": [
+          "unsupported PREPCALLK member"
+        ]
+      },
+      "pointer_chase": {
+        "iterations": 65536,
+        "interpreter_checksum": 7198368,
+        "samples_us": {
+          "sqgi": [
+            0.177963,
+            0.156784,
+            0.15303
+          ],
+          "node": [
+            0.052973557,
+            0.051981125,
+            0.055826294
+          ]
+        },
+        "isolated_trace": "loop",
+        "rejections": [
+          "unsupported PREPCALLK member",
+          "unsupported loop branch shape"
+        ]
+      },
+      "sparse_matvec": {
+        "iterations": 16384,
+        "interpreter_checksum": 48960.0,
+        "samples_us": {
+          "sqgi": [
+            1.088867,
+            1.083496,
+            1.085754
+          ],
+          "node": [
+            0.102965332,
+            0.087744873,
+            0.09393988
+          ]
+        },
+        "isolated_trace": "neither",
+        "rejections": [
+          "loop condition cannot be replayed at entry",
+          "unsupported loop array append PREPCALLK",
+          "unsupported loop branch shape"
+        ]
+      },
+      "window_distinct": {
+        "iterations": 16384,
+        "interpreter_checksum": 12900186,
+        "samples_us": {
+          "sqgi": [
+            0.279541,
+            0.276123,
+            0.278259
+          ],
+          "node": [
+            0.016484375,
+            0.016342041,
+            0.016377625
+          ]
+        },
+        "isolated_trace": "neither",
+        "rejections": [
+          "unsupported PREPCALLK member",
+          "unsupported loop branch shape"
+        ]
+      },
+      "heat_stencil": {
+        "iterations": 16384,
+        "interpreter_checksum": 4101717.071443304,
+        "samples_us": {
+          "sqgi": [
+            2.687317,
+            2.682495,
+            2.670166
+          ],
+          "node": [
+            0.075212402,
+            0.074874207,
+            0.075052185
+          ]
+        },
+        "isolated_trace": "neither",
+        "rejections": [
+          "loop condition cannot be replayed at entry",
+          "unsupported loop array append PREPCALLK",
+          "unsupported loop branch shape"
+        ]
+      },
+      "word_freq_index": {
+        "iterations": 16384,
+        "interpreter_checksum": 3941824,
+        "samples_us": {
+          "sqgi": [
+            0.669312,
+            0.674377,
+            0.666321
+          ],
+          "node": [
+            0.324614929,
+            0.329813049,
+            0.335135803
+          ]
+        },
+        "isolated_trace": "neither",
+        "rejections": [
+          "loop condition cannot be replayed at entry",
+          "unsupported PREPCALLK member",
+          "unsupported loop array append PREPCALLK",
+          "unsupported loop branch shape"
+        ]
+      },
+      "csv_quoted": {
+        "iterations": 16384,
+        "interpreter_checksum": 22540288,
+        "samples_us": {
+          "sqgi": [
+            1.908203,
+            1.908264,
+            1.898254
+          ],
+          "node": [
+            0.070245728,
+            0.070210083,
+            0.070245728
+          ]
+        },
+        "isolated_trace": "neither",
+        "rejections": [
+          "unsupported loop branch shape"
+        ]
+      },
+      "varint_delta": {
+        "iterations": 16384,
+        "interpreter_checksum": 717267746,
+        "samples_us": {
+          "sqgi": [
+            0.192322,
+            0.196411,
+            0.190918
+          ],
+          "node": [
+            0.006337402,
+            0.006373047,
+            0.006195007
+          ]
+        },
+        "isolated_trace": "function_only",
+        "rejections": [
+          "unsupported loop branch shape"
+        ]
+      },
+      "path_normalize": {
+        "iterations": 16384,
+        "interpreter_checksum": 5132288,
+        "samples_us": {
+          "sqgi": [
+            3.640381,
+            3.634827,
+            3.628235
+          ],
+          "node": [
+            0.313827087,
+            0.394540222,
+            0.314859558
+          ]
+        },
+        "isolated_trace": "neither",
+        "rejections": [
+          "unsupported loop branch shape"
+        ]
+      },
+      "record_shapes": {
+        "iterations": 16384,
+        "interpreter_checksum": 8380416,
+        "samples_us": {
+          "sqgi": [
+            0.243469,
+            0.243042,
+            0.242493
+          ],
+          "node": [
+            0.063641235,
+            0.063926147,
+            0.067735657
+          ]
+        },
+        "isolated_trace": "neither",
+        "rejections": [
+          "unsupported loop branch shape"
+        ]
+      },
+      "mixed_samples": {
+        "iterations": 16384,
+        "interpreter_checksum": 1795658.625,
+        "samples_us": {
+          "sqgi": [
+            0.226318,
+            0.227478,
+            0.226257
+          ],
+          "node": [
+            0.008900879,
+            0.008758484,
+            0.008705078
+          ]
+        },
+        "isolated_trace": "neither",
+        "rejections": [
+          "unsupported PREPCALLK member",
+          "unsupported loop branch shape"
+        ]
+      },
+      "closure_pipeline": {
+        "iterations": 16384,
+        "interpreter_checksum": 34375942,
+        "samples_us": {
+          "sqgi": [
+            0.84613,
+            0.850708,
+            0.853455
+          ],
+          "node": [
+            0.035941772,
+            0.035051636,
+            0.036885193
+          ]
+        },
+        "isolated_trace": "neither",
+        "rejections": [
+          "unsupported loop branch shape",
+          "unsupported opcode _OP_CLOSURE",
+          "unsupported opcode _OP_SETOUTER"
+        ]
+      },
+      "undo_history": {
+        "iterations": 16384,
+        "interpreter_checksum": 529938432,
+        "samples_us": {
+          "sqgi": [
+            0.374817,
+            0.374634,
+            0.373962
+          ],
+          "node": [
+            0.009523926,
+            0.007939575,
+            0.007993042
+          ]
+        },
+        "isolated_trace": "neither",
+        "rejections": [
+          "unsupported loop branch shape",
+          "unsupported opcode _OP_AND"
+        ]
+      },
+      "union_find": {
+        "iterations": 16384,
+        "interpreter_checksum": 8556967,
+        "samples_us": {
+          "sqgi": [
+            0.473572,
+            0.474548,
+            0.474609
+          ],
+          "node": [
+            0.023925537,
+            0.023711975,
+            0.024958069
+          ]
+        },
+        "isolated_trace": "loop",
+        "rejections": [
+          "loop condition cannot be replayed at entry",
+          "unsupported loop branch shape"
+        ]
+      },
+      "timer_heap": {
+        "iterations": 16384,
+        "interpreter_checksum": 1042720593,
+        "samples_us": {
+          "sqgi": [
+            1.287476,
+            1.293213,
+            1.287537
+          ],
+          "node": [
+            0.060739563,
+            0.060205566,
+            0.060365723
+          ]
+        },
+        "isolated_trace": "neither",
+        "rejections": [
+          "unsupported loop branch shape",
+          "unsupported opcode _OP_CMP"
+        ]
+      },
+      "spatial_grid": {
+        "iterations": 16384,
+        "interpreter_checksum": 793914,
+        "samples_us": {
+          "sqgi": [
+            2.964294,
+            2.947449,
+            2.941162
+          ],
+          "node": [
+            0.298820251,
+            0.274912476,
+            0.274164734
+          ]
+        },
+        "isolated_trace": "neither",
+        "rejections": [
+          "unsupported loop array append PREPCALLK",
+          "unsupported loop branch shape",
+          "unsupported opcode _OP_FOREACH"
+        ]
+      },
+      "sheet_recalc": {
+        "iterations": 16384,
+        "interpreter_checksum": 267157080,
+        "samples_us": {
+          "sqgi": [
+            3.942688,
+            3.939087,
+            3.916443
+          ],
+          "node": [
+            0.282157776,
+            0.247319702,
+            0.219887268
+          ]
+        },
+        "isolated_trace": "neither",
+        "rejections": [
+          "unsupported PREPCALLK member",
+          "unsupported loop branch shape"
+        ]
+      },
+      "stereo_dynamics": {
+        "iterations": 16384,
+        "interpreter_checksum": 11341.153661821381,
+        "samples_us": {
+          "sqgi": [
+            3.377197,
+            3.391357,
+            3.32312
+          ],
+          "node": [
+            0.172659241,
+            0.103784241,
+            0.094527283
+          ]
+        },
+        "isolated_trace": "function_only",
+        "rejections": [
+          "deferred CALL direct closure",
+          "unsupported CALL direct closure",
+          "unsupported PREPCALLK member",
+          "unsupported function shape or instruction limit",
+          "unsupported loop direct CALL"
+        ]
+      },
+      "brush_history": {
+        "iterations": 16384,
+        "interpreter_checksum": 64312.93575883361,
+        "samples_us": {
+          "sqgi": [
+            1.294189,
+            1.273438,
+            1.276001
+          ],
+          "node": [
+            0.028429382,
+            0.031776123,
+            0.035229675
+          ]
+        },
+        "isolated_trace": "function_only",
+        "rejections": [
+          "deferred CALL direct closure",
+          "unsupported CALL class",
+          "unsupported loop direct CALL"
+        ]
+      },
+      "sensor_bank": {
+        "iterations": 16384,
+        "interpreter_checksum": 80148.67692504429,
+        "samples_us": {
+          "sqgi": [
+            2.417297,
+            2.419556,
+            2.417603
+          ],
+          "node": [
+            0.02812677,
+            0.027930969,
+            0.028892212
+          ]
+        },
+        "isolated_trace": "neither",
+        "rejections": [
+          "unsupported CALL class",
+          "unsupported loop branch shape",
+          "unsupported opcode _OP_COMPARITH",
+          "unsupported opcode _OP_FOREACH"
+        ]
+      },
+      "tariff_switch": {
+        "iterations": 16384,
+        "interpreter_checksum": 114282.0,
+        "samples_us": {
+          "sqgi": [
+            0.650757,
+            0.653442,
+            0.6474
+          ],
+          "node": [
+            0.006657837,
+            0.006746826,
+            0.006693481
+          ]
+        },
+        "isolated_trace": "function_only",
+        "rejections": [
+          "unsupported PREPCALLK member",
+          "unsupported loop branch shape",
+          "unsupported opcode _OP_COMPARITH"
+        ]
+      },
+      "curve_length": {
+        "iterations": 16384,
+        "interpreter_checksum": 152127.9472030144,
+        "samples_us": {
+          "sqgi": [
+            54.161438,
+            53.941895,
+            54.091309
+          ],
+          "node": [
+            1.510443115,
+            1.544052856,
+            1.554288818
+          ]
+        },
+        "isolated_trace": "function_only",
+        "rejections": [
+          "unsupported CALL class",
+          "unsupported CALL direct closure",
+          "unsupported PREPCALLK member",
+          "unsupported loop direct CALL"
+        ]
+      },
+      "spring_ring": {
+        "iterations": 16384,
+        "interpreter_checksum": 2219.4276414130873,
+        "samples_us": {
+          "sqgi": [
+            10.004456,
+            9.933411,
+            10.165039
+          ],
+          "node": [
+            0.326306152,
+            0.316782166,
+            0.311138977
+          ]
+        },
+        "isolated_trace": "function_only",
+        "rejections": [
+          "unsupported PREPCALLK member",
+          "unsupported loop branch shape"
+        ]
+      },
+      "kinematic_arm": {
+        "iterations": 16384,
+        "interpreter_checksum": 66282.17061420692,
+        "samples_us": {
+          "sqgi": [
+            6.120789,
+            6.045837,
+            6.106201
+          ],
+          "node": [
+            0.229393372,
+            0.231315979,
+            0.221809814
+          ]
+        },
+        "isolated_trace": "function_only",
+        "rejections": [
+          "unsupported CALL class",
+          "unsupported CALL direct closure",
+          "unsupported loop branch shape",
+          "unsupported opcode _OP_COMPARITH"
+        ]
+      },
+      "parcel_batches": {
+        "iterations": 16384,
+        "interpreter_checksum": 235470.53125,
+        "samples_us": {
+          "sqgi": [
+            1.232605,
+            1.238342,
+            1.230774
+          ],
+          "node": [
+            0.017410095,
+            0.017641541,
+            0.017463562
+          ]
+        },
+        "isolated_trace": "function_only",
+        "rejections": [
+          "unsupported CALL class",
+          "unsupported loop branch shape",
+          "unsupported opcode _OP_COMPARITH"
+        ]
+      },
+      "drift_monitor": {
+        "iterations": 16384,
+        "interpreter_checksum": 13626.082016009352,
+        "samples_us": {
+          "sqgi": [
+            0.518921,
+            0.517517,
+            0.518677
+          ],
+          "node": [
+            0.006675659,
+            0.006818115,
+            0.006622253
+          ]
+        },
+        "isolated_trace": "neither",
+        "rejections": [
+          "unsupported PREPCALLK member",
+          "unsupported float arithmetic operands",
+          "unsupported loop branch shape"
+        ]
+      },
+      "ray_reflect": {
+        "iterations": 16384,
+        "interpreter_checksum": -36366.80724834561,
+        "samples_us": {
+          "sqgi": [
+            4.298462,
+            4.28009,
+            4.30249
+          ],
+          "node": [
+            0.110780273,
+            0.131750732,
+            0.11213324
+          ]
+        },
+        "isolated_trace": "function_only",
+        "rejections": [
+          "unsupported CALL direct closure",
+          "unsupported function shape or instruction limit",
+          "unsupported loop PREPCALLK"
+        ]
+      },
+      "histogram_decay": {
+        "iterations": 16384,
+        "interpreter_checksum": 425038,
+        "samples_us": {
+          "sqgi": [
+            0.657288,
+            0.66449,
+            0.661499
+          ],
+          "node": [
+            0.007280945,
+            0.007316528,
+            0.007245361
+          ]
+        },
+        "isolated_trace": "function_only",
+        "rejections": [
+          "unsupported CALL",
+          "unsupported PREPCALLK member",
+          "unsupported loop direct CALL",
+          "unsupported opcode _OP_COMPARITH"
+        ]
+      },
+      "phase_wheel": {
+        "iterations": 16384,
+        "interpreter_checksum": 531422616,
+        "samples_us": {
+          "sqgi": [
+            0.341736,
+            0.339905,
+            0.343506
+          ],
+          "node": [
+            0.006853699,
+            0.006924927,
+            0.006853638
+          ]
+        },
+        "isolated_trace": "function_only",
+        "rejections": [
+          "unsupported PREPCALLK member",
+          "unsupported loop PREPCALLK"
+        ]
+      },
+      "quota_refill": {
+        "iterations": 16384,
+        "interpreter_checksum": 114535256,
+        "samples_us": {
+          "sqgi": [
+            0.32843,
+            0.326904,
+            0.326477
+          ],
+          "node": [
+            0.014971252,
+            0.015362915,
+            0.014953491
+          ]
+        },
+        "isolated_trace": "neither",
+        "rejections": [
+          "unsupported loop opcode _OP_PINC",
+          "unsupported opcode _OP_PINC"
+        ]
+      },
+      "bin_transfer": {
+        "iterations": 16384,
+        "interpreter_checksum": 17084715,
+        "samples_us": {
+          "sqgi": [
+            0.126831,
+            0.12439,
+            0.125427
+          ],
+          "node": [
+            0.006479797,
+            0.006497681,
+            0.006373047
+          ]
+        },
+        "isolated_trace": "loop",
+        "rejections": []
+      },
+      "signal_path": {
+        "iterations": 16384,
+        "interpreter_checksum": 403271680,
+        "samples_us": {
+          "sqgi": [
+            1.186279,
+            1.19043,
+            1.194885
+          ],
+          "node": [
+            0.008313416,
+            0.008277771,
+            0.008295654
+          ]
+        },
+        "isolated_trace": "function_only",
+        "rejections": [
+          "deferred CALL direct closure",
+          "unsupported CALL direct closure",
+          "unsupported loop direct CALL"
+        ]
+      },
+      "shared_meters": {
+        "iterations": 16384,
+        "interpreter_checksum": 1066731744,
+        "samples_us": {
+          "sqgi": [
+            0.849304,
+            0.85675,
+            0.859253
+          ],
+          "node": [
+            0.007138489,
+            0.007174133,
+            0.007138489
+          ]
+        },
+        "isolated_trace": "function_only",
+        "rejections": [
+          "unsupported CALL direct closure",
+          "unsupported PREPCALLK append base",
+          "unsupported loop direct CALL"
+        ]
+      },
+      "decision_dag": {
+        "iterations": 16384,
+        "interpreter_checksum": 16407450,
+        "samples_us": {
+          "sqgi": [
+            1.923584,
+            1.899536,
+            1.906799
+          ],
+          "node": [
+            0.029319458,
+            0.029248291,
+            0.029693298
+          ]
+        },
+        "isolated_trace": "neither",
+        "rejections": [
+          "unsupported CALL direct closure",
+          "unsupported loop branch shape",
+          "unsupported loop direct CALL"
+        ]
+      },
+      "job_splice": {
+        "iterations": 16384,
+        "interpreter_checksum": 3600912,
+        "samples_us": {
+          "sqgi": [
+            0.421509,
+            0.417603,
+            0.436951
+          ],
+          "node": [
+            0.004770874,
+            0.004753113,
+            0.005536377
+          ]
+        },
+        "isolated_trace": "function_only",
+        "rejections": [
+          "unsupported CALL direct closure",
+          "unsupported loop direct CALL"
+        ]
+      },
+      "envelope_bank": {
+        "iterations": 16384,
+        "interpreter_checksum": 7697.946711899805,
+        "samples_us": {
+          "sqgi": [
+            1.806946,
+            1.802673,
+            1.82312
+          ],
+          "node": [
+            0.025563354,
+            0.025492065,
+            0.024958069
+          ]
+        },
+        "isolated_trace": "function_only",
+        "rejections": [
+          "unsupported CALL direct closure",
+          "unsupported PREPCALLK member",
+          "unsupported loop branch shape",
+          "unsupported loop direct CALL"
+        ]
+      },
+      "stock_blend": {
+        "iterations": 16384,
+        "interpreter_checksum": 121446.403867434,
+        "samples_us": {
+          "sqgi": [
+            0.596802,
+            0.601379,
+            0.608521
+          ],
+          "node": [
+            0.00863385,
+            0.008527039,
+            0.008580444
+          ]
+        },
+        "isolated_trace": "function_only",
+        "rejections": [
+          "deferred CALL direct closure",
+          "unsupported CALL direct closure",
+          "unsupported PREPCALLK member",
+          "unsupported loop direct CALL"
+        ]
+      },
+      "trigram_rank": {
+        "iterations": 16384,
+        "interpreter_checksum": 132993136,
+        "samples_us": {
+          "sqgi": [
+            0.388184,
+            0.387268,
+            0.389709
+          ],
+          "node": [
+            0.306670776,
+            0.259513977,
+            0.257947388
+          ]
+        },
+        "isolated_trace": "neither",
+        "rejections": [
+          "unsupported PREPCALLK member",
+          "unsupported loop branch shape"
+        ]
+      },
+      "session_expiry": {
+        "iterations": 16384,
+        "interpreter_checksum": 265244,
+        "samples_us": {
+          "sqgi": [
+            0.443604,
+            0.440796,
+            0.450867
+          ],
+          "node": [
+            0.396712036,
+            0.405061096,
+            0.39721051
+          ]
+        },
+        "isolated_trace": "neither",
+        "rejections": [
+          "unsupported PREPCALLK member",
+          "unsupported loop branch shape"
+        ]
+      },
+      "shock_absorber": {
+        "iterations": 16384,
+        "interpreter_checksum": 1316204.4266299456,
+        "samples_us": {
+          "sqgi": [
+            0.042786,
+            0.042847,
+            0.042603
+          ],
+          "node": [
+            0.006764648,
+            0.006782471,
+            0.006782471
+          ]
+        },
+        "isolated_trace": "loop",
+        "rejections": []
+      },
+      "cycle_offsets": {
+        "iterations": 16384,
+        "interpreter_checksum": 4727290,
+        "samples_us": {
+          "sqgi": [
+            0.006897,
+            0.006897,
+            0.007751
+          ],
+          "node": [
+            0.003631531,
+            0.003631531,
+            0.003862976
+          ]
+        },
+        "isolated_trace": "loop",
+        "rejections": []
+      },
+      "segment_bounds": {
+        "iterations": 16384,
+        "interpreter_checksum": 293914.34375,
+        "samples_us": {
+          "sqgi": [
+            0.386902,
+            0.385193,
+            0.393555
+          ],
+          "node": [
+            0.005287109,
+            0.005322754,
+            0.005678772
+          ]
+        },
+        "isolated_trace": "function_only",
+        "rejections": [
+          "unsupported CALL direct closure",
+          "unsupported loop direct CALL"
+        ]
+      },
+      "taxicab_tracks": {
+        "iterations": 16384,
+        "interpreter_checksum": 224754.75,
+        "samples_us": {
+          "sqgi": [
+            0.496155,
+            0.481567,
+            0.492249
+          ],
+          "node": [
+            0.006818054,
+            0.006996094,
+            0.006835876
+          ]
+        },
+        "isolated_trace": "function_only",
+        "rejections": [
+          "unsupported PREPCALLK member",
+          "unsupported loop direct CALL"
+        ]
+      },
+      "interval_bins": {
+        "iterations": 16384,
+        "interpreter_checksum": 133603.0,
+        "samples_us": {
+          "sqgi": [
+            0.044983,
+            0.041565,
+            0.046082
+          ],
+          "node": [
+            0.006942688,
+            0.007013855,
+            0.007031677
+          ]
+        },
+        "isolated_trace": "loop",
+        "rejections": []
+      },
+      "rotor_mix": {
+        "iterations": 16384,
+        "interpreter_checksum": 13772.860566643367,
+        "samples_us": {
+          "sqgi": [
+            0.049011,
+            0.049072,
+            0.049133
+          ],
+          "node": [
+            0.035977295,
+            0.035959534,
+            0.036457947
+          ]
+        },
+        "isolated_trace": "loop",
+        "rejections": []
+      }
+    },
+    "rejections_by_number_of_cases": {
+      "unsupported loop branch shape": 75,
+      "unsupported PREPCALLK member": 41,
+      "unsupported loop direct CALL": 23,
+      "unsupported CALL direct closure": 22,
+      "loop condition cannot be replayed at entry": 16,
+      "deferred CALL direct closure": 15,
+      "unsupported CALL class": 12,
+      "unsupported loop object preload": 9,
+      "unsupported loop array append PREPCALLK": 6,
+      "unsupported opcode _OP_CMP": 6,
+      "unsupported opcode _OP_COMPARITH": 6,
+      "unsupported opcode _OP_FOREACH": 4,
+      "unsupported loop PREPCALLK": 3,
+      "unsupported opcode _OP_SETOUTER": 3,
+      "unsupported function shape or instruction limit": 3,
+      "unsupported loop dynamic member SET": 2,
+      "unsupported loop opcode _OP_PREPCALL": 2,
+      "unsupported CALL": 2,
+      "unsupported opcode _OP_EXISTS": 2,
+      "unsupported opcode _OP_CLOSURE": 2,
+      "unsupported SET dynamic member": 1,
+      "unsupported loop COMPARITH float": 1,
+      "unsupported integer arithmetic operands": 1,
+      "unsupported loop opcode _OP_NEWSLOT": 1,
+      "unsupported loop CALL": 1,
+      "unsupported opcode _OP_OR": 1,
+      "unsupported opcode _OP_GETBASE": 1,
+      "unsupported GETK table read": 1,
+      "unsupported CALL array len": 1,
+      "unsupported THROW": 1,
+      "unsupported opcode _OP_PUSHTRAP": 1,
+      "unsupported opcode _OP_AND": 1,
+      "unsupported float arithmetic operands": 1,
+      "unsupported loop opcode _OP_PINC": 1,
+      "unsupported opcode _OP_PINC": 1,
+      "unsupported PREPCALLK append base": 1
+    },
+    "long_over_short_prior_118": {
+      "sqgi": {
+        "geometric_mean": 0.942144,
+        "median": 0.987546,
+        "faster": 100
+      },
+      "node": {
+        "geometric_mean": 0.487171,
+        "median": 0.928544,
+        "faster": 108
+      }
+    }
+  }
+}

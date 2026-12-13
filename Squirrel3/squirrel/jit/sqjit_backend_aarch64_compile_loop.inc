@@ -13,8 +13,10 @@ static bool sqjit_a64_loop_instruction_reads_int_slot(const SQInstruction &inst,
         case _OP_MUL:
         case _OP_DIV:
         case _OP_MOD:
+        case _OP_BITW:
             return inst._arg1 == slot || inst._arg2 == slot;
         case _OP_NEG:
+        case _OP_BWNOT:
             return inst._arg1 == slot;
         case _OP_PINCL:
         case _OP_INCL:
@@ -218,6 +220,36 @@ static bool compile_loop_impl(SQFunctionProto *proto, SQObjectPtr *entry_stack,
         return attempt.Reject(-1, SQ_JIT_REJECT_INVALID_BYTECODE, "invalid loop compilation input or bounds");
     }
 
+    if(allow_scalar_entry && constant_division) {
+        bool candidate = false;
+        for(SQInteger pc = header_ip + 1; pc < end_ip; ++pc)
+            switch(proto->_instructions[pc].op) {
+            case _OP_CALL: case _OP_COMPARITH: case _OP_SET: case _OP_INC: case _OP_PINC:
+                candidate = true; break;
+            default: break;
+            }
+        if(candidate && closure && start_ip == header_ip && end_ip + 1 == exit_ip &&
+           exit_ip < proto->_ninstructions) {
+            try {
+                SQBytecodeAnalysis analysis;
+                if(analysis.Build(proto->_instructions, proto->_ninstructions, proto->_stacksize) &&
+                   compile_counted_loop(proto, entry_stack, closure, start_ip, header_ip, end_ip, exit_ip,
+                                        *code, analysis)) return true;
+            } catch(const std::bad_alloc &) {
+                return attempt.Reject(-1, SQ_JIT_REJECT_RESOURCE, "counted loop analysis allocation failed");
+            }
+        }
+        SQJitA64Buffer leaf = {};
+        if(sqjit_a64_integer_loop(proto, entry_stack, start_ip, header_ip, end_ip, exit_ip, leaf)) {
+            if(!code->Install(leaf.bytes, leaf.size))
+                return attempt.Reject(-1, SQ_JIT_REJECT_RESOURCE, "executable memory installation failed");
+            if(sqjit_diag_trace_enabled(proto))
+                scprintf(_SC("[sqjit:a64] integer register loop in proto '%s' at ip %d\n"),
+                    sqjit_a64_proto_name(proto), (SQInt32)header_ip);
+            return true;
+        }
+    }
+
     for(SQInteger ip = start_ip; ip <= end_ip; ip++) {
         attempt.SetIP(ip);
         const SQInstruction &inst = proto->_instructions[ip];
@@ -263,12 +295,26 @@ static bool compile_loop_impl(SQFunctionProto *proto, SQObjectPtr *entry_stack,
         SQObjectType type = sq_type(proto->_literals[index]);
         return type == OT_INTEGER || type == OT_FLOAT || type == OT_BOOL || type == OT_NULL;
     };
+    // The interpreter enters at the conditional branch. The backedge can
+    // target earlier bytecode which has already run once, e.g. a[i++].
+    // Only replay unconditional scalar literals or the guarded array length.
+    for(SQInteger ip = start_ip; ip < header_ip; ++ip) {
+        const SQInstruction &i = proto->_instructions[ip];
+        if(!analysis.leaders[ip + 1] &&
+            (i.op == _OP_LINE || i.op == _OP_LOADINT || i.op == _OP_LOADFLOAT ||
+             i.op == _OP_LOADBOOL || (i.op == _OP_LOAD && scalar_literal(i._arg1)) ||
+             (i.op == _OP_DLOAD && scalar_literal(i._arg1) && scalar_literal(i._arg3)) ||
+             (len_hoist.valid && (ip == len_hoist.prepcall_ip || ip == len_hoist.call_ip))))
+            continue;
+        return attempt.Reject(ip, SQ_JIT_REJECT_LOOP, "loop condition cannot be replayed at entry");
+    }
     for(SQInteger ip = start_ip; ip <= end_ip; ++ip) {
         const SQInstruction &i = proto->_instructions[ip];
         switch(i.op) {
         case _OP_LINE: case _OP_LOADINT: case _OP_LOADFLOAT: case _OP_LOADBOOL:
         case _OP_LOADNULLS: case _OP_MOVE: case _OP_DMOVE:
         case _OP_ADD: case _OP_SUB: case _OP_MUL: case _OP_DIV: case _OP_MOD:
+        case _OP_BITW: case _OP_BWNOT:
         case _OP_NEG: case _OP_NOT: case _OP_INCL: case _OP_PINCL:
         case _OP_EQ: case _OP_NE: case _OP_CMP: case _OP_JCMP:
         case _OP_JZ: case _OP_JMP: case _OP_PREPCALLK: case _OP_CALL:
@@ -349,7 +395,9 @@ static bool compile_loop_impl(SQFunctionProto *proto, SQObjectPtr *entry_stack,
         root_object = (const SQObjectPtr *)&closure->_root->_obj;
     }
 
-    SQSlotSet saved_inputs = sqjit_a64_overwritten_inputs(proto, analysis, start_ip, end_ip);
+    // Guard failure resumes at the branch. A body temporary can reuse the
+    // VM slot holding a bound computed between the backedge and the branch.
+    SQSlotSet saved_inputs = sqjit_a64_overwritten_inputs(proto, analysis, header_ip, end_ip);
     bool uses_write_log = saved_inputs.any();
     for(SQInteger ip = start_ip; ip <= end_ip; ip++) {
         if(len_hoist.valid &&
@@ -1131,12 +1179,11 @@ static bool compile_loop_impl(SQFunctionProto *proto, SQObjectPtr *entry_stack,
         SQInteger end_patch = 0;
         if(use_float) {
             unsigned float_false_cond = 0;
-            if(!sqjit_a64_float_cmp_false_cond(op, &float_false_cond) ||
-                !ensure_float_slot(cmp_left) || !ensure_float_slot(cmp_right) ||
+            if(!ensure_float_slot(cmp_left) || !ensure_float_slot(cmp_right) ||
                 !ensure_float_slot(true_src) || !ensure_float_slot(false_src) ||
                 !sqjit_a64_emit_ldr_float(&buf, 0, 31, sqjit_a64_local_disp(cmp_left)) ||
                 !sqjit_a64_emit_ldr_float(&buf, 1, 31, sqjit_a64_local_disp(cmp_right)) ||
-                !sqjit_a64_emit_fcmp_float(&buf, 0, 1) ||
+                !sqjit_a64_emit_float_compare(&buf, op, &float_false_cond) ||
                 !sqjit_a64_emit_bcond_placeholder(&buf, float_false_cond, &false_patch) ||
                 !sqjit_a64_emit_ldr_float(&buf, 0, 31, sqjit_a64_local_disp(true_src)) ||
                 !sqjit_a64_emit_str_float(&buf, 0, 31, sqjit_a64_local_disp(dst)) ||
@@ -3293,6 +3340,10 @@ static bool compile_loop_impl(SQFunctionProto *proto, SQObjectPtr *entry_stack,
                         return false;
                     }
                     break;
+                case _OP_BITW: case _OP_BWNOT:
+                    if(!sqjit_a64_lower_bitwise(&buf, slots, leaf_inst, dst, left,
+                        right, ensure_int_slot, mark_int_slot)) return false;
+                    break;
                 case _OP_NEG:
                     if(!emit_integer_neg(dst, right)) {
                         return false;
@@ -3807,6 +3858,16 @@ static bool compile_loop_impl(SQFunctionProto *proto, SQObjectPtr *entry_stack,
                     }
                     break;
                 }
+                case _OP_BITW: case _OP_BWNOT: {
+                    SQInteger dst = map_inline_slot(callee, call_inst, inst._arg0);
+                    SQInteger right = map_inline_slot(callee, call_inst, inst._arg1);
+                    SQInteger left = inst.op == _OP_BITW ?
+                        map_inline_slot(callee, call_inst, inst._arg2) : right;
+                    clear_inline_slot(dst);
+                    if(!sqjit_a64_lower_bitwise(&buf, slots, inst, dst, left,
+                        right, ensure_int_slot, mark_int_slot)) return false;
+                    break;
+                }
                 case _OP_NEG: {
                     SQInteger dst = map_inline_slot(callee, call_inst, inst._arg0);
                     SQInteger src = map_inline_slot(callee, call_inst, inst._arg1);
@@ -4140,6 +4201,19 @@ static bool compile_loop_impl(SQFunctionProto *proto, SQObjectPtr *entry_stack,
         return false;
     };
 
+    // A caller can pass a final owner in an argument overwritten by the body.
+    // Private slots defer scalar writeback until loop exit. Bail out before
+    // any effects if that would postpone a release hook past a later read.
+    SQSlotSet overwritten;
+    for(SQInteger ip = start_ip; ip <= end_ip; ++ip) overwritten |= analysis.facts[ip].writes;
+    std::vector<SQInteger> owning_arguments;
+    for(SQInteger n = 0; n < proto->_nparameters; ++n) {
+        if(!overwritten.test(n)) continue;
+        SQInteger at;
+        if(!sqjit_a64_emit_ldr_w(&buf, 9, 19, sqjit_a64_stack_type_disp(n)) ||
+            !sqjit_a64_emit_test_branch(&buf, 9, SQ_JIT_A64_REF_COUNTED_BIT, true, &at)) return false;
+        owning_arguments.push_back(at);
+    }
     if(!sqjit_a64_emit_capture_stack_inputs(&buf, saved_inputs, write_log_slot,
         guard_relocs, &nguard_relocs)) return false;
 
@@ -4916,6 +4990,11 @@ static bool compile_loop_impl(SQFunctionProto *proto, SQObjectPtr *entry_stack,
                 }
                 }
                 break;
+            case _OP_BITW: case _OP_BWNOT:
+                if(!sqjit_a64_lower_bitwise(&buf, slots, inst, inst._arg0, inst._arg2,
+                    inst._arg1, ensure_int_slot, mark_int_slot))
+                    return attempt.Reject(ip, SQ_JIT_REJECT_OTHER, "unsupported bitwise operands");
+                break;
             case _OP_ADD:
             case _OP_SUB:
             case _OP_MUL:
@@ -5046,11 +5125,10 @@ static bool compile_loop_impl(SQFunctionProto *proto, SQObjectPtr *entry_stack,
                     !hoist_supplies_slot(inst._arg2) &&
                     (slot_is_float(inst._arg0) || slot_is_float(inst._arg2))) {
                     unsigned float_false_cond = 0;
-                    if(!sqjit_a64_float_cmp_false_cond((CmpOP)inst._arg3, &float_false_cond) ||
-                        !ensure_float_slot(inst._arg0) || !ensure_float_slot(inst._arg2) ||
+                    if(!ensure_float_slot(inst._arg0) || !ensure_float_slot(inst._arg2) ||
                         !sqjit_a64_emit_ldr_float(&buf, 0, 31, sqjit_a64_local_disp(inst._arg2)) ||
                         !sqjit_a64_emit_ldr_float(&buf, 1, 31, sqjit_a64_local_disp(inst._arg0)) ||
-                        !sqjit_a64_emit_fcmp_float(&buf, 0, 1) ||
+                        !sqjit_a64_emit_float_compare(&buf, (CmpOP)inst._arg3, &float_false_cond) ||
                         !sqjit_a64_emit_bcond_placeholder(&buf, float_false_cond, &patch_offset) ||
                         !record_branch(patch_offset, target_ip, true, float_false_cond)) {
                         return attempt.Reject(ip, SQ_JIT_REJECT_LOOP, "unsupported loop float JCMP");
@@ -5184,6 +5262,8 @@ static bool compile_loop_impl(SQFunctionProto *proto, SQObjectPtr *entry_stack,
         }
     }
     SQInteger guard_fail_offset = buf.size;
+    for(SQInteger at : owning_arguments)
+        if(!sqjit_a64_patch_test_branch(&buf, at, guard_fail_offset)) return false;
     if(!emit_write_log_release(true) ||
         !sqjit_a64_emit_epilogue(&buf, frame_size,
         SQ_JIT_NATIVE_GUARD_FAILED)) {

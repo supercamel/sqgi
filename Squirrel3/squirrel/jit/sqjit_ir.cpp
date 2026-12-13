@@ -26,6 +26,7 @@
 #include "sqjit_ir.h"
 #include "sqjit_llvm_general.h"
 #include "sqjit_llvm_compare.h"
+#include "sqjit_llvm_float.h"
 #include "llvm_jit.h"
 
 #include <cmath>
@@ -3766,10 +3767,10 @@ struct IRToLLVM {
                 case IR_IDIV: vals[id] = LLVMBuildSDiv(b, vals[ins.args[0]], vals[ins.args[1]], "id"); break;
                 case IR_IMOD: vals[id] = LLVMBuildSRem(b, vals[ins.args[0]], vals[ins.args[1]], "ir"); break;
                 case IR_INEG: vals[id] = LLVMBuildSub(b, integer(0), vals[ins.args[0]], "in"); break;
-                case IR_FADD: vals[id] = LLVMBuildFAdd(b, vals[ins.args[0]], vals[ins.args[1]], "fa"); break;
-                case IR_FSUB: vals[id] = LLVMBuildFSub(b, vals[ins.args[0]], vals[ins.args[1]], "fs"); break;
-                case IR_FMUL: vals[id] = LLVMBuildFMul(b, vals[ins.args[0]], vals[ins.args[1]], "fm"); break;
-                case IR_FDIV: vals[id] = LLVMBuildFDiv(b, vals[ins.args[0]], vals[ins.args[1]], "fd"); break;
+                case IR_FADD: vals[id] = sqjit_llvm_float_binary(b, LLVMFAdd, vals[ins.args[0]], vals[ins.args[1]]); break;
+                case IR_FSUB: vals[id] = sqjit_llvm_float_binary(b, LLVMFSub, vals[ins.args[0]], vals[ins.args[1]]); break;
+                case IR_FMUL: vals[id] = sqjit_llvm_float_binary(b, LLVMFMul, vals[ins.args[0]], vals[ins.args[1]]); break;
+                case IR_FDIV: vals[id] = sqjit_llvm_float_binary(b, LLVMFDiv, vals[ins.args[0]], vals[ins.args[1]]); break;
                 case IR_FNEG: vals[id] = LLVMBuildFNeg(b, vals[ins.args[0]], "fn"); break;
                 case IR_ITOF: vals[id] = LLVMBuildSIToFP(b, vals[ins.args[0]], real, "i2f"); break;
                 case IR_FTOI: vals[id] = LLVMBuildFPToSI(b, vals[ins.args[0]], word, "f2i"); break;

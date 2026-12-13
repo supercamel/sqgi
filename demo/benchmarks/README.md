@@ -49,7 +49,7 @@ For a warmed SQGI JIT versus Node.js comparison using the JIT regression kernels
 python3 tools/run_sqgi_node_benchmarks.py --sqgi build-jit-release/sqgi --runs 5 --cpu 0
 ```
 
-This runs [116 matching algorithms](../../benchmarks/README.md), gives each kernel five full warmups per process,
+This runs [122 matching algorithms](../../benchmarks/README.md), gives each kernel five full warmups per process,
 alternates runtime order, and checks integer results exactly and double results
 within a tight tolerance. It requires SQGI's int64/double configuration. Omit
 `--cpu` when Linux `taskset` is unavailable. `--output results.json` saves metadata,
@@ -60,11 +60,14 @@ raw output and samples. Use `--kernel-set classic` for the original 76 and 16 ex
 `--kernel-set graphs` for two [linked object workloads](../../benchmarks/README.md#linked-object-graphs),
 `--kernel-set pools` for two [floating-point workloads](../../benchmarks/README.md#floating-point-arrays-and-objects),
 `--kernel-set keys` for two [string table workloads](../../benchmarks/README.md#computed-string-keys),
-or `--kernel-set cycles` for two [periodic input workloads](../../benchmarks/README.md#periodic-inputs-and-conditional-returns).
-`--kernel-set prior`, `--kernel-set records104`, `--kernel-set indexed106`, `--kernel-set trees108`, `--kernel-set graphs110`, `--kernel-set pools112` and `--kernel-set keys114` repeat the earlier 102, 104, 106, 108, 110, 112 and 114 kernels respectively.
+`--kernel-set cycles` for two [periodic input workloads](../../benchmarks/README.md#periodic-inputs-and-conditional-returns),
+`--kernel-set ranges` for two [range and distance workloads](../../benchmarks/README.md#ranges-and-distances),
+`--kernel-set scalar` for two [scalar math workloads](../../benchmarks/README.md#scalar-math),
+or `--kernel-set updates` for two [method updates](../../benchmarks/README.md#method-updates).
+`--kernel-set prior`, `--kernel-set records104`, `--kernel-set indexed106`, `--kernel-set trees108`, `--kernel-set graphs110`, `--kernel-set pools112`, `--kernel-set keys114`, `--kernel-set cycles116`, `--kernel-set ranges118` and `--kernel-set scalar120` repeat the earlier 102, 104, 106, 108, 110, 112, 114, 116, 118 and 120 kernels respectively.
 Startup and GI boundary costs are outside this comparison.
-The [periodic input comparison](../../docs/internals/x86-64-jit-study.md#periodic-inputs-and-conditional-returns)
-reports the 116 kernels alongside the application and persistent-state suites.
+The [method update comparison](../../docs/internals/x86-64-jit-study.md#method-updates)
+reports the 122 kernels alongside the application and persistent-state suites.
 
 `accessor_calls.nut` is a standalone synthetic benchmark for constant-index
 field accessors, metamethod calls, and numeric `typeof` checks. It validates

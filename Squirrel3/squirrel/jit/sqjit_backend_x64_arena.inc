@@ -28,25 +28,6 @@ extern bool sq_nativeclosure_is_string_toupper(SQNativeClosure *);
 extern SQFUNCTION sq_std_string_split_fn();
 
 namespace {
-// Both private arena units and scalarized object programs have already
-// checked the builtin identity. Avoid a host call and its register spills.
-static bool emit_scalar_math(SQJitNativeCodeBuffer &buf, const SQNativeMathSpec &spec)
-{
-    if(spec.kind == SQ_NATIVE_MATH_SQRT)
-        return sqjit_native_emit_u8(&buf,0xf2) && sqjit_native_emit_u8(&buf,0x0f) &&
-            sqjit_native_emit_u8(&buf,0x51) && sqjit_native_emit_u8(&buf,0xc0); // sqrtsd xmm0,xmm0
-    if(spec.kind == SQ_NATIVE_MATH_FABS) {
-        // Clear only the sign bit, preserving zero and NaN payloads.
-        for(unsigned char op : {0xf0,0xd0}) // psllq/psrlq xmm0, 1
-            if(!sqjit_native_emit_u8(&buf,0x66) || !sqjit_native_emit_u8(&buf,0x0f) ||
-               !sqjit_native_emit_u8(&buf,0x73) || !sqjit_native_emit_u8(&buf,op) ||
-               !sqjit_native_emit_u8(&buf,1)) return false;
-        return true;
-    }
-    const void *target = spec.nargs == 1 ? (const void *)spec.unary : (const void *)spec.binary;
-    return target && sqjit_native_emit_mov_rax_ptr(&buf,target) && sqjit_native_emit_call_rax(&buf);
-}
-
 #include "sqjit_arena_runtime.inc"
 #include "sqjit_arena_plan.inc"
 
@@ -589,7 +570,7 @@ void X64Arena::find_register_fields()
     if(classes.empty() || !uses_float || !arr_elem_types.empty() || !tbl_val_types.empty() ||
        text_storage || text_methods || string_length) return;
     for(const auto &n : num_bindings)
-        if(n.kind > 0 && n.kind != SQ_NATIVE_MATH_SQRT && n.kind != SQ_NATIVE_MATH_FABS) return;
+        if(n.kind > 0 && !sqjit_native_math_is_inline((SQNativeMathKind)n.kind)) return;
     uint32_t single=0, excluded=0;
     for(const auto &u : units) {
         bool prefix = u.kind == U_ROOT;
@@ -897,7 +878,7 @@ bool X64Arena::invoke(const ArenaUnit &caller, SQInteger ip)
             load(base+1);
             ok &= sqjit_native_emit_convert_rax_float(&buf);
         } else ok &= sqjit_native_emit_mov_xmm0_local_float(&buf, base+1);
-        ok &= emit_scalar_math(buf,*spec);
+        ok &= sqjit_native_emit_scalar_math(buf,*spec);
         if(i.op == _OP_CALL) {
             if(i._arg0 != 255) ok &= sqjit_native_emit_mov_local_float_xmm0(&buf,i._arg0);
             return ok;
@@ -2446,7 +2427,7 @@ bool X64Arena::body(ArenaUnit &unit, const std::vector<SQInteger> *reset_text)
             if(clobbers) {
                 const auto &fn = unit.state[ip][i._arg1];
                 if(fn.kind == AK_PREP_MATH &&
-                   (fn.ref_id == SQ_NATIVE_MATH_SQRT || fn.ref_id == SQ_NATIVE_MATH_FABS)) clobbers = false;
+                   sqjit_native_math_is_inline((SQNativeMathKind)fn.ref_id)) clobbers = false;
             }
             if(clobbers || unit.analysis.facts[ip].writes.test(receiver)) receiver = -1;
         }

@@ -93,3 +93,75 @@ foreach (data in [[2,4,6,8], [2,4,6,8,10], [2.0,4.0,6.0,8.0], [8,6,4,2]]) {
     window.values = data
     printf("VALUE window %.17g\n", sum_windows(window, 128))
 }
+
+// Compare raw results for both destination choices. Numeric equality
+// would hide a swapped zero and cannot distinguish two NaN payloads.
+class FloatSelection {
+    x = 0.0
+    y = 0.0
+    a = 0.0
+    b = 0.0
+    c = 0.0
+    d = 0.0
+    e = 0.0
+    f = 0.0
+    g = 0.0
+    h = 0.0
+    magnitude = 0.0
+    lt = 0.0
+    le = 0.0
+    gt = 0.0
+    ge = 0.0
+    function update() {
+        local x = this.x, y = this.y
+        local a = x, b = x, c = x, d = x, e = y, f = y, g = y, h = y
+        if (a < y) a = y
+        if (b <= y) b = y
+        if (c > y) c = y
+        if (d >= y) d = y
+        if (x < e) e = x
+        if (x <= f) f = x
+        if (x > g) g = x
+        if (x >= h) h = x
+        // Distinct literal bit patterns exercise both choices, including
+        // the sign on a zero result and unequal NaN payloads as inputs.
+        this.lt = x < y ? -0.25 : 0.375
+        this.le = x <= y ? 8.0 : 0.0
+        this.gt = x > y ? 0.0 : -2.75
+        this.ge = x >= y ? -0.0 : 0.125
+        if (x < 0.0) x = -x
+        this.a = a
+        this.b = b
+        this.c = c
+        this.d = d
+        this.e = e
+        this.f = f
+        this.g = g
+        this.h = h
+        this.magnitude = x
+        return 1
+    }
+}
+function run_selections(items, n) {
+    local total = 0
+    for (local i = 0; i < n; ++i) total += items[i & 63].update()
+    return total
+}
+local selections = []
+local inputs = [-inf, -1.0, -zero, zero, 1.0, inf, nan, casti2f(0x7ff800000000abcd)]
+foreach (x in inputs) foreach (y in inputs) {
+    local selected = FloatSelection()
+    selected.x = x
+    selected.y = y
+    selections.append(selected)
+}
+// Cross the backedge repeatedly so a native run visits every pair.
+if (run_selections(selections, 512) != 512) throw "selection count"
+foreach (selected in selections) {
+    local row = "VALUE selections"
+    foreach (v in [selected.a, selected.b, selected.c, selected.d, selected.e,
+                   selected.f, selected.g, selected.h, selected.magnitude,
+                   selected.lt, selected.le, selected.gt, selected.ge])
+        row += " " + castf2i(v)
+    print(row + "\n")
+}

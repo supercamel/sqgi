@@ -313,8 +313,8 @@ static void nested_loop_mapping_test(int &rc)
     nested_loop_ok=false;
     CHECK(run(v,_SC("if(nested_mapping(5)!=17 || nested_root!=4) throw \"outer mapping\";")) && nested_loop_ok,
         "nested compilation returns through the still-live primary native mapping");
-    CHECK(jit->_first_loop.code.Entry()==primary && jit->_loop_alternate_code.Entry() &&
-        jit->_loop_alternate_attempted && !ctx.active_vm && !ctx.active_logs,
+    CHECK(jit->_first_loop.code.Entry()==primary && jit->_first_loop.alternate_code.Entry() &&
+        jit->_first_loop.alternate_attempted && !ctx.active_vm && !ctx.active_logs,
         "nested loop adaptation preserves both mappings and restores VM context");
     nested_loop_vm=NULL;thread_owner.Null();sq_close(v);
 }
@@ -355,20 +355,20 @@ static void loop_variant_tests(int &rc)
         };
         for(int n=0;n<3;++n) CHECK(call_variant(reversed?1:0,0), "first receiver's loop result and stores");
         CHECK(p && p->_jit && p->_jit->_first_loop.code.Entry() && p->_jit->_first_loop.has_succeeded &&
-            !p->_jit->_loop_alternate_code.Entry(), "first receiver executes one native loop mapping");
+            !p->_jit->_first_loop.alternate_code.Entry(), "first receiver executes one native loop mapping");
         if(!p || !p->_jit) { sq_close(v);continue; }
         SQJitProto *jit=p->_jit;void *primary=jit->_first_loop.code.Entry();
         for(int n=0;n<3;++n) CHECK(call_variant(reversed?0:1,0), "second receiver's loop result and stores");
-        CHECK(jit->_loop_alternate_attempted && jit->_loop_alternate_code.Entry() &&
+        CHECK(jit->_first_loop.alternate_attempted && jit->_first_loop.alternate_code.Entry() &&
             jit->_first_loop.code.Entry()==primary, "second receiver installs an independent mapping without replacing the first");
-        void *alternate=jit->_loop_alternate_code.Entry();
+        void *alternate=jit->_first_loop.alternate_code.Entry();
         SQJitObservation before={},after={};
         for(int n=0;n<12;++n) {
             sqjit_observe_proto(p,before);
             CHECK(call_variant(n%2,0), "alternating receiver results remain correct");
             CHECK(sqjit_observe_proto(p,after) && after.loop.successes>before.loop.successes,
                 "each alternating receiver actually executes a native loop");
-            CHECK(jit->_first_loop.code.Entry()==primary && jit->_loop_alternate_code.Entry()==alternate,
+            CHECK(jit->_first_loop.code.Entry()==primary && jit->_first_loop.alternate_code.Entry()==alternate,
                 "alternating histories retain both immutable mappings");
         }
         // Remove an inlined closure, then deliberately obtain a new closure at
@@ -405,7 +405,7 @@ static void loop_variant_tests(int &rc)
         CHECK(run(v,_SC("VariantLocal.update<-function(x) { value=x; return x+1; };")), "replace a warmed receiver method");
         CHECK(call_variant(0,1), "method replacement cannot run the stale inlined method");
         CHECK(sqjit_observe_proto(p,after) && after.loop_compile_attempts==attempts &&
-            jit->_first_loop.code.Entry()==primary && jit->_loop_alternate_code.Entry()==alternate,
+            jit->_first_loop.code.Entry()==primary && jit->_first_loop.alternate_code.Entry()==alternate,
             "unsupported third shapes and replacement do not cause unbounded compilation or mapping replacement");
         sq_close(v);
     }
@@ -597,8 +597,8 @@ static void audit_correctness_regressions(int &rc)
     }
 }
 
-#if SQJIT_HAS_X64_NATIVE
-static void check_x64_bitwise(SQVM *v, SQVM *interpreter, int &rc)
+#if SQJIT_HAS_X64_NATIVE || SQJIT_HAS_EXTERNAL_NATIVE
+static void check_native_bitwise(SQVM *v, SQVM *interpreter, int &rc)
 {
     const SQChar *source = _SC(R"(
         function bit_and(x,y) { return x & y }
@@ -620,6 +620,11 @@ static void check_x64_bitwise(SQVM *v, SQVM *interpreter, int &rc)
             if(take) shift = y
             return x << shift
         }
+        function bit_linear(x,n=0) {
+            for(local i=0; i<n; ++i)
+                x = ~((x << 3) ^ (x >>> 61)) | (i & 31)
+            return x
+        }
         function bit_loop(x,n=0) {
             for(local i=0; i<n; i++) {
                 if(i & 1) x = (x << 1) ^ -1
@@ -639,7 +644,10 @@ static void check_x64_bitwise(SQVM *v, SQVM *interpreter, int &rc)
             bit_results.append(bit_mask(x))
             bit_results.append(bit_counts(x))
             bit_results.append(bit_live(x))
-            foreach(n in [0, 1, 2, 64]) bit_results.append(bit_loop(x,n))
+            foreach(n in [0, 1, 2, 64]) {
+                bit_results.append(bit_loop(x,n))
+                bit_results.append(bit_linear(x,n))
+            }
         }
         foreach(bad in [false, 1.5, "1"]) {
             local errors = 0
@@ -650,7 +658,7 @@ static void check_x64_bitwise(SQVM *v, SQVM *interpreter, int &rc)
         }
     )");
     if(!run(interpreter, source) || !run(v, source)) {
-        CHECK(false, "execute integer operations in the interpreter and x64");
+        CHECK(false, "execute integer operations in the interpreter and native backend");
         return;
     }
     SQObjectPtr actual, expected;
@@ -660,24 +668,205 @@ static void check_x64_bitwise(SQVM *v, SQVM *interpreter, int &rc)
         return;
     }
     const SQInteger count = _array(expected)->Size();
-    CHECK(count == 6 * (11 * 8 + 8) && _array(actual)->Size() == count, "all bitwise inputs were exercised");
+    CHECK(count == 6 * (11 * 8 + 12) && _array(actual)->Size() == count, "all bitwise inputs were exercised");
     for(SQInteger i = 0; i < count && i < _array(actual)->Size(); ++i) {
         const auto &a = _array(actual)->_values[i], &e = _array(expected)->_values[i];
         CHECK(sq_type(a) == OT_INTEGER && sq_type(e) == OT_INTEGER && _integer(a) == _integer(e),
-            "x64 bitwise value and type match the interpreter");
+            "native bitwise value and type match the interpreter");
     }
+    const auto backend = SQJIT_HAS_X64_NATIVE ? SQ_JIT_BACKEND_X64 : SQ_JIT_BACKEND_AARCH64;
     for(auto name : {_SC("bit_and"), _SC("bit_or"), _SC("bit_xor"), _SC("bit_shl"),
             _SC("bit_sar"), _SC("bit_shr"), _SC("bit_not"), _SC("bit_mask"),
             _SC("bit_counts"), _SC("bit_live"), _SC("bit_join")}) {
         SQJitObservation obs = {};
-        CHECK(sqjit_observe_proto(proto(v, name), obs) && obs.compilation.backend == SQ_JIT_BACKEND_X64 &&
+        CHECK(sqjit_observe_proto(proto(v, name), obs) && obs.compilation.backend == backend &&
             obs.frame.successes + obs.direct.successes > 0, "bitwise function executed native code");
     }
     SQJitObservation loop = {};
+    CHECK(sqjit_observe_proto(proto(v, _SC("bit_linear")), loop) && loop.loop.successes > 0,
+        "straight-line bitwise loop used native loop entry");
     CHECK(sqjit_observe_proto(proto(v, _SC("bit_loop")), loop) && loop.loop.successes > 0,
         "bitwise loop executed through the native loop entry");
 }
+#endif
 
+#if SQJIT_HAS_EXTERNAL_NATIVE
+static void check_arm_register_loop(SQVM *v, int &rc)
+{
+    auto &ctx = sqjit_context(v->_sharedstate);
+    const SQInteger threshold = ctx.threshold;
+    ctx.threshold = 4;
+    CHECK(run(v, _SC(R"(
+        function copy_values(a,b,n,start=0) {
+            local out=0
+            while(start<n) b[out++]=a[start++]
+            return out
+        }
+        local a=[2,3,4], b=array(3,0)
+        for(local i=0;i<12;++i)
+            if(copy_values(a,b,3)!=3 || b[0]!=2 || b[2]!=4) throw "post-increment copy"
+    )")), "post-increment inside a short array copy preserves both indices");
+    auto *copy = proto(v, _SC("copy_values"));
+    SQJitObservation copies = {};
+    CHECK(copy && copy->_jit && !copy->_jit->_short_counted_headers.empty() &&
+        sqjit_observe_proto(copy, copies) && copies.loop_compile_attempts == 0,
+        "defer short loops with a single increment inside an indexed expression");
+    CHECK(run(v, _SC("local a=array(64,17), b=array(64,0); "
+        "if(copy_values(a,b,64)!=64 || b[63]!=17) throw \"long copy\";")) &&
+        sqjit_observe_proto(copy, copies) && copies.loop.successes > 0,
+        "a later long copy still enters native code");
+    CHECK(run(v, _SC(R"(
+        function sweep_values(a,n,start=0) {
+            for(local i=start; i<n; ++i) a[i]=i+1
+        }
+        function rotate_values(a,n,start=0) {
+            for(local i=start; i<n; ++i) a[i % 8]=i+1
+        }
+        local a=array(4096,0)
+        sweep_values(a,4096)
+        if(a[0]!=1 || a[3071]!=3072 || a[3072]!=3073 || a[4095]!=4096) throw "sweep boundary"
+        rotate_values(a,4096)
+        if(a[0]!=4089 || a[7]!=4096) throw "rotating writes"
+        sweep_values(a,16)
+        if(a[0]!=1 || a[7]!=8 || a[15]!=16) throw "later short sweep"
+    )")), "streaming and repeated array writes preserve the full range");
+    auto *sweep = proto(v, _SC("sweep_values")), *rotate = proto(v, _SC("rotate_values"));
+    SQJitObservation stores = {};
+    CHECK(sweep && sweep->_jit && !sweep->_jit->_streaming_store_headers.empty() &&
+        sqjit_observe_proto(sweep, stores) && stores.loop.successes >= 2,
+        "the large sweep still executes its tail and a later short invocation natively");
+    CHECK(rotate && rotate->_jit && rotate->_jit->_streaming_store_headers.empty() &&
+        sqjit_observe_proto(rotate, stores) && stores.loop.successes > 0,
+        "repeated keys do not defer entry for long ranges");
+    CHECK(!SQJitProto::LongStoreRange(SQObjectPtr(SQInteger(1)), SQObjectPtr(SQInteger(1025))) &&
+        SQJitProto::LongStoreRange(SQObjectPtr(std::numeric_limits<SQInteger>::min()),
+            SQObjectPtr(std::numeric_limits<SQInteger>::max())),
+        "streaming distance handles the exact budget and extreme signed ranges");
+    ctx.threshold = threshold;
+    const bool debug = v->_sharedstate->_debuginfo;
+    sq_enabledebuginfo(v, SQTrue);
+    CHECK(run(v, _SC(R"(
+        function countdown(n, last=7) {
+            while(n>0) {
+                last=n
+                --n
+            }
+            return last+n
+        }
+        if(countdown(9)!=1 || countdown(0)!=7) throw "decreasing counter"
+    )")), "debug line records and a decreasing bound preserve the last copy");
+    sq_enabledebuginfo(v, debug);
+    SQJitObservation descending = {};
+    CHECK(sqjit_observe_proto(proto(v, _SC("countdown")), descending) && descending.loop.successes > 0,
+        "native entry executed a decreasing counter with debug line records");
+    CHECK(run(v, _SC(R"(
+        function score_values(data, count, factor=2) {
+            local total=0
+            for(local i=0; i<count; ++i) {
+                local x=data[i]
+                if(x<0) total-=x
+                else total+=x*factor
+            }
+            return total
+        }
+        if(score_values([2,-3,4],3)!=15) throw "integer branches"
+        if(score_values([2,-3,4.5],3)!=16.0) throw "replayed partial sum"
+        local caught=false
+        try { score_values([2,-3],3) } catch(e) { caught=true }
+        if(!caught) throw "missing bounds error"
+    )")), "late array guards preserve both mixed arithmetic and VM errors");
+    auto *p = proto(v, _SC("score_values"));
+    auto *loop = p && p->_jit ? &p->_jit->_first_loop : nullptr;
+    const bool shape = loop && loop->has_succeeded && loop->code.Entry() && p->_stacksize >= 7 &&
+        p->_instructions[loop->header].op == _OP_JCMP &&
+        p->_instructions[loop->header]._arg0 == 2 && p->_instructions[loop->header]._arg2 == 5;
+    CHECK(shape, "branching array reduction installed and executed the expected native loop");
+    if(!shape) return;
+    const auto entry = (SQJitNativeLoopFn)loop->code.Entry();
+    for(int mode = 0; mode < 7; ++mode) {
+        std::vector<SQObjectPtr> frame(p->_stacksize);
+        frame[0] = v->_roottable;
+        frame[1] = SQArray::Create(v->_sharedstate, 3);
+        auto &values = _array(frame[1])->_values;
+        values[0] = SQInteger(2); values[1] = SQInteger(-3); values[2] = SQInteger(4);
+        frame[2] = SQInteger(3); frame[3] = SQInteger(2);
+        frame[4] = SQInteger(7); frame[5] = SQInteger(0);
+        if(mode == 1) frame[2] = SQInteger(0);
+        if(mode == 2) values[2] = SQFloat(4.5);
+        if(mode == 3) frame[2] = SQInteger(4);
+        if(mode == 4) frame[5] = SQInteger(-1);
+        if(mode == 5) frame[6] = v->_roottable;
+        if(mode == 6) frame[3] = SQFloat(2.5);
+        const auto before = frame;
+        SQInteger next = loop->header;
+        auto status = entry(frame.data(), &next, nullptr);
+        if(mode == 0) {
+            CHECK(status == SQ_JIT_NATIVE_RETURNED && next == loop->exit &&
+                _integer(frame[4]) == 22 && _integer(frame[5]) == 3,
+                "both branches contribute to the incoming sum before committing");
+            continue;
+        }
+        CHECK(mode == 1 ? status == SQ_JIT_NATIVE_RETURNED && next == loop->exit :
+            status == SQ_JIT_NATIVE_GUARD_FAILED && next == loop->header,
+            "empty loop returns and failed guards resume the original comparison");
+        for(size_t n = 0; n < frame.size(); ++n)
+            CHECK(sq_type(frame[n]) == sq_type(before[n]) && frame[n]._unVal.raw == before[n]._unVal.raw,
+                "empty loop and guard exits leave all input and temporary slots unchanged");
+    }
+}
+
+static void check_arm_loop_entry(SQVM *v, int &rc)
+{
+    auto &ctx = sqjit_context(v->_sharedstate);
+    const bool precise = ctx.precise_exits;
+    ctx.precise_exits = true;
+    CHECK(run(v, _SC(R"(
+        function shift_counted(a, x, shift) {
+            a[0]=a[0]+1
+            return (~(x << shift) ^ 85) & 255
+        }
+        local a=[0]
+        if(shift_counted(a,3,65)!=172 || a[0]!=1) throw "shift result"
+        local caught=false
+        try { shift_counted(a,3,1.5) } catch(e) { caught=true }
+        if(!caught || a[0]!=2) throw "shift side exit replayed a store"
+    )")), "a failing bitwise operation resumes after the committed array update");
+    SQJitObservation precise_bits = {};
+    CHECK(sqjit_observe_proto(proto(v, _SC("shift_counted")), precise_bits) &&
+        precise_bits.frame.successes == 1 && precise_bits.frame.side_exits == 1,
+        "both the native bitwise result and the exact error continuation executed");
+    ctx.precise_exits = precise;
+    // Default arguments keep these functions on the loop-entry path.
+    CHECK(run(v, _SC(R"(
+        function consume_until(a, start=0) {
+            local i=start, sum=0
+            while(a[i++] != 0) sum+=i
+            return i*100+sum
+        }
+        if(consume_until([1,1,1,1,0,0])!=510) throw "double increment at entry"
+        if(consume_until([0])!=100) throw "empty loop checked twice"
+        class EntryLeft { x=1; function read(){ return this.x } }
+        class EntryRight { y=2; function read(){ return this.y } }
+        function read_four(a, sum=0) {
+            for(local i=0; i<4; ++i) {
+                local obj=a[i]
+                sum+=obj.read()
+            }
+            return sum
+        }
+        local a=EntryLeft(), b=EntryRight()
+        if(read_four([a,a,a,a])!=4) throw "monomorphic loop"
+        if(read_four([a,b,a,b])!=6) throw "lost bound during replay"
+    )")), "loop entry preserves executed condition effects and restores reused bounds");
+    SQJitObservation loop = {};
+    CHECK(sqjit_observe_proto(proto(v, _SC("consume_until")), loop) && loop.loop_compile_attempts > 0,
+        "side-effecting condition reached loop compilation");
+    CHECK(sqjit_observe_proto(proto(v, _SC("read_four")), loop) && loop.loop.successes > 0 &&
+        loop.loop.guard_failures > 0, "native loop and polymorphic guard failure both executed");
+}
+#endif
+
+#if SQJIT_HAS_X64_NATIVE
 static void check_x64_predicates(SQVM *v, SQVM *interpreter, int &rc)
 {
     const SQChar *cases = _SC(R"(
@@ -772,7 +961,10 @@ static void check_x64_string_index(SQVM *v, SQVM *interpreter, int &rc)
     CHECK(run(interpreter, edges) && run(v, edges), "string index guard exits preserve VM results and errors");
 }
 
-static void check_x64_short_counted_loops(SQVM *v, int &rc)
+#endif
+
+#if SQJIT_HAS_X64_NATIVE || SQJIT_HAS_EXTERNAL_NATIVE
+static void check_short_counted_loops(SQVM *v, int &rc)
 {
     auto &ctx = sqjit_context(v->_sharedstate);
     const SQInteger previous = ctx.threshold;
@@ -822,7 +1014,7 @@ static void check_x64_short_counted_loops(SQVM *v, int &rc)
     ctx.threshold = previous;
 }
 
-static void check_x64_independent_loops(int &rc)
+static void check_independent_loops(int &rc)
 {
     SQVM *v = sq_open(128), *interpreter = sq_open(128);
     if(!v || !interpreter) {
@@ -949,6 +1141,9 @@ static void check_x64_independent_loops(int &rc)
     sq_close(v);
 }
 
+#endif
+
+#if SQJIT_HAS_X64_NATIVE
 static void check_x64_local_increments(SQVM *v, SQVM *interpreter, int &rc)
 {
     const SQChar *cases = _SC(R"(
@@ -1610,7 +1805,6 @@ int main()
     CHECK(v && other, "two live VMs open");
     if(!v || !other) return 1;
 #if SQJIT_HAS_X64_NATIVE
-    check_x64_independent_loops(rc);
     check_x64_loop_entry(v, rc);
     check_x64_baseline_arithmetic(v, rc);
     check_x64_long_branches(v, rc);
@@ -1625,16 +1819,23 @@ int main()
     other_ctx.trace = other_ctx.trace_stats = false;
     sqjit_observe_enable(v);
     sqjit_observe_enable(other);
+#if SQJIT_HAS_X64_NATIVE || SQJIT_HAS_EXTERNAL_NATIVE
+    check_native_bitwise(v, other, rc);
+    check_short_counted_loops(v, rc);
+    check_independent_loops(rc);
+#endif
+#if SQJIT_HAS_EXTERNAL_NATIVE
+    check_arm_loop_entry(v, rc);
+    check_arm_register_loop(v, rc);
+#endif
 #if SQJIT_HAS_X64_NATIVE
     check_x64_array_swap(v, other, rc);
     check_x64_array_sweep(v, other, rc);
     check_x64_local_increments(v, other, rc);
     check_x64_compound_arrays(v, other, rc);
     check_x64_indexed_reads(v, other, rc);
-    check_x64_bitwise(v, other, rc);
     check_x64_predicates(v, other, rc);
     check_x64_string_index(v, other, rc);
-    check_x64_short_counted_loops(v, rc);
     check_x64_loop_transfers(v, rc);
 #endif
 

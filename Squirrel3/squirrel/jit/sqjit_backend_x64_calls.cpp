@@ -1,5 +1,9 @@
 #include "sqpcheader.h"
 #include <stdint.h>
+#include <errno.h>
+#include <fenv.h>
+#include <math.h>
+#include <xmmintrin.h>
 #include <stddef.h>
 #include <string.h>
 #include "sqvm.h"
@@ -283,7 +287,149 @@ bool SQJitX64Calls::HoistGuards(const SQBytecodeAnalysis &analysis, SQInteger fi
         HoistedMath guard = {i._arg1, spec};
         _hoisted_math.push_back(guard);
     }
-    return true;
+    return PlanMath(first, last);
+}
+
+// The single double argument uses XMM0 and the two outputs use RDI and
+// RSI on glibc x86-64. Other C libraries retain their own unary evaluators.
+static const void *sincos_target()
+{
+#if defined(__GLIBC__) && defined(_GNU_SOURCE) && !SQJIT_ABI_WIN64
+    return (const void *)::sincos;
+#else
+    return nullptr;
+#endif
+}
+
+// Assign a distinct identity to each definition within a basic block.
+// A copied argument keeps its identity even if its source is later reused.
+// Restrict pairing to consecutive calls so both can use the two existing
+// argument scratch slots. No helper call may overwrite a pending result.
+bool SQJitX64Calls::PlanMath(SQInteger first, SQInteger last)
+{
+    if(_hoisted_math.empty() || (_mm_getcsr() & 0xffc0u) != 0x1f80u) return true;
+    struct Definition { SQInteger ip, slot; };
+    std::vector<Definition> defs(_proto->_stacksize);
+    const auto *code = _proto->_instructions;
+    auto literal = [&](Definition d) {
+        if(d.ip < 0) return false;
+        const auto op = code[d.ip].op;
+        return op == _OP_LOAD || op == _OP_DLOAD || op == _OP_LOADINT || op == _OP_LOADFLOAT;
+    };
+    auto plan = [&](SQInteger ip, const SQNativeMathSpec *spec, MathAction action) {
+        if(_math.empty()) _math.resize(_proto->_ninstructions);
+        _math[ip] = {spec, action};
+    };
+    SQInteger previous = -1;
+    Definition argument = {};
+    const SQNativeMathSpec *previous_math = nullptr;
+    for(SQInteger ip=first; ip<=last; ++ip) {
+        if(ip == first || _analysis->leaders[ip]) {
+            for(SQInteger n=0; n<_proto->_stacksize; ++n) defs[n] = {-1, n};
+            previous = -1;
+        }
+        const auto &i = code[ip];
+        if(i.op == _OP_MOVE || i.op == _OP_DMOVE) {
+            defs[i._arg0] = defs[i._arg1];
+            if(i.op == _OP_DMOVE) defs[i._arg2] = defs[i._arg3];
+            continue;
+        }
+        if(i.op == _OP_CALL || i.op == _OP_TAILCALL) {
+            const auto callee = defs[i._arg1];
+            const auto *prep = callee.ip >= 0 ? &code[callee.ip] : nullptr;
+            const SQNativeMathSpec *spec = nullptr;
+            if(prep && prep->op == _OP_PREPCALLK && prep->_arg0 == i._arg1 &&
+                prep->_arg2 == 0 && prep->_arg3 == i._arg2)
+                for(const auto &guard : _hoisted_math)
+                    if(guard.literal == prep->_arg1 && guard.spec->nargs + 1 == i._arg3)
+                        spec = guard.spec;
+            if(spec && literal(defs[i._arg2+1]) &&
+                (spec->nargs == 1 || literal(defs[i._arg2+2]))) {
+                plan(ip, spec, Fold);
+                previous = -1;
+            } else if(sincos_target() && spec && (spec->kind == SQ_NATIVE_MATH_SIN || spec->kind == SQ_NATIVE_MATH_COS)) {
+                const auto current = defs[i._arg2+1];
+                if(previous >= 0 && previous_math->kind != spec->kind &&
+                   current.ip == argument.ip && current.slot == argument.slot) {
+                    plan(previous, previous_math, Pair);
+                    plan(ip, spec, Reuse);
+                    previous = -1;
+                } else {
+                    previous = ip;
+                    previous_math = spec;
+                    argument = current;
+                }
+            } else {
+                previous = -1;
+            }
+        }
+        for(SQInteger n=0; n<_proto->_stacksize; ++n)
+            if(_analysis->facts[ip].writes.test(n)) defs[n] = {ip, n};
+    }
+    // The C library may use a different implementation in non-default
+    // modes. Recheck on every entry before the first native effect.
+    return _math.empty() || (sqjit_native_emit_default_fp_check(&_buf, _closure_slot + 2) && _guard());
+}
+
+bool SQJitX64Calls::EmitMath(const SQInstruction &i, const SQNativeMathSpec &spec)
+{
+    const SQInteger ip = &i - _proto->_instructions;
+    const MathPlan plan = _math.empty() ? MathPlan{} : _math[ip];
+    if(plan.spec && plan.spec != &spec) return false;
+    const SQInteger scratch = _closure_slot + 2;
+    if(plan.action == Fold) {
+        // Evaluate only guarded literal calls. A rejected compilation or
+        // an untaken branch must not affect the host's FP flags or errno.
+        fenv_t env;
+        const int saved_errno = errno;
+        if(feholdexcept(&env) != 0) return false;
+        auto value = [&](SQInteger slot, SQFloat &out) {
+            const auto &s = _slots[slot];
+            if(!s.known_const) return false;
+            if(s.kind == SQ_JIT_SLOT_FLOAT) out = s.float_const_value;
+            else if(s.kind == SQ_JIT_SLOT_INT) out = (SQFloat)s.const_value;
+            else return false;
+            return true;
+        };
+        SQFloat x, y, result = 0;
+        bool known = value(i._arg2 + 1, x) && (spec.nargs == 1 || value(i._arg2 + 2, y));
+        if(known) result = spec.nargs == 1 ? spec.unary(x) : spec.binary(x, y);
+        fesetenv(&env);
+        errno = saved_errno;
+        if(known) return sqjit_native_emit_mov_local_float_const(&_buf, i._arg0, result);
+    }
+    SQInteger left = FloatArgument(i._arg2 + 1, scratch);
+    SQInteger right = spec.nargs == 2 ? FloatArgument(i._arg2 + 2, scratch + 1) : -1;
+    if(left < 0 || (spec.nargs == 2 && right < 0)) return false;
+    // Each call still checks its prepared callee and the argument type.
+    // scratch can be overwritten by integer conversion, scratch+1 cannot.
+    if(plan.action == Reuse)
+        return sqjit_native_emit_mov_xmm0_local_float(&_buf, scratch + 1) &&
+            sqjit_native_emit_mov_local_float_xmm0(&_buf, i._arg0);
+    if(!sqjit_native_emit_mov_xmm0_local_float(&_buf, left) ||
+       (right >= 0 && !sqjit_native_emit_mov_xmm1_local_float(&_buf, right))) return false;
+    // Helper calls spill the volatile XMM cache. Arguments already copied
+    // into XMM0/1 and dead on return need no stores to the private frame.
+    if(_buf.cache_floats && !sqjit_native_math_is_inline(spec.kind)) {
+        for(SQInteger n=0; n<_proto->_stacksize; ++n)
+            if((!_loop || _private_slots.test(n)) &&
+                (n == i._arg0 || !_analysis->live_in[ip+1].test(n)))
+                sqjit_native_discard_float_slot(&_buf, n);
+        sqjit_native_discard_float_slot(&_buf, scratch);
+        sqjit_native_discard_float_slot(&_buf, scratch + 1);
+    }
+    if(plan.action == Pair) {
+        const SQInteger sine = spec.kind == SQ_NATIVE_MATH_SIN ? scratch : scratch + 1;
+        const SQInteger cosine = spec.kind == SQ_NATIVE_MATH_COS ? scratch : scratch + 1;
+        return sqjit_native_emit_lea_rdi_mem(&_buf, sine) &&
+            sqjit_native_emit_lea_rsi_mem(&_buf, cosine) &&
+            sqjit_native_emit_mov_rax_ptr(&_buf, sincos_target()) &&
+            sqjit_native_emit_call_rax(&_buf) &&
+            sqjit_native_emit_mov_xmm0_local_float(&_buf, scratch) &&
+            sqjit_native_emit_mov_local_float_xmm0(&_buf, i._arg0);
+    }
+    return sqjit_native_emit_scalar_math(_buf, spec) &&
+        sqjit_native_emit_mov_local_float_xmm0(&_buf, i._arg0);
 }
 
 void SQJitX64Calls::Begin(const SQInstruction &inst)
@@ -510,19 +656,7 @@ bool SQJitX64Calls::Call(const SQInstruction &i, bool scalar_temp, SQInteger tem
         else if(!ConvertInteger(i._arg2, i._arg0)) return false;
     }
     else if(prepared.math && i._arg3 == prepared.math->nargs + 1) {
-        SQInteger left = FloatArgument(i._arg2 + 1, _closure_slot + 2);
-        SQInteger right = prepared.math->nargs == 2 ? FloatArgument(i._arg2 + 2, _closure_slot + 3) : -1;
-        if(left < 0 || (prepared.math->nargs == 2 && right < 0) ||
-            !sqjit_native_emit_mov_xmm0_local_float(&_buf, left)) return false;
-        if(prepared.math->nargs == 1) {
-            if(!sqjit_native_emit_mov_rax_ptr(&_buf, (const void *)prepared.math->unary)) return false;
-        }
-        else if(!sqjit_native_emit_mov_xmm1_local_float(&_buf, right) ||
-            !sqjit_native_emit_mov_rax_ptr(&_buf, (const void *)prepared.math->binary)) return false;
-        // Identity/argument guards have already passed. Audited evaluators
-        // return a scalar directly and cannot reenter the VM or guard-fail.
-        if(!sqjit_native_emit_call_rax(&_buf) ||
-            !sqjit_native_emit_mov_local_float_xmm0(&_buf, i._arg0)) return false;
+        if(!EmitMath(i, *prepared.math)) return false;
     }
     else return false;
     _slots[i._arg0].MarkScalar(SQ_JIT_SLOT_FLOAT, _loop);

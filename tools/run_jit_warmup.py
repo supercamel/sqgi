@@ -61,7 +61,9 @@ def measure(args, binary, expected, passes, trace=False, jit=True):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--x64', type=Path, required=True)
+    handwritten = parser.add_mutually_exclusive_group(required=True)
+    handwritten.add_argument('--x64', type=Path, help='SQGI with the handwritten x86-64 backend')
+    handwritten.add_argument('--aarch64', type=Path, help='SQGI with the handwritten AArch64 backend')
     parser.add_argument('--llvm', type=Path, required=True)
     parser.add_argument('--iterations', type=positive, default=8000)
     parser.add_argument('--passes', type=positive, default=6)
@@ -74,8 +76,9 @@ def main():
     args = parser.parse_args()
     cases = select_kernels(parser, args)
     expected = {name: c['scale'] * args.iterations for name, c in cases.items()}
-    binaries = {'x64': args.x64.resolve(), 'llvm': args.llvm.resolve()}
-    _, reference = measure(args, binaries['x64'], expected, 1, jit=False)
+    arch = 'aarch64' if args.aarch64 else 'x64'
+    binaries = {arch: (args.aarch64 or args.x64).resolve(), 'llvm': args.llvm.resolve()}
+    _, reference = measure(args, binaries[arch], expected, 1, jit=False)
     profiles = {'latency': (args.passes, False), 'compile_first': (1, True)}
     if args.passes > 1:
         profiles['compile_all'] = (args.passes, True)
@@ -102,7 +105,7 @@ def main():
     hashes = {k: hashlib.sha256(p.read_bytes()).hexdigest()
               for k, p in dict(binaries, harness=HARNESS, loader=HARNESS.with_name('load_cases.nut'),
                                manifest=MANIFEST, driver=Path(__file__)).items()}
-    options = {k: v for k, v in vars(args).items() if not isinstance(v, Path)}
+    options = {k: v for k, v in vars(args).items() if k not in ('x64', 'aarch64', 'llvm', 'output')}
     report = dict(options=options, sha256=hashes, counts=expected, checksums=reference,
                   medians=summary, samples=samples)
     args.output.parent.mkdir(parents=True, exist_ok=True)

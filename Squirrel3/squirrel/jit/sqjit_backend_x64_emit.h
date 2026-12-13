@@ -5,6 +5,7 @@
 #include "sqopcodes.h"
 #include "sqjit_platform.h"
 #include "sqjit_value.h"
+#include "sqnativebuiltins.h"
 #include <vector>
 #include <memory>
 struct SQJitNativeCodeBuffer {
@@ -34,6 +35,11 @@ struct SQJitNativeCodeBuffer {
     // name; the other aliases keep their original bits until reconciled.
     std::vector<SQInteger> float_aliases[FLOAT_REGISTERS];
     bool cache_floats;
+    // Scalar regions append a pool after their last return instruction.
+    bool pool_floats = false;
+    struct FloatUse { SQInteger displacement, bits; };
+    std::vector<FloatUse> float_uses;
+    bool FinishFloatPool();
 private:
     // Most scalar regions fit inline. Win64 helper-call staging makes some
     // otherwise identical regions considerably larger than their SysV forms.
@@ -155,6 +161,10 @@ bool sqjit_native_emit_store_stack_integer_from_rax(SQJitNativeCodeBuffer *buf, 
 bool sqjit_native_emit_mov_local_float_const(SQJitNativeCodeBuffer *buf, SQInteger dst, SQFloat value);
 bool sqjit_native_emit_mov_xmm0_local_float(SQJitNativeCodeBuffer *buf, SQInteger src);
 bool sqjit_native_emit_mov_xmm1_local_float(SQJitNativeCodeBuffer *buf, SQInteger src);
+bool sqjit_native_emit_default_fp_check(SQJitNativeCodeBuffer *buf, SQInteger scratch);
+bool sqjit_native_has_sse41();
+bool sqjit_native_math_is_inline(SQNativeMathKind kind);
+bool sqjit_native_emit_scalar_math(SQJitNativeCodeBuffer &buf, const SQNativeMathSpec &spec);
 bool sqjit_native_emit_convert_rax_float(SQJitNativeCodeBuffer *buf);
 bool sqjit_native_emit_mov_local_float_xmm0(SQJitNativeCodeBuffer *buf, SQInteger dst);
 bool sqjit_native_emit_mov_xmm0_stack_float_value(SQJitNativeCodeBuffer *buf, SQInteger reg);

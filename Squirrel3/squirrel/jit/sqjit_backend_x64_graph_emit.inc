@@ -1,3 +1,40 @@
+static void gl_release_instance(SQInstance *inst)
+{
+    if(inst) inst->Release();
+}
+
+static SQInstance *gl_create_instance(SQClass *cls)
+{
+    SQInstance *inst = cls->CreateInstance();
+    if(inst) inst->_uiRef = 1; // Owned by destination local slot.
+    return inst;
+}
+
+static void gl_table_newslot_int(SQTable *tbl, SQInteger key, SQInstance *val)
+{
+    SQObjectPtr k(key), v(val);
+    tbl->NewSlot(k, v);
+}
+
+static SQInstance *gl_table_delete_int(SQTable *tbl, SQInteger key)
+{
+    SQObjectPtr k(key), tmp;
+    if(!tbl->Get(k, tmp) || sq_type(tmp) != OT_INSTANCE) return nullptr;
+    SQInstance *inst = _instance(tmp);
+    __ObjAddRef(inst); // Ownership transfers to _OP_DELETE destination slot.
+    tbl->Remove(k);
+    return inst;
+}
+
+static SQInteger gl_table_remove_int_void(SQTable *tbl, SQInteger key)
+{
+    SQObjectPtr k(key);
+    SQObjectPtr *slot = tbl->GetRawSlot(k);
+    if(!slot || sq_type(*slot) != OT_INSTANCE) return 0;
+    tbl->Remove(k);
+    return 1;
+}
+
 // Included inside the graph compiler namespace after the type and guard definitions.
 bool GraphLoop::lower() {
     SQJitNativeCodeBuffer buf;
@@ -239,6 +276,10 @@ bool GraphLoop::lower() {
         if(slotReg[slot] >= 0) return movBits(dst, slotReg[slot], true);
         return fpMem(dst, 3, slot * 8, false);
     };
+    auto fpSource = [&](int slot, int scratch) {
+        if(xmm[slot] >= 0) return xmm[slot];
+        return loadFp(scratch, slot) ? scratch : -1;
+    };
     auto storeFp = [&](int slot, int src) {
         if(xmm[slot] >= 0) return copyFp(xmm[slot], src);
         if(slotReg[slot] >= 0) return movBits(src, slotReg[slot], false);
@@ -269,6 +310,24 @@ bool GraphLoop::lower() {
            !byte(0x05 | ((dst & 7) << 3))) return false;
         constants[bits].push_back(buf.size);
         return emitI32(0);
+    };
+    // A scalar compare creates a mask in XMM0. For two doubles, <=
+    // also accepts identical raw bits. PCMPEQQ retains that distinction
+    // for opposite zeros and for NaNs with different payloads.
+    std::map<SQInteger, std::vector<SQInteger>> masks;
+    auto maskedConstant = [&](int opcode, SQInteger bits) {
+        if(!emitBytes({0x66, 0x0f, (unsigned char)opcode, 0x05})) return false;
+        masks[bits].push_back(buf.size);
+        return emitI32(0);
+    };
+    auto selectDoubles = [&](int cmp, int left, int right, SQInteger yes, SQInteger no, int dst) {
+        if(!copyFp(0, left) || !fpOp(0xc2, 0, right) || !byte(1)) return false; // cmpltsd
+        if(cmp == CMP_G || cmp == CMP_LE) {
+            if(!copyFp(1, right) || !byte(0x66) || !rex(1, left) ||
+               !emitBytes({0x0f, 0x38, 0x29, modrm(1, left)}) || !fpOp(0x56, 0, 1, 0x66)) return false;
+        }
+        if(cmp == CMP_GE || cmp == CMP_G) std::swap(yes, no);
+        return maskedConstant(0x54, yes ^ no) && (!no || maskedConstant(0x57, no)) && storeFp(dst, 0);
     };
     // Return the Jcc for the false edge. Branches consume these flags
     // directly, while a value comparison materializes the inverse SETcc.
@@ -503,6 +562,18 @@ bool GraphLoop::lower() {
         }
     }
 
+    const int firstFree = std::max(2, *std::max_element(xmm.begin(), xmm.end()) + 1);
+    const auto fields = floatFieldRegisters(firstFree, SQJIT_ABI_WIN64 ? 6 : 16);
+    auto transferFields = [&](bool store) {
+        if(fields.empty()) return true;
+        if(!loadSlot(0, rootSources.front().slot)) return false;
+        for(const auto &kv : fields) {
+            int disp = offsetof(SQInstance, _values) + kv.first * sizeof(SQObjectPtr) + 8;
+            if(!fpMem(kv.second, 0, disp, store)) return false;
+        }
+        return true;
+    };
+    if(!transferFields(false)) return false;
     std::vector<SQInteger> doneJumps;
 
     // Outer loop header.
@@ -739,6 +810,25 @@ bool GraphLoop::lower() {
             const auto &ins = p->_instructions[pc];
             const int op = ins.op, d = ins._arg0, a = ins._arg1, b = ins._arg2, c = ins._arg3;
             const auto &st = u.inState[pc];
+            // MAXSD(-x, x) selects x for equal zeros and NaNs. This
+            // preserves the exact bits required by "if (x < 0.0) x = -x".
+            if(!needCalls && op == _OP_LOAD && pc + 2 < u.last &&
+               sq_type(p->_literals[a]) == OT_FLOAT && _float(p->_literals[a]) == 0.0 &&
+               predCount[pc+1] == 1 && predCount[pc+2] == 1 &&
+               !fwdJumps.count(pc+1) && !fwdJumps.count(pc+2)) {
+                const auto &cmp = p->_instructions[pc+1], &neg = p->_instructions[pc+2];
+                const int src = cmp._arg2;
+                if(cmp.op == _OP_JCMP && cmp._arg3 == CMP_L && cmp._arg1 == 1 &&
+                   cmp._arg0 == d && src != d && st[src].kind == GT_FLOAT &&
+                   neg.op == _OP_NEG && neg._arg0 == src && neg._arg1 == src &&
+                   (pc+3 >= nins || !u.analysis.live_in[pc+3].test(d))) {
+                    const int reg = fpSource(base + src, 1);
+                    if(reg < 0 || !fpLiteral(0, -0.0) || !fpOp(0x57, 0, reg, 0x66) ||
+                       !fpOp(0x5f, 0, reg) || !storeFp(base + src, 0)) return false;
+                    pc += 2;
+                    continue;
+                }
+            }
             if(floating(pc)) {
                 if(int opcode = arithmetic(op)) {
                     // Arithmetic overwrites the left input. Only write
@@ -772,6 +862,28 @@ bool GraphLoop::lower() {
                         } else if(!number(1, base + rhs, st[rhs].kind)) return false;
                         if(!floatEqual(op == _OP_EQ)) return false;
                     } else {
+                        // A conditional copy between the two compared doubles
+                        // can use MINSD/MAXSD. The second operand wins ties
+                        // and unordered comparisons. ObjCmp orders distinct
+                        // zeros and NaNs as greater, so place the chosen
+                        // operand on that side for each comparison direction.
+                        if(op == _OP_JCMP && a == 1 && pc+1 < u.last &&
+                           st[b].kind == GT_FLOAT && st[rhs].kind == GT_FLOAT &&
+                           predCount[pc+1] == 1 && !fwdJumps.count(pc+1)) {
+                            const auto &mv = p->_instructions[pc+1];
+                            if(mv.op == _OP_MOVE && ((mv._arg0 == b && mv._arg1 == rhs) ||
+                                                     (mv._arg0 == rhs && mv._arg1 == b))) {
+                                const int dst = base + mv._arg0, src = base + mv._arg1;
+                                const bool greater = c == CMP_G || c == CMP_GE;
+                                const int opcode = (mv._arg0 == rhs) == greater ? 0x5f : 0x5d;
+                                const int in = fpSource(greater ? src : dst, 1);
+                                const int out = greater && xmm[dst] >= 0 ? xmm[dst] : 0;
+                                if(in < 0 || (out == 0 && !loadFp(0, greater ? dst : src)) ||
+                                   !fpOp(opcode, out, in) || !storeFp(dst, out)) return false;
+                                ++pc;
+                                continue;
+                            }
+                        }
                         auto operand = [&](int sl, int scratch) {
                             int reg = xmm[base + sl];
                             if(reg >= 0 && st[sl].kind == GT_FLOAT) return reg;
@@ -779,11 +891,8 @@ bool GraphLoop::lower() {
                         };
                         int left = operand(b, 0), right = operand(rhs, 1);
                         if(left < 0 || right < 0) return false;
-                        int cc = floatCompare(c, st[b].kind == GT_FLOAT && st[rhs].kind == GT_FLOAT, left, right);
-                        if(!cc) return false;
+                        const bool bothFloat = st[b].kind == GT_FLOAT && st[rhs].kind == GT_FLOAT;
                         if(op == _OP_JCMP) {
-                            // Select between constants without a data-dependent branch.
-                            unsigned char cmov = 0x40 | (cc & 15);
                             if(a == 2 && pc + 3 < u.last && predCount[pc + 1] == 1 &&
                                predCount[pc + 2] == 1 && predCount[pc + 3] == 1) {
                                 const auto &yes = p->_instructions[pc + 1], &skip = p->_instructions[pc + 2];
@@ -792,14 +901,27 @@ bool GraphLoop::lower() {
                                    no.op == _OP_LOAD && yes._arg0 == no._arg0 &&
                                    sq_type(p->_literals[yes._arg1]) == OT_FLOAT &&
                                    sq_type(p->_literals[no._arg1]) == OT_FLOAT) {
-                                    if(!emitBytes({0x48, 0xb8}) || !emitI64(floatBits(_float(p->_literals[yes._arg1]))) ||
-                                       !emitBytes({0x48, 0xb9}) || !emitI64(floatBits(_float(p->_literals[no._arg1]))) ||
-                                       !emitBytes({0x48, 0x0f, cmov, 0xc1}) || !storeSlot(base + yes._arg0, 0))
-                                        return false;
+                                    SQInteger y = floatBits(_float(p->_literals[yes._arg1]));
+                                    SQInteger n = floatBits(_float(p->_literals[no._arg1]));
+                                    if(bothFloat && (c == CMP_L || c == CMP_GE ||
+                                                     (left >= 2 && sqjit_native_has_sse41()))) {
+                                        if(!selectDoubles(c, left, right, y, n, base + yes._arg0)) return false;
+                                    } else {
+                                        int cc = floatCompare(c, bothFloat, left, right);
+                                        unsigned char cmov = 0x40 | (cc & 15);
+                                        if(!cc || !emitBytes({0x48, 0xb8}) || !emitI64(y) ||
+                                           !emitBytes({0x48, 0xb9}) || !emitI64(n) ||
+                                           !emitBytes({0x48, 0x0f, cmov, 0xc1}) ||
+                                           !storeSlot(base + yes._arg0, 0)) return false;
+                                    }
                                     pc += 3;
                                     continue;
                                 }
                             }
+                        }
+                        int cc = floatCompare(c, bothFloat, left, right);
+                        if(!cc) return false;
+                        if(op == _OP_JCMP) {
                             if(!jumpToPc(pc + 1 + a, true, cc)) return false;
                             continue;
                         }
@@ -1184,6 +1306,11 @@ bool GraphLoop::lower() {
                 int32_t foff = (int32_t)(offsetof(SQInstance, _values) + fidx * sizeof(SQObjectPtr));
                 const GType &ft = schemas[self.cls].fields[fidx].type;
                 if(ft.kind == GT_FLOAT) {
+                    auto field = fields.find(fidx);
+                    if(field != fields.end()) {
+                        if(!storeFp(base + d, field->second)) return false;
+                        break;
+                    }
                     // The preceding field load still holds the value when
                     // both reads are consecutive and the receiver is intact.
                     if(op == _OP_GETK && pc > u.first && !u.analysis.leaders[pc]) {
@@ -1218,7 +1345,10 @@ bool GraphLoop::lower() {
                 int fidx = 0;
                 int32_t foff = fieldOffset(self.cls, st[b].key, fidx);
                 const GType &ft = schemas[self.cls].fields[fidx].type;
-                if(ft.kind == GT_INT || ft.kind == GT_FLOAT) {
+                auto field = fields.find(fidx);
+                if(field != fields.end()) {
+                    if(!loadFp(field->second, base + c)) return false;
+                } else if(ft.kind == GT_INT || ft.kind == GT_FLOAT) {
                     if(!loadSlot(2, fslotOf(a, self))) return false;
                     if(self.nullable) {
                         if(!emitBytes({0x48, 0x85, 0xd2}) || !emitJcc(0x84, getNullSetJumps())) return false;
@@ -1506,7 +1636,7 @@ bool GraphLoop::lower() {
 
     // ---- Normal Exit ----
     SQInteger donePos = buf.size;
-    if(!patchList(doneJumps, donePos)) return false;
+    if(!patchList(doneJumps, donePos) || !transferFields(true)) return false;
     if(!emitBytes({0x31, 0xc0})) return false; // xor eax, eax (0 = normal done)
 
     // Flush pinned outer slots while preserving the return code in eax.
@@ -1559,6 +1689,11 @@ bool GraphLoop::lower() {
         if(!emitBytes({0x48, 0x83, 0xc4, 0x28, 0xc3})) return false;
     }
 
+    if(!masks.empty()) {
+        while(buf.size % 16) if(!byte(0)) return false;
+        for(auto &entry : masks)
+            if(!patchList(entry.second, buf.size) || !emitI64(entry.first) || !emitI64(0)) return false;
+    }
     for(auto &entry : constants) {
         if(!patchList(entry.second, buf.size) || !emitI64(entry.first)) return false;
     }

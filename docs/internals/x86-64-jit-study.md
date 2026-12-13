@@ -1,6 +1,123 @@
 # Can SQGI's handwritten x86-64 JIT beat LLVM?
 
-**Updated 13 December 2026 · Linux x86-64 · working tree based on `3647b26`**
+**Updated 13 December 2026 · Linux x86-64 · working tree based on `749d880`**
+
+## Method updates
+
+Over **138 warmed cases**, x86-64 used **0.860× Node’s time** by geometric mean. Each runtime won 69 cases. The median ratio was **1.005×**. [Individual measurements](../../demo/benchmarks/results/bytecode-jit-methods-2026-12-13.json) show where the average hides slower workloads. The [ARM comparison](jit-audit-2026-12-11.md#shared-method-loops) uses a separate Node baseline on an Orange Pi.
+
+| Group | Geometric mean of SQGI / Node | Median ratio | SQGI wins |
+|---|---:|---:|---:|
+| Classic subset | 0.855× | 1.012× | 45/92 |
+| All kernels | 0.896× | 1.015× | 59/122 |
+| Application components | 0.827× | 1.093× | 3/8 |
+| Persistent state | 0.472× | 0.729× | 7/8 |
+| All cases | 0.860× | 1.005× | 69/138 |
+
+The kernel run used five alternating pairs, 80,000 base iterations and eight warmups. Applications and persistent state used seven rotating rounds and five warmups at 80,000 and 40,000 iterations respectively. All ran on CPU 2 of an Intel Core i7-12700 with Node 26.14.0 and SQGI threshold 1,000. Each case contributes once. Excluding the [two new kernels](../../benchmarks/README.md#method-updates) gives 0.856× on the previous 136. Large remaining ratios include `sparse_matvec` at 2.16×, `envelope_bank` at 2.01× and `records_4096` at 2.01×.
+
+These separate focused runs used seven rotating rounds, six warmups and 400,000 iterations. Entries are median nanoseconds per iteration. The previous binary predates integer negation in the record compiler, literal selection with SIMD masks and the field optimization.
+
+| Case | Previous x86-64 | Current x86-64 | Node | LLVM | C++ | Python |
+|---|---:|---:|---:|---:|---:|---:|
+| `pressure_control` | 3.840 | 2.423 | 1.803 | 38.477 | 0.760 | 97.124 |
+| `till_pairs` | 3.502 | 2.298 | 2.402 | 73.733 | 0.982 | 147.924 |
+| `segment_bounds` | 2.480 | 2.178 | 1.531 | 23.025 | 1.049 | 134.668 |
+| `envelope_bank` | 10.372 | 9.957 | 4.864 | 81.998 | 4.914 | 503.025 |
+
+V8’s [inlining heuristic](https://github.com/v8/v8/blob/12.4.254.21/src/compiler/js-inlining-heuristic.cc#L282-L303) reserves room for small functions. Its [escape analysis](https://github.com/v8/v8/blob/12.4.254.21/src/compiler/escape-analysis.cc) tracks fields through stores and loads. SQGI can apply a narrower optimization after inlining. When one receiver accounts for every instance access and execution cannot leave mid-loop, the emitter can keep updated doubles in registers and write them back once. The indexed transfers in `till_pairs` keep their ordered stores because their receivers can alias.
+
+## Scalar math
+
+Across **136 warmed cases**, x86-64 used **0.874× Node’s time** by geometric mean. The median case took **1.035×** Node’s time. SQGI won 63 cases and Node won 73. A few large wins matter to the geometric mean. The [measurement archive](../../demo/benchmarks/results/bytecode-jit-scalar-2026-12-13.json) includes per-case samples, interpreter checksums, build hashes and separate comparisons against the previous x86-64 build.
+
+| Group | Geometric mean of SQGI / Node | Median ratio | SQGI wins |
+|---|---:|---:|---:|
+| Classic subset | 0.873× | 1.043× | 41/92 |
+| All kernels | 0.909× | 1.043× | 54/120 |
+| Application components | 0.878× | 1.160× | 2/8 |
+| Persistent state | 0.482× | 0.773× | 7/8 |
+| All cases | 0.874× | 1.035× | 63/136 |
+
+Each ratio divides the median x86-64 time by the median Node time for one case. Each case has equal weight. Removing the [two new kernels](../../benchmarks/README.md#scalar-math) gives 0.874× for the previous 134 cases. The classic subset is included once. The largest remaining gaps include `sparse_matvec` (2.49×), `envelope_bank` (2.19×), `records_4096` (2.08×) and `heat_stencil` (1.98×).
+
+The Linux Release builds used 64-bit integers and doubles on CPU 2 of an Intel Core i7-12700. Node was v26.14.0. The JIT threshold was 1,000. Kernels used five alternating pairs at 80,000 base iterations and eight warmups. Applications and persistent state used seven rotating rounds with five warmups at 80,000 and 40,000 base iterations respectively. Other cores ran tests and builds. All checksums matched the interpreter, exactly for integers and within absolute or relative tolerance 1e-10 for floats.
+
+### Math operations and loop entry
+
+[V8’s Maglev builder](https://github.com/v8/v8/blob/12.4.254.21/src/maglev/maglev-graph-builder.cc#L7096-L7131) checks for hardware rounding support before emitting a rounding operation. SQGI now checks SSE4.1 support for floor and ceiling, keeps live scalar values in registers and shares adjacent sine and cosine calls when their inputs are provably identical. A separate fix lets a loop re-enter native code when a prepared method call restores the same receiver on every backedge. See the [regression details](jit-audit-2026-12-11.md#scalar-math-and-native-loop-entry).
+
+The focused comparison used seven rotating rounds, eight warmups and 240,000 base iterations. Times are **median nanoseconds per iteration**. The previous build includes the earlier range and AArch64 changes. The two existing workloads each ran separately.
+
+| Case | Previous x86-64 | New x86-64 | Node | LLVM | C++ | Python |
+|---|---:|---:|---:|---:|---:|---:|
+| `interval_bins` | 24.925 | 2.000 | 1.868 | 10.462 | 1.614 | 120.968 |
+| `rotor_mix` | 22.163 | 7.137 | 9.745 | 16.588 | 6.807 | 112.414 |
+| `math_intrinsic` | 25.112 | 9.304 | 9.252 | 13.467 | 8.515 | 167.308 |
+| `math_variable` | 45.029 | 26.875 | 28.539 | 37.458 | 26.170 | 156.706 |
+
+To reproduce the new pair with three separate SQGI builds, run
+
+```sh
+python3 tools/run_runtime_benchmarks.py --sqgi build-x64/sqgi \
+  --sqgi-llvm build-llvm/sqgi --sqgi-baseline build-old/sqgi \
+  --cpp build-x64/sqgi_bench_cpp_kernels --kernel-set scalar \
+  --iterations 240000 --warmups 8 --runs 7 --threshold 1000 \
+  --cpu 2 --output /tmp/scalar.json
+```
+
+Use `--kernel-set ranges118` to replay the previous kernel selection. For either existing math workload, replace `--kernel-set scalar` with `--case math_intrinsic` or `--case math_variable`.
+
+### Regressions and warmup
+
+Five alternating pairs against the previous x86-64 build at 80,000 base iterations and five warmups gave **0.940×** by geometric mean, 82 wins and two ties over 120 kernels. The median ratio was 0.986×. Ten longer isolated pairs at 240,000 base iterations confirmed a slowdown in `string_split_join` (+10.4%). They also showed slower `tariff_switch` (+8.0%) and `curve_length` (+3.4%) results. The initial slowdowns in `sparse_matvec` and `oo_dynamic_ast` did not repeat.
+
+The persistent suite showed a slowdown in `persist_scene_graph` (+11.2%) that repeated at 100,000 base iterations (+10.2%). In a separate six-build check the median rose from 110.57 ns immediately before the literal pool change to 122.87 ns after it. The measurements do not establish a cause.
+
+The [warmup driver](../../tools/run_jit_warmup.py) ran five alternating pairs of fresh processes per profile over all 120 kernels at 8,000 base iterations. Compiler timers ran in separate processes and include rejected attempts. The two backends can compile different portions of the program.
+
+| Median time | x86-64 | LLVM |
+|---|---:|---:|
+| First pass, summed calls | 672.00 ms | 2,274.64 ms |
+| Second pass, summed calls | 161.36 ms | 735.20 ms |
+| First pass, compiler time | 13.30 ms | 623.49 ms |
+| Both passes, compiler time | 68.35 ms | 1,014.70 ms |
+| Whole process for both passes | 853.46 ms | 3,029.56 ms |
+
+## Ranges and distances
+
+On **134 warmed cases**, SQGI took **0.890× Node’s time** by the equal-weight geometric mean. The median case took **1.096×** as long. Node won 72 cases and SQGI won 62. The [measurement archive](../../demo/benchmarks/results/bytecode-jit-ranges-2026-12-13.json) contains raw samples, interpreter checksums and validation counts. All 118 kernels matched the interpreter in a separate six-runtime check at 4,099 base iterations.
+
+| Group | SQGI / Node | SQGI wins |
+|---|---:|---:|
+| Classic subset | 0.896× | 41/92 |
+| All kernels | 0.926× | 53/118 |
+| Application components | 0.913× | 2/8 |
+| Persistent state | 0.480× | 7/8 |
+| All cases | 0.890× | 62/134 |
+
+The run used CPU 2 and Node v26.14.0. Kernels ran for five alternating pairs at 80,000 iterations and eight warmups. Applications ran for seven rounds at 80,000 iterations and persistent state at 40,000, both with five warmups. Other cores ran builds and tests. Excluding the two new cases gives 0.882× across the previous 132. The largest remaining individual gaps included `math_intrinsic` (2.78×), `oo_entity_simulation` (2.21×) and `sparse_matvec` (2.17×).
+
+### Floating-point selections
+
+[V8’s x64 double maximum](https://github.com/v8/v8/blob/12.4.254.21/src/compiler/backend/x64/code-generator-x64.cc#L2124-L2148) treats unordered values and signed zeros explicitly. SQGI’s [comparison rules](../../Squirrel3/squirrel/sqvm.cpp) first compare the raw bits of two floats. If the bits differ, only an ordered less-than comparison gives a negative result. For a conditional copy between the compared values, the [graph emitter](../../Squirrel3/squirrel/jit/sqjit_backend_x64_graph_emit.inc) chooses the operand order of `MINSD` or `MAXSD` so that the required value wins on equal or unordered inputs. It also emits `MAXSD(-x, x)` for a conditional negation when the comparison literal is dead. [Regression checks](jit-audit-2026-12-11.md#conditional-updates-on-floating-point-values) compare exact output bits.
+
+### Paired runs and cross-runtime comparisons
+
+In [the two new cases](../../benchmarks/README.md#ranges-and-distances) and two earlier workloads, seven pairs compared the changed x86-64 backend with a clean build of `749d880`. A second run included the corrected LLVM backend. Each run used 240,000 base iterations, eight warmups and CPU 2. Medians are **nanoseconds per iteration**. The first two columns are the paired measurement. All remaining columns come from the second run.
+
+| Case | Previous x86-64 | New x86-64 | Repeat x86-64 | Node | LLVM | C++ | Python |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| `segment_bounds` | 2.846 | 2.617 | 2.508 | 1.582 | 23.296 | 1.054 | 136.742 |
+| `taxicab_tracks` | 3.071 | 3.138 | 2.962 | 1.835 | 43.446 | 2.050 | 170.189 |
+| `envelope_bank` | 12.767 | 10.667 | 10.575 | 4.990 | 84.596 | 4.896 | 508.643 |
+| `stock_blend` | 3.350 | 3.408 | 3.350 | 2.155 | 26.838 | 1.060 | 147.970 |
+
+Nine longer paired rounds at 640,000 iterations and five warmups showed the same directions. `segment_bounds` fell from 2.714 to 2.500 ns (7.9%) and `envelope_bank` from 12.714 to 10.550 ns (17.0%). `taxicab_tracks` rose from 2.928 to 2.995 ns (2.3%) and `stock_blend` from 3.266 to 3.302 ns (1.1%). The samples do not establish the cause of the small slowdowns. Node was faster on all four workloads.
+
+### First-pass compilation
+
+Across 118 kernels at 8,000 base iterations, the median time spent compiling was **12.93 ms for handwritten x86-64 and 592.60 ms for LLVM**. LLVM measured 597.39 ms before the constant arithmetic fix. Seven rounds used fresh processes on CPU 2, threshold 1,000, the [warmup driver](../../tools/run_jit_warmup.py) and an interpreter reference. Compiler timers include unsuccessful attempts. Process startup and time executing the kernels are outside these totals. Different backends compile different sets of functions and loops.
 
 ## Periodic inputs and conditional returns
 
@@ -113,7 +230,7 @@ The separate seven-round comparison against LLVM used the [numeric ordering fix]
 
 [Maglev’s handling of doubles](https://github.com/v8/v8/blob/12.4.254.21/src/maglev/maglev-graph-builder.cc#L1485-L1528) provided a reference for using existing floating-point values directly and converting constants early. The [x86-64 emitter](../../Squirrel3/squirrel/jit/sqjit_backend_x64_graph_emit.inc) keeps doubles in SSE2 registers and converts integer operands when required. In array loops it counts actual bytecode reads, gives nested calls their caller’s loop weight and lets a read-only argument use the caller’s register. A conditional choice between two double constants can use a conditional move.
 
-The [graph compiler](../../Squirrel3/squirrel/jit/sqjit_backend_x64_graph_loop.inc) checks element types, array lengths, class identities and the delegates for `len()` and `tofloat()` on entry. It can combine reads through aliased objects with writes to numeric fields. Mixed arrays and unsupported mutations fall back. The [audit](jit-audit-2026-12-11.md#float-arrays-across-glib-callbacks) covers native execution in GLib timers, a changed array after collection, and recovery from a bad index. Gemini 4 Neon independently prototyped array and float handling. Its differential cases also ran against this build. The timings above use the main checkout.
+The [graph compiler](../../Squirrel3/squirrel/jit/sqjit_graph_loop.inc) checks element types, array lengths, class identities and the delegates for `len()` and `tofloat()` on entry. It can combine reads through aliased objects with writes to numeric fields. Mixed arrays and unsupported mutations fall back. The [audit](jit-audit-2026-12-11.md#float-arrays-across-glib-callbacks) covers native execution in GLib timers, a changed array after collection, and recovery from a bad index. Gemini 4 Neon independently prototyped array and float handling. Its differential cases also ran against this build. The timings above use the main checkout.
 
 ### Repeating the 128-case comparison
 
@@ -143,7 +260,7 @@ Each case contributes one ratio of median times. The classic and previous rows a
 
 ### What changed
 
-The [dispatcher](../../Squirrel3/squirrel/jit/sqjit_backend_x64_counted_loop.inc) tries the straight-line record compiler first. When that cannot handle a body with branches or nested loops, the [graph compiler](../../Squirrel3/squirrel/jit/sqjit_backend_x64_graph_loop.inc) follows the reachable instances and specializes calls and field operations. Up to eight plans can share a header. Each validates all live callback identities. Gemini 4 Neon developed the first version in a separate build. The [audit](jit-audit-2026-12-11.md#linked-objects-and-callback-identity) covers the subsequent aliasing, lifetime and fallback checks.
+The [dispatcher](../../Squirrel3/squirrel/jit/sqjit_counted_loop.inc) tries the straight-line record compiler first. When that cannot handle a body with branches or nested loops, the [graph compiler](../../Squirrel3/squirrel/jit/sqjit_graph_loop.inc) follows the reachable instances and specializes calls and field operations. Up to eight plans can share a header. Each validates all live callback identities. Gemini 4 Neon developed the first version in a separate build. The [audit](jit-audit-2026-12-11.md#linked-objects-and-callback-identity) covers the subsequent aliasing, lifetime and fallback checks.
 
 [Maglev’s treatment of mutable properties](https://github.com/v8/v8/blob/12.4.254.21/src/maglev/maglev-graph-builder.cc#L5001-L5077) informed the invalidation rules. SQGI discards assumptions about a field when a store or inlined call could change it. The [x86-64 emitter](../../Squirrel3/squirrel/jit/sqjit_backend_x64_graph_emit.inc) can reuse a successful table probe on a single incoming path, select between two fields of a known receiver and forward an adjacent integer store to a read. For a closed group of plain instances with no allocations or table operations, it reconciles reference counts on exit. All original links retain their owners until then.
 
@@ -193,7 +310,7 @@ The [samples, interpreter checks and test results](../../demo/benchmarks/results
 
 ### Receiver paths and method identity
 
-[Maglev’s property tracking](https://github.com/v8/v8/blob/12.4.254.21/src/maglev/maglev-graph-builder.cc#L5001-L5077) provided a useful rule for aliasing. A store through one object can invalidate a load through another. SQGI’s [loop compiler](../../Squirrel3/squirrel/jit/sqjit_backend_x64_record_loop.inc) now binds nested objects in parent order each time a loop starts. It checks every class and method and loads invariant integer fields once in read-only loops. Loops that write keep field accesses in program order. Repeated visits to the same call site can use different classes. The last binding is the one left in the interpreter’s cache.
+[Maglev’s property tracking](https://github.com/v8/v8/blob/12.4.254.21/src/maglev/maglev-graph-builder.cc#L5001-L5077) provided a useful rule for aliasing. A store through one object can invalidate a load through another. SQGI’s [loop compiler](../../Squirrel3/squirrel/jit/sqjit_record_loop.inc) now binds nested objects in parent order each time a loop starts. It checks every class and method and loads invariant integer fields once in read-only loops. Loops that write keep field accesses in program order. Repeated visits to the same call site can use different classes. The last binding is the one left in the interpreter’s cache.
 
 An early whole-function compilation used to replace a successful loop with code that called each method again. The [promotion policy](../../Squirrel3/squirrel/jit/sqjit.cpp) now checks for a successful final loop even when a short setup loop came first. Ordinary call counts can still trigger whole-function compilation.
 
@@ -262,7 +379,7 @@ Times are median nanoseconds per iteration. Each rotation included the previous 
 
 At 640,000 updates the 4,096-row case took 6.55 ns against Node’s 5.95 ns. A separate diagnostic split construction, 80,000 updates and clearing the local reference into timed phases. With 4,096 rows those phases took 527, 479 and 152 µs respectively, compared with 7, 274 and 2 µs for 64 rows. Construction alone took longer than the update loop in the larger case. The split changes function boundaries and compilation, so these timings only help locate costs. They are excluded from the comparison.
 
-The [counted loop compiler](../../Squirrel3/squirrel/jit/sqjit_backend_x64_record_loop.inc) resolves table slots by key at entry and checks every reachable row before writing. This supports differing insertion orders, changed layouts and multiple indexes referring to one row. A proven strided index uses a wrapping cursor. Missing keys leave insertion to the interpreter. Temporary strings used only for their length can be represented by the lengths of the pieces, including the decimal width of signed integers. The compiler checks the actual delegate functions and declines uses that require the bytes. [Maglev’s indexed access selection](https://github.com/v8/v8/blob/12.4.254.21/src/maglev/maglev-graph-builder.cc#L4737-L4802) was a design reference. The [audit](jit-audit-2026-12-11.md#indexed-tables-and-length-only-strings) describes the guards and regression tests.
+The [counted loop compiler](../../Squirrel3/squirrel/jit/sqjit_record_loop.inc) resolves table slots by key at entry and checks every reachable row before writing. This supports differing insertion orders, changed layouts and multiple indexes referring to one row. A proven strided index uses a wrapping cursor. Missing keys leave insertion to the interpreter. Temporary strings used only for their length can be represented by the lengths of the pieces, including the decimal width of signed integers. The compiler checks the actual delegate functions and declines uses that require the bytes. [Maglev’s indexed access selection](https://github.com/v8/v8/blob/12.4.254.21/src/maglev/maglev-graph-builder.cc#L4737-L4802) was a design reference. The [audit](jit-audit-2026-12-11.md#indexed-tables-and-length-only-strings) describes the guards and regression tests.
 
 ### Independent table cases
 
@@ -328,7 +445,7 @@ SQGI took 1.083× Node’s time on this pair. Individual rounds ranged from 0.93
 
 ### Implementation and reproduction
 
-[Maglev’s inlining code](https://github.com/v8/v8/blob/12.4.254.21/src/maglev/maglev-graph-builder.cc#L5998-L6045) provided a reference for carrying call arguments and context into a nested computation. SQGI’s [counted loop compiler](../../Squirrel3/squirrel/jit/sqjit_backend_x64_record_loop.inc) handles bounded trees of ordinary calls over integer records. It checks the complete reachable index range, live classes, method bindings, closed captures and stack window before the first write. Ordered stores preserve aliasing. A later read can reuse an earlier field value only until a potentially aliasing write. A positive constant modulus can use a wrapping cursor initialized from the current loop counter.
+[Maglev’s inlining code](https://github.com/v8/v8/blob/12.4.254.21/src/maglev/maglev-graph-builder.cc#L5998-L6045) provided a reference for carrying call arguments and context into a nested computation. SQGI’s [counted loop compiler](../../Squirrel3/squirrel/jit/sqjit_record_loop.inc) handles bounded trees of ordinary calls over integer records. It checks the complete reachable index range, live classes, method bindings, closed captures and stack window before the first write. Ordered stores preserve aliasing. A later read can reuse an earlier field value only until a potentially aliasing write. A positive constant modulus can use a wrapping cursor initialized from the current loop counter.
 
 The [callback policy](../../Squirrel3/squirrel/jit/sqjit.cpp) lets a different callback retry a previously rejected loop header. A compiled loop keeps at most four versions. The [method tracer](../../Squirrel3/squirrel/jit/sqjit_backend_x64_trace_record.inc) also handles dynamic integers, indexed reads, captured cells and mixed numeric expressions in larger nested paths. It validates the recorded path before publishing state. Gemini 4 Neon developed the initial trace extension in a separate build. Interpreter comparisons caught errors in its handling of aliased unary operands and reversed clamp bounds. The [audit](jit-audit-2026-12-11.md#indexed-records-and-method-traces) describes the regressions and remaining gaps.
 

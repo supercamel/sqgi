@@ -7,6 +7,10 @@
 #include <stdint.h>
 #include <string.h>
 #include <new>
+#include <algorithm>
+#if defined(_MSC_VER) && defined(_M_X64)
+#include <intrin.h>
+#endif
 
 static int cached_frame_float(const SQJitNativeCodeBuffer *buf, SQInteger slot)
 {
@@ -897,6 +901,26 @@ bool sqjit_native_emit_store_stack_integer_from_rax(SQJitNativeCodeBuffer *buf, 
         sqjit_native_emit_mov_stack_type_i32(buf, reg, OT_INTEGER);
 }
 
+bool SQJitNativeCodeBuffer::FinishFloatPool()
+{
+    if(float_uses.empty()) return true;
+    // Key by bits so opposite zeros and distinct NaNs cannot coalesce.
+    std::sort(float_uses.begin(), float_uses.end(),
+        [](const FloatUse &a, const FloatUse &b) { return a.bits < b.bits; });
+    while(size % 8) if(!sqjit_native_emit_u8(this, 0)) return false;
+    SQInteger target = -1, last = 0;
+    for(const auto &use : float_uses) {
+        if(target < 0 || last != use.bits) {
+            target = size;
+            last = use.bits;
+            if(!sqjit_native_emit_i64(this, last)) return false;
+        }
+        if(!sqjit_native_patch_i32(this, use.displacement, target - use.displacement - 4)) return false;
+    }
+    float_uses.clear();
+    return true;
+}
+
 bool sqjit_native_emit_mov_local_float_const(SQJitNativeCodeBuffer *buf, SQInteger dst, SQFloat value)
 {
     static_assert(sizeof(SQFloat) == 8, "native floating cache uses binary64");
@@ -904,6 +928,21 @@ bool sqjit_native_emit_mov_local_float_const(SQJitNativeCodeBuffer *buf, SQInteg
     memcpy(&bits, &value, sizeof(bits));
     if(!buf->cache_floats) return sqjit_native_emit_mov_rax_imm64(buf, bits) &&
         sqjit_native_emit_mov_local_mem_rax(buf, dst);
+    if(buf->pool_floats) {
+        sqjit_native_discard_float_slot(buf, dst);
+        for(int n=0; n<SQJitNativeCodeBuffer::FLOAT_REGISTERS; ++n) {
+            if(buf->float_slots[n] >= 0) continue;
+            buf->float_slots[n] = buf->local_base + dst;
+            const unsigned char reg = n + 2;
+            if(bits == 0) return sqjit_native_emit_u8(buf,0x66) && sqjit_native_emit_u8(buf,0x0f) &&
+                sqjit_native_emit_u8(buf,0x57) && sqjit_native_emit_u8(buf,0xc0 | (reg<<3) | reg);
+            // MOVSD xmmN, [rip+disp32] loads directly into the cache.
+            if(!sqjit_native_emit_u8(buf,0xf2) || !sqjit_native_emit_u8(buf,0x0f) ||
+               !sqjit_native_emit_u8(buf,0x10) || !sqjit_native_emit_u8(buf,0x05 | (reg<<3))) return false;
+            buf->float_uses.push_back({buf->size, bits});
+            return sqjit_native_emit_i32(buf,0);
+        }
+    }
     return sqjit_native_emit_mov_rax_imm64(buf, bits) &&
         sqjit_native_emit_u8(buf, 0x66) && sqjit_native_emit_u8(buf, 0x48) &&
         sqjit_native_emit_u8(buf, 0x0f) && sqjit_native_emit_u8(buf, 0x6e) &&
@@ -932,12 +971,76 @@ bool sqjit_native_emit_mov_xmm1_local_float(SQJitNativeCodeBuffer *buf, SQIntege
         sqjit_native_emit_u8(buf, 0x8D) && sqjit_native_emit_rbp_disp32(buf, src);
 }
 
+bool sqjit_native_emit_default_fp_check(SQJitNativeCodeBuffer *buf, SQInteger scratch)
+{
+    // Compare the MXCSR control bits only. Ignore sticky exception flags.
+    return sqjit_native_emit_u8(buf, 0x0f) && sqjit_native_emit_u8(buf, 0xae) &&
+        sqjit_native_emit_u8(buf, 0x9d) && sqjit_native_emit_rbp_disp32(buf, scratch) &&
+        sqjit_native_emit_u8(buf, 0x8b) && sqjit_native_emit_u8(buf, 0x85) &&
+        sqjit_native_emit_rbp_disp32(buf, scratch) && sqjit_native_emit_u8(buf, 0x25) &&
+        sqjit_native_emit_i32(buf, 0xffc0) && sqjit_native_emit_u8(buf, 0x3d) &&
+        sqjit_native_emit_i32(buf, 0x1f80);
+}
+
+bool sqjit_native_has_sse41()
+{
+#if defined(_MSC_VER) && defined(_M_X64)
+    static const bool supported = []() {
+        int regs[4];
+        __cpuid(regs, 1);
+        return (regs[2] & (1 << 19)) != 0;
+    }();
+    return supported;
+#elif defined(__x86_64__) && (defined(__GNUC__) || defined(__clang__))
+    return __builtin_cpu_supports("sse4.1");
+#else
+    return false;
+#endif
+}
+
+bool sqjit_native_math_is_inline(SQNativeMathKind kind)
+{
+    if(kind == SQ_NATIVE_MATH_SQRT || kind == SQ_NATIVE_MATH_FABS) return true;
+    if(kind != SQ_NATIVE_MATH_FLOOR && kind != SQ_NATIVE_MATH_CEIL) return false;
+    return sqjit_native_has_sse41();
+}
+
+// All three callers have already checked the native closure identity.
+bool sqjit_native_emit_scalar_math(SQJitNativeCodeBuffer &buf, const SQNativeMathSpec &spec)
+{
+    if(spec.kind == SQ_NATIVE_MATH_SQRT)
+        return sqjit_native_emit_u8(&buf,0xf2) && sqjit_native_emit_u8(&buf,0x0f) &&
+            sqjit_native_emit_u8(&buf,0x51) && sqjit_native_emit_u8(&buf,0xc0); // sqrtsd xmm0,xmm0
+    if(spec.kind == SQ_NATIVE_MATH_FABS) {
+        // Clear only the sign bit, preserving zero and NaN payloads.
+        for(unsigned char op : {0xf0,0xd0}) // psllq/psrlq xmm0, 1
+            if(!sqjit_native_emit_u8(&buf,0x66) || !sqjit_native_emit_u8(&buf,0x0f) ||
+               !sqjit_native_emit_u8(&buf,0x73) || !sqjit_native_emit_u8(&buf,op) ||
+               !sqjit_native_emit_u8(&buf,1)) return false;
+        return true;
+    }
+    if(sqjit_native_math_is_inline(spec.kind)) {
+        // ROUNDSD xmm0,xmm0,imm8. Use a fixed rounding direction and
+        // suppress the precision exception, as for floor and ceil.
+        return sqjit_native_emit_u8(&buf,0x66) && sqjit_native_emit_u8(&buf,0x0f) &&
+            sqjit_native_emit_u8(&buf,0x3a) && sqjit_native_emit_u8(&buf,0x0b) &&
+            sqjit_native_emit_u8(&buf,0xc0) &&
+            sqjit_native_emit_u8(&buf,spec.kind == SQ_NATIVE_MATH_FLOOR ? 0x09 : 0x0a);
+    }
+    const void *target = spec.nargs == 1 ? (const void *)spec.unary : (const void *)spec.binary;
+    return target && sqjit_native_emit_mov_rax_ptr(&buf,target) && sqjit_native_emit_call_rax(&buf);
+}
+
 bool sqjit_native_emit_convert_rax_float(SQJitNativeCodeBuffer *buf)
 {
-    return sqjit_native_emit_u8(buf, sizeof(SQFloat) == sizeof(SQInt32) ? 0xF3 : 0xF2) &&
+    // CVTSI2SD merges the upper half of XMM0. Clear it so the next
+    // conversion can start before the previous iteration's result is ready.
+    return sqjit_native_emit_u8(buf, 0x66) && sqjit_native_emit_u8(buf, 0x0f) &&
+        sqjit_native_emit_u8(buf, 0x57) && sqjit_native_emit_u8(buf, 0xc0) &&
+        sqjit_native_emit_u8(buf, sizeof(SQFloat) == sizeof(SQInt32) ? 0xF3 : 0xF2) &&
         (sizeof(SQInteger) != 8 || sqjit_native_emit_u8(buf, 0x48)) &&
         sqjit_native_emit_u8(buf, 0x0F) && sqjit_native_emit_u8(buf, 0x2A) &&
-        sqjit_native_emit_u8(buf, 0xC0); // cvtsi2ss/cvtsi2sd rax, xmm0
+        sqjit_native_emit_u8(buf, 0xC0); // cvtsi2ss/cvtsi2sd xmm0, rax
 }
 
 bool sqjit_native_emit_mov_local_float_xmm0(SQJitNativeCodeBuffer *buf, SQInteger dst)

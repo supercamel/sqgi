@@ -4,6 +4,7 @@
 
 #include "sqopcodes.h"
 #include "sqjit_code.h"
+#include <memory>
 #include <vector>
 
 struct SQJitNative;
@@ -34,7 +35,13 @@ SQJitProto *sqjit_ensure_proto(SQFunctionProto *proto);
 // An installed mapping and its retry state belong to one bytecode header.
 struct SQJitLoopState {
     SQJitCode code;
-#if SQJIT_HAS_X64_NATIVE
+#if SQJIT_HAS_EXTERNAL_NATIVE
+    // Either mapping can be active during re-entry. Keep both for this header
+    // until the prototype dies, including while sibling headers compile.
+    SQJitCode alternate_code;
+    bool alternate_attempted = false, prefer_alternate = false;
+#endif
+#if SQJIT_HAS_X64_NATIVE || SQJIT_HAS_EXTERNAL_NATIVE
     // Call targets can change between invocations of a higher-order loop.
     SQInteger callback_slot = -1;
     SQUnsignedInteger callback_hint = 0; // Scheduling only, never dereferenced.
@@ -54,6 +61,8 @@ struct SQJitProto {
     SQJitProto &operator=(const SQJitProto &) = delete;
 #if SQJIT_HAS_X64_NATIVE
     std::unique_ptr<SQJitCode> _checked_leaf;
+#endif
+#if SQJIT_HAS_X64_NATIVE || SQJIT_HAS_EXTERNAL_NATIVE
     std::vector<unsigned char> _short_counted_headers;
     static bool ShortIntegerRange(const SQObject &counter, const SQObject &bound) {
         if(sq_type(counter) != OT_INTEGER || sq_type(bound) != OT_INTEGER) return false;
@@ -63,25 +72,31 @@ struct SQJitProto {
     }
 #endif
     SQJitNative *_entry;
+#if SQJIT_HAS_EXTERNAL_NATIVE
+    std::vector<unsigned char> _streaming_store_headers;
+    static bool LongStoreRange(const SQObject &counter, const SQObject &bound) {
+        // 1,024 distinct array writes already need about 64 KiB of undo
+        // entries before the index, pins and capacity growth.
+        if(sq_type(counter) != OT_INTEGER || sq_type(bound) != OT_INTEGER) return false;
+        const SQInteger lo = _integer(counter), hi = _integer(bound);
+        return lo < hi && (SQUnsignedInteger)hi - (SQUnsignedInteger)lo > 1024;
+    }
+#endif
     SQJitLoopState _first_loop;
-#if SQJIT_HAS_X64_NATIVE
+#if SQJIT_HAS_X64_NATIVE || SQJIT_HAS_EXTERNAL_NATIVE
     // Native entry may re-enter the VM. Growing this index must leave the
     // active loop state and every installed mapping at their original address.
     std::vector<std::unique_ptr<SQJitLoopState>> _other_loops;
     SQJitLoopState *FindLoop(SQInteger header);
     SQJitLoopState *AddLoop(SQInteger header);
 #endif
-    // Once installed, both mappings live until the prototype dies. A nested
-    // activation can keep executing either mapping while the other is compiled.
-    SQJitCode _loop_alternate_code;
-    bool _loop_alternate_attempted, _loop_prefer_alternate;
     // Bytecode is immutable: rejected regions must not be rediscovered when
     // a branch-heavy function exceeds a small eviction cache. One bit per IP.
     std::vector<unsigned char> _loop_rejected;
     struct LoopRegion { SQInteger header, start, end, exit; };
     std::vector<LoopRegion> _loop_regions;
     bool MayEnterLoop(SQInteger header) const {
-#if !SQJIT_HAS_X64_NATIVE
+#if !SQJIT_HAS_X64_NATIVE && !SQJIT_HAS_EXTERNAL_NATIVE
         if(_first_loop.code.Entry() && _first_loop.header != header) return false;
         if(_first_loop.fail_count && _first_loop.header == header && !_first_loop.code.Entry()) return false;
 #endif

@@ -251,6 +251,14 @@ static SQInteger sqjit_a64_precise_step(SQJitContext *context, SQObjectPtr *stac
         if(!sqjit_a64_precise_arith(vm, op, stack[i._arg2], stack[i._arg1], value)) return 0;
         break;
     }
+    case _OP_BITW:
+        if(sq_type(stack[i._arg2]) != OT_INTEGER || sq_type(stack[i._arg1]) != OT_INTEGER ||
+            !vm->BW_OP(i._arg3, value, stack[i._arg2], stack[i._arg1])) return 0;
+        break;
+    case _OP_BWNOT:
+        if(sq_type(stack[i._arg1]) != OT_INTEGER) return 0;
+        value = ~_integer(stack[i._arg1]);
+        break;
     case _OP_NEG:
         if(sq_type(stack[i._arg1]) == OT_INTEGER)
             value = (SQInteger)(SQUnsignedInteger(0) - (SQUnsignedInteger)_integer(stack[i._arg1]));
@@ -322,6 +330,8 @@ static SQJitA64PreciseStep sqjit_a64_precise_step_for(unsigned op, bool constant
     case _OP_MUL: return sqjit_a64_precise_step<_OP_MUL>;
     case _OP_DIV: return sqjit_a64_precise_step<_OP_DIV>;
     case _OP_MOD: return sqjit_a64_precise_step<_OP_MOD>;
+    case _OP_BITW: return sqjit_a64_precise_step<_OP_BITW>;
+    case _OP_BWNOT: return sqjit_a64_precise_step<_OP_BWNOT>;
     case _OP_NEG: return sqjit_a64_precise_step<_OP_NEG>;
     case _OP_NOT: return sqjit_a64_precise_step<_OP_NOT>;
     case _OP_PINCL: return sqjit_a64_precise_step<_OP_PINCL>;
@@ -780,7 +790,8 @@ static bool sqjit_a64_precise_fast(SQJitA64Buffer *buf, SQFunctionProto *proto,
         literal_type = OT_FLOAT; memcpy(&literal_bits,&value,sizeof(value)); break;
     }
     case _OP_MOVE: case _OP_ADD: case _OP_SUB: case _OP_MUL:
-    case _OP_DIV: case _OP_MOD: case _OP_INCL: case _OP_PINCL: break;
+    case _OP_DIV: case _OP_MOD: case _OP_INCL: case _OP_PINCL:
+    case _OP_BITW: case _OP_BWNOT: break;
     default: return true;
     }
     SQInteger dst = i.op == _OP_INCL ? i._arg1 : i._arg0;
@@ -805,6 +816,12 @@ static bool sqjit_a64_precise_fast(SQJitA64Buffer *buf, SQFunctionProto *proto,
             !sqjit_a64_emit_test_branch(buf,10,SQ_JIT_A64_REF_COUNTED_BIT,true,&source_owning) ||
             !sqjit_a64_emit_ldr_x(buf,9,19,sqjit_a64_stack_value_disp(i._arg1))) return false;
         break;
+    case _OP_BWNOT:
+        if(!sqjit_a64_emit_type_guard(buf,i._arg1,OT_INTEGER,guards,&nguards,8) ||
+            !sqjit_a64_emit_ldr_x(buf,9,19,sqjit_a64_stack_value_disp(i._arg1)) ||
+            !sqjit_a64_emit_u32(buf,0xaa2903e9u) ||
+            !sqjit_a64_emit_mov_imm_w(buf,10,(uint32_t)OT_INTEGER)) return false;
+        break;
     case _OP_INCL: case _OP_PINCL:
         if(!sqjit_a64_emit_type_guard(buf,i._arg1,OT_INTEGER,guards,&nguards,sizeof(guards)/sizeof(guards[0])) ||
             !sqjit_a64_emit_ldr_x(buf,9,19,sqjit_a64_stack_value_disp(i._arg1)) ||
@@ -827,6 +844,7 @@ static bool sqjit_a64_precise_fast(SQJitA64Buffer *buf, SQFunctionProto *proto,
         case _OP_ADD: if(!sqjit_a64_emit_add_reg(buf,9,9,10)) return false; break;
         case _OP_SUB: if(!sqjit_a64_emit_sub_reg(buf,9,9,10)) return false; break;
         case _OP_MUL: if(!sqjit_a64_emit_mul_reg(buf,9,9,10)) return false; break;
+        case _OP_BITW: if(!sqjit_a64_emit_bitwise(buf,i._arg3)) return false; break;
         case _OP_DIV: case _OP_MOD:
             if(positive_divisor>0) {
                 if(!sqjit_a64_emit_divmod_constant(buf,positive_divisor,i.op==_OP_MOD)) return false;
@@ -941,16 +959,27 @@ static bool sqjit_a64_compile_precise(SQFunctionProto *proto, SQObjectPtr *entry
     SQBytecodeAnalysis analysis;
     if(!analysis.Build(proto->_instructions, proto->_ninstructions, proto->_stacksize)) return false;
     bool has_store = false, has_intrinsics = false;
+    bool has_read = false, has_bitwise = false;
     for(SQInteger ip=0; ip<proto->_ninstructions; ++ip) {
         const SQInstruction &i = proto->_instructions[ip];
         switch(i.op) {
         case _OP_LINE: case _OP_LOADINT: case _OP_LOADFLOAT: case _OP_LOADBOOL:
         case _OP_LOAD: case _OP_DLOAD: case _OP_LOADNULLS: case _OP_MOVE:
-        case _OP_GET: case _OP_GETK: case _OP_ADD: case _OP_SUB: case _OP_MUL:
+        case _OP_ADD: case _OP_SUB: case _OP_MUL:
         case _OP_DIV: case _OP_MOD: case _OP_NEG: case _OP_NOT: case _OP_INCL: case _OP_PINCL:
         case _OP_JZ: case _OP_JMP: case _OP_RETURN: break;
+        case _OP_GET: case _OP_GETK: has_read = true; break;
+        case _OP_BWNOT: has_bitwise = true; break;
+        case _OP_BITW:
+            has_bitwise = true;
+            switch(i._arg3) {
+            case BW_AND: case BW_OR: case BW_XOR:
+            case BW_SHIFTL: case BW_SHIFTR: case BW_USHIFTR: break;
+            default: return false;
+            }
+            break;
         case _OP_EQ: case _OP_NE:
-            if(!allow_intrinsics || (i._arg3 && (i._arg1<0 || i._arg1>=proto->_nliterals))) return false;
+            if(i._arg3 && (i._arg1<0 || i._arg1>=proto->_nliterals)) return false;
             has_intrinsics=true;break;
         case _OP_PREPCALLK:
             if(!allow_intrinsics || !sqjit_a64_precise_len_key(proto,i._arg1) ||
@@ -978,9 +1007,11 @@ static bool sqjit_a64_compile_precise(SQFunctionProto *proto, SQObjectPtr *entry
             (i._arg1 < 0 || i._arg1 >= proto->_nliterals)) return false;
         if(i.op == _OP_DLOAD && i._arg3 >= proto->_nliterals) return false;
     }
-    // This experiment addresses effectful functions. Pure scalar functions
-    // continue using the existing private-register compiler.
-    if(!has_store || (allow_intrinsics && !has_intrinsics)) return false;
+    // The bitwise path can use the existing equality helper and cached member
+    // reads without journaling every temporary. Keep the prior preference for
+    // other equality methods and leave pure arithmetic to private registers.
+    if(!has_store && !(has_read && has_bitwise)) return false;
+    if(allow_intrinsics ? !has_intrinsics : (has_intrinsics && !has_bitwise)) return false;
     // Share caches by operand locations. Mutable identities remain guarded;
     // complete write facts below can prove canonical parameters invariant.
     // Bound frame storage; extra sites simply keep the uncached helper path.

@@ -17,6 +17,9 @@
 #include <string>
 #include <cmath>
 #include <cstring>
+#if SQJIT_HAS_X64_NATIVE
+#include <xmmintrin.h>
+#endif
 
 #define CHECK(c, msg) do { if(!(c)) { fprintf(stderr, "FAIL: %s\n", msg); ++rc; } } while(0)
 static SQInteger fake_sqrt(HSQUIRRELVM v) { sq_pushfloat(v, 123.0f); return 1; }
@@ -100,6 +103,9 @@ static int native_closure_lifetime_contracts()
         CHECK(entry_check,"native closure address-reuse fixture exercises hoisted entry guard");
         SQObjectPtr replacement(_nativeclosure(original)->Clone());
         _nativeclosure(replacement)->_function = fake_sqrt;
+        // Clone also copies the optional fast entry for the original sqrt.
+        _nativeclosure(replacement)->_leaf = NULL;
+        _nativeclosure(replacement)->_leaf_context = NULL;
         clone.Null(); v->temp_reg.Null();
         CHECK(_table(v->_roottable)->Set(key, replacement), "release guarded native closure");
         CHECK(sq_type(_weakref(witness)->_obj) == OT_NULL,
@@ -231,6 +237,120 @@ static int floating_contracts(SQVM *v, bool enabled)
 #endif
     return rc;
 }
+
+#if SQJIT_HAS_X64_NATIVE
+static int scalar_math_contracts(SQVM *v)
+{
+    int rc = 0;
+    auto &ctx = sqjit_context(v->_sharedstate);
+    const unsigned saved = _mm_getcsr();
+    _mm_setcsr(0x1f80);
+    CHECK(run(v, _SC(R"SQ(
+        function pair_forward(x,y) { return sin(x) + y * cos(x) }
+        function pair_reverse(x,y) { local a=x; return cos(a) - y * sin(x) }
+        function pair_changed(x,y) { local s=sin(x); x+=y; return s + cos(x) }
+        function pair_separate(x,y) { return sin(x) + cos(y) }
+        function pair_branch(x,y) { local s=sin(x); if(y<0.0) x=y; return s + cos(x) }
+        function pair_intervening(x,y) { return sin(x) + pow(y, 2.0) + cos(x) }
+        function pair_twice(x,y) { return sin(x)*cos(x) + cos(y)*sin(y) }
+        function pair_round(x,y) { return floor(x) + ceil(y) + sqrt(fabs(x)) }
+        function folded(x,y) { return (sqrt(2.0) + pow(3, 2)) * x + cos(0.0) * y }
+        function folded_zero(x,y) { return sin(-0.0) }
+        function folded_unused(x,y) { if(x<0.0) return sqrt(-1.0); return y }
+        function pair_region(x,y) {
+            marker(0)
+            local total=0.0
+            for(local i=0;i<23;++i) {
+                local a=x+i*0.0625
+                total += (y+i)*cos(a) - y*sin(a)
+            }
+            return marker(total)
+        }
+    )SQ")), "define scalar, paired and folded math functions");
+
+    auto compare = [&](const SQChar *name, SQFloat x, SQFloat y, const SQInteger *integer = nullptr) {
+        SQFloat expected = 0, actual = 0;
+        ctx.enabled = false;
+        CHECK(call_numeric(v, name, x, y, expected, integer), "interpreter math reference");
+        ctx.enabled = true;
+        CHECK(call_numeric(v, name, x, y, actual, integer), "JIT math result");
+        if(std::memcmp(&expected, &actual, sizeof(actual))) {
+            scprintf(_SC("math mismatch in %s for %.17g, %.17g\n"), name, x, y);
+            ++rc;
+        }
+    };
+    const SQFloat tiny = std::numeric_limits<SQFloat>::denorm_min();
+    const SQFloat inf = std::numeric_limits<SQFloat>::infinity();
+    for(const SQChar *name : {_SC("pair_forward"), _SC("pair_reverse"), _SC("pair_changed"),
+        _SC("pair_separate"), _SC("pair_branch"), _SC("pair_intervening"), _SC("pair_twice"),
+        _SC("pair_round"), _SC("folded"), _SC("folded_zero")}) {
+        for(SQFloat x : {0.125, -3.25, 0.0, -0.0, tiny, -tiny, 1e120, inf, -inf,
+                         std::numeric_limits<SQFloat>::quiet_NaN()})
+            compare(name, x, x < 0.0 ? -0.375 : 0.75);
+        CHECK(observe(v, name).frame.successes > 0, "native frame executed scalar math");
+    }
+    const SQInteger wide = ((SQInteger)1 << 53) + 3;
+    compare(_SC("pair_reverse"), 0.0, 1.25, &wide);
+
+    ctx.threshold = 4;
+    compare(_SC("pair_region"), 0.25, -2.0);
+    ctx.threshold = 1;
+    auto loop = observe(v, _SC("pair_region")).loop;
+    CHECK(loop.successes > 0 && !loop.guard_failures, "reused receiver scratch permits native loop entry");
+
+    auto guarded = [&](const SQChar *name, const SQJitObservation &previous) {
+        const auto current = observe(v, name);
+        return current.frame.guard_failures > previous.frame.guard_failures ||
+            current.direct.guard_failures > previous.direct.guard_failures;
+    };
+    auto resumed = [&](const SQChar *name, const SQJitObservation &previous) {
+        const auto current = observe(v, name);
+        return current.frame.successes > previous.frame.successes ||
+            current.direct.successes > previous.direct.successes;
+    };
+    for(unsigned mode : {0x3f80u, 0x5f80u, 0x7f80u, 0x9f80u, 0x1fc0u}) {
+        const auto before = observe(v, _SC("folded"));
+        const auto phase = observe(v, _SC("pair_forward"));
+        _mm_setcsr(mode);
+        compare(_SC("folded"), 0.125, -0.25);
+        compare(_SC("pair_forward"), -tiny, -0.25);
+        compare(_SC("pair_round"), -tiny, tiny);
+        CHECK((_mm_getcsr() & 0xffc0u) == mode, "preserve host floating-point controls");
+        CHECK(guarded(_SC("folded"), before),
+            "changed MXCSR rejected folded code");
+#if defined(__GLIBC__) && defined(_GNU_SOURCE)
+        CHECK(guarded(_SC("pair_forward"), phase),
+            "changed MXCSR rejected combined trigonometric code");
+#endif
+        // Resume before the next mode so consecutive misses cannot trigger
+        // the normal backoff policy and skip checking the next guard.
+        _mm_setcsr(0x1f80);
+        compare(_SC("folded"), 1.0, -0.25);
+        compare(_SC("pair_forward"), 1.0, -0.25);
+        CHECK(resumed(_SC("folded"), before) &&
+            resumed(_SC("pair_forward"), phase),
+            "default mode can use native math again");
+    }
+
+    _mm_setcsr(0x1f80);
+    SQFloat result = 0;
+    CHECK(call_numeric(v, _SC("folded_unused"), 1.0, 4.0, result) && result == 4.0,
+        "unreachable domain error remains unexecuted");
+    CHECK((_mm_getcsr() & 1u) == 0, "compiling an untaken square root preserves the invalid flag");
+    compare(_SC("folded_unused"), -1.0, 4.0);
+    const auto phase = observe(v, _SC("pair_forward"));
+    const auto before = observe(v, _SC("folded"));
+    CHECK(run(v, _SC("saved_cos <- cos; cos = function(x) { return 42.0 }")), "replace paired builtin");
+    compare(_SC("pair_forward"), -0.5, 1.0);
+    compare(_SC("folded"), 2.5, 1.0);
+    CHECK(guarded(_SC("pair_forward"), phase) &&
+        guarded(_SC("folded"), before),
+        "rebinding the second builtin invalidates both optimized routes");
+    CHECK(run(v, _SC("cos = saved_cos; delete saved_cos")), "restore cosine");
+    _mm_setcsr(saved);
+    return rc;
+}
+#endif
 
 static int mutating_builtin_contracts(SQVM *v, bool enabled)
 {
@@ -374,6 +494,7 @@ int main()
             "function simple(x) { return sqrt(x) }\n"
             "function guarded(a,x) { a[0]=a[0]+1; return sqrt(x) }\n"
             "function binary(x,y) { return pow(x,y) }\n"
+            "if(binary(2,3)!=8.0) throw \"binary frame warmup\";\n"
             "if(kernel(9)!=54.0 || kernel(18)!=108.0 || region(9)!=54.0 || region(0)!=0.0) throw \"native math loop\";\n"
             "if(simple(4)!=2.0 || simple(9)!=3.0 || simple(9.0)!=3.0 || binary(2,3)!=8.0 || binary(3,2)!=9.0 || binary(3.0,2.0)!=9.0) throw \"numeric arguments\";\n"
             "local a=[0]; if(guarded(a,4)!=2.0 || guarded(a,9)!=3.0 || a[0]!=2) throw \"logged math warmup\";\n"
@@ -394,6 +515,9 @@ int main()
 #endif
         rc += helper_contracts(v);
         rc += floating_contracts(v, enabled != 0);
+#if SQJIT_HAS_X64_NATIVE
+        if(enabled) rc += scalar_math_contracts(v);
+#endif
         rc += mutating_builtin_contracts(v, enabled != 0);
         {
             SQObjectPtr probe_key(SQString::Create(v->_sharedstate, _SC("checked_conversion")));

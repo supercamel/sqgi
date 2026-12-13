@@ -65,10 +65,12 @@ static bool sqjit_a64_instruction_slots_valid(const SQInstruction &inst)
         case _OP_MUL:
         case _OP_DIV:
         case _OP_MOD:
+        case _OP_BITW:
             return sqjit_a64_slot_index_valid(inst._arg0) &&
                 sqjit_a64_slot_index_valid(inst._arg1) &&
                 sqjit_a64_slot_index_valid(inst._arg2);
         case _OP_NEG:
+        case _OP_BWNOT:
             return sqjit_a64_slot_index_valid(inst._arg0) &&
                 sqjit_a64_slot_index_valid(inst._arg1);
         case _OP_INCL:
@@ -445,15 +447,46 @@ static bool sqjit_a64_writes_private_result(const SQInstruction &inst)
     switch(inst.op) {
     case _OP_LOAD: case _OP_LOADINT: case _OP_LOADFLOAT: case _OP_LOADBOOL:
     case _OP_MOVE: case _OP_ADD: case _OP_SUB: case _OP_MUL: case _OP_DIV:
-    case _OP_MOD: case _OP_NEG: case _OP_NOT: case _OP_EQ: case _OP_NE: case _OP_CMP:
+    case _OP_MOD: case _OP_BITW: case _OP_BWNOT: case _OP_NEG: case _OP_NOT: case _OP_EQ: case _OP_NE: case _OP_CMP:
         return true;
     default: return false;
     }
 }
 
+// Share input guards and result publication across whole functions, loops
+// and inlined calls. Resolve both inputs before loading X9, since a guard
+// may use it as scratch. Record dependencies before overwriting an alias.
+template<class Ensure, class Mark>
+static bool sqjit_a64_lower_bitwise(SQJitA64Buffer *buf, SQJitA64SlotState *slots,
+    const SQInstruction &i, SQInteger dst, SQInteger left, SQInteger right,
+    const Ensure &ensure, const Mark &mark)
+{
+    const bool unary = i.op == _OP_BWNOT;
+    if(!sqjit_a64_slot_index_valid(dst) || !ensure(right) || (!unary && !ensure(left))) return false;
+    const bool from_entry = slots[right].entry_loaded || (!unary && slots[left].entry_loaded);
+    if(!sqjit_a64_emit_ldr_x(buf, 9, 31, sqjit_a64_local_disp(unary ? right : left))) return false;
+    if(unary) {
+        if(!sqjit_a64_emit_u32(buf, 0xaa2903e9u)) return false; // mvn x9, x9
+    } else {
+        const SQInteger *constant = slots[right].known_const ? &slots[right].const_value : nullptr;
+        if(!constant && !sqjit_a64_emit_ldr_x(buf, 10, 31, sqjit_a64_local_disp(right))) return false;
+        if(!sqjit_a64_emit_bitwise(buf, i._arg3, constant)) return false;
+    }
+    if(!sqjit_a64_emit_str_x(buf, 9, 31, sqjit_a64_local_disp(dst)) || !mark(dst)) return false;
+    slots[dst].entry_loaded = from_entry;
+    return true;
+}
+
 #include "sqjit_backend_aarch64_precise.inc"
 #include "sqjit_backend_aarch64_compile_proto.inc"
 
+#include "sqjit_compile_timer.h"
+#include <limits>
+extern bool sq_nativeclosure_is_default_tostring(SQNativeClosure *);
+#include "sqjit_graph_loop.inc"
+#include "sqjit_record_loop.inc"
+#include "sqjit_counted_loop.inc"
+#include "sqjit_backend_aarch64_integer_loop.inc"
 #include "sqjit_backend_aarch64_compile_loop.inc"
 
 #endif

@@ -651,9 +651,9 @@ static bool unused_callback_receiver(SQFunctionProto *proto, const SQBytecodeAna
 #include "sqjit_backend_x64_arena.inc"
 #include "sqjit_backend_x64_initializer.inc"
 #include "sqjit_backend_x64_factory.inc"
-#include "sqjit_backend_x64_record_loop.inc"
-#include "sqjit_backend_x64_graph_loop.inc"
-#include "sqjit_backend_x64_counted_loop.inc"
+#include "sqjit_record_loop.inc"
+#include "sqjit_graph_loop.inc"
+#include "sqjit_counted_loop.inc"
 
 static bool compile_proto(SQFunctionProto *proto, SQObjectPtr *entry_stack,
     SQClosure *closure, SQJitNative *native, SQJitCompileAttempt &attempt)
@@ -687,6 +687,7 @@ static bool compile_proto(SQFunctionProto *proto, SQObjectPtr *entry_stack,
     SQJitNativeCodeBuffer buf;
     std::vector<SQObjectPtr> dependencies;
     buf.size = 0;
+    buf.pool_floats = true;
     bool recursive = false;
     for(SQInteger ip=0;ip<proto->_ninstructions;++ip)
         recursive |= proto->_instructions[ip].op == SQJIT_OP_SELF_CALL;
@@ -1208,6 +1209,8 @@ static bool compile_proto(SQFunctionProto *proto, SQObjectPtr *entry_stack,
     if(!member_plan.fields.empty()) calls.RequireStableHeap();
     if(!calls.HoistGuards(analysis, 0, proto->_ninstructions - 1) ||
         !memory.HoistArrayGuards(0) || !memory.HoistMembers()) return false;
+
+    if(!recursive && !uses_write_log && calls.HasMath()) buf.cache_floats = true;
 
     // Parameter loads must dominate every native use. Loading on the first
     // lowered branch leaves later arms uninitialized if that arm is skipped.
@@ -1740,7 +1743,7 @@ static bool compile_proto(SQFunctionProto *proto, SQObjectPtr *entry_stack,
                 if(lhs < 0 || !sqjit_native_emit_mov_xmm0_local_float(&buf, lhs)) return false;
                 if(spec) {
                     if(spec->nargs == 2 && (rhs < 0 || !sqjit_native_emit_mov_xmm1_local_float(&buf, rhs))) return false;
-                    if(!emit_scalar_math(buf,*spec)) return false;
+                    if(!sqjit_native_emit_scalar_math(buf,*spec)) return false;
                 }
                 if(!sqjit_native_emit_mov_local_float_xmm0(&buf, inst._arg0) || !mark_float_slot(inst._arg0)) return false;
                 break;
@@ -1864,7 +1867,7 @@ static bool compile_proto(SQFunctionProto *proto, SQObjectPtr *entry_stack,
         }
     }
 
-    if(!native->_code.Install(buf.Bytes(), buf.size, dependencies))
+    if(!buf.FinishFloatPool() || !native->_code.Install(buf.Bytes(), buf.size, dependencies))
         return attempt.Reject(-1, SQ_JIT_REJECT_RESOURCE, "executable memory installation failed");
     // The float entry publishes only live slots and clears borrowed scratch.
     native->_stack_live_slots = guarded_float_method ? proto->_nparameters : stack_live_slots;
@@ -2094,6 +2097,7 @@ static bool compile_loop(SQFunctionProto *proto, SQObjectPtr *entry_stack,
     SQJitNativeCodeBuffer buf;
     std::vector<SQObjectPtr> dependencies;
     buf.size = 0;
+    buf.pool_floats = true;
     assign_scalar_registers(proto, entry_stack, analysis, buf);
 
     bool uses_write_log = false;
@@ -2152,20 +2156,34 @@ static bool compile_loop(SQFunctionProto *proto, SQObjectPtr *entry_stack,
     if(swap.first >= 0) canonical.set(swap.temporary);
     published &= ~canonical; // Swaps already update the physical VM slots.
     SQSlotSet private_slots = closure_parameter >= 0 ? ~published : SQSlotSet();
-    // Only an unobserved slot whose sole writes copy an invariant receiver
-    // can skip exit publication. All other owners retain checked replay.
-    SQSlotSet receivers, other_writes;
+    // PREPCALLK can leave a copy of the invariant receiver in a dead
+    // argument slot. A straight-line body may use it for scalar scratch
+    // first, provided the last assignment always restores that receiver.
+    // The entry guard checks identity, and slot zero keeps it alive.
+    SQSlotSet receivers;
     if(has_calls && (sq_type(entry_stack[0]) == OT_TABLE || sq_type(entry_stack[0]) == OT_ARRAY)) {
+        SQSlotSet other_writes, final_receivers;
+        bool straight = !uses_write_log && start_ip == header_ip &&
+            analysis.facts[header_ip].target == exit_ip && analysis.facts[end_ip].target == start_ip;
         for(SQInteger ip = start_ip; ip <= end_ip; ++ip) {
             const auto &i = proto->_instructions[ip];
+            const auto &facts = analysis.facts[ip];
+            if(ip > header_ip && ip < end_ip && (facts.target >= 0 || !facts.fallthrough)) straight = false;
+            final_receivers &= ~facts.writes;
             if(i.op == _OP_PREPCALLK && i._arg2 == 0 && i._arg3 != i._arg0) {
                 receivers.set(i._arg3);
+                final_receivers.set(i._arg3);
                 other_writes.set(i._arg0);
-            } else other_writes |= analysis.facts[ip].writes;
+            } else other_writes |= facts.writes;
         }
         if(other_writes.test(0) || receivers.test(0)) receivers.reset();
+        if(straight) other_writes &= ~final_receivers;
         receivers &= ~(published | canonical | other_writes);
         private_slots |= receivers;
+        // A guarded, non-owning scratch slot that cannot be observed after
+        // the loop needs neither a per-iteration type tag nor a final store.
+        if(straight) for(SQInteger slot = 0; slot < proto->_stacksize; ++slot)
+            if(!published.test(slot) && !ISREFCOUNTED(sq_type(entry_stack[slot]))) private_slots.set(slot);
     }
     // Record the last materialized scalar tag on the path actually taken.
     // Eight tags fit in one machine word. Zero means no assignment executed.
@@ -2655,6 +2673,8 @@ static bool compile_loop(SQFunctionProto *proto, SQObjectPtr *entry_stack,
     if(!calls.HoistGuards(analysis, start_ip, end_ip, closure) ||
         !memory.HoistArrayGuards(start_ip) || !memory.HoistMembers()) return false;
 
+    calls.SetPrivateSlots(private_slots);
+    if(!uses_write_log && calls.HasMath()) buf.cache_floats = true;
     SQJitX64FloatLoops float_loops(proto, analysis, start_ip, end_ip, buf.cache_floats);
 
     for(SQInteger ip = start_ip; ip <= end_ip; ip++) {
@@ -2668,6 +2688,8 @@ static bool compile_loop(SQFunctionProto *proto, SQObjectPtr *entry_stack,
             if(slots[n].kind == SQ_JIT_SLOT_FLOAT && !ensure_float_slot(n)) return false;
             slots[n].known_const = false; slots[n].const_value = 0;
         }
+        if(buf.cache_floats) for(SQInteger n=0; n<proto->_stacksize; ++n)
+            if(private_slots.test(n) && !analysis.live_in[ip].test(n)) sqjit_native_discard_float_slot(&buf, n);
         sqjit_native_discard_float_slot(&buf, numeric_scratch);
         sqjit_native_discard_float_slot(&buf, numeric_scratch + 1);
         if(analysis.leaders[ip] && !float_loops.Enter(ip, buf, slots)) return false;
@@ -3251,7 +3273,7 @@ static bool compile_loop(SQFunctionProto *proto, SQObjectPtr *entry_stack,
         }
     }
 
-    if(!code->Install(buf.Bytes(), buf.size, dependencies))
+    if(!buf.FinishFloatPool() || !code->Install(buf.Bytes(), buf.size, dependencies))
         return attempt.Reject(-1, SQ_JIT_REJECT_RESOURCE, "executable memory installation failed");
     return true;
 }

@@ -4442,6 +4442,11 @@ static bool sqjit_a64_compile_integer_proto_impl(SQFunctionProto *proto, SQObjec
                 }
                 break;
             }
+            case _OP_BITW: case _OP_BWNOT:
+                if(!sqjit_a64_lower_bitwise(&buf, slots, inst, inst._arg0, inst._arg2,
+                    inst._arg1, ensure_int_slot, mark_int_slot))
+                    return attempt.Reject(ip, SQ_JIT_REJECT_OTHER, "unsupported bitwise operands");
+                break;
             case _OP_ADD:
             case _OP_SUB:
             case _OP_MUL:
@@ -4661,17 +4666,10 @@ static bool sqjit_a64_compile_integer_proto_impl(SQFunctionProto *proto, SQObjec
                 if(slots[inst._arg2].kind == SQ_JIT_SLOT_FLOAT ||
                     slots[inst._arg0].kind == SQ_JIT_SLOT_FLOAT) {
                     unsigned float_false_cond = 0;
-                    switch((CmpOP)inst._arg3) {
-                        case CMP_G: float_false_cond = SQ_JIT_A64_LE; break;
-                        case CMP_GE: float_false_cond = SQ_JIT_A64_LT; break;
-                        case CMP_L: float_false_cond = SQ_JIT_A64_PL; break;
-                        case CMP_LE: float_false_cond = SQ_JIT_A64_HI; break;
-                        default: return false;
-                    }
                     if(!ensure_float_slot(inst._arg2) || !ensure_float_slot(inst._arg0) ||
                         !sqjit_a64_emit_ldr_float(&buf, 0, 31, sqjit_a64_local_disp(inst._arg2)) ||
                         !sqjit_a64_emit_ldr_float(&buf, 1, 31, sqjit_a64_local_disp(inst._arg0)) ||
-                        !sqjit_a64_emit_fcmp_float(&buf, 0, 1) ||
+                        !sqjit_a64_emit_float_compare(&buf, (CmpOP)inst._arg3, &float_false_cond) ||
                         !sqjit_a64_emit_bcond_placeholder(&buf, float_false_cond, &patch_offset) ||
                         !sqjit_a64_record_reloc(relocs, &nrelocs, SQ_JIT_A64_MAX_RELOCS, patch_offset,
                             target_ip, true, float_false_cond)) {
@@ -4878,20 +4876,6 @@ static bool sqjit_a64_cmp_false_cond(CmpOP op, unsigned *cond)
         case CMP_GE: *cond = SQ_JIT_A64_LT; return true;
         case CMP_L: *cond = SQ_JIT_A64_GE; return true;
         case CMP_LE: *cond = SQ_JIT_A64_GT; return true;
-        default: return false;
-    }
-}
-
-static bool sqjit_a64_float_cmp_false_cond(CmpOP op, unsigned *cond)
-{
-    if(!cond) {
-        return false;
-    }
-    switch(op) {
-        case CMP_G: *cond = SQ_JIT_A64_LE; return true;
-        case CMP_GE: *cond = SQ_JIT_A64_LT; return true;
-        case CMP_L: *cond = SQ_JIT_A64_PL; return true;
-        case CMP_LE: *cond = SQ_JIT_A64_HI; return true;
         default: return false;
     }
 }

@@ -8,7 +8,6 @@
 SQJitProto::SQJitProto()
 {
     _entry = NULL;
-    _loop_alternate_attempted = _loop_prefer_alternate = false;
     _hot_count = 0;
     _fail_count = 0;
     _guard_fail_count = 0;
@@ -23,7 +22,7 @@ SQJitProto::SQJitProto()
     _loop_backedge_count = 0;
 }
 
-#if SQJIT_HAS_X64_NATIVE
+#if SQJIT_HAS_X64_NATIVE || SQJIT_HAS_EXTERNAL_NATIVE
 SQJitLoopState *SQJitProto::FindLoop(SQInteger header)
 {
     if(_first_loop.header == header) return &_first_loop;

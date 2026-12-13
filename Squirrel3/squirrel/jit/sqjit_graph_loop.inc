@@ -2,6 +2,9 @@
 // tables. Infer field and slot types to a fixed point before emitting code.
 // A failed check may restart a trip only before its first heap mutation.
 #include "sqjit_intrinsics.h"
+#include "sqmembercache.h"
+#include <algorithm>
+#include <memory>
 #include <deque>
 #include <functional>
 #include <map>
@@ -9,41 +12,18 @@
 
 namespace {
 
-static void gl_release_instance(SQInstance *inst)
+// The graph body borrows the current frame. A debug hook, open outer or
+// pending write log would make intermediate state observable to the VM.
+static bool graph_frame_matches(SQFunctionProto *root, SQClosure *closure, SQObjectPtr *stack,
+                                SQJitContext &ctx, SQVM *vm)
 {
-    if(inst) inst->Release();
-}
-
-static SQInstance *gl_create_instance(SQClass *cls)
-{
-    SQInstance *inst = cls->CreateInstance();
-    if(inst) inst->_uiRef = 1; // Owned by destination local slot.
-    return inst;
-}
-
-static void gl_table_newslot_int(SQTable *tbl, SQInteger key, SQInstance *val)
-{
-    SQObjectPtr k(key), v(val);
-    tbl->NewSlot(k, v);
-}
-
-static SQInstance *gl_table_delete_int(SQTable *tbl, SQInteger key)
-{
-    SQObjectPtr k(key), tmp;
-    if(!tbl->Get(k, tmp) || sq_type(tmp) != OT_INSTANCE) return nullptr;
-    SQInstance *inst = _instance(tmp);
-    __ObjAddRef(inst); // Ownership transfers to _OP_DELETE destination slot.
-    tbl->Remove(k);
-    return inst;
-}
-
-static SQInteger gl_table_remove_int_void(SQTable *tbl, SQInteger key)
-{
-    SQObjectPtr k(key);
-    SQObjectPtr *slot = tbl->GetRawSlot(k);
-    if(!slot || sq_type(*slot) != OT_INSTANCE) return 0;
-    tbl->Remove(k);
-    return 1;
+    if(!vm || !vm->ci || ctx.active_logs || vm->_debughook || vm->_sharedstate != root->_sharedstate ||
+       sq_type(vm->ci->_closure) != OT_CLOSURE || _closure(vm->ci->_closure) != closure ||
+       vm->_stackbase < 0 || stack != vm->_stack._vals + vm->_stackbase ||
+       vm->_top - vm->_stackbase != root->_stacksize ||
+       (vm->_openouters && vm->_openouters->_valptr >= stack))
+        return false;
+    return true;
 }
 
 struct GraphLoop {
@@ -1344,6 +1324,23 @@ struct GraphLoop {
         return true;
     }
 
+    // Promote fields only when every instance access is to one live-in
+    // object. A field holding a second instance (even of the same class)
+    // or an array could introduce aliases. An observable exit would need
+    // to flush the current values at that precise point.
+    std::map<int, int> floatFieldRegisters(int next, int limit) const {
+        std::map<int, int> fields;
+        if(rootSources.size() != 1 || usesArrays || hasSideExit || hasPtrWrites ||
+           hasTableOps || hasAlloc || schemas.size() != 1) return fields;
+        for(const auto &f : schemas.begin()->second.fields) {
+            const auto &info = f.second;
+            if(info.read && !info.type.numeric()) return {};
+            if(info.type.kind == GT_FLOAT && info.read && info.written && next < limit)
+                fields.emplace(f.first, next++);
+        }
+        return fields;
+    }
+
     bool lower();
 
     bool build(SQObjectPtr *stack, SQClosure *rootCl, const SQBytecodeAnalysis &analysis) {
@@ -1726,6 +1723,10 @@ struct GraphLoop {
     }
 };
 
+#if SQJIT_HAS_X64_NATIVE
 #include "sqjit_backend_x64_graph_emit.inc"
+#else
+#include "sqjit_backend_aarch64_graph_emit.inc"
+#endif
 
 } // namespace

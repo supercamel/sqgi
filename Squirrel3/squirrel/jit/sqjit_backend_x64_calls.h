@@ -19,6 +19,8 @@ public:
     static SQInteger LeafScratchSlots(SQFunctionProto *proto, SQObjectPtr *entry, const SQBytecodeAnalysis &analysis,
         SQInteger first, SQInteger last, SQInteger &closure_parameter, SQClosure *caller = nullptr);
     bool HoistGuards(const SQBytecodeAnalysis &analysis, SQInteger first, SQInteger last, SQClosure *caller = nullptr);
+    bool HasMath() const { return !_hoisted_math.empty(); }
+    void SetPrivateSlots(const SQSlotSet &slots) { _private_slots = slots; }
     void Begin(const SQInstruction &inst);
     void RequireStableHeap() { _stable_heap = true; }
     bool Prepare(const SQInstruction &inst, SQInteger first, SQInteger last);
@@ -33,6 +35,12 @@ private:
         bool string_length;
         SQInteger receiver;
     };
+    enum MathAction { Ordinary, Fold, Pair, Reuse };
+    struct MathPlan { const SQNativeMathSpec *spec; MathAction action; };
+    std::vector<MathPlan> _math;
+    SQSlotSet _private_slots;
+    bool PlanMath(SQInteger first, SQInteger last);
+    bool EmitMath(const SQInstruction &i, const SQNativeMathSpec &spec);
     struct HoistedMath { SQInteger literal; const SQNativeMathSpec *spec; };
     std::vector<HoistedMath> _hoisted_math;
     struct HoistedLeaf { SQInteger literal; SQWeakRef *prototype; };

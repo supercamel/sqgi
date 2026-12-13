@@ -145,7 +145,9 @@ struct CountedLoopHub {
             if(!analysis.Build(root->_instructions, root->_ninstructions, root->_stacksize)) return nullptr;
             Variant v;
             if(!buildVariant(stack, closure, analysis, v, true, ctx)) return nullptr;
+#if SQJIT_HAS_X64_NATIVE
             if(ownerCode && v.preferLoopEntry()) ownerCode->prefer_loop_entry = true;
+#endif
             variants.push_back(std::move(v));
             return &variants.back();
         } catch(const std::bad_alloc &) {
@@ -157,11 +159,7 @@ struct CountedLoopHub {
         if(!stack || !next || !closure || closure->_function != hub->root) return SQ_JIT_NATIVE_GUARD_FAILED;
         auto &ctx = sqjit_context(hub->root->_sharedstate);
         auto *vm = ctx.active_vm;
-        if(!vm || !vm->ci || ctx.active_logs || vm->_debughook || vm->_sharedstate != hub->root->_sharedstate ||
-           sq_type(vm->ci->_closure) != OT_CLOSURE || _closure(vm->ci->_closure) != closure ||
-           vm->_stackbase < 0 || stack != vm->_stack._vals + vm->_stackbase ||
-           vm->_top - vm->_stackbase != hub->root->_stacksize ||
-           (vm->_openouters && vm->_openouters->_valptr >= stack))
+        if(!graph_frame_matches(hub->root, closure, stack, ctx, vm))
             return SQ_JIT_NATIVE_GUARD_FAILED;
         Variant *v = hub->select(stack, closure, ctx);
         if(!v) return SQ_JIT_NATIVE_GUARD_FAILED;
@@ -201,18 +199,30 @@ bool compile_counted_loop(SQFunctionProto *p, SQObjectPtr *stack, SQClosure *clo
         CountedLoopHub::Variant first;
         if(!hub->buildVariant(stack, closure, analysis, first, false, ctx)) return false;
         hub->callbackSlots = first.callbackSlots();
+#if SQJIT_HAS_X64_NATIVE
         bool prefer = first.preferLoopEntry();
+#endif
         hub->variants.push_back(std::move(first));
         // Append the hub as argument four, then tail-call the checked entry.
+#if SQJIT_HAS_X64_NATIVE
         unsigned char stub[] = {SQJIT_ABI_WIN64 ? 0x49 : 0x48, 0xb9, 0, 0, 0, 0, 0, 0, 0, 0,
                                 0x48, 0xb8, 0, 0, 0, 0, 0, 0, 0, 0, 0xff, 0xe0};
         uintptr_t ptr = (uintptr_t)hub.get(), fn = (uintptr_t)CountedLoopHub::run;
         memcpy(stub + 2, &ptr, 8);
         memcpy(stub + 12, &fn, 8);
         if(!hub->entry.Install(stub, sizeof(stub))) return false;
+#else
+        SQJitA64Buffer stub = {};
+        if(!sqjit_a64_emit_mov_imm_x(&stub, 3, (SQInteger)(intptr_t)hub.get()) ||
+           !sqjit_a64_emit_mov_imm_x(&stub, 16, (SQInteger)(intptr_t)CountedLoopHub::run) ||
+           !sqjit_a64_emit_u32(&stub, 0xd61f0200u) || // br x16
+           !hub->entry.Install(stub.bytes, stub.size)) return false;
+#endif
         void *entry = hub->entry.Entry();
         code.SetExternal(entry, hub.release(), [](void *x) { delete static_cast<CountedLoopHub *>(x); });
+#if SQJIT_HAS_X64_NATIVE
         code.prefer_loop_entry = prefer;
+#endif
         return true;
     } catch(const std::bad_alloc &) {
         return false;

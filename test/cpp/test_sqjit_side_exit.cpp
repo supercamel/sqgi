@@ -1744,8 +1744,8 @@ static int generated_length_intrinsics()
         "wrong length callee exits before executing CALL effects");
     _table(v->_sharedstate->_string_default_delegate)->Set(key,original_method);
 
-    // String lookup dereferences weak values; array's cached len key follows
-    // the VM's distinct shared-state shortcut even if its delegate slot changes.
+    // String lookup dereferences weak values. Array delegate mutation also
+    // refreshes the VM's shared length closure.
     CHECK(warm_prepared(receivers[0]),"reset before weak method lookup");
     SQObjectPtr weak_method=_nativeclosure(original_method)->GetWeakRef(OT_NATIVECLOSURE);
     _table(v->_sharedstate->_string_default_delegate)->Set(key,weak_method);
@@ -1767,10 +1767,21 @@ static int generated_length_intrinsics()
     _table(v->_sharedstate->_string_default_delegate)->Set(key,original_method);
     SQObjectPtr array_method=*_table(v->_sharedstate->_array_default_delegate)->GetRawSlot(key);
     _table(v->_sharedstate->_array_default_delegate)->Set(key,SQObjectPtr(SQInteger(7)));
-    sqjit_observe_proto(pp,before);CHECK(warm_prepared(receivers[1]),"array cached length follows the VM's shared closure");
+    const SQChar *changed_array = _SC("length_record.count=0; local caught=false; "
+        "try { length_prepare(0,length_record,[1,2,3],0); } catch(e) { caught=true; } "
+        "if(!caught || length_record.count!=1) throw \"array length replacement\";");
+    ctx.enabled=false;
+    CHECK(run(v,changed_array),"interpreter observes a non-callable array length replacement");
+    ctx.enabled=true;
+    sqjit_observe_proto(pp,before);
+    CHECK(run(v,changed_array) && sqjit_observe_proto(pp,after) &&
+        after.frame.side_exits==before.frame.side_exits+1,
+        "native array length replacement resumes the call after one committed prefix");
+    _table(v->_sharedstate->_array_default_delegate)->Set(key,array_method);
+    sqjit_observe_proto(pp,before);
+    CHECK(warm_prepared(receivers[1]),"restored array length follows the VM's shared closure");
     CHECK(sqjit_observe_proto(pp,after) && after.frame.successes==before.frame.successes+1,
         "array-special method publication completes natively");
-    _table(v->_sharedstate->_array_default_delegate)->Set(key,array_method);
 
     CHECK(run(v,_SC(
         "function length_discard(r,s) { r.count=r.count+1; s.len(); return r.count; }\n"

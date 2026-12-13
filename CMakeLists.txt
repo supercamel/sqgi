@@ -1206,6 +1206,11 @@ if(Python3_Interpreter_FOUND)
                 COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/test/test_jit_method_traces.py
                     ${CMAKE_CROSSCOMPILING_EMULATOR} $<TARGET_FILE:sqgi-bin>)
             set_tests_properties(sqgi_test_jit_method_traces PROPERTIES LABELS "jit" TIMEOUT 120)
+        elseif(SQGI_JIT_BACKEND STREQUAL "aarch64")
+            add_test(NAME sqgi_test_jit_aarch64_floats
+                COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/test/test_jit_method_traces.py
+                    --aarch64-floats ${CMAKE_CROSSCOMPILING_EMULATOR} $<TARGET_FILE:sqgi-bin>)
+            set_tests_properties(sqgi_test_jit_aarch64_floats PROPERTIES LABELS "jit" TIMEOUT 120)
         elseif(SQGI_JIT_BACKEND STREQUAL "llvm")
             add_test(NAME sqgi_test_jit_llvm_graphs
                 COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/test/test_jit_method_traces.py
@@ -1410,7 +1415,7 @@ if(SQ_ENABLE_JIT)
     target_compile_definitions(sqgi_test_cpp_sqjit_x64_win64_emit PRIVATE SQJIT_ABI_WIN64=1)
     add_test(NAME sqgi_test_cpp_sqjit_x64_win64_emit COMMAND sqgi_test_cpp_sqjit_x64_win64_emit)
     set_tests_properties(sqgi_test_cpp_sqjit_x64_win64_emit PROPERTIES LABELS "jit")
-    if(SQGI_JIT_BACKEND STREQUAL "x64")
+    if(SQGI_JIT_BACKEND MATCHES "^(x64|aarch64)$")
         add_sqgi_c_test(sqgi_test_cpp_sqjit_record_loop test/cpp/test_sqjit_record_loop.cpp)
         set_tests_properties(sqgi_test_cpp_sqjit_record_loop PROPERTIES LABELS "jit")
     endif()

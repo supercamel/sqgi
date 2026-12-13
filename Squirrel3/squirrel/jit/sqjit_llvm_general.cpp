@@ -30,6 +30,7 @@
 #include "sqjit_intrinsics.h"
 #include "sqjit_llvm_general.h"
 #include "sqjit_llvm_compare.h"
+#include "sqjit_llvm_float.h"
 #include "sqjit_ir.h"
 #include "llvm_jit.h"
 
@@ -6467,6 +6468,7 @@ static bool compile_general_impl(SQFunctionProto *p, SQObjectPtr *entry_stack, S
     }
     if(err) LLVMDisposeMessage(err);
 
+    if(em.global_uses_float) checked(sqjit_llvm_fold_float_chains(ir.module));
     checked(artifact->shared_jit->run_o1_passes(ir.module));
     auto tsm = ir.take_module();
 

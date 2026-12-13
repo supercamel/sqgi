@@ -33,6 +33,8 @@ class BenchmarkKernels(unittest.TestCase):
         pools = self.selection('pools')
         keys = self.selection('keys')
         cycles = self.selection('cycles')
+        ranges = self.selection('ranges')
+        scalar = self.selection('scalar')
         self.assertEqual(len(classic), 92)
         self.assertEqual(list(classic), list(core) + list(extended))
         self.assertEqual(len(all_cases), len(CASES))
@@ -43,7 +45,10 @@ class BenchmarkKernels(unittest.TestCase):
         self.assertEqual(list(self.selection('graphs110')), list(self.selection('trees108')) + list(graphs))
         self.assertEqual(list(self.selection('pools112')), list(self.selection('graphs110')) + list(pools))
         self.assertEqual(list(self.selection('keys114')), list(self.selection('pools112')) + list(keys))
-        self.assertEqual(list(all_cases), list(self.selection('keys114')) + list(cycles))
+        self.assertEqual(list(self.selection('cycles116')), list(self.selection('keys114')) + list(cycles))
+        self.assertEqual(list(self.selection('ranges118')), list(self.selection('cycles116')) + list(ranges))
+        self.assertEqual(list(self.selection('scalar120')), list(self.selection('ranges118')) + list(scalar))
+        self.assertEqual(list(all_cases), list(self.selection('scalar120')) + list(self.selection('updates')))
         methods = [c['trace_method'] for c in steps.values() if c['trace_method'] is not None]
         self.assertEqual(len(set(methods)), len(methods))
         self.assertEqual(list(self.selection('steps', 'brush_history')), ['brush_history'])
@@ -91,6 +96,15 @@ class BenchmarkKernels(unittest.TestCase):
     def test_cycles(self):
         self.compare('cycles')
 
+    def test_ranges(self):
+        self.compare('ranges')
+
+    def test_scalar(self):
+        self.compare('scalar')
+
+    def test_updates(self):
+        self.compare('updates')
+
     def compare(self, group):
         if not SQGI:
             self.skipTest('run through CTest or set SQGI_BIN to exercise the VM')
@@ -114,7 +128,8 @@ class BenchmarkKernels(unittest.TestCase):
         reference = parse(output, len(cases), floats)
         self.assertEqual(list(reference), list(cases))
         modes = [('0', '0'), ('1', '0')]
-        if os.environ.get('SQGI_TEST_JIT_BACKEND') == 'x64':
+        backend = os.environ.get('SQGI_TEST_JIT_BACKEND')
+        if backend == 'x64' or (backend == 'aarch64' and group in ('scalar', 'ranges', 'updates')):
             modes.append(('1', '1'))
         for jit, trace in modes:
             env = dict(os.environ, SQGI_JIT=jit, SQGI_JIT_THRESHOLD='1000', SQGI_JIT_TRACE=trace)
@@ -125,17 +140,19 @@ class BenchmarkKernels(unittest.TestCase):
             self.assertEqual(list(rows), list(cases))
             for name, row in rows.items():
                 with self.subTest(jit=jit, trace=trace, kernel=name):
-                    if trace == '1' and (group in ('records', 'indexed', 'trees', 'graphs', 'pools') or
+                    if trace == '1' and (group in ('records', 'indexed', 'trees', 'graphs', 'pools', 'ranges', 'updates') or
                                          (group == 'persistent' and name != 'persist_scene_graph')):
                         if group == 'persistent':
                             loop = 'run_persist_float_loop' if name in floats else 'run_persist_int_loop'
                         else:
                             loop = cases[name]['native_loop']
-                        graph = group in ('graphs', 'pools') or name in (
-                            'persist_bst_ops', 'persist_lru_cache', 'persist_ecs_particles')
+                        graph = group in ('graphs', 'pools', 'ranges') or name in (
+                            'persist_bst_ops', 'persist_lru_cache', 'persist_ecs_particles', 'pressure_control')
                         compiler = 'graph' if graph else 'record'
                         self.assertIn(f'{compiler} loop {loop} ', output)
                         self.assertIn(f"executed native loop in proto '{loop}'", output)
+                        if group == 'updates':
+                            self.assertNotIn(f"backing off native loop in proto '{loop}'", output)
                         if group == 'persistent':
                             self.assertIn(f'executed {compiler} callback {name}_step', output)
                     if trace == '1' and name in ('persist_ecs_particles', 'persist_scene_graph'):
@@ -144,6 +161,9 @@ class BenchmarkKernels(unittest.TestCase):
                     if trace == '1' and (group == 'keys' or name == 'word_freq_index'):
                         # A compiled scan alone still leaves table operations in the VM.
                         self.assertIn(f"executed native proto '{name}_kernel'", output)
+                    if trace == '1' and group == 'scalar':
+                        self.assertIn(f"executed native loop in proto '{name}_kernel'", output)
+                        self.assertNotIn(f"backing off native loop in proto '{name}_kernel'", output)
                     if trace == '1' and group == 'cycles':
                         loop = cases[name]['native_loop']
                         self.assertIn(f"executed native loop in proto '{loop}'", output)

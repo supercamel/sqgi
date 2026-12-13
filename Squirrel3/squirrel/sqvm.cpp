@@ -19,7 +19,7 @@
 #ifdef SQ_ENABLE_JIT
 #include "jit/sqjit.h"
 #include "jit/sqjit_feedback.h"
-#if SQJIT_HAS_X64_NATIVE
+#if SQJIT_HAS_X64_NATIVE || SQJIT_HAS_EXTERNAL_NATIVE
 // The handwritten compiler specializes from the live frame at compilation.
 #define SQ_JIT_FB_CUR() static_cast<SQJitFeedback *>(nullptr)
 #else
@@ -898,7 +898,7 @@ bool SQVM::Execute(SQObjectPtr &closure, SQInteger nargs, SQInteger stackbase,SQ
     CallInfo *prevci = ci;
 #ifdef SQ_ENABLE_JIT
     const bool jit_enabled = sqjit_runtime_enabled(this);
-#if SQJIT_HAS_X64_NATIVE
+#if SQJIT_HAS_X64_NATIVE || SQJIT_HAS_EXTERNAL_NATIVE
     const bool force_osr = jit_enabled && sqjit_hot_threshold(this) <= 1;
 #endif
 #endif
@@ -1583,7 +1583,11 @@ exception_restore:
                     SQJitProto *jit = jitfunc->_jit;
                     bool jit_error = false;
                     if((!jit || jit->MayEnterLoop(jit_ip)) &&
-#if SQJIT_HAS_X64_NATIVE
+#if SQJIT_HAS_EXTERNAL_NATIVE
+                        (!jit || force_osr || !SQJitProto::HasHeader(jit->_streaming_store_headers, jit_ip) ||
+                            !SQJitProto::LongStoreRange(STK(arg2), STK(arg0))) &&
+#endif
+#if SQJIT_HAS_X64_NATIVE || SQJIT_HAS_EXTERNAL_NATIVE
                         (!jit || force_osr || !SQJitProto::HasHeader(jit->_short_counted_headers, jit_ip) ||
                             !SQJitProto::ShortIntegerRange(STK(arg2), STK(arg0))) &&
 #endif

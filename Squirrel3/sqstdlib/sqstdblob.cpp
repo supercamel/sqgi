@@ -189,7 +189,10 @@ static SQInteger _g_blob_casti2f(HSQUIRRELVM v)
 {
     SQInteger i;
     sq_getinteger(v,2,&i);
-    sq_pushfloat(v,*((const SQFloat *)&i));
+    static_assert(sizeof(SQFloat) == sizeof(SQInteger), "bit casts require equal widths");
+    SQFloat value;
+    memcpy(&value, &i, sizeof(value));
+    sq_pushfloat(v, value);
     return 1;
 }
 
@@ -197,7 +200,9 @@ static SQInteger _g_blob_castf2i(HSQUIRRELVM v)
 {
     SQFloat f;
     sq_getfloat(v,2,&f);
-    sq_pushinteger(v,*((const SQInteger *)&f));
+    SQInteger bits;
+    memcpy(&bits, &f, sizeof(bits));
+    sq_pushinteger(v, bits);
     return 1;
 }
 

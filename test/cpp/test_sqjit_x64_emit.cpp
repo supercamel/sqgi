@@ -158,6 +158,7 @@ int main()
     buf = {};
     CHECK(sqjit_native_emit_convert_rax_float(&buf), "integer-to-float conversion emits");
     const unsigned char convert[] = {
+        0x66, 0x0f, 0x57, 0xc0,
         sizeof(SQFloat) == 4 ? (unsigned char)0xf3 : (unsigned char)0xf2,
 #ifdef _SQ64
         0x48,
@@ -165,6 +166,55 @@ int main()
         0x0f, 0x2a, 0xc0};
     CHECK(buf.size == sizeof(convert) && !memcmp(buf.Bytes(), convert, sizeof(convert)),
         "native signed integer conversion encoding");
+
+    buf = {};
+    buf.cache_floats = buf.pool_floats = true;
+    CHECK(buf.FinishFloatPool() && buf.size == 0, "no pool for a region without floating literals");
+    const SQUnsignedInteger payloads[] = {0x8000000000000000ULL, 0x7ff80000000000a1ULL,
+        0x7ff80000000000a2ULL, 0x7ff80000000000a1ULL};
+    for(auto bits : payloads) {
+        SQFloat value;
+        memcpy(&value, &bits, sizeof(value));
+        CHECK(sqjit_native_emit_mov_local_float_const(&buf, 2, value), "emit RIP-relative literal");
+    }
+    CHECK(sqjit_native_emit_mov_local_float_const(&buf, 2, 0.0) &&
+        buf.size == 36 && buf.float_uses.size() == 4, "only positive zero may use XOR");
+    CHECK(sqjit_native_emit_u8(&buf, 0xc3) && buf.FinishFloatPool() &&
+        buf.size == 64 && buf.float_uses.empty(), "pool is aligned, deduplicated and after RET");
+    for(int i=0; i<4; ++i) {
+        SQInt32 offset;
+        memcpy(&offset, buf.Bytes() + i*8 + 4, sizeof(offset));
+        SQInteger address = (i+1)*8 + offset;
+        CHECK(address >= 40 && address <= 56 && !(address % 8) &&
+            !memcmp(buf.Bytes() + address, &payloads[i], sizeof(SQFloat)),
+            "RIP-relative load preserves signed zero and NaN payload bits");
+    }
+    buf = {};
+    buf.cache_floats = buf.pool_floats = true;
+    CHECK(sqjit_native_emit_mov_local_float_const(&buf, 2, 2.5) &&
+        buf.Reserve(SQJitNativeCodeBuffer::MAX_CAPACITY - buf.size), "stage a full region");
+    buf.size = SQJitNativeCodeBuffer::MAX_CAPACITY;
+    CHECK(!buf.FinishFloatPool(), "a pool that does not fit rejects the region");
+
+    for(auto kind : {SQ_NATIVE_MATH_SQRT, SQ_NATIVE_MATH_FABS, SQ_NATIVE_MATH_FLOOR,
+                     SQ_NATIVE_MATH_CEIL, SQ_NATIVE_MATH_SIN}) {
+        const SQNativeMathSpec spec = {kind, nullptr, 1, nullptr, nullptr};
+        buf = {};
+        // A null evaluator can only succeed for an inline operation.
+        const bool emitted = sqjit_native_emit_scalar_math(buf, spec);
+        CHECK(emitted == sqjit_native_math_is_inline(kind), "inline math agrees with the spill policy");
+        if(kind == SQ_NATIVE_MATH_SQRT) {
+            const unsigned char root[] = {0xf2,0x0f,0x51,0xc0};
+            CHECK(buf.size == sizeof(root) && !memcmp(buf.Bytes(),root,sizeof(root)), "scalar square root");
+        } else if(kind == SQ_NATIVE_MATH_FABS) {
+            const unsigned char abs[] = {0x66,0x0f,0x73,0xf0,1,0x66,0x0f,0x73,0xd0,1};
+            CHECK(buf.size == sizeof(abs) && !memcmp(buf.Bytes(),abs,sizeof(abs)), "clear only the sign bit");
+        } else if(emitted) {
+            const unsigned char round[] = {0x66,0x0f,0x3a,0x0b,0xc0,
+                (unsigned char)(kind == SQ_NATIVE_MATH_FLOOR ? 0x09 : 0x0a)};
+            CHECK(buf.size == sizeof(round) && !memcmp(buf.Bytes(),round,sizeof(round)), "SSE4.1 rounding direction");
+        }
+    }
     buf = {};
     CHECK(sqjit_native_emit_mov_xmm1_local_float(&buf, 1), "second floating argument emits");
     const unsigned char fp_arg[] = {sizeof(SQFloat) == 4 ? (unsigned char)0xf3 : (unsigned char)0xf2,

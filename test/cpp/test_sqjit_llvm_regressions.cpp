@@ -126,6 +126,11 @@ static bool numeric(SQVM *v, SQJitGeneralTier tier)
             m.writes = x > 0 ? 1 : 0
             return m.writes + (x <= 0 ? 2 : 0)
         }
+        // The field store forces the general compiler. Capture the first
+        // result below the compilation threshold as a host-specific oracle.
+        function constant_nan(m) { m.writes = 15; local z = 0.0; return z / z }
+        cold_nan <- constant_nan(m)
+        hot_nan <- null
         function divide(m, x, y) { m.writes = 1 + m.writes; return x / y }
         function smaller(m, x, y) { m.writes = 11; return m.low(x, y) }
         function larger(m, x, y) { m.writes = 12; return m.high(x, y) }
@@ -134,6 +139,7 @@ static bool numeric(SQVM *v, SQJitGeneralTier tier)
         function remainder(m, x, y) { m.writes = 1 + m.writes; return x % y }
         for(local i=0; i<20; i++) {
             local x = (i % 2) ? 2.0 : 0.0
+            hot_nan = constant_nan(m)
             order_flags(m, x, 1.0); mixed_flags(m, x)
             smaller(m, x, 1.0); larger(m, x, 1.0)
             bounded(m, x, -1.0, 1.0); inverted(m)
@@ -143,8 +149,12 @@ static bool numeric(SQVM *v, SQJitGeneralTier tier)
     bool ok = true;
     for(auto name : {_SC("branch"), _SC("computed"), _SC("logic"), _SC("divide"), _SC("remainder"),
                      _SC("order_flags"), _SC("mixed_flags"), _SC("smaller"), _SC("larger"),
-                     _SC("bounded"), _SC("inverted")})
+                     _SC("bounded"), _SC("inverted"), _SC("constant_nan")})
         ok &= ran_tier(v, name, tier);
+    auto cold = lookup(v, _SC("cold_nan")), hot = lookup(v, _SC("hot_nan"));
+    ok &= check(sq_type(cold) == OT_FLOAT && sq_type(hot) == OT_FLOAT &&
+                _float(cold) != _float(cold) && _rawval(cold) == _rawval(hot),
+                "constant division preserves the interpreter's NaN bits");
     if(!ok) return false;
     auto *div_stats = sqjit_diag_get_proto(proto(v, _SC("divide")));
     auto *rem_stats = sqjit_diag_get_proto(proto(v, _SC("remainder")));

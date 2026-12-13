@@ -11,6 +11,22 @@ METHODS = 64
 PASSES = 40
 
 
+def field_spills():
+    # Hold more doubles live than either architecture can keep in registers.
+    # Negation and complement mix integer scratch with the spilled doubles.
+    lines = ["class Accumulator { delta = 0.125", "function update(i) {"]
+    for index in range(32):
+        lines.append(f"local x{index} = this.delta + {index}.5")
+    lines.extend(["local sum = " + "+".join(f"x{(i * 13) % 32}" for i in range(32)),
+                  "this.delta = ((~(-i)) & 15) * 0.0625", "return sum", "}", "}",
+                  "function accumulate(a, n) { local total = 0.0",
+                  "for (local i = 0; i < n; ++i) total += a.update(i)",
+                  "return total", "}", "local a = Accumulator()",
+                  "foreach (n in [85, 167, 256]) { local sum = accumulate(a, n)",
+                  'printf("VALUE %d %d\\n", castf2i(sum), castf2i(a.delta))', "}"])
+    return "\n".join(lines)
+
+
 def generate():
     # Using every local in the final sum keeps values live across math calls.
     # Repeated operands exercise both register reuse and spills.
@@ -40,7 +56,8 @@ def generate():
     return "\n".join(lines)
 
 
-def run(command, source, enabled, trace, methods, rows, loops=(), graphs=(), callbacks=(), *, threshold=1, ir=1):
+def run(command, source, enabled, trace, methods, rows, loops=(), graphs=(), callbacks=(), *,
+        threshold=1, ir=1, native=(), native_loops=()):
     env = {k: v for k, v in os.environ.items() if not k.startswith("SQGI_JIT")}
     env.update(SQGI_JIT=str(enabled), SQGI_JIT_TRACE=str(trace), SQGI_JIT_THRESHOLD=str(threshold),
                SQGI_JIT_IR=str(ir))
@@ -49,6 +66,10 @@ def run(command, source, enabled, trace, methods, rows, loops=(), graphs=(), cal
     output = proc.stdout + proc.stderr
     assert proc.returncode == 0 and "AN ERROR HAS OCCURRED" not in output, output[-2000:]
     if trace:
+        for name in native:
+            assert f"executed native proto '{name}'" in output, name
+        for name in native_loops:
+            assert f"executed native loop in proto '{name}'" in output, name
         for method in methods:
             assert f"trace built {method}/" in output, method
             assert f"executed native proto '{method}' by direct call" in output, method
@@ -63,27 +84,47 @@ def run(command, source, enabled, trace, methods, rows, loops=(), graphs=(), cal
     return values
 
 
-def compare(command, source, methods, rows, loops=(), graphs=(), callbacks=()):
+def compare(command, source, methods, rows, loops=(), graphs=(), callbacks=(), **options):
     reference = run(command, source, 0, 0, methods, rows, loops, graphs, callbacks)
     for trace in (0, 1):
-        observed = run(command, source, 1, trace, methods, rows, loops, graphs, callbacks)
+        observed = run(command, source, 1, trace, methods, rows, loops, graphs, callbacks, **options)
         for expected, actual in zip(reference, observed):
             assert actual == expected, (expected, actual)
 
 
 def main(command):
+    fixtures = Path(__file__).resolve().parent / "cpp"
+    invalid = ["invalid_div", "invalid_sub", "invalid_mul", "invalid_add", "invalid_mix"]
+    order = fixtures / "float_loop_order.nut"
+    updates = fixtures / "method_updates.nut"
+    if command[0] != "--llvm-graphs":
+        runner = command[1:] if command[0] == "--aarch64-floats" else command
+        compare(runner, updates, [], 32, loops=["alternate_signs"],
+                graphs=["advance_channels", "apply_steps"])
+        with tempfile.TemporaryDirectory() as folder:
+            source = Path(folder) / "spills.nut"
+            source.write_text(field_spills(), encoding="utf-8")
+            compare(runner, source, [], 3, graphs=["accumulate"])
+    if command[0] == "--aarch64-floats":
+        compare(command[1:], fixtures / "graph_floats.nut", [], 91, native=["update"],
+                graphs=["probe_pairs", "sum_samples", "sum_windows", "run_selections"])
+        compare(command[1:], order, [], 81, native=invalid, native_loops=["select_pair", "count_steps"])
+        return
     if command[0] == "--llvm-graphs":
+        for ir in (0, 1):
+            compare(command[1:], order, [], 81, native=invalid, ir=ir)
         # Compiling the caller before the constructor has full feedback can
         # force a side exit in the middle of an inlined constructor.
         for fixture, rows in (("graph_loops", 16), ("graph_bindings", 12), ("graph_values", 8),
-                              ("graph_floats", 27)):
-            source = Path(__file__).resolve().parent / "cpp" / f"{fixture}.nut"
+                              ("graph_floats", 91), ("method_updates", 32)):
+            source = fixtures / f"{fixture}.nut"
             expected = run(command[1:], source, 0, 0, (), rows)
             for ir in (0, 1):
                 for threshold in (1, 2, 16, 1000, 4096):
                     actual = run(command[1:], source, 1, 0, (), rows, threshold=threshold, ir=ir)
                     assert actual == expected, (fixture, ir, threshold, expected, actual)
         return
+    compare(command, order, [], 81, native=invalid + ["choose_gt", "choose_le"], native_loops=["count_steps"])
     with tempfile.TemporaryDirectory() as folder:
         source = Path(folder) / "mixed.nut"
         source.write_text(generate(), encoding="utf-8")
@@ -112,7 +153,7 @@ def main(command):
         compare(command, source, [], 8,
                 graphs=["sum_mix", "sum_index", "sum_watched", "combine", "visit_both"], callbacks=["adjust"])
         source.write_text((Path(__file__).parent / "cpp" / "graph_floats.nut").read_text(), encoding="utf-8")
-        compare(command, source, [], 27, graphs=["probe_pairs", "sum_samples", "sum_windows"])
+        compare(command, source, [], 91, graphs=["probe_pairs", "sum_samples", "sum_windows", "run_selections"])
         # Exercise the AST method outside the higher-order loop. In the
         # persistent runner the loop can now inline the whole callback.
         bench = Path(__file__).resolve().parents[1] / "benchmarks"

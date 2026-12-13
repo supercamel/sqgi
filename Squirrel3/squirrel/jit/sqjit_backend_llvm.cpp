@@ -22,6 +22,7 @@
 #include "sqjit_llvm_objects.h"
 #include "sqjit_llvm_general.h"
 #include "sqjit_llvm_compare.h"
+#include "sqjit_llvm_float.h"
 #include "sqjit_backend.h"
 #include "sqjit_leaf.h"
 #include "sqjit_context.h"
@@ -942,6 +943,7 @@ bool lower(SQFunctionProto *p, SQObjectPtr *stack, SQClosure *closure, SQJitNati
         return attempt.Reject(-1, SQ_JIT_REJECT_RESOURCE, "LLVM IR verification failed");
     }
     LLVMDisposeMessage(error);
+    if(floating) checked(sqjit_llvm_fold_float_chains(ir.module));
     checked(artifact->shared_jit->run_o2_passes(ir.module));
     auto module = LLVMOrcCreateNewThreadSafeModule(ir.module, ir.thread); ir.module = nullptr;
     LLVMOrcExecutorAddress code = 0;

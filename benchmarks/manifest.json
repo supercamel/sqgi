@@ -7,7 +7,10 @@
     "trees108": ["core", "extended", "steps", "records", "indexed", "trees"],
     "graphs110": ["core", "extended", "steps", "records", "indexed", "trees", "graphs"],
     "pools112": ["core", "extended", "steps", "records", "indexed", "trees", "graphs", "pools"],
-    "keys114": ["core", "extended", "steps", "records", "indexed", "trees", "graphs", "pools", "keys"]
+    "keys114": ["core", "extended", "steps", "records", "indexed", "trees", "graphs", "pools", "keys"],
+    "cycles116": ["core", "extended", "steps", "records", "indexed", "trees", "graphs", "pools", "keys", "cycles"],
+    "ranges118": ["core", "extended", "steps", "records", "indexed", "trees", "graphs", "pools", "keys", "cycles", "ranges"],
+    "scalar120": ["core", "extended", "steps", "records", "indexed", "trees", "graphs", "pools", "keys", "cycles", "ranges", "scalar"]
   },
   "cases": [
     {
@@ -998,6 +1001,64 @@
       "scale": 1,
       "check_n": 4099,
       "expected": 1163700,
+      "epsilon": 0,
+      "float": false
+    },
+    {
+      "name": "segment_bounds",
+      "group": "ranges",
+      "native_loop": "sum_spans",
+      "scale": 1,
+      "check_n": 4099,
+      "expected": 73335.28125,
+      "epsilon": 1e-09,
+      "float": true
+    },
+    {
+      "name": "taxicab_tracks",
+      "group": "ranges",
+      "native_loop": "track_distance",
+      "scale": 1,
+      "check_n": 4099,
+      "expected": 56115.375,
+      "epsilon": 1e-09,
+      "float": true
+    },
+    {
+      "name": "interval_bins",
+      "group": "scalar",
+      "scale": 1,
+      "check_n": 4099,
+      "expected": 33423.25,
+      "epsilon": 1e-09,
+      "float": true
+    },
+    {
+      "name": "rotor_mix",
+      "group": "scalar",
+      "scale": 1,
+      "check_n": 4099,
+      "expected": 3443.766795316536,
+      "epsilon": 1e-09,
+      "float": true
+    },
+    {
+      "name": "pressure_control",
+      "group": "updates",
+      "native_loop": "regulate",
+      "scale": 1,
+      "check_n": 4099,
+      "expected": -12106.0,
+      "epsilon": 1e-09,
+      "float": true
+    },
+    {
+      "name": "till_pairs",
+      "group": "updates",
+      "native_loop": "settle_tills",
+      "scale": 1,
+      "check_n": 4099,
+      "expected": 1424131,
       "epsilon": 0,
       "float": false
     }

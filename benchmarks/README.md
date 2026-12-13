@@ -1,12 +1,15 @@
 # SQGI Cross-Runtime Benchmarks
 
-The suite compares SQGI with Node.js, GJS, Python, and an optimized C++ baseline. The default run includes **116 kernels**. The original 76 keep their source, order, scales, and correctness checks.
+The suite compares SQGI with Node.js, GJS, Python, and an optimized C++ baseline. The default run includes **122 kernels**. The original 76 keep their source, order, scales, and correctness checks.
 
 ## Choosing a workload
 
 | Flag | Cases | When to use it |
 |---|---:|---|
-| `--kernel-set all` | 116 | Default for new comparisons |
+| `--kernel-set all` | 122 | Default for new comparisons |
+| `--kernel-set scalar120` | 120 | Repeat the comparison through the two scalar math workloads |
+| `--kernel-set ranges118` | 118 | Repeat the comparison through the two range and distance workloads |
+| `--kernel-set cycles116` | 116 | Repeat the comparison through the two periodic workloads |
 | `--kernel-set keys114` | 114 | Repeat the comparison through the two string table workloads |
 | `--kernel-set pools112` | 112 | Repeat the comparison through the two floating-point object workloads |
 | `--kernel-set graphs110` | 110 | Repeat the comparison through the two linked object loops |
@@ -25,6 +28,9 @@ The suite compares SQGI with Node.js, GJS, Python, and an optimized C++ baseline
 | `--kernel-set pools` | 2 | Update arrays of objects through methods that mix integer and floating-point values |
 | `--kernel-set keys` | 2 | Count and delete dynamically generated string keys |
 | `--kernel-set cycles` | 2 | Exercise changing periods and conditional floating-point returns |
+| `--kernel-set ranges` | 2 | Track running extrema and distances across changing object state |
+| `--kernel-set scalar` | 2 | Compute interval bounds and mix two channels with a varying phase |
+| `--kernel-set updates` | 2 | Update a floating-point field and transfer balances between indexed objects |
 
 All four Python comparison and warmup drivers accept this option for the kernel suite. Direct language runners use `--kernel-set=core` or `--kernel-set=extended`. Combine a set with `--case` to select one member in drivers that support single cases. An empty selection is an error.
 
@@ -37,6 +43,33 @@ python3 tools/run_sqgi_node_benchmarks.py --sqgi build-x64/sqgi \
 ```
 
 The warmed comparison drivers report each group separately in `summary`. They divide the median SQGI time per kernel by the reference median, then take an equal-weight geometric mean. For two SQGI builds the numerator is the candidate. Lower ratios are better. Wins count ratios below 1 and exclude ties. A group measured alone can differ from the same group in a full run because process history affects compilation and allocation. Compare like settings and check individual kernels as well as the mean.
+
+## Method updates
+
+| Case | What the checksum tests |
+|---|---|
+| `pressure_control` | A changing target selects one of two signed position increments. The sum of the errors after each update and the final position both contribute to the result. |
+| `till_pairs` | A transfer debits one object before crediting another. Some indices refer to the same object. The checksum includes both balances after each transfer and all final balances weighted by index. |
+
+The [benchmark regression](../test/test_benchmark_kernels.py) compares both cases against Python and checks which compiler ran each native loop on x86-64 and AArch64. A [separate fixture](../test/cpp/method_updates.nut) checks skipped writes, changing receivers, aliases and integer negation at the signed limit. See the [method update study](../docs/internals/x86-64-jit-study.md#method-updates) for timings.
+
+## Scalar math
+
+| Case | What the checksum tests |
+|---|---|
+| `interval_bins` | Compute a radius using the square root of a shifted absolute value. Count the unit bins between the rounded lower and upper endpoints. A separate weight on the lower endpoint detects shifts that preserve width. |
+| `rotor_mix` | Mix two changing channels with the cosine and sine of a shared phase. Unequal weights and opposite signs distinguish the two results. |
+
+The [regression driver](../test/test_benchmark_kernels.py) checks both cases against Python at 4,099 iterations. On x86-64 and AArch64 it also requires native loop execution without repeated guard failures. The [scalar math study](../docs/internals/x86-64-jit-study.md#scalar-math) compares the two cases and the existing math kernels.
+
+## Ranges and distances
+
+The [regression driver](../test/test_benchmark_kernels.py) compares both kernels against Python. On x86-64 it also checks that the JIT runs the loop and the nested method together.
+
+| Case | What the checksum tests |
+|---|---|
+| `segment_bounds` | Reset the minimum and maximum every eight samples, sum the span after each update and include the final bounds. |
+| `taxicab_tracks` | Interleave 16 tracks and accumulate the Manhattan distance from each track’s previous position. A weighted sum checks every final coordinate. |
 
 ## Periodic inputs and conditional returns
 
@@ -176,7 +209,9 @@ python3 tools/run_runtime_benchmarks.py \
   --output /tmp/sqgi-benchmarks.json
 ```
 
-Run a single benchmark case in any runtime using `--case=<name>`:
+Use `--sqgi-llvm build-llvm/sqgi` to include an LLVM build and `--sqgi-baseline build-old/sqgi` to compare an earlier build in the same rounds. Each runtime is checked against the interpreter before its sample is recorded.
+
+Use `--case=<name>` to run a single benchmark in any runtime.
 
 ```bash
 ./build/sqgi benchmarks/harnesses/sqgi_runner.nut --bench --iterations=20000 --warmups=5 --case=mandelbrot
@@ -196,6 +231,8 @@ python3 tools/run_jit_warmup.py \
   --iterations 24000 --threshold 1000 --runs 5 --passes 6 --cpu 2 \
   --output /tmp/sqgi-warmup.json
 ```
+
+For Linux AArch64, use `--aarch64 build-arm64/sqgi` in place of `--x64 build-x64/sqgi` and supply an LLVM build for the same machine. The [AArch64 study](../docs/internals/jit-audit-2026-12-11.md#aarch64-loop-entry-and-performance) records the device measurements and test coverage.
 
 The driver alternates fresh processes. Each pass calls every selected kernel once at full size. A separate interpreter process supplies the expected checksums, so the first timed invocation starts cold. Add `--case direct_call` to isolate one kernel.
 

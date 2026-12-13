@@ -22,6 +22,129 @@ static uint32_t word_at(const SQJitA64Buffer &buf, SQInteger index)
     return value;
 }
 
+#if defined(__aarch64__) && defined(__linux__)
+static void *executable_copy(const SQJitA64Buffer &code)
+{
+    void *mapping = mmap(NULL, sizeof(code.bytes), PROT_READ | PROT_WRITE,
+        MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    if(mapping == MAP_FAILED) return MAP_FAILED;
+    memcpy(mapping, code.bytes, (size_t)code.size);
+    __builtin___clear_cache((char *)mapping, (char *)mapping + code.size);
+    if(mprotect(mapping, sizeof(code.bytes), PROT_READ | PROT_EXEC) == 0) return mapping;
+    munmap(mapping, sizeof(code.bytes));
+    return MAP_FAILED;
+}
+#endif
+
+static int float_comparison_tests()
+{
+    int rc = 0;
+    SQJitA64Buffer buf = {};
+    unsigned cond = 0;
+    CHECK(!sqjit_a64_emit_float_compare(&buf, CMP_3W, &cond) && buf.size == 0,
+        "three-way comparison cannot use a single condition");
+    CHECK(!sqjit_a64_emit_float_compare(&buf, CMP_L, nullptr) && buf.size == 0,
+        "comparison requires a branch condition");
+    for(CmpOP op : {CMP_L, CMP_GE, CMP_LE, CMP_G}) {
+        buf.size = 0;
+        CHECK(sqjit_a64_emit_float_compare(&buf, op, &cond), "emit float comparison");
+        CHECK(word_at(buf, 0) == 0x1e612000u, "fcmp d0, d1");
+        if(op == CMP_L || op == CMP_GE) {
+            CHECK(buf.size == 4 && cond == (op == CMP_L ? SQ_JIT_A64_PL : SQ_JIT_A64_MI),
+                "ordered less and its complement use N");
+        } else {
+            CHECK(buf.size == 16 && cond == (op == CMP_LE ? SQ_JIT_A64_NE : SQ_JIT_A64_EQ),
+                "less or identical bits and its complement use Z");
+            CHECK(word_at(buf, 1) == 0x9e660009u && word_at(buf, 2) == 0x9e66002au &&
+                word_at(buf, 3) == 0xfa4a5124u, "compare raw bits unless ordered less");
+        }
+#if defined(__aarch64__) && defined(__linux__)
+        CHECK(sqjit_a64_emit_cset(&buf, 0, cond ^ 1u) && sqjit_a64_emit_u32(&buf, 0xd65f03c0u),
+            "return the true condition");
+        void *mapping = executable_copy(buf);
+        CHECK(mapping != MAP_FAILED, "map native float comparison");
+        if(mapping == MAP_FAILED) continue;
+        typedef SQInteger (*Compare)(SQFloat, SQFloat);
+        const uint64_t inputs[] = {
+            0xfff0000000000000ULL, 0xbff0000000000000ULL, 0x8000000000000000ULL, 0,
+            0x3ff0000000000000ULL, 0x7ff0000000000000ULL, 0x7ff8000000000000ULL, 0x7ff800000000abcdULL
+        };
+        static_assert(sizeof(SQFloat) == sizeof(uint64_t), "native double comparison");
+        for(uint64_t a : inputs) for(uint64_t b : inputs) {
+            SQFloat x, y;
+            memcpy(&x, &a, sizeof(x));
+            memcpy(&y, &b, sizeof(y));
+            const int order = a == b ? 0 : x < y ? -1 : 1;
+            const bool expected = op == CMP_L ? order < 0 : op == CMP_GE ? order >= 0 :
+                op == CMP_LE ? order <= 0 : order > 0;
+            CHECK(((Compare)mapping)(x, y) == expected, "native float comparison matches ObjCmp");
+        }
+        munmap(mapping, sizeof(buf.bytes));
+#endif
+    }
+    return rc;
+}
+
+static int bitwise_tests()
+{
+    int rc = 0;
+    SQJitA64Buffer buf = {};
+    const struct {
+        BitWiseOP op;
+        uint32_t reg, imm;
+        SQInteger value;
+    } cases[] = {
+        {BW_AND, 0x8a0a0129u, 0x92401d29u, 255},
+        {BW_OR, 0xaa0a0129u, 0xb2401129u, 31},
+        {BW_XOR, 0xca0a0129u, 0xd2400d29u, 15},
+        {BW_SHIFTL, 0x9aca2129u, 0xd37df129u, 67},
+        {BW_SHIFTR, 0x9aca2929u, 0x9343fd29u, -61},
+        {BW_USHIFTR, 0x9aca2529u, 0xd343fd29u, 3}
+    };
+    for(const auto &c : cases) {
+        buf.size = 0;
+        CHECK(sqjit_a64_emit_bitwise(&buf, c.op) && sqjit_a64_emit_bitwise(&buf, c.op, &c.value) &&
+            buf.size == 8 && word_at(buf, 0) == c.reg && word_at(buf, 1) == c.imm,
+            "register and immediate bitwise encodings");
+    }
+    buf.size = 0;
+    const SQInteger multiple = -64;
+    CHECK(sqjit_a64_emit_bitwise(&buf, BW_SHIFTL, &multiple) && buf.size == 0,
+        "identity shifts emit no instruction");
+    CHECK(!sqjit_a64_emit_bitwise(&buf, 1) && !sqjit_a64_emit_bitwise(&buf, 1, &multiple) &&
+        !sqjit_a64_emit_bitwise_reg(&buf, BW_XOR, 32, 0, 1) && buf.size == 0,
+        "reject unknown operations and invalid registers");
+    buf.size = sizeof(buf.bytes);
+    CHECK(!sqjit_a64_emit_bitwise(&buf, BW_XOR, &multiple) && !sqjit_a64_emit_bitwise(&buf, BW_SHIFTL),
+        "full buffer rejects additional bitwise operations");
+#if defined(__aarch64__) && defined(__linux__)
+    const SQInteger masks[] = {0, -1, 255, 0x7f000000, -16, -241, 0x123456789abcdeLL,
+        std::numeric_limits<SQInteger>::min()};
+    for(const auto &c : cases) {
+        const bool shift = c.op == BW_SHIFTL || c.op == BW_SHIFTR || c.op == BW_USHIFTR;
+        for(int n = 0; n < (shift ? 64 : int(sizeof(masks) / sizeof(*masks))); ++n) {
+            const SQInteger rhs = shift ? n - 64 : masks[n];
+            buf.size = 0;
+            CHECK(sqjit_a64_emit_mov_reg(&buf, 9, 0) && sqjit_a64_emit_bitwise(&buf, c.op, &rhs) &&
+                sqjit_a64_emit_mov_reg(&buf, 0, 9) && sqjit_a64_emit_u32(&buf, 0xd65f03c0u),
+                "emit a callable constant operation");
+            void *mapping = executable_copy(buf);
+            CHECK(mapping != MAP_FAILED, "install bitwise test function");
+            if(mapping == MAP_FAILED) continue;
+            for(uint64_t x : {0ULL, 1ULL, 0x81abcdef01234567ULL, ~0ULL}) {
+                const uint64_t expected = c.op == BW_AND ? x & rhs : c.op == BW_OR ? x | rhs :
+                    c.op == BW_XOR ? x ^ rhs : c.op == BW_SHIFTL ? x << n :
+                    c.op == BW_USHIFTR ? x >> n : uint64_t(int64_t(x) >> n);
+                CHECK(((uint64_t (*)(uint64_t))mapping)(x) == expected,
+                    "constant masks and all shift distances preserve 64-bit results");
+            }
+            munmap(mapping, sizeof(buf.bytes));
+        }
+    }
+#endif
+    return rc;
+}
+
 static int forwarding_encoding_tests()
 {
     int rc=0;SQJitA64Buffer buf={};
@@ -172,13 +295,9 @@ static int forwarding_native_tests()
         CHECK(sqjit_a64_forward_local_slots(&forwarded,32,mode==9 ? &copy_offset : nullptr,mode==9 ? 1 : 0),"synthetic native contract actually forwards slots");
         for(int enabled=0;enabled<2;++enabled) {
             SQJitA64Buffer &code=enabled ? forwarded : original;
-            void *mapping=mmap(NULL,8192,PROT_READ|PROT_WRITE,MAP_PRIVATE|MAP_ANONYMOUS,-1,0);
+            void *mapping=executable_copy(code);
             CHECK(mapping!=MAP_FAILED,"map native forwarding contract");if(mapping==MAP_FAILED) continue;
-            memcpy(mapping,code.bytes,(size_t)code.size);
-            __builtin___clear_cache((char *)mapping,(char *)mapping+code.size);
-            bool executable=mprotect(mapping,8192,PROT_READ|PROT_EXEC)==0;
-            CHECK(executable,"make native forwarding contract executable");
-            if(executable) for(SQUnsignedInteger input : {SQUnsignedInteger(0),SQUnsignedInteger(1),SQUnsignedInteger(0x8000000000000000ULL),SQUnsignedInteger(0x7ff8000000001234ULL),SQUnsignedInteger(0x7ff0000000000001ULL),SQUnsignedInteger(0xffffffffffffffffULL)}) {
+            for(SQUnsignedInteger input : {SQUnsignedInteger(0),SQUnsignedInteger(1),SQUnsignedInteger(0x8000000000000000ULL),SQUnsignedInteger(0x7ff8000000001234ULL),SQUnsignedInteger(0x7ff0000000000001ULL),SQUnsignedInteger(0xffffffffffffffffULL)}) {
                 SQUnsignedInteger output[32]={};output[1]=input;forwarding_helper_saw=0;
                 typedef SQInteger (*Entry)(SQUnsignedInteger *,void *,void *);
                 CHECK(((Entry)mapping)(output,NULL,NULL)==1,"forwarded native return ABI");
@@ -192,7 +311,7 @@ static int forwarding_native_tests()
                 if(mode==8) CHECK(output[0]==42,"forward branch skips unreachable block spills at a join");
                 if(mode==4) for(int n=0;n<20;++n) CHECK(output[n]==SQUnsignedInteger(100+n),"cache eviction and alias barriers preserve every slot");
             }
-            munmap(mapping,8192);
+            munmap(mapping,sizeof(code.bytes));
         }
     }
     printf("[coverage] executed AArch64 local-slot forwarding contracts (bits, calls, branches, eviction, aliases)\n");
@@ -381,6 +500,8 @@ int main(void)
     CHECK(sqjit_a64_local_disp(3) == 3 * (SQInteger)sizeof(SQInteger),
         "local displacement");
 
+    rc |= float_comparison_tests();
+    rc |= bitwise_tests();
     rc |= forwarding_encoding_tests();
 #if defined(__aarch64__) && defined(__linux__)
     rc |= forwarding_native_tests();

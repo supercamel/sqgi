@@ -23,6 +23,7 @@ enum SQJitA64Cond {
     SQ_JIT_A64_EQ = 0,
     SQ_JIT_A64_NE = 1,
     SQ_JIT_A64_HS = 2,
+    SQ_JIT_A64_MI = 4,
     SQ_JIT_A64_PL = 5,
     SQ_JIT_A64_HI = 8,
     SQ_JIT_A64_LS = 9,
@@ -48,6 +49,9 @@ bool sqjit_a64_emit_ldr_float(SQJitA64Buffer *buf, unsigned rt, unsigned rn, SQI
 bool sqjit_a64_emit_str_float(SQJitA64Buffer *buf, unsigned rt, unsigned rn, SQInteger offset);
 bool sqjit_a64_emit_add_imm(SQJitA64Buffer *buf, unsigned rd, unsigned rn, SQInteger imm);
 bool sqjit_a64_emit_sub_imm(SQJitA64Buffer *buf, unsigned rd, unsigned rn, SQInteger imm);
+// Integer accumulator in X9. The second operand is in X10 or a proved constant.
+bool sqjit_a64_emit_bitwise(SQJitA64Buffer *buf, unsigned op, const SQInteger *constant = nullptr);
+bool sqjit_a64_emit_bitwise_reg(SQJitA64Buffer *buf, unsigned op, unsigned rd, unsigned rn, unsigned rm);
 bool sqjit_a64_emit_add_reg(SQJitA64Buffer *buf, unsigned rd, unsigned rn, unsigned rm);
 bool sqjit_a64_emit_add_reg_lsl(SQJitA64Buffer *buf, unsigned rd, unsigned rn,
     unsigned rm, unsigned shift);
@@ -63,6 +67,8 @@ bool sqjit_a64_emit_scvtf_float_x(SQJitA64Buffer *buf, unsigned sd, unsigned rn)
 bool sqjit_a64_emit_fop_float(SQJitA64Buffer *buf, SQOpcode op, unsigned rd, unsigned rn, unsigned rm);
 bool sqjit_a64_emit_fneg_float(SQJitA64Buffer *buf, unsigned rd, unsigned rn);
 bool sqjit_a64_emit_fcmp_float(SQJitA64Buffer *buf, unsigned rn, unsigned rm);
+// Compare two guarded floats in D0 and D1 as SQVM::ObjCmp. Clobbers X9 and X10.
+bool sqjit_a64_emit_float_compare(SQJitA64Buffer *buf, CmpOP op, unsigned *false_cond);
 bool sqjit_a64_emit_cmp_reg(SQJitA64Buffer *buf, unsigned rn, unsigned rm);
 bool sqjit_a64_emit_cmp_imm(SQJitA64Buffer *buf, unsigned rn, SQInteger imm);
 bool sqjit_a64_emit_cset(SQJitA64Buffer *buf, unsigned rd, unsigned cond);

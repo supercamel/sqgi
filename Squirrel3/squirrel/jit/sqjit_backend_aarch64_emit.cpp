@@ -149,6 +149,57 @@ bool sqjit_a64_emit_sub_imm(SQJitA64Buffer *buf, unsigned rd, unsigned rn, SQInt
     return sqjit_a64_emit_u32(buf, 0xD1000000u | ((uint32_t)imm << 10) | (rn << 5) | rd);
 }
 
+bool sqjit_a64_emit_bitwise_reg(SQJitA64Buffer *buf, unsigned op, unsigned rd, unsigned rn, unsigned rm)
+{
+    unsigned base;
+    switch(op) {
+        case BW_AND:     base = 0x8a000000u; break;
+        case BW_OR:      base = 0xaa000000u; break;
+        case BW_XOR:     base = 0xca000000u; break;
+        case BW_SHIFTL:  base = 0x9ac02000u; break;
+        case BW_SHIFTR:  base = 0x9ac02800u; break;
+        case BW_USHIFTR: base = 0x9ac02400u; break;
+        default: return false;
+    }
+    return rd < 32 && rn < 32 && rm < 32 &&
+        sqjit_a64_emit_u32(buf, base | (rm << 16) | (rn << 5) | rd);
+}
+
+bool sqjit_a64_emit_bitwise(SQJitA64Buffer *buf, unsigned op, const SQInteger *constant)
+{
+    if(!constant) return sqjit_a64_emit_bitwise_reg(buf, op, 9, 9, 10);
+    // Variable shifts already use the low six bits, as does SQVM::BW_OP.
+    if(op == BW_SHIFTL || op == BW_SHIFTR || op == BW_USHIFTR) {
+        const unsigned n = (unsigned)*constant & 63u;
+        if(!n) return true;
+        if(op == BW_SHIFTL) // LSL is UBFM with a wrapped bit range.
+            return sqjit_a64_emit_u32(buf, 0xd3400129u | ((64-n) << 16) | ((63-n) << 10));
+        return sqjit_a64_emit_u32(buf, (op == BW_SHIFTR ? 0x9340fd29u : 0xd340fd29u) | (n << 16));
+    }
+    unsigned opc;
+    switch(op) {
+        case BW_AND: opc = 0; break;
+        case BW_OR:  opc = 1; break;
+        case BW_XOR: opc = 2; break;
+        default: return false;
+    }
+    {
+        // A single run of ones is encodable as a rotated 64-bit mask.
+        // Detect its unique 0->1 boundary, including runs crossing bit 63.
+        const uint64_t mask = (uint64_t)*constant;
+        uint64_t start = mask & ~((mask << 1) | (mask >> 63));
+        if(start && !(start & (start - 1))) {
+            unsigned shift = 0, width = 0;
+            for(; start > 1; start >>= 1) ++shift;
+            for(uint64_t bits = mask; bits; bits &= bits - 1) ++width;
+            return sqjit_a64_emit_u32(buf, 0x92400129u | (opc << 29) |
+                (((64u - shift) & 63u) << 16) | ((width - 1) << 10));
+        }
+        if(!sqjit_a64_emit_mov_imm_x(buf, 10, *constant)) return false;
+    }
+    return sqjit_a64_emit_u32(buf, 0x8a0a0129u | (opc << 29));
+}
+
 bool sqjit_a64_emit_add_reg(SQJitA64Buffer *buf, unsigned rd, unsigned rn, unsigned rm)
 {
     return sqjit_a64_emit_u32(buf, 0x8B000000u | (rm << 16) | (rn << 5) | rd);
@@ -270,6 +321,28 @@ bool sqjit_a64_emit_fneg_float(SQJitA64Buffer *buf, unsigned rd, unsigned rn)
 bool sqjit_a64_emit_fcmp_float(SQJitA64Buffer *buf, unsigned rn, unsigned rm)
 {
     return sqjit_a64_emit_u32(buf, 0x1E602000u | (rm << 16) | (rn << 5));
+}
+
+bool sqjit_a64_emit_float_compare(SQJitA64Buffer *buf, CmpOP op, unsigned *false_cond)
+{
+    if(!false_cond) return false;
+    switch(op) {
+        case CMP_L:  *false_cond = SQ_JIT_A64_PL; break;
+        case CMP_GE: *false_cond = SQ_JIT_A64_MI; break;
+        case CMP_LE: *false_cond = SQ_JIT_A64_NE; break;
+        case CMP_G:  *false_cond = SQ_JIT_A64_EQ; break;
+        default: return false;
+    }
+
+    // FCMP sets N only for ordered less-than. Unordered inputs clear N.
+    if(!sqjit_a64_emit_fcmp_float(buf, 0, 1)) return false;
+    if(op == CMP_L || op == CMP_GE) return true;
+
+    // ObjCmp tests raw equality first. For <= and >, set Z on ordered less
+    // or identical bits, distinguishing signed zeros and NaN payloads.
+    return sqjit_a64_emit_u32(buf, 0x9e660009u) && // fmov x9, d0
+        sqjit_a64_emit_u32(buf, 0x9e66002au) &&    // fmov x10, d1
+        sqjit_a64_emit_u32(buf, 0xfa4a5124u);      // ccmp x9, x10, #4, pl
 }
 
 bool sqjit_a64_emit_cmp_reg(SQJitA64Buffer *buf, unsigned rn, unsigned rm)
@@ -471,6 +544,7 @@ bool sqjit_a64_forward_local_slots(SQJitA64Buffer *buf, SQInteger slots,
         if((w&0xfffffc00u)==0x1e614000u) return rd<8 && rn<8;
         if((w&0xffe0fc1fu)==0x1e602000u) return rn<8 && rm<8;
         if((w&0xfffffc00u)==0x9e620000u) return rd<8;
+        if((w&0xfffffc00u)==0x9e660000u) return rn<8; // fmov Xd, Dn
         return false;
     };
     for(SQInteger i=0;i<count;++i) {
@@ -530,7 +604,10 @@ bool sqjit_a64_forward_local_slots(SQJitA64Buffer *buf, SQInteger slots,
             return (w&31)!=31 || (w&0x20000000u);
         if((w&0x1f200000u)==0x0b000000u || (w&0x1f000000u)==0x0a000000u) return true;
         if((w&0xffe0fc00u)==0x9ac00c00u || (w&0xff000000u)==0x9b000000u) return true;
-        if((w&0xffc0fc00u)==0x9340fc00u || (w&0xffc0fc00u)==0xd340fc00u) return true; // ASR/LSR X immediate
+        if((w&0xffe0f000u)==0x9ac02000u) return true; // variable shifts
+        if((w&0xffc00000u)==0xd3400000u) return true; // UBFM, including LSL/LSR
+        if((w&0x9fc0001fu)==0x92400009u) return true; // logical immediate to X9
+        if((w&0xffc0fc00u)==0x9340fc00u) return true; // ASR X immediate
         return false;
     };
     // Cache only stores that feed a later access in this region. An
