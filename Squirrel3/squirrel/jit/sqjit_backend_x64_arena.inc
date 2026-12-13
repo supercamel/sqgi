@@ -95,16 +95,8 @@ struct ArenaArtifact {
                 _nativeclosure(target)->_env || !sq_nativeclosure_is_base_array(_nativeclosure(target)))
                 return SQ_JIT_NATIVE_GUARD_FAILED;
         }
-        auto length_matches = [](const SQObjectPtr &delegate, SQInteger kind) {
-            SQObjectPtr target;
-            if(sq_type(delegate) != OT_TABLE || !_table(delegate)->GetStr(_SC("len"), 3, target) ||
-               sq_type(target) != OT_NATIVECLOSURE) return false;
-            auto *fn = _nativeclosure(target);
-            return !fn->_env && sq_nativeclosure_is_default_len(fn) && fn->_nparamscheck == 1 &&
-                fn->_typecheck.size() == 1 && fn->_typecheck[0] == kind;
-        };
-        if((a->string_length && !length_matches(p->_sharedstate->_string_default_delegate, _RT_STRING)) ||
-           (a->table_length && !length_matches(p->_sharedstate->_table_default_delegate, _RT_TABLE)))
+        if((a->string_length && !arena_length_matches(p->_sharedstate->_string_default_delegate, _RT_STRING)) ||
+           (a->table_length && !arena_length_matches(p->_sharedstate->_table_default_delegate, _RT_TABLE)))
             return SQ_JIT_NATIVE_GUARD_FAILED;
         for(const auto &binding : a->functions) {
             SQObjectPtr value;

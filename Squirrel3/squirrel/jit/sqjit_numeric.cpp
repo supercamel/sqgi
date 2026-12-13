@@ -28,7 +28,9 @@ bool SQJitNumericPlan::Build(SQFunctionProto *p,SQObjectPtr *entry,SQClosure *cl
     for(SQInteger ip=0;ip<p->_ninstructions;++ip){
         const auto &i=p->_instructions[ip];
         if(analysis.facts[ip].target>=p->_ninstructions)return false;
-        if(i.op!=_OP_CALL)continue;
+        // Only Squirrel closures replace the frame on TAILCALL. Guarded
+        // native math and number delegates fall through to the same RETURN.
+        if(i.op!=_OP_CALL && i.op!=_OP_TAILCALL)continue;
         SQInteger prep=ip-1;
         while(prep>=0){
             if(analysis.leaders[prep+1])break;

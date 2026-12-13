@@ -343,6 +343,15 @@ static SQInteger arena_tbl_del(SQJitObjArena *a, SQInteger tbl_idx, SQInteger ke
     }
 }
 
+static inline bool arena_length_matches(const SQObjectPtr &delegate, SQInteger kind) {
+    SQObjectPtr target;
+    if(sq_type(delegate) != OT_TABLE || !_table(delegate)->GetStr(_SC("len"), 3, target) ||
+       sq_type(target) != OT_NATIVECLOSURE) return false;
+    auto *fn = _nativeclosure(target);
+    return !fn->_env && sq_nativeclosure_is_default_len(fn) && fn->_nparamscheck == 1 &&
+        fn->_typecheck.size() == 1 && fn->_typecheck[0] == kind;
+}
+
 static SQInteger arena_delegates_match(SQSharedState *ss, SQInteger flags) {
     auto check_arr_del = [&](const SQChar *name, bool (*pred)(SQNativeClosure *)) -> bool {
         if(sq_type(ss->_array_default_delegate) != OT_TABLE) return false;

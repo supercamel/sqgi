@@ -11,9 +11,12 @@
 #include "sqjit_intrinsics.h"
 #if SQJIT_HAS_X64_NATIVE
 #include "sqjit_backend_x64_scalar.h"
-#include "sqjit_numeric_ops.h"
-#include "sqjit_write_log.h"
 #include <xmmintrin.h>
+#endif
+#if SQJIT_HAS_X64_NATIVE || SQJIT_HAS_EXTERNAL_NATIVE
+#include "sqjit_numeric.h"
+#include "sqjit_scalar_copies.h"
+#include "sqjit_write_log.h"
 #include "sqjit_context.h"
 #endif
 #include <algorithm>
@@ -54,6 +57,8 @@ struct SQJitObjectPlan::Impl {
     SQObjectPtr root, lowered;
 #if SQJIT_HAS_X64_NATIVE
     std::unique_ptr<SQJitX64ScalarPlan> expanded;
+#endif
+#if SQJIT_HAS_X64_NATIVE || SQJIT_HAS_EXTERNAL_NATIVE
     std::vector<SQJitNumericBinding> numbers;
 #endif
     std::vector<Class> classes;
@@ -128,7 +133,7 @@ struct SQJitObjectPlan::Impl {
         if(c->GetConstructor(ctor)) {
             if(sq_type(ctor)!=OT_CLOSURE) return -1;
             spec.constructor=SQObjectPtr(_closure(ctor)->GetWeakRef(OT_CLOSURE));
-        } else if(!SQJIT_HAS_X64_NATIVE) return -1;
+        } else if(!SQJIT_HAS_X64_NATIVE && !SQJIT_HAS_EXTERNAL_NATIVE) return -1;
         for(SQUnsignedInteger n=0;n<c->_defaultvalues.size();++n) {
             const SQObjectPtr &v=c->_defaultvalues[n].val;
             if(sq_type(v)!=OT_NULL && !sq_isnumeric(v) && sq_type(v)!=OT_BOOL) return -1;
@@ -240,7 +245,7 @@ struct SQJitObjectPlan::Impl {
         return Copy(f,dst,value);
     }
     bool PrepareRoot(const SQObjectPtr &key,Prepared &p) {
-#if SQJIT_HAS_X64_NATIVE
+#if SQJIT_HAS_X64_NATIVE || SQJIT_HAS_EXTERNAL_NATIVE
         SQObjectPtr value;
         if(_table(_weakref(root)->_obj)->GetRaw(key,value) && sq_type(value)==OT_NATIVECLOSURE) {
             if(_nativeclosure(value)->_env || !(p.math=sqjit_math_spec(_nativeclosure(value)))) return false;
@@ -257,7 +262,8 @@ struct SQJitObjectPlan::Impl {
     bool Prepare(Frame &f,const SQInstruction &i) {
         SQObjectPtr key;
         if(i.op==_OP_PREPCALL) {
-            if(!SQJIT_HAS_X64_NATIVE || f.values[i._arg1].kind!=LITERAL) return false;
+            if((!SQJIT_HAS_X64_NATIVE && !SQJIT_HAS_EXTERNAL_NATIVE) || f.values[i._arg1].kind!=LITERAL)
+                return false;
             key=f.values[i._arg1].literal;
         } else {
             if(i._arg1<0 || i._arg1>=f.proto->_nliterals) return false;
@@ -306,7 +312,7 @@ struct SQJitObjectPlan::Impl {
         if(callable.kind!=CALL && callable.kind!=CLASS) return false;
         Prepared p={NULL,Value(ROOT),-1,false,NULL};
         if(callable.kind==CALL) p=prepared[callable.index]; else p.klass=callable.index;
-#if SQJIT_HAS_X64_NATIVE
+#if SQJIT_HAS_X64_NATIVE || SQJIT_HAS_EXTERNAL_NATIVE
         if(p.math) {
             if(i._arg3!=p.math->nargs+1 || i._arg0==255) return false;
             Value a=f.values[i._arg2+1], b=f.values[i._arg2+p.math->nargs];
@@ -419,7 +425,7 @@ struct SQJitObjectPlan::Impl {
             if(ip==test) continue;
             // Both arms assign one scalar literal to the same destination.
             // No virtual field or alias may change on either path.
-            if(!SQJIT_HAS_X64_NATIVE || ip+4>=p->_ninstructions || p->_instructions[ip].op!=_OP_JCMP ||
+            if((!SQJIT_HAS_X64_NATIVE && !SQJIT_HAS_EXTERNAL_NATIVE) || ip+4>=p->_ninstructions || p->_instructions[ip].op!=_OP_JCMP ||
                analysis.facts[ip].target!=ip+3 || p->_instructions[ip+1].op!=_OP_LOAD ||
                p->_instructions[ip+2].op!=_OP_JMP || analysis.facts[ip+2].target!=ip+4 ||
                p->_instructions[ip+3].op!=_OP_LOAD || p->_instructions[ip+1]._arg0!=p->_instructions[ip+3]._arg0)
@@ -486,7 +492,7 @@ struct SQJitObjectPlan::Impl {
                 Value field; if(!StoreScalar(field,v)) return false;
                 objects[a.index].fields.push_back(field); break;
             }
-#if SQJIT_HAS_X64_NATIVE
+#if SQJIT_HAS_X64_NATIVE || SQJIT_HAS_EXTERNAL_NATIVE
             case _OP_COMPARITH: {
                 Value obj=f.values[(uint32_t)i._arg1>>16], key=f.values[i._arg2], rhs=f.values[i._arg1&0xffff];
                 if(obj.kind!=INSTANCE || key.kind!=LITERAL || rhs.kind!=SCALAR ||
@@ -595,8 +601,8 @@ bool SQJitObjectPlan::Build(SQFunctionProto *proto,SQObjectPtr *entry,SQClosure 
         result.kind!=Impl::SCALAR || !impl->Emit(_OP_RETURN,1,result.index)) return false;
     for(const auto &klass:impl->classes) if(klass.carried && klass.mutated)
         return impl->Fail("loop-carried value has observable writes");
-#if SQJIT_HAS_X64_NATIVE
-    sqjit_x64_simplify_object_copies(impl->code,impl->slots);
+#if SQJIT_HAS_X64_NATIVE || SQJIT_HAS_EXTERNAL_NATIVE
+    sqjit_simplify_object_copies(impl->code,impl->slots);
     for(SQInteger ip=0;ip<proto->_ninstructions;++ip) {
         const auto &i=proto->_instructions[ip];
         if(i.op==_OP_PREPCALLK || i.op==_OP_PREPCALL || i.op==_OP_JCMP) {
@@ -639,13 +645,20 @@ bool SQJitObjectPlan::Guard(SQObjectPtr *entry,SQClosure *closure) const
 {
 #if SQJIT_HAS_X64_NATIVE
     if(impl->expanded) return impl->expanded->Guard(entry, closure);
+#endif
+#if SQJIT_HAS_X64_NATIVE || SQJIT_HAS_EXTERNAL_NATIVE
     if(!closure || closure->_env) return false;
     auto &ctx=sqjit_context(closure->_function->_sharedstate);
     auto *vm=ctx.active_vm;
     if(vm && ISREFCOUNTED(sq_type(vm->temp_reg)) &&
        (!clear_temporary || ctx.active_logs || !SQJitWriteLog::CanReleaseInContext(ctx,vm->temp_reg))) return false;
-    if(!impl->numbers.empty() && (sq_type(entry[0])!=OT_TABLE || (_mm_getcsr() & 0xffc0)!=0x1f80 ||
-        !sqjit_numbers_match(impl->numbers,entry,closure))) return false;
+    if(!impl->numbers.empty()) {
+#if SQJIT_HAS_X64_NATIVE
+        if((_mm_getcsr() & 0xffc0)!=0x1f80) return false;
+#endif
+        // The AArch64 body checks FPCR at its native entry.
+        if(sq_type(entry[0])!=OT_TABLE || !sqjit_numbers_match(impl->numbers,entry,closure)) return false;
+    }
 #endif
     const SQObject &root=_weakref(impl->root)->_obj;
     if(sq_type(root)!=OT_TABLE || sq_type(entry[0])!=OT_TABLE || _table(entry[0])!=_table(root) ||
@@ -716,7 +729,7 @@ SQInteger sqjit_object_plan_entry(SQObjectPtr *stack,SQObjectPtr *out,SQClosure 
     }
 #endif
     SQInteger status = ((SQJitNativeObjectFn)plan->body._code.Entry())(stack,out,closure);
-#if SQJIT_HAS_X64_NATIVE
+#if SQJIT_HAS_X64_NATIVE || SQJIT_HAS_EXTERNAL_NATIVE
     if(status == SQ_JIT_NATIVE_RETURNED && plan->clear_temporary) {
         SQVM *vm = sqjit_context(closure->_function->_sharedstate).active_vm;
         if(vm) vm->temp_reg.Null();

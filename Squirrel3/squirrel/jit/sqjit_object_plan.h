@@ -13,6 +13,8 @@ struct SQJitObjectPlan {
     bool Build(SQFunctionProto *proto, SQObjectPtr *entry, SQClosure *closure);
 #if SQJIT_HAS_X64_NATIVE
     bool BuildExpanded(SQFunctionProto *proto, SQObjectPtr *entry, SQClosure *closure);
+#endif
+#if SQJIT_HAS_X64_NATIVE || SQJIT_HAS_EXTERNAL_NATIVE
     bool clear_temporary = false;
 #endif
     bool Guard(SQObjectPtr *entry, SQClosure *closure) const;

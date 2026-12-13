@@ -32,7 +32,7 @@ struct SQJitArenaPlan {
         AK_PREP_TABLE_LEN,
         AK_PREP_ARRAY_CTOR,
         AK_ITER,       // private foreach cursor, only consumed by FOREACH
-        AK_MIXED,      // x64 private numeric payload with a separate null/int/float tag
+        AK_MIXED,      // private numeric payload with a separate null/int/float tag
         AK_CONFLICT
     };
     enum TextMethod { TEXT_FIND, TEXT_SLICE, TEXT_LOWER, TEXT_UPPER, TEXT_INTEGER,
@@ -237,7 +237,8 @@ struct SQJitArenaPlan {
         return true;
     }
     bool Analyze(SQFunctionProto *p, SQObjectPtr *stack, SQClosure *closure,
-                 SQJitNative *native, SQJitCompileAttempt &attempt, bool scalar = false);
+                 SQJitNative *native, SQJitCompileAttempt &attempt, bool scalar = false,
+                 bool record_arrays_and_literals = false);
 };
 
 // A constructor consisting only of direct parameter stores has no
@@ -275,7 +276,8 @@ void SQJitArenaPlan<UnitCode>::find_initializers()
 
 template<class UnitCode>
 bool SQJitArenaPlan<UnitCode>::Analyze(SQFunctionProto *p, SQObjectPtr *stack, SQClosure *closure,
-                                     SQJitNative *native, SQJitCompileAttempt &attempt, bool scalar)
+                                     SQJitNative *native, SQJitCompileAttempt &attempt, bool scalar,
+                                     bool record_arrays_and_literals)
 {
     if(!p || !stack || !native || !closure || closure->_env || sq_type(stack[0]) != OT_TABLE) return false;
     if(p->_bgenerator || p->_varparams || p->_ndefaultparams || p->_noutervalues) return false;
@@ -619,9 +621,12 @@ bool SQJitArenaPlan<UnitCode>::Analyze(SQFunctionProto *p, SQObjectPtr *stack, S
         // through any alias requires content-based lookup throughout.
         if(key.kind == AK_VIEW) computed_keys = true;
         if(!table_key(recv, key.kind == AK_VIEW ? AK_STR_LIT : key.kind, key.str_lit)) return false;
-        // Do not hide scratch-backed views or arrays from lifetime analysis.
+        // Only backends that keep array descriptors and literal values stable
+        // across allocations may store them here. Views still need scratch.
         if(value.kind != AK_INT && value.kind != AK_BOOL && value.kind != AK_NULL &&
-           value.kind != AK_TBL && value.kind != AK_OBJ) records = false;
+           value.kind != AK_TBL && value.kind != AK_OBJ &&
+           !(record_arrays_and_literals && (value.kind == AK_ARR || value.kind == AK_STR_LIT)))
+            records = false;
         if(records && merge_type(record_fields.at(key.str_lit).type, value)) changed = true;
         for(size_t site = 0; site < tbl_val_types.size(); ++site)
             if((recv.mask & (1u << site)) && merge_type(tbl_val_types[site], value)) changed = true;
@@ -686,6 +691,19 @@ bool SQJitArenaPlan<UnitCode>::Analyze(SQFunctionProto *p, SQObjectPtr *stack, S
                 case _OP_LINE:
                 case _OP_JMP:
                     break;
+                case SQJIT_OP_MATH: case SQJIT_OP_TOFLOAT: {
+                    // Only the guarded scalar lowering passes can introduce
+                    // internal numeric instructions. Never accept them in a VM body.
+                    if(!scalar || up != p || up == closure->_function) return false;
+                    auto number = [&](int slot) {
+                        auto k = u.state[ip][slot].kind;
+                        return k == AK_INT || k == AK_FLOAT || k == AK_UNSET;
+                    };
+                    if(!number(i._arg1) || (i.op == SQJIT_OP_MATH && !number(i._arg2))) return false;
+                    uses_float = true;
+                    out[i._arg0] = make_scalar(AK_FLOAT);
+                    break;
+                }
                 case _OP_LOADINT:
                     out[i._arg0] = make_scalar(AK_INT);
                     break;

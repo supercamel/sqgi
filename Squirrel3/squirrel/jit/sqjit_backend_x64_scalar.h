@@ -3,8 +3,6 @@
 #include "sqjit_object_inline.h"
 #include "sqjit_scalar_inline.h"
 
-void sqjit_x64_simplify_object_copies(std::vector<SQInstruction> &code, SQInteger slots);
-
 // Dependencies of a whole function whose allocations and calls were eliminated.
 // Only scalar values, strings and weak identities survive compilation.
 struct SQJitX64ScalarPlan {

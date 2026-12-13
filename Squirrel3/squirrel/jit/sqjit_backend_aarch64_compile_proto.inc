@@ -4834,7 +4834,7 @@ SQJitCompileResult sqjit_backend_compile_proto(SQFunctionProto *proto, SQObjectP
     SQClosure *closure, SQJitNative *native, bool allow_side_exits)
 {
     SQJitCompileAttempt attempt(proto, SQ_JIT_BACKEND_AARCH64);
-    if(allow_side_exits && native && !native->_scalarized &&
+    if(native && (allow_side_exits || native->_scalarized) &&
        sqjit_a64_try_arena(proto, entry_stack, closure, native, attempt))
         return attempt.Finish(true);
     bool precise_resource_failure=false;

@@ -101,6 +101,39 @@ int main()
                 }
                 // Lock the class before compiling the root directly.
                 ArenaCell(0)
+                function private_record(n, key) {
+                    local row = { value = n, prev = null }, alias = row
+                    if (key != 0) alias.opt <- 11
+                    if ("prev" in row) row.value = row.value + 1
+                    if (key == 2) alias.missing = 3
+                    if (key == 3) return ("missing" in row) ? 1 : 0
+                    return row.opt + alias.value
+                }
+                function record_chain(n, depth) {
+                    local head = null
+                    for (local i=0; i<n; ++i) {
+                        head = { value = i, prev = head }
+                    }
+                    for (local i=0; i<depth; ++i) head = head.prev
+                    return head.value
+                }
+                function record_buffers(n, key) {
+                    local row = { held = [42], label = "zero" }
+                    for (local i=0; i<n; ++i) {
+                        local buf = [i + 7]
+                        if (i == 0) row.held = buf
+                        if (i == key) row.label = key == 0 ? "" : "phase"
+                    }
+                    return row.held[0] * 10 + row.label.len()
+                }
+                function short_select(n, divisor) {
+                    local sum = 0
+                    for (local i=0; i<n; ++i) {
+                        local accept = (i < 2 || 42 / divisor >= i) && i != 1
+                        if (accept) sum += i + 1
+                    }
+                    return sum
+                }
                 function private_cells(n, key) {
                     local held = ArenaCell(17), cells = [held]
                     for (local i=0; i<n; ++i) cells[0] = ArenaCell(i+9)
@@ -154,8 +187,162 @@ int main()
                     return sum
                 }
             )sq"),"private arena definitions");
+            CHECK(run(v,R"sq(
+                class WeightedReading {
+                    level = 0.0
+                    constructor(value) { this.level = value }
+                    function _mul(factor) { return WeightedReading(this.level * factor) }
+                }
+                class Calibrator {
+                    sum = 0.0
+                    function feed(reading, scale = 0.5) {
+                        local weighted = reading * scale
+                        local magnitude = sqrt(weighted.level * weighted.level)
+                        this.sum += magnitude * (magnitude > 1.0 ? 0.5 : 2.0)
+                        return this.sum
+                    }
+                }
+                function calibrated(n) {
+                    local meter = Calibrator(), total = 0.0
+                    for (local i=0; i<n; ++i) {
+                        local r = WeightedReading((i & 7) - 3.0)
+                        total += meter.feed(r)
+                        total += meter.feed(r, 0.25)
+                    }
+                    return total
+                }
+                function measure_power(x, y) { return pow(x.tofloat(), 2.0) + sqrt(y * y) }
+                function power_series(n) {
+                    local total = 0.0
+                    for (local i=0; i<n; ++i) total += measure_power(i & 7, i - 3.0)
+                    return total
+                }
+                function squared(x) { return pow(x.tofloat(), 2.0) }
+                function mixed_readings(n, key) {
+                    local data=array(n,null), alias=data
+                    alias[0]=9007199254740993
+                    data[1]=0.25
+                    data[2]=9007199254740992
+                    alias[3]=2
+                    local x=(alias[4]=data[key])
+                    local y=data[3]
+                    if (key==0) y=alias[2]
+                    return ((data[4]-y)*2 + 1)*0.5 + x*0.0
+                }
+                function wide_power(n) {
+                    // Ten loop-carried doubles span a libm call. Only eight
+                    // can live in callee-saved floating-point registers.
+                    local a=1.0, b=2.0, c=3.0, d=4.0, e=5.0
+                    local f=6.0, g=7.0, h=8.0, q=9.0, z=10.0
+                    for (local i=0; i<n; ++i) {
+                        a+=squared(i+1)
+                        b+=a; c+=b; d+=c; e+=d; f+=e; g+=f; h+=g; q+=h
+                        z+=q + 9/(i-5)
+                    }
+                    return z
+                }
+                for (local k=0; k<4; ++k) {
+                    if (calibrated(10) != 211.5 || power_series(10) != 168.0 || wide_power(3) != 813.0)
+                        throw "numeric method warmup"
+                }
+            )sq"),"overloaded operators, method defaults and numeric helpers");
             SQJitExecutionScope execution(ctx,v);
-            for(const char *name : {"private_buffer","private_rows","private_cells","published_cells","scratch_cells","repeated_arrays","private_counters"}) {
+            if(auto *fn=closure(v,"mixed_readings")) {
+                SQObjectPtr frame[MAX_FUNC_STACKSIZE];
+                frame[0]=v->_roottable; frame[1]=SQInteger(5); frame[2]=SQInteger(0);
+                SQJitNative code;
+                const auto compiled=sqjit_backend_compile_proto(fn->_function,frame,fn,&code,true);
+                CHECK(compiled && code._code && code._stack_storage_slots==3 && !code._requires_vm_frame,
+                      "mixed arrays compile with private payloads and tags");
+                if(compiled && code._code && !code._requires_vm_frame) {
+                    auto entry=(SQJitNativeObjectFn)code._code.Entry();
+                    auto probe=[&](SQInteger n,SQInteger key,bool hit,SQFloat expected=0.0) {
+                        frame[1]=n; frame[2]=key;
+                        SQObjectPtr out(SQInteger(-123));
+                        CHECK(entry(frame,&out,fn)==(hit ? SQ_JIT_NATIVE_RETURNED : SQ_JIT_NATIVE_GUARD_FAILED),
+                              "mixed array checks bounds and null operands");
+                        CHECK(hit ? (sq_type(out)==OT_FLOAT && _float(out)==expected) :
+                                    (sq_type(out)==OT_INTEGER && _integer(out)==-123),
+                              "mixed arithmetic preserves integers until conversion and publishes on success");
+                    };
+                    probe(5,0,true,1.5); // Subtract above 2^53 before converting.
+                    probe(4096,1,true,-1.25);
+                    probe(6,5,false); // Null operand after successful stores.
+                    probe(5,5,false);
+                    probe(5,-1,false);
+                    probe(4,0,false); // Destination is out of bounds.
+                    probe(-1,0,false);
+                    probe((1<<19)+1,1,false);
+                    probe(5,3,true,0.5);
+                }
+            } else CHECK(false,"find mixed array entry");
+            for(const char *name : {"calibrated", "power_series", "wide_power"}) {
+                SQClosure *fn = closure(v,name);
+                SQJitNative *native = fn && fn->_function->_jit ? fn->_function->_jit->_entry : nullptr;
+                const bool objects = std::string(name) == "calibrated";
+                CHECK(native && native->_code.Entry() && native->_stack_storage_slots==2,
+                      "numeric plan uses only the two original parameters");
+                if(!native || !native->_code.Entry()) continue;
+                if(objects) CHECK(native->_object_plan && native->_object_plan->allocations_removed==4 &&
+                                  native->_object_plan->calls_inlined>=9,"operator results are virtual");
+                SQObjectPtr frame[MAX_FUNC_STACKSIZE];
+                frame[0]=v->_roottable;
+                frame[2]=SQObjectPtr(SQArray::Create(v->_sharedstate,1));
+                auto *sentinel = _array(frame[2]);
+                auto probe = [&](SQInteger n, bool hit, SQFloat expected=0.0) {
+                    frame[1]=n;
+                    SQObjectPtr out(SQInteger(-123));
+                    auto entry = (SQJitNativeObjectFn)native->_code.Entry();
+                    auto status = entry(frame,&out,fn);
+                    CHECK(status==(hit ? SQ_JIT_NATIVE_RETURNED : SQ_JIT_NATIVE_GUARD_FAILED),
+                          "numeric entry checks its dependencies");
+                    CHECK(hit ? (sq_type(out)==OT_FLOAT && _float(out)==expected) :
+                                (sq_type(out)==OT_INTEGER && _integer(out)==-123),
+                          "numeric entry publishes only a successful result");
+                    CHECK(sq_type(frame[2])==OT_ARRAY && _array(frame[2])==sentinel,
+                          "inlined math preserves the caller's adjacent slot");
+                };
+                if(std::string(name) == "wide_power") {
+                    probe(0,true,10.0);
+                    probe(3,true,813.0);
+                    // Division by zero after several calls must discard the
+                    // partial result and leave the entry usable on retry.
+                    probe(6,false);
+                    probe(2,true,231.0);
+                    continue;
+                }
+                probe(0,true);
+                probe(2,true,objects ? 12.5 : 6.0);
+                probe(4099,true,objects ? 34654233.5 : 8458251.0);
+                auto *root = _table(v->_roottable);
+                auto replace = [&](SQTable *table, const char *key) {
+                    SQObjectPtr field=SQString::Create(v->_sharedstate,key), saved;
+                    CHECK(table->Get(field,saved) && table->Set(field,SQObjectPtr(fn)),
+                          "replace a lowered call target");
+                    probe(2,false);
+                    CHECK(table->Set(field,saved),"restore a lowered call target");
+                    probe(2,true,objects ? 12.5 : 6.0);
+                };
+                replace(root,"sqrt");
+                if(objects) {
+                    SQObjectPtr cls;
+                    if(root->Get(SQString::Create(v->_sharedstate,"WeightedReading"),cls) && sq_type(cls)==OT_CLASS) {
+                        auto &multiply = _class(cls)->_metamethods[MT_MUL];
+                        SQObjectPtr saved = multiply;
+                        multiply = SQObjectPtr(fn);
+                        probe(2,false);
+                        multiply = saved;
+                        probe(2,true,12.5);
+                    } else CHECK(false,"find operator owner");
+                } else {
+                    replace(root,"pow");
+                    replace(root,"measure_power");
+                    replace(_table(v->_sharedstate->_number_default_delegate),"tofloat");
+                }
+            }
+            for(const char *name : {"private_buffer","private_rows","private_cells","published_cells",
+                                    "scratch_cells","repeated_arrays","private_counters","private_record",
+                                    "record_chain","record_buffers","short_select"}) {
                 auto *fn = closure(v,name);
                 if(!fn) { CHECK(false,"private arena closure"); continue; }
                 SQObjectPtr frame[MAX_FUNC_STACKSIZE];
@@ -177,7 +364,49 @@ int main()
                           sq_type(frame[2])==OT_INTEGER && _integer(frame[2])==key &&
                           sq_type(frame[3])==OT_NULL,"guard and success preserve caller slots");
                 };
-                if(std::string(name)=="private_buffer") {
+                if(std::string(name)=="private_record") {
+                    probe(7,1,true,19);
+                    probe(7,0,false); // A former occupant of this address had opt.
+                    probe(7,2,false); // SET cannot create a missing field.
+                    probe(7,3,true,0);
+                    probe(-12,1,true,0);
+                } else if(std::string(name)=="record_chain") {
+                    probe(0,0,false);
+                    probe(1,0,true,0);
+                    probe(12000,0,true,11999);
+                    probe(12000,11999,true,0); // Follow aliases across several blocks.
+                    probe(12000,12000,false);
+                    probe(12000,12001,false);
+                    probe(2,1,true,0);
+                } else if(std::string(name)=="record_buffers") {
+                    probe(0,0,true,424);
+                    probe(7,0,true,70); // The first buffer survives later allocations.
+                    probe(7,2,true,75);
+                    probe(7,9,true,74);
+                    probe(64,1,false); // No relocation while a record can hold an alias.
+                    auto *delegate = _table(v->_sharedstate->_string_default_delegate);
+                    SQObjectPtr field = SQString::Create(v->_sharedstate,"len"), saved;
+                    CHECK(delegate->Get(field,saved) && delegate->Set(field,SQObjectPtr(fn)),
+                          "replace string length");
+                    probe(7,2,false);
+                    CHECK(delegate->Set(field,saved),"restore string length");
+                    if(sq_type(saved)==OT_NATIVECLOSURE) {
+                        auto *len = _nativeclosure(saved);
+                        const SQInteger arity = len->_nparamscheck;
+                        len->_nparamscheck = 2;
+                        probe(7,2,false);
+                        len->_nparamscheck = arity;
+                    }
+                    probe(7,2,true,75);
+                } else if(std::string(name)=="short_select") {
+                    CHECK(sqjit_a64_arena_candidate(fn->_function,frame),
+                          "short-circuit comparisons promote after a hot loop");
+                    probe(0,0,true,0);
+                    probe(2,0,true,1); // A skipped divide must not trigger a guard.
+                    probe(3,0,false);
+                    probe(6,14,true,8);
+                    probe(6,-2,true,1);
+                } else if(std::string(name)=="private_buffer") {
                     probe(129,0,true,11+130+135*3);
                     probe(129,128,true,134+135*3);
                     probe(129,129,false);

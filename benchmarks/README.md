@@ -1,12 +1,13 @@
 # SQGI Cross-Runtime Benchmarks
 
-The suite compares SQGI with Node.js, GJS, Python, and an optimized C++ baseline. The default run includes **134 kernels**. The original 76 keep their source, order, scales, and correctness checks.
+The suite compares SQGI with Node.js, GJS, Python, and an optimized C++ baseline. The default run includes **136 kernels**. The original 76 keep their source, order, scales, and correctness checks.
 
 ## Choosing a workload
 
 | Flag | Cases | When to use it |
 |---|---:|---|
-| `--kernel-set all` | 134 | Default for new comparisons |
+| `--kernel-set all` | 136 | Default for new comparisons |
+| `--kernel-set thresholds134` | 134 | Replay the suite through the pricing and sensor workloads |
 | `--kernel-set links132` | 132 | Replay the suite through the object link updates |
 | `--kernel-set captures130` | 130 | Repeat the comparison through the mutable closures |
 | `--kernel-set temporaries128` | 128 | Repeat the comparison through the numeric temporaries |
@@ -43,6 +44,7 @@ The suite compares SQGI with Node.js, GJS, Python, and an optimized C++ baseline
 | `--kernel-set captures` | 2 | Share state between callbacks or select between two private states |
 | `--kernel-set links` | 2 | Reverse a chain and reorder a cache with shared references |
 | `--kernel-set thresholds` | 2 | Change pricing rules and filter a feedback signal |
+| `--kernel-set filters` | 2 | Test a time window that wraps around and a packet queue with optional fields |
 
 All four Python comparison and warmup drivers accept this option for the kernel suite. Direct language runners use `--kernel-set=core` or `--kernel-set=extended`. Combine a set with `--case` to select one member in drivers that support single cases. An empty selection is an error.
 
@@ -55,6 +57,13 @@ python3 tools/run_sqgi_node_benchmarks.py --sqgi build-x64/sqgi \
 ```
 
 The warmed comparison drivers report each group separately in `summary`. They divide the median SQGI time per kernel by the reference median, then take an equal-weight geometric mean. For two SQGI builds the numerator is the candidate. Lower ratios are better. Wins count ratios below 1 and exclude ties. A group measured alone can differ from the same group in a full run because process history affects compilation and allocation. Compare like settings and check individual kernels as well as the mean.
+
+## Time windows and packet queues
+
+* `window_match` tests membership in a half-open time window on a wrapping clock. The result of each test changes where the next window starts.
+* `packet_queue` replaces an entry in a ring buffer, then reads the previous packet through a saved reference. Some packets have an extra field, including packets whose extra field holds zero.
+
+Use `--kernel-set filters` to run both. ARM64 tests check that the window runs as native scalar code and that the packet loop uses private records.
 
 ## Changing thresholds
 
