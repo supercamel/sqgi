@@ -1595,7 +1595,10 @@ CLI:
 
 ### `windows.packages`
 
-Additional Ooblerg packages to install/stage.
+Additional Ooblerg packages to install and stage. The handwritten compiler
+requires no LLVM DLL. When repackaging a local legacy build that links
+against LLVM 18, add `"llvm18"` to this list. For a runtime selected from
+the Ooblerg catalog, the catalog declares its dependencies.
 
 ```json
 "packages": [

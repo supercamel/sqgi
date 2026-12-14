@@ -438,9 +438,6 @@ class SqgiPkgScripts extends Base.SqgiPkgManifest {
             this.append_unique(opts.windows.build_packages, "native-sdk")
         if (this.windows_needs_default_vala(opts)) this.append_unique(opts.windows.build_packages, "vala")
         if (!opts.windows.auto_packages) return
-        // Existing binaries may still use the deprecated compiler DLL.
-        if (opts.entry_type == "sqgi" && !opts.runtime_recipe)
-            this.append_unique(opts.windows.packages, "llvm18")
         foreach (package in ["glib", "glib-introspection", "libgirepository-1.0", "libffi", "cairo"])
             this.append_unique(opts.windows.packages, package)
         this.append_unique(opts.windows.build_packages, "gobject-introspection")

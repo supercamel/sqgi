@@ -215,6 +215,20 @@ foreach (name in ["sqgi", "example"]) p.stage_windows_package(opts, "app", name)
         for path in ('usr/lib/example.so', 'bin/example.dll'):
             self.assertEqual((self.root / 'app' / path).read_text(), 'prebuilt')
 
+    def test_windows_existing_build_compiler_dependencies(self):
+        # The native Windows acceptance test packages an installed runtime
+        # offline, from the same cache used to prepare the build SDK.
+        value = {'schema_version': 2, 'script': 'main.nut', 'target': 'win-dir',
+                 'windows': {'build_dir': str(self.root), 'download_packages': False}}
+        self.manifest(value)
+        plan = json.loads(self.run_pkg('explain', '--json'))['configurations'][0]
+        self.assertFalse(plan['runtime']['recipe'])
+        self.assertNotIn('llvm18', plan['packages'] + plan['build_packages'])
+        value['windows']['packages'] = ['llvm18']
+        self.manifest(value)
+        plan = json.loads(self.run_pkg('explain', '--json'))['configurations'][0]
+        self.assertIn('llvm18', plan['packages'])
+
     def test_ooblerg_target_resolution_and_inspection(self):
         value = {'schema_version': 2, 'entry': 'main.nut', 'target': 'all',
                  'platforms': {'linux': {'architectures': ['x86_64', 'aarch64']}},
