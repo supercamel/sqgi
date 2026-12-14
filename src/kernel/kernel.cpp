@@ -1,5 +1,6 @@
 #include "kernel.h"
 #include "math.h"
+#include "floating_state.h"
 #include <algorithm>
 #include <cerrno>
 #include <cctype>
@@ -948,6 +949,7 @@ public:
 }
 
 std::shared_ptr<Module> compile(const std::string &source,const std::string &filename,ImportResolver resolver) {
+    FloatingState state;
     const auto start=std::chrono::steady_clock::now();
     if(!supported()) throw std::runtime_error("kernel native backend unavailable on this host");
     auto m=std::make_shared<Module>(); m->filename=filename; Parser(*m,source,std::move(resolver)).run();
@@ -1129,7 +1131,7 @@ void verify(const Module &m) {
 
     }
 }
-Function flatten(const Module &m,size_t index,size_t max_slots) {
+Function flatten(const Module &m,size_t index,size_t max_slots,const std::vector<bool> *inline_sites) {
     const auto &source=m.functions.at(index);
     Function f=source; f.code.clear(); f.calls.clear(); f.local_storage.clear();
     auto capacity=[&] {
@@ -1141,6 +1143,7 @@ Function flatten(const Module &m,size_t index,size_t max_slots) {
     for(const auto &r:source.local_storage) {
         storage.push_back(f.slots); f.local_storage.push_back({f.slots,r.cells});
         f.slots+=(int)r.cells; capacity();
+        f.slot_types.resize(f.slots,Type::I64); // addressable cells hold raw bits
     }
     std::vector<size_t> offsets(source.code.size()+1);
     std::vector<std::pair<size_t,size_t>> branches;
@@ -1149,12 +1152,13 @@ Function flatten(const Module &m,size_t index,size_t max_slots) {
         if(i.op==Op::LocalZero) {
             auto r=source.local_storage.at(i.immediate);
             for(size_t k=0;k<r.cells;++k) f.code.push_back({Op::Constant,Type::I64,storage.at(i.immediate)+(int)k,-1,-1,0,i.line});
-        } else if(i.op==Op::Call) {
+        } else if(i.op==Op::Call && (!inline_sites || inline_sites->at(i.immediate))) {
             const auto &call=source.calls.at(i.immediate);
             auto callee=flatten(m,call.function,max_slots);
             int base=f.slots; f.slots+=callee.slots; capacity();
+            f.slot_types.insert(f.slot_types.end(),callee.slot_types.begin(),callee.slot_types.end());
             for(auto r:callee.local_storage) {r.first+=base; f.local_storage.push_back(r);}
-            for(size_t a=0;a<call.arguments.size();++a) f.code.push_back({Op::Copy,Type::I64,base+(int)a,call.arguments[a],-1,0,i.line});
+            for(size_t a=0;a<call.arguments.size();++a) f.code.push_back({Op::Copy,callee.slot_types[a],base+(int)a,call.arguments[a],-1,0,i.line});
             size_t start=f.code.size();
             std::vector<size_t> map(callee.code.size()+1); size_t end=start;
             for(size_t k=0;k<callee.code.size();++k) {map[k]=end;end+=(callee.code[k].op==Op::Return && i.dst>=0)?2:1;}
@@ -1173,6 +1177,10 @@ Function flatten(const Module &m,size_t index,size_t max_slots) {
                 }
             }
         } else {
+            if(i.op==Op::Call) {
+                f.calls.push_back(source.calls.at(i.immediate));
+                i.immediate=f.calls.size()-1;
+            }
             if(i.op==Op::LocalAddress) i.immediate=storage.at(i.immediate);
             if(i.op==Op::Jump || i.op==Op::JumpFalse) branches.push_back({f.code.size(),i.immediate});
             f.code.push_back(i);

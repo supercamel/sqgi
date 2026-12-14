@@ -8,6 +8,9 @@ import tempfile
 
 def run_sqgi(cmd_prefix, script, env_extra):
     env = os.environ.copy()
+    # Each child chooses its own cache mode, even in a no-inlining test run.
+    env.pop("SQGI_KERNEL_NOINLINE", None)
+    env.pop("SQGI_KERNEL_DUMP_IR", None)
     env.update(env_extra)
     proc = subprocess.run(
         cmd_prefix + [script],
@@ -97,6 +100,15 @@ print(m.calc(27.0) + "\\n");
         )
         assert float(out5) == 13.0, f"expected 13.0 with cache disabled, got {out5!r}"
         assert not os.path.exists(disabled_dir), "cache dir should not be created when SQGI_KERNEL_CACHE=0"
+
+        # Debug modes require a fresh compile even when caching is enabled.
+        for flag in ("SQGI_KERNEL_NOINLINE", "SQGI_KERNEL_DUMP_IR"):
+            debug_dir = os.path.join(tmp, flag)
+            out = run_sqgi(cmd_prefix, script_path, {
+                "SQGI_KERNEL_CACHE_DIR": debug_dir, "SQGI_KERNEL_CACHE": "1", flag: "1",
+            })
+            assert float(out) == 13.0, f"unexpected result with {flag}: {out!r}"
+            assert not os.path.exists(debug_dir), f"{flag} should bypass the cache"
 
     print("kernel cache tests passed")
 

@@ -104,7 +104,7 @@ bool uses_floating_environment(const Function &);
 // Test oracle only; never used as automatic native fallback.
 Status interpret(const Module &, size_t function, Call &);
 // Backend adapter; never changes the canonical module IR.
-Function flatten(const Module &, size_t function, size_t max_slots=384);
+Function flatten(const Module &, size_t function, size_t max_slots=384, const std::vector<bool> *inline_sites=nullptr);
 void lower(Module &);
 void verify(const Module &);
 const char *status_name(Status);

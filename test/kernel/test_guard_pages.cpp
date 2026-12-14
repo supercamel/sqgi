@@ -68,6 +68,38 @@ int main() {
                     throw std::runtime_error("guarded byte load");
             }
         }
-        std::cout<<"39 protected-page fixed/dynamic read/write cases passed\n";
+        // Place both views against a guard page. Exercise every tail length
+        // after one or two groups, with either side of each view protected.
+        Guarded target;
+        auto copy=compile(R"(
+            export void move_cells(in i64 src[23], inout i64 dst[23], i64 count) {
+                require(count>=0 && count<=23);
+                for(i64 i=0;i<count;i+=1) {dst[i]=src[i];}
+            }
+            export void update(inout f64 data[23], i64 count) {
+                require(count>=0 && count<=23);
+                for(i64 i=0;i<count;i+=1) {data[i]=data[i]*2.0+1.0;}
+            }
+        )","guarded-copy.sqk");
+        for(size_t start:{size_t(0),n-23}) for(uint64_t count=0;count<=23;++count) {
+            auto *src=memory.data()+start,*dst=target.data()+start;
+            for(size_t i=0;i<23;++i) {src[i]=i+1;dst[i]=0;}
+            uint64_t args[]={(uintptr_t)src,(uintptr_t)dst,count};
+            Call call{args,0,24,0};
+            if(execute(*copy,0,call)!=Success || call.fuel!=23-count)
+                throw std::runtime_error("guarded copy status");
+            for(size_t i=0;i<23;++i)
+                if(dst[i]!=(i<count?i+1:0) || src[i]!=i+1)
+                    throw std::runtime_error("guarded copy mismatch");
+            for(size_t i=0;i<23;++i) dst[i]=0;
+            uint64_t values[]={(uintptr_t)dst,count};
+            Call update{values,0,24,0};
+            if(execute(*copy,1,update)!=Success || update.fuel!=23-count)
+                throw std::runtime_error("guarded map status");
+            for(size_t i=0;i<23;++i)
+                if(dst[i]!=(i<count?0x3ff0000000000000ULL:0))
+                    throw std::runtime_error("guarded map mismatch");
+        }
+        std::cout<<"135 protected-page fixed/dynamic read/write cases passed\n";
     }catch(const std::exception &e){std::cerr<<e.what()<<"\n";return 1;}
 }

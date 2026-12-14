@@ -31,6 +31,20 @@ static void reject(const std::string &text) {
     try {compile(text,"invalid-math.sqk");check(false,"invalid math accepted: "+text);}
     catch(const std::exception &) {}
 }
+static void check_constant_rounding() {
+    // All input literals are exact. 1/10 must round to nearest even if
+    // the caller requested truncation when the module was compiled.
+    auto m=compile(R"(
+        export f64 fraction(){return 1.0/10.0;}
+        export f64 negative_zero(){return sin(-0.0)*2.0;}
+        export f64 positive_zero(){return fabs(-0.0);}
+        export f64 root(){return sqrt(2.0);}
+    )","constant-rounding.sqk");
+    check(run(*m,"fraction",{})==0x3fb999999999999aULL,"constant division rounding");
+    check(run(*m,"negative_zero",{})==0x8000000000000000ULL,"constant negative zero");
+    check(run(*m,"positive_zero",{})==0,"constant positive zero");
+    check(run(*m,"root",{})==0x3ff6a09e667f3bcdULL,"constant square root rounding");
+}
 int main() {
     if(!supported())return 77;
     try {
@@ -54,7 +68,18 @@ int main() {
             export f64 literals(){return sqrt(4.0)+cos(0.0)+sin(0.0)+fabs(-2.0)+floor(1.75)+ceil(1.25)+round(-1.5);}
             export bool classify(){return isnan(sqrt(-1.0)) && isinf(log(0.0)) && !isfinite(pow(1.0e300,2.0));}
             export bool shorted(){return true || isnan(sqrt(-1.0));}
+            export f64 preserved(inout f64 out[2],f64 x,f64 y,f64 a,f64 b,f64 c,f64 d,i64 index) {
+                f64 low=fmin(x,y);
+                f64 high=fmax(x,y);
+                out[index]=low;
+                out[1-index]=high;
+                return (a+b)*(c-d);
+            }
             export void discard(f64 x){sin(x);}
+            export f64 directions(inout f64 out[4],f64 x,f64 y) {
+                out[0]=floor(x); out[1]=ceil(x); out[2]=trunc(x); out[3]=round(x);
+                return y;
+            }
             f64 sin(f64 x){return x+10.0;}
             export f64 shadow(f64 x){return sin(x);}
         )";
@@ -75,7 +100,25 @@ int main() {
                 check(native.fuel==reference.fuel && native.error_line==reference.error_line,name+" reference metadata");
             }
         }
+        // Opposite zero signs, either NaN position and an ordered pair
+        // exercise both paths while integer and FP values remain live.
+        for(double a:{0.0,-0.0,nan,1.0}) for(double b:{-0.0,0.0,nan,-2.0}) {
+            uint64_t result[2]={};
+            auto value=run(*m,"preserved",{(uintptr_t)result,bits(a),bits(b),bits(3.5),
+                                           bits(1.25),bits(10.0),bits(-0.125),1});
+            check(real(value)==4.75*10.125,"live values across min/max");
+            check(same(real(result[1]),math_fmin(a,b)) && same(real(result[0]),math_fmax(a,b)),
+                  "min/max special values");
+        }
         check(real(run(*m,"literals",{}))==6.0,"constant math arithmetic");
+        for(double x:{-4503599627370495.5,-2.5,-0.5,-0.25,-0.0,0.0,
+                      std::numeric_limits<double>::denorm_min(),0.5,2.5,4503599627370495.5}) {
+            uint64_t out[4]={};
+            auto live=run(*m,"directions",{(uintptr_t)out,bits(x),bits(-13.5)});
+            check(out[0]==bits(std::floor(x)) && out[1]==bits(std::ceil(x)) &&
+                  out[2]==bits(std::trunc(x)) && out[3]==bits(std::round(x)) &&
+                  live==bits(-13.5),"rounding direction, signed zero and live argument");
+        }
         check(run(*m,"classify",{})==1 && run(*m,"shorted",{})==1,"domain values and short circuit");
         check(real(run(*m,"shadow",{bits(2)}))==12.0,"previously declared helper shadows builtin");
         check(same(real(run(*m,"live",{bits(0.5),bits(7)})),(std::sin(0.5)+std::cos(0.5))*7+std::atan2(0.5,7)),"live values across nested calls");
@@ -94,6 +137,9 @@ int main() {
         uint64_t value=run(*m,"test_sqrt",{bits(-1)});
         unsigned restored=_mm_getcsr();_mm_setcsr(saved);
         check(std::isnan(real(value)) && restored==hostile,"masked domain operation and exact caller FP restoration");
+        _mm_setcsr(saved|0xe040|0x1f80);
+        check_constant_rounding();
+        _mm_setcsr(saved);
 #elif defined(__aarch64__) && defined(__linux__)
         {
             struct Restore {
@@ -109,6 +155,7 @@ int main() {
             _FPU_GETCW(after);_FPU_GETFPSR(status);
             check(std::isnan(real(value)) && after==hostile && status==sticky,
                 "ARM64 masked domain operation and exact caller FP restoration");
+            check_constant_rounding();
         }
 #endif
         for(const char *bad:{"export f64 f(){return sqrt(1);}","export f64 f(){return sin(true);}",

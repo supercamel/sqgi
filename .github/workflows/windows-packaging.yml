@@ -161,6 +161,16 @@ jobs:
           # The packaging contract is exercised separately below.
           ctest --test-dir build -L 'jit|kernel' -E kernel_packaging --output-on-failure --timeout 30 --no-tests=error --output-log build/jit-tests.log --output-junit "$env:GITHUB_WORKSPACE/build/jit-tests.xml"
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Handwritten x64 kernel regressions
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: |
+          cmake -S . -B build-kernels -G Ninja -DCMAKE_BUILD_TYPE=Release -DSQGI_KERNEL_BACKEND=NATIVE -DSQGI_BUILD_PACKAGER_GUI=OFF
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $targets = @('native', 'workloads', 'guard_pages', 'generated', 'typed', 'prepared', 'math', 'calls') | ForEach-Object { "sqgi_test_kernel_$_" }
+          cmake --build build-kernels --parallel 3 --target sqgi-bin sqgi_test_cpp_sqnativeleaf @targets
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          ctest --test-dir build-kernels -L '^kernel$' --no-tests=error --output-on-failure --parallel 2
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - name: Repeated JIT and kernel process lifecycle regressions
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: |

@@ -11,8 +11,8 @@ ctest --test-dir build-kernels -L kernel --output-on-failure
 
 LLVM needs development headers and its shared library; see the
 [build instructions](../../docs/kernels/README.md). `-DSQGI_KERNEL_BACKEND=NATIVE`
-uses the dependency-free x64 emitter instead. No MSYS2 shell is required on
-Windows: run the built `sqgi.exe` from the repository root in PowerShell.
+selects the handwritten emitter on x86-64 and Linux ARM64. Windows users
+can run the built `sqgi.exe` from the repository root in PowerShell.
 
 Each `.nut` script loads its matching `.sqk`, runs native code and checks the
 result. The numerical `.sqk` files are also loaded by the C++ differential tests and

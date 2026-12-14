@@ -9,8 +9,8 @@ module can be used.
 ## Build and run
 
 The default desktop build enables typed kernels and the bytecode JIT.
-Typed kernels require LLVM 18 development headers and a matching library
-even when the bytecode JIT uses a handwritten backend. On Ubuntu 24.04, install `llvm-18-dev` along with the normal
+The default kernel backend uses LLVM 18 development headers and a matching library.
+On Ubuntu 24.04, install `llvm-18-dev` along with the normal
 [build dependencies](../index.md#build-from-source-on-linux).
 
 ```sh
@@ -27,10 +27,21 @@ JIT. Reconfigure an existing build with `-DSQGI_BYTECODE_JIT_BACKEND=AUTO`
 to select it, or choose `-DSQGI_BYTECODE_JIT_BACKEND=LLVM` for LLVM bytecode
 compilation. The typed kernel backend is independent of this setting.
 
-For an LLVM-free build with interpreted bytecode, select `-DSQ_ENABLE_JIT=OFF`
-and `-DSQGI_KERNEL_BACKEND=NATIVE`. The NATIVE kernel backend supports x86-64
-and has smaller compilation limits. `sqgi.kernel.backend` reports `"llvm"` or
-`"native"`; `sqgi.kernel.available` reports whether kernels can run on the host.
+To use both handwritten compilers on x86-64 or Linux ARM64 without LLVM, run
+
+```sh
+cmake -S . -B build-native -DCMAKE_BUILD_TYPE=Release \
+  -DSQGI_BYTECODE_JIT_BACKEND=AUTO -DSQGI_KERNEL_BACKEND=NATIVE
+cmake --build build-native -j4
+ctest --test-dir build-native -L '^kernel$' --output-on-failure
+```
+
+For interpreted bytecode, add `-DSQ_ENABLE_JIT=OFF`. The native kernel backend
+inlines small helpers and uses direct native calls for larger method trees.
+It has [smaller compilation limits](typed-modules.md) and generates code in
+memory. The on-disk `.sqko` object cache is specific to LLVM.
+`sqgi.kernel.backend` reports `"llvm"` or `"native"`. Check
+`sqgi.kernel.available` to see whether kernels can run on the host.
 If SQGI was built with `SQGI_ENABLE_KERNELS=OFF`, the `sqgi.kernel` table is absent.
 The packaged Android runtime has kernels disabled.
 

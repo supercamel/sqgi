@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(sqgi VERSION 0.3.17 LANGUAGES C CXX)
+project(sqgi VERSION 0.3.18 LANGUAGES C CXX)
 set(SQGI_VERSION "${PROJECT_VERSION}")
 
 # Single-configuration generators otherwise silently build without optimisation.
@@ -264,7 +264,12 @@ if(SQGI_ENABLE_KERNELS)
             list(APPEND LIBSQGI_SRC src/sqgi_llvm.cpp)
         endif()
     elseif(SQGI_KERNEL_BACKEND STREQUAL "NATIVE")
-        set(SQGI_KERNEL_ENGINE_SOURCES src/kernel/kernel.cpp src/kernel/native_x64.cpp)
+        if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(aarch64|arm64|ARM64)$")
+            set(SQGI_KERNEL_EMITTER src/kernel/native_aarch64.cpp)
+        else()
+            set(SQGI_KERNEL_EMITTER src/kernel/native_x64.cpp)
+        endif()
+        set(SQGI_KERNEL_ENGINE_SOURCES src/kernel/kernel.cpp src/kernel/native.cpp ${SQGI_KERNEL_EMITTER})
     else()
         message(FATAL_ERROR "SQGI_KERNEL_BACKEND must be LLVM or NATIVE")
     endif()
@@ -764,17 +769,14 @@ if(SQGI_ENABLE_KERNELS)
         add_test(NAME sqgi_test_kernel_${kind} COMMAND sqgi_test_kernel_${kind} "${CMAKE_SOURCE_DIR}")
         set_tests_properties(sqgi_test_kernel_${kind} PROPERTIES LABELS "kernel" SKIP_RETURN_CODE 77 TIMEOUT 120)
     endforeach()
-    if(SQGI_KERNEL_BACKEND STREQUAL "LLVM")
-        add_test(NAME sqgi_test_kernel_calls_noinline COMMAND sqgi_test_kernel_calls)
-        set_tests_properties(sqgi_test_kernel_calls_noinline PROPERTIES
-            LABELS "kernel" SKIP_RETURN_CODE 77 TIMEOUT 120 ENVIRONMENT "SQGI_KERNEL_NOINLINE=1")
-    endif()
+    add_test(NAME sqgi_test_kernel_calls_noinline COMMAND sqgi_test_kernel_calls)
+    set_tests_properties(sqgi_test_kernel_calls_noinline PROPERTIES
+        LABELS "kernel" SKIP_RETURN_CODE 77 TIMEOUT 120 ENVIRONMENT "SQGI_KERNEL_NOINLINE=1")
     add_test(NAME sqgi_test_kernel_native COMMAND sqgi_test_kernel_native)
     set_tests_properties(sqgi_test_kernel_native PROPERTIES
         ENVIRONMENT "${SQGI_TEST_ENV}" LABELS "kernel" SKIP_RETURN_CODE 77 TIMEOUT 30)
     if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|amd64)$" OR
-       (SQGI_KERNEL_BACKEND STREQUAL "LLVM" AND CMAKE_SYSTEM_NAME STREQUAL "Linux" AND
-        CMAKE_SYSTEM_PROCESSOR MATCHES "^(aarch64|arm64|ARM64)$"))
+       (CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(aarch64|arm64|ARM64)$"))
         foreach(recurrence matrix vector math)
             add_test(NAME sqgi_demo_kernel_${recurrence}_recurrence COMMAND sqgi-bin
                 "${CMAKE_SOURCE_DIR}/demo/benchmarks/kernels/${recurrence}_recurrence.nut")
@@ -1199,10 +1201,12 @@ if(Python3_Interpreter_FOUND)
         add_test(NAME sqgi_test_kernel_packaging
             COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tools/sqgipkg_tests/test_kernel_packaging.py $<TARGET_FILE:sqgi-bin>)
         set_tests_properties(sqgi_test_kernel_packaging PROPERTIES LABELS "kernels;packaging" TIMEOUT 180)
-        add_test(NAME sqgi_test_kernel_cache
-            COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/test/test_kernel_cache.py
-                ${CMAKE_CROSSCOMPILING_EMULATOR} $<TARGET_FILE:sqgi-bin>)
-        set_tests_properties(sqgi_test_kernel_cache PROPERTIES LABELS "kernel" TIMEOUT 60)
+        if(SQGI_KERNEL_BACKEND STREQUAL "LLVM")
+            add_test(NAME sqgi_test_kernel_cache
+                COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/test/test_kernel_cache.py
+                    ${CMAKE_CROSSCOMPILING_EMULATOR} $<TARGET_FILE:sqgi-bin>)
+            set_tests_properties(sqgi_test_kernel_cache PROPERTIES LABELS "kernel" TIMEOUT 60)
+        endif()
     endif()
     if(SQGI_HAS_NATIVE_JIT)
         add_test(NAME sqgi_test_jit_defaults

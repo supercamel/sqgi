@@ -135,9 +135,12 @@ Local array lengths must be positive literals or `i64` `const` values.
 Runtime-sized local arrays, arrays of classes, bool arrays and scalar struct
 locals are not supported yet. LLVM permits up to 64 KiB of addressable local
 storage per function, separate from scalar temporaries, and 256 KiB along a call
-chain. NATIVE retains the 384-cell expanded-frame limit, including storage and
-temporaries. These limits are enforced at compile time; they do not measure
-final optimized machine stack usage. Bounds, borrowing and execution-budget
+chain. The handwritten backend supports up to 2,048 virtual slots and 8,192
+instructions per function after inlining and expansion of local initializers.
+It allocates up to 448 eight-byte stack cells per function for local storage,
+spilled values and outgoing calls. Register saves and ABI overhead use
+additional stack space. The compiler checks these limits before execution.
+Bounds, borrowing and execution-budget
 checks also apply to local storage. Errors discard the call-local frame while
 preserving any writes already made to borrowed host objects or buffers.
 

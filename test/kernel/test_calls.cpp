@@ -17,6 +17,52 @@ static void reject(const std::string &source,const char *expected) {
     catch(const std::exception &e) {check(std::string(e.what()).find(expected)!=std::string::npos,"wrong rejection");return;}
     throw std::runtime_error("invalid program accepted");
 }
+// Keep more arguments live across the inner call than either register
+// bank can hold. Reverse their order and weight each term so that swapping
+// two adjacent values changes the result. The dynamic array forces the
+// larger frame past the signed displacement of an ARM64 load/store pair.
+static unsigned check_argument_transfers() {
+    unsigned cases=0;
+    for(bool fp:{false,true}) for(bool large:{false,true}) {
+        const std::string type=fp?"f64":"i64";
+        const int count=large?31:32;
+        auto number=[&](int n) {return std::to_string(n)+(fp?".0":"");};
+        auto encode=[&](int n) {
+            uint64_t bits=n;
+            if(fp) {double d=n;std::memcpy(&bits,&d,sizeof(bits));}
+            return bits;
+        };
+        std::string params,args,sum="base(a0)";
+        std::vector<uint64_t> input;
+        int expected=count;
+        for(int i=0;i<count;++i) {
+            if(i) {params+=",";args+=",";}
+            params+=type+" a"+std::to_string(i);
+            args+="a"+std::to_string(count-1-i);
+            input.push_back(encode(i+1));
+            if(i && i!=7) {
+                sum+="+a"+std::to_string(i)+"*"+number(i+1);
+                expected+=(count-i)*(i+1);
+            }
+        }
+        std::string source=type+" base("+type+" x){return x;}"+
+            type+" weighted("+params+"){return "+sum+";}"+
+            "export "+type+" run("+params+(large?",i64 idx":"")+"){";
+        if(large) {
+            source+=type+" cells[70]; cells[idx]=a0;";
+            input.push_back(69);
+            ++expected;
+        }
+        source+="return weighted("+args+")"+(large?"+cells[idx]":"")+";}";
+        auto m=compile(source,"argument-transfers.sqk");
+        Call call{input.data(),123,11,0},ref=call;
+        auto status=execute(*m,2,call);
+        check(status==Success && status==interpret(*m,2,ref) && call.result==ref.result &&
+              call.result==encode(expected) && call.fuel==11,"wide helper argument transfer");
+        ++cases;
+    }
+    return cases;
+}
 int main() {
     if(!supported()) return 77;
     try {
@@ -40,7 +86,7 @@ int main() {
         check(m->functions[run].calls.size()==1,"frontend still expands helpers");
         check(m->functions[run].slots<32,"callee slots copied into caller");
         check(prepare(*m,find(*m,"indirect")).floating,"transitive floating effect lost");
-        size_t cases=0;
+        size_t cases=check_argument_transfers();
         for(int64_t n: {-1,0,1,3,7}) for(int64_t divisor: {0,1,2}) for(uint64_t fuel: {0,1,2,4,32}) {
             uint64_t a[]={55},b[]={55};
             uint64_t args[]={(uint64_t)(uintptr_t)a,(uint64_t)n,(uint64_t)divisor,1};
@@ -68,6 +114,32 @@ int main() {
         auto two=compile("i64 h(i64 x){return x+2;} export i64 f(i64 x){return h(x);}","same.sqk");
         auto entry=prepare(*two,1); one.reset(); uint64_t arg=40; Call call{&arg,0,100,0,0};
         check(execute(entry,call)==Success && call.result==42,"shared module code lifetime");
+        // Only the grandchild ticks. The intervening helpers must propagate
+        // its budget, cancellation and diagnostic, even with unused inputs.
+        auto nested=compile(R"(
+            i64 value(i64 unused) { return 7; }
+            i64 write(inout i64 a[4], i64 unused, i64 n) {
+                for(i64 j=0;j<n;j+=1) { a[j]=value(unused)+j; }
+                return n;
+            }
+            i64 bridge(inout i64 a[4], i64 n) { return write(a,42,n); }
+            export async i64 run(inout i64 a[4], i64 n) { return bridge(a,n)+value(n); }
+        )","nested-budget.sqk");
+        size_t nestedRun=find(*nested,"run");
+        for(uint64_t stop:{0u,1u}) for(uint64_t fuel=0;fuel<=7;++fuel) for(uint64_t n=0;n<=5;++n) {
+            uint64_t a[4]={},b[4]={};
+            uint64_t args[]={(uintptr_t)a,n},refs[]={(uintptr_t)b,n};
+            Call x{args,123,fuel,0,99,&stop},y{refs,123,fuel,0,99,&stop};
+            auto status=execute(*nested,nestedRun,x),expected=interpret(*nested,nestedRun,y);
+            check(status==expected && x.result==y.result && x.fuel==y.fuel &&
+                  x.error_line==y.error_line && x.error_function==y.error_function &&
+                  !std::memcmp(a,b,sizeof(a)),"nested cancellation or fuel mismatch");
+            if(stop && fuel) check(status==CancelledError && x.result==123,"nested cancellation lost");
+            if(!stop && n<5 && fuel>n) check(status==Success && x.result==n+7,"nested call result");
+            for(unsigned j=0;j<4;++j)
+                check(a[j]==(!stop && j<n && j<fuel?7+j:0),"nested partial writes");
+            ++cases;
+        }
         auto bytes=compile(R"(
             function at(data: u8[], i: i64): i64 { return data[i]; }
             export function read(data: u8[256], i: i64): i64 { return at(data,i); }
@@ -92,12 +164,12 @@ int main() {
         std::string large="i64 helper(i64 x){return x*2+1;} export i64 run(i64 x){i64 total=0;";
         for(int i=0;i<100;++i) large+="total+=helper(x);";
         large+="return total;}";
-        if(llvm) {
+        {
             auto big=compile(large,"many-calls.sqk");
             check(big->functions[1].calls.size()==100 && big->functions[1].code.size()<700,"frontend call growth");
             uint64_t x=7;Call c{&x,0,10,0,0};
             check(execute(*big,1,c)==Success && c.result==1500,"many native calls");
-            check(big->stats.object_bytes>0 && big->stats.llvm_instructions>0 && big->stats.compile_ms>0,"compilation telemetry missing");
+            check(big->stats.object_bytes>0 && (!llvm || big->stats.llvm_instructions>0) && big->stats.compile_ms>0,"compilation telemetry missing");
             std::string chain="i64 f0(i64 x){return x;}";
             for(int n=1;n<=32;++n) chain+="i64 f"+std::to_string(n)+"(i64 x){return f"+std::to_string(n-1)+"(x);}";
             reject(chain,"call depth");
@@ -111,11 +183,13 @@ int main() {
             auto values=compile(temps,"many-values.sqk");
             check(values->functions[0].slots>384,"temporary stress fixture too small");
             check(execute(*values,0,c)==Success && c.result==607,"large temporary function");
-            auto storage=compile("export i64 f(i64 index){i64 a[8192];a[8191]=42;return a[index];}","large-storage.sqk");
-            x=8191;check(execute(*storage,0,c)==Success && c.result==42,"large local storage");
-            x=0;check(execute(*storage,0,c)==Success && c.result==0,"large storage reset");
-            x=8192;check(execute(*storage,0,c)==BoundsError,"large storage bounds");
-        } else reject(large,"native backend frame limit");
+            if(llvm) {
+                auto storage=compile("export i64 f(i64 index){i64 a[8192];a[8191]=42;return a[index];}","large-storage.sqk");
+                x=8191;check(execute(*storage,0,c)==Success && c.result==42,"large local storage");
+                x=0;check(execute(*storage,0,c)==Success && c.result==0,"large storage reset");
+                x=8192;check(execute(*storage,0,c)==BoundsError,"large storage bounds");
+            } else reject("export void f(){ i64 a[8192]; }","native backend frame limit");
+        }
         // Generated acyclic graphs; exact independent arithmetic, overflow included.
         uint64_t seed=0x12345678;
         for(int trial=0;trial<16;++trial) {

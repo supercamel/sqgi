@@ -163,10 +163,11 @@ SQGI also provides a small typed kernel language with:
 - fixed-size local arrays and runtime-sized array parameters
 - branches and loops
 - math intrinsics
-- native LLVM code generation
+- LLVM code generation by default, with optional handwritten x86-64 and Linux ARM64 backends
 
 Kernels are called from Squirrel through `sqgi.kernel` and work independently of
-the ordinary bytecode JIT.
+the ordinary bytecode JIT. The [kernel build guide](docs/kernels/README.md#build-and-run)
+covers LLVM-free builds with both handwritten compilers.
 
 ### Benchmark summary (50 cases)
 

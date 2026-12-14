@@ -1,4 +1,4 @@
-name: LLVM bytecode JIT
+name: Bytecode JIT and typed kernels
 
 on: [push, pull_request, workflow_dispatch]
 
@@ -6,6 +6,25 @@ permissions:
   contents: read
 
 jobs:
+  native-kernels:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install runtime dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build libglib2.0-dev libgirepository1.0-dev libffi-dev libcairo2-dev
+      - name: Build and test the handwritten kernel backend
+        run: |
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DSQGI_KERNEL_BACKEND=NATIVE -DSQGI_BUILD_PACKAGER_GUI=OFF
+          cmake --build build --parallel 3 --target sqgi-bin sqgi_test_cpp_sqnativeleaf \
+            sqgi_test_kernel_{native,workloads,guard_pages,generated,typed,prepared,math,calls}
+          ctest --test-dir build -L '^kernel$' --no-tests=error --output-on-failure --parallel 2
+        shell: bash
   jit:
     runs-on: ubuntu-24.04
     strategy:
