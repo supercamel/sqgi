@@ -1,0 +1,4295 @@
+{
+  "metadata": {
+    "runtimes": {
+      "sqgi": {
+        "binary": "/home/sam/Programming/sqgi/build/sqgi",
+        "sha256": "96c471bf125d4f9c41e205695f16819db9230c66100f9f8dc1bb960b78c67c0b",
+        "integer_bytes": 8,
+        "float_bytes": 8,
+        "build": {
+          "CMAKE_BUILD_TYPE": "Release",
+          "CMAKE_CXX_COMPILER": "/usr/bin/c++",
+          "CMAKE_CXX_FLAGS": "",
+          "CMAKE_CXX_FLAGS_RELEASE": "-O3 -DNDEBUG",
+          "CMAKE_CXX_FLAGS_RELWITHDEBINFO": "-O2 -g -DNDEBUG",
+          "SQGI_BYTECODE_JIT_BACKEND": "LLVM",
+          "SQGI_ENABLE_ASAN": "OFF",
+          "SQGI_ENABLE_LTO": "OFF",
+          "SQGI_PGO_DIRECTORY": "/home/sam/Programming/sqgi/build/profiles",
+          "SQGI_PGO_MODE": "OFF",
+          "SQGI_THREADED_DISPATCH": "OFF",
+          "SQ_ENABLE_JIT": "ON"
+        },
+        "profile_identity": null
+      },
+      "node": {
+        "binary": "/home/sam/.nvm/versions/node/v26.14.0/bin/node",
+        "version": "v26.14.0"
+      },
+      "gjs": {
+        "binary": "/usr/bin/gjs",
+        "version": "gjs 1.80.2",
+        "mode": "module"
+      },
+      "python": {
+        "binary": "/home/sam/miniconda3/bin/python3",
+        "version": "Python 3.12.2"
+      },
+      "cpp": {
+        "binary": "/home/sam/Programming/sqgi/build/sqgi_bench_cpp_kernels",
+        "sha256": "18156d628d4325ba7ef7d009934be88a940c326915efffb58670a9c3fc334f33",
+        "compiler": "GCC 13.3.0",
+        "target_flags": "-O3 -fno-fast-math -ffp-contract=off -march=native",
+        "build": {
+          "CMAKE_BUILD_TYPE": "Release",
+          "CMAKE_CXX_COMPILER": "/usr/bin/c++",
+          "CMAKE_CXX_FLAGS": "",
+          "CMAKE_CXX_FLAGS_RELEASE": "-O3 -DNDEBUG",
+          "CMAKE_CXX_FLAGS_RELWITHDEBINFO": "-O2 -g -DNDEBUG",
+          "SQGI_BYTECODE_JIT_BACKEND": "LLVM",
+          "SQGI_ENABLE_ASAN": "OFF",
+          "SQGI_ENABLE_LTO": "OFF",
+          "SQGI_PGO_DIRECTORY": "/home/sam/Programming/sqgi/build/profiles",
+          "SQGI_PGO_MODE": "OFF",
+          "SQGI_THREADED_DISPATCH": "OFF",
+          "SQ_ENABLE_JIT": "ON"
+        },
+        "integer_bytes": 8,
+        "float_bytes": 8,
+        "representation": "typed fixed fields/arrays; unordered_map string keys; growing vector"
+      }
+    },
+    "platform": "Linux-7.0.0-44-generic-x86_64-with-glibc2.39",
+    "runs": 5,
+    "iterations": 20000,
+    "warmups": 5,
+    "threshold": 1,
+    "jit": 1,
+    "cpu": 0,
+    "suite": "kernels",
+    "seed": 17,
+    "started_utc": "2026-12-08T07:00:11.017702+00:00",
+    "load_average_start": [
+      3.39599609375,
+      3.33154296875,
+      3.43701171875
+    ],
+    "source_hashes": {
+      "benchmarks/harnesses/sqgi_runner.nut": "8a55ae71bc3095adc5e90206f03c14e410e6895d961d8e1c93fcb7510dd04f39",
+      "benchmarks/harnesses/js_runner.js": "7693b80b5c3fd2f0aca1489caee788290974363abf12612ca40d696856c9e580",
+      "benchmarks/harnesses/python_runner.py": "a92c2e7cfd19efd22ca4d606355b5766eebf93b67e8abc68fdb8563f945b6aeb",
+      "benchmarks/harnesses/cpp_runner.cpp": "fda8b88b44d0eaffca5a0f776a1182e3bebe3980e4bffffdc5ecc2ded573b40e"
+    },
+    "order": "rotating runtime order, one fresh process per runtime per round",
+    "cpu_frequency": {
+      "cpuinfo_max_freq": "4800000",
+      "scaling_governor": "powersave"
+    },
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-12700",
+    "finished_utc": "2026-12-08T07:02:44.756120+00:00",
+    "load_average_end": [
+      4.20361328125,
+      3.72705078125,
+      3.57421875
+    ]
+  },
+  "completed_rounds": 5,
+  "medians": {
+    "direct_call": {
+      "sqgi": 0.00323,
+      "node": 0.004035682,
+      "gjs": 0.0039025,
+      "python": 0.0911369,
+      "cpp": 0.003887035
+    },
+    "branch_call": {
+      "sqgi": 0.002857,
+      "node": 0.003171893,
+      "gjs": 0.0029525,
+      "python": 0.067268377,
+      "cpp": 0.002812853
+    },
+    "float_call": {
+      "sqgi": 0.001613,
+      "node": 0.001541233,
+      "gjs": 0.0015475,
+      "python": 0.041826542,
+      "cpp": 0.001563385
+    },
+    "numeric_loop": {
+      "sqgi": 0.00603,
+      "node": 0.005828845,
+      "gjs": 0.0056225,
+      "python": 0.065076355,
+      "cpp": 0.005192765
+    },
+    "vector": {
+      "sqgi": 0.009,
+      "node": 0.12302095,
+      "gjs": 0.1519,
+      "python": 1.8312562,
+      "cpp": 0.0090162
+    },
+    "dynamic_member": {
+      "sqgi": 0.0064,
+      "node": 0.02920285,
+      "gjs": 0.0228,
+      "python": 0.2779211,
+      "cpp": 0.03254185
+    },
+    "dynamic_key_get_set": {
+      "sqgi": 0.0046,
+      "node": 0.0192115,
+      "gjs": 0.01175,
+      "python": 0.1080282,
+      "cpp": 0.0226052
+    },
+    "object_member_write_fallback": {
+      "sqgi": 0.00335,
+      "node": 0.00541985,
+      "gjs": 0.00715,
+      "python": 0.19738605,
+      "cpp": 0.0054615
+    },
+    "array_append": {
+      "sqgi": 0.0037,
+      "node": 0.0055622,
+      "gjs": 0.00585,
+      "python": 0.0647232,
+      "cpp": 0.0065932
+    },
+    "array_write": {
+      "sqgi": 0.00095,
+      "node": 0.04201535,
+      "gjs": 0.0019,
+      "python": 0.0528623,
+      "cpp": 0.0007784
+    },
+    "array_read": {
+      "sqgi": 1.5e-05,
+      "node": 0.000893113,
+      "gjs": 0.000895,
+      "python": 0.022391295,
+      "cpp": 0.000222778
+    },
+    "array_float": {
+      "sqgi": 0.000443,
+      "node": 0.00050237,
+      "gjs": 0.0007825,
+      "python": 0.02074131,
+      "cpp": 0.00044548
+    },
+    "math_intrinsic": {
+      "sqgi": 0.0087,
+      "node": 0.0097795,
+      "gjs": 0.0032,
+      "python": 0.18027855,
+      "cpp": 0.00890065
+    },
+    "math_variable": {
+      "sqgi": 0.02685,
+      "node": 0.03027695,
+      "gjs": 0.03235,
+      "python": 0.1640875,
+      "cpp": 0.0274396
+    },
+    "matrix": {
+      "sqgi": 0.0051,
+      "node": 0.00748805,
+      "gjs": 0.015,
+      "python": 0.3619502,
+      "cpp": 0.00591475
+    },
+    "mandelbrot": {
+      "sqgi": 0.0177,
+      "node": 0.0344583,
+      "gjs": 0.02375,
+      "python": 0.69046745,
+      "cpp": 0.02128495
+    },
+    "nbody_step": {
+      "sqgi": 0.03675,
+      "node": 0.0362101,
+      "gjs": 0.0744,
+      "python": 1.75505205,
+      "cpp": 0.03576785
+    },
+    "sieve_primes": {
+      "sqgi": 0.0446,
+      "node": 0.0599015,
+      "gjs": 0.1564,
+      "python": 1.97999915,
+      "cpp": 0.02246565
+    },
+    "gcd_collatz": {
+      "sqgi": 0.06615,
+      "node": 0.1610724,
+      "gjs": 0.0915,
+      "python": 1.39590465,
+      "cpp": 0.06819685
+    },
+    "rk4_oscillator": {
+      "sqgi": 0.0228,
+      "node": 0.02909035,
+      "gjs": 0.026,
+      "python": 0.44732525,
+      "cpp": 0.0173042
+    },
+    "bitwise_crc32": {
+      "sqgi": 0.0433,
+      "node": 0.19220605,
+      "gjs": 0.5077,
+      "python": 5.64123355,
+      "cpp": 0.0352258
+    },
+    "heapsort_small": {
+      "sqgi": 0.71345,
+      "node": 0.73640615,
+      "gjs": 1.15435,
+      "python": 12.7592313,
+      "cpp": 0.6158137
+    },
+    "fsm_dispatch": {
+      "sqgi": 0.0351,
+      "node": 0.05265775,
+      "gjs": 0.08375,
+      "python": 2.35430245,
+      "cpp": 0.0238593
+    },
+    "biquad_dsp": {
+      "sqgi": 0.04295,
+      "node": 0.05171335,
+      "gjs": 0.04275,
+      "python": 1.74596505,
+      "cpp": 0.04258575
+    },
+    "recursive_tak": {
+      "sqgi": 0.9627,
+      "node": 1.00433335,
+      "gjs": 1.95765,
+      "python": 11.28528855,
+      "cpp": 0.3293953
+    },
+    "fft_radix2": {
+      "sqgi": 0.308,
+      "node": 0.40624395,
+      "gjs": 0.4921,
+      "python": 8.80677595,
+      "cpp": 0.1735066
+    },
+    "ray_sphere": {
+      "sqgi": 0.00935,
+      "node": 0.01141295,
+      "gjs": 0.01825,
+      "python": 0.6204157,
+      "cpp": 0.0093714
+    },
+    "levenshtein_dp": {
+      "sqgi": 0.26565,
+      "node": 0.3670788,
+      "gjs": 0.8499,
+      "python": 11.9993816,
+      "cpp": 0.0828133
+    },
+    "closure_map_reduce": {
+      "sqgi": 0.05675,
+      "node": 0.07197725,
+      "gjs": 0.01285,
+      "python": 0.63040865,
+      "cpp": 0.00378155
+    },
+    "string_hash_parse": {
+      "sqgi": 0.0161,
+      "node": 0.0151836,
+      "gjs": 0.01235,
+      "python": 0.6543997,
+      "cpp": 0.0047139
+    },
+    "string_concat_build": {
+      "sqgi": 0.07825,
+      "node": 0.13098515,
+      "gjs": 0.1964,
+      "python": 0.65588565,
+      "cpp": 0.11873305
+    },
+    "string_slice_search": {
+      "sqgi": 0.0787,
+      "node": 0.1046259,
+      "gjs": 1.08495,
+      "python": 1.0647127,
+      "cpp": 0.0638652
+    },
+    "string_case_ascii": {
+      "sqgi": 0.02285,
+      "node": 0.03829985,
+      "gjs": 0.0588,
+      "python": 0.14770115,
+      "cpp": 0.03897395
+    },
+    "string_split_join": {
+      "sqgi": 0.0607,
+      "node": 0.1133536,
+      "gjs": 0.2258,
+      "python": 0.20058415,
+      "cpp": 0.15666305
+    },
+    "string_glob_match": {
+      "sqgi": 0.1317,
+      "node": 0.1874548,
+      "gjs": 0.1888,
+      "python": 3.25262815,
+      "cpp": 0.03883755
+    },
+    "string_rle_encode": {
+      "sqgi": 0.154,
+      "node": 0.15172295,
+      "gjs": 0.12235,
+      "python": 1.1507112,
+      "cpp": 0.0682109
+    },
+    "binary_search": {
+      "sqgi": 0.0804,
+      "node": 0.13167705,
+      "gjs": 0.1417,
+      "python": 4.7298763,
+      "cpp": 0.08826335
+    },
+    "hash_table_churn": {
+      "sqgi": 0.63865,
+      "node": 0.1242912,
+      "gjs": 0.2574,
+      "python": 0.6345284,
+      "cpp": 0.15630035
+    },
+    "bfs_grid_path": {
+      "sqgi": 0.1196,
+      "node": 0.2269622,
+      "gjs": 0.3613,
+      "python": 6.4959437,
+      "cpp": 0.11709895
+    },
+    "lu_solve_4x4": {
+      "sqgi": 0.03575,
+      "node": 0.0698981,
+      "gjs": 0.10905,
+      "python": 2.83587465,
+      "cpp": 0.04959775
+    },
+    "shunting_yard_eval": {
+      "sqgi": 0.06265,
+      "node": 0.2385959,
+      "gjs": 0.335,
+      "python": 2.9810377,
+      "cpp": 0.05890915
+    },
+    "json_mini_parse": {
+      "sqgi": 0.58425,
+      "node": 0.20192995,
+      "gjs": 0.38465,
+      "python": 5.4789544,
+      "cpp": 0.0604354
+    },
+    "ini_config_parse": {
+      "sqgi": 0.1046,
+      "node": 0.1672353,
+      "gjs": 1.39585,
+      "python": 2.35338125,
+      "cpp": 0.0549185
+    },
+    "bytecode_stack_vm": {
+      "sqgi": 0.30935,
+      "node": 0.4241221,
+      "gjs": 0.8138,
+      "python": 12.57117205,
+      "cpp": 0.34561625
+    },
+    "dijkstra_small": {
+      "sqgi": 0.16115,
+      "node": 0.244092,
+      "gjs": 0.39995,
+      "python": 7.863194,
+      "cpp": 0.13784525
+    },
+    "knapsack_01_dp": {
+      "sqgi": 0.41175,
+      "node": 0.90556055,
+      "gjs": 1.20955,
+      "python": 15.27896335,
+      "cpp": 0.1664935
+    },
+    "lz77_compress": {
+      "sqgi": 0.273,
+      "node": 0.75940345,
+      "gjs": 0.7663,
+      "python": 10.75445885,
+      "cpp": 0.18684045
+    },
+    "base64_roundtrip": {
+      "sqgi": 0.0492,
+      "node": 0.0836215,
+      "gjs": 0.14295,
+      "python": 3.41487145,
+      "cpp": 0.00566745
+    },
+    "mergesort_int": {
+      "sqgi": 1.72385,
+      "node": 3.1304803,
+      "gjs": 3.0084,
+      "python": 28.15010585,
+      "cpp": 1.39233615
+    },
+    "regex_nfa_match": {
+      "sqgi": 0.31345,
+      "node": 0.9293552,
+      "gjs": 1.20505,
+      "python": 14.0148266,
+      "cpp": 0.27255625
+    }
+  },
+  "sqgi_over_other_time": {
+    "direct_call": {
+      "node": 0.8003603851839665,
+      "gjs": 0.8276745675848814,
+      "python": 0.03544118792717329,
+      "cpp": 0.830967562679523
+    },
+    "branch_call": {
+      "node": 0.9007239525419048,
+      "gjs": 0.9676545300592719,
+      "python": 0.04247166540081679,
+      "cpp": 1.0156947412466986
+    },
+    "float_call": {
+      "node": 1.0465646660822863,
+      "gjs": 1.0423263327948304,
+      "python": 0.038564029510256906,
+      "cpp": 1.0317356249420329
+    },
+    "numeric_loop": {
+      "node": 1.0345102674715145,
+      "gjs": 1.0724766562916852,
+      "python": 0.09266038332970554,
+      "cpp": 1.1612310589830273
+    },
+    "vector": {
+      "node": 0.07315827100993773,
+      "gjs": 0.05924950625411454,
+      "python": 0.00491465912852609,
+      "cpp": 0.9982032341784787
+    },
+    "dynamic_member": {
+      "node": 0.2191566918982223,
+      "gjs": 0.2807017543859649,
+      "python": 0.023028118412024134,
+      "cpp": 0.19666982670008007
+    },
+    "dynamic_key_get_set": {
+      "node": 0.23943991879863624,
+      "gjs": 0.39148936170212767,
+      "python": 0.04258147409657848,
+      "cpp": 0.20349300161024897
+    },
+    "object_member_write_fallback": {
+      "node": 0.6180982868529572,
+      "gjs": 0.46853146853146854,
+      "python": 0.01697181741060222,
+      "cpp": 0.6133846013000092
+    },
+    "array_append": {
+      "node": 0.6652044155190393,
+      "gjs": 0.6324786324786325,
+      "python": 0.05716651834272719,
+      "cpp": 0.5611842504398472
+    },
+    "array_write": {
+      "node": 0.022610783915878365,
+      "gjs": 0.5,
+      "python": 0.017971219564793812,
+      "cpp": 1.2204522096608428
+    },
+    "array_read": {
+      "node": 0.01679518717116423,
+      "gjs": 0.01675977653631285,
+      "python": 0.0006699031922896822,
+      "cpp": 0.06733160365924822
+    },
+    "array_float": {
+      "node": 0.8818201723829049,
+      "gjs": 0.5661341853035143,
+      "python": 0.02135834236121055,
+      "cpp": 0.9944329711771572
+    },
+    "math_intrinsic": {
+      "node": 0.889616033539547,
+      "gjs": 2.7187499999999996,
+      "python": 0.048258653067711044,
+      "cpp": 0.9774567026003719
+    },
+    "math_variable": {
+      "node": 0.886813235811401,
+      "gjs": 0.8299845440494591,
+      "python": 0.16363220842538279,
+      "cpp": 0.9785128063091297
+    },
+    "matrix": {
+      "node": 0.6810851957452209,
+      "gjs": 0.34,
+      "python": 0.014090336184370117,
+      "cpp": 0.8622511517815631
+    },
+    "mandelbrot": {
+      "node": 0.5136643421178643,
+      "gjs": 0.7452631578947368,
+      "python": 0.025634807259922246,
+      "cpp": 0.8315734826720288
+    },
+    "nbody_step": {
+      "node": 1.0149102046114205,
+      "gjs": 0.4939516129032258,
+      "python": 0.020939549912494047,
+      "cpp": 1.027459016966354
+    },
+    "sieve_primes": {
+      "node": 0.7445556455180588,
+      "gjs": 0.28516624040920713,
+      "python": 0.022525262195188318,
+      "cpp": 1.9852530418661378
+    },
+    "gcd_collatz": {
+      "node": 0.41068488456122837,
+      "gjs": 0.7229508196721312,
+      "python": 0.04738862357110136,
+      "cpp": 0.9699861503867113
+    },
+    "rk4_oscillator": {
+      "node": 0.7837650629848042,
+      "gjs": 0.876923076923077,
+      "python": 0.05096962445111247,
+      "cpp": 1.3175991955710176
+    },
+    "bitwise_crc32": {
+      "node": 0.2252790689991288,
+      "gjs": 0.08528658656687019,
+      "python": 0.007675626193494506,
+      "cpp": 1.2292126793429814
+    },
+    "heapsort_small": {
+      "node": 0.968826781253796,
+      "gjs": 0.6180534499935029,
+      "python": 0.055916377971767,
+      "cpp": 1.158548437620014
+    },
+    "fsm_dispatch": {
+      "node": 0.6665685487891145,
+      "gjs": 0.41910447761194025,
+      "python": 0.014908874601052214,
+      "cpp": 1.4711244671888948
+    },
+    "biquad_dsp": {
+      "node": 0.830539889602975,
+      "gjs": 1.0046783625730993,
+      "python": 0.024599576033895985,
+      "cpp": 1.0085533306328995
+    },
+    "recursive_tak": {
+      "node": 0.9585462834625575,
+      "gjs": 0.49176308328863694,
+      "python": 0.08530574966999846,
+      "cpp": 2.922628222078457
+    },
+    "fft_radix2": {
+      "node": 0.7581651369823477,
+      "gjs": 0.6258890469416786,
+      "python": 0.034973070934091376,
+      "cpp": 1.7751486110614811
+    },
+    "ray_sphere": {
+      "node": 0.8192448052431668,
+      "gjs": 0.5123287671232878,
+      "python": 0.015070540606886642,
+      "cpp": 0.9977164564526112
+    },
+    "levenshtein_dp": {
+      "node": 0.7236865762882521,
+      "gjs": 0.3125661842569714,
+      "python": 0.02213864087795991,
+      "cpp": 3.20781806787074
+    },
+    "closure_map_reduce": {
+      "node": 0.788443570711579,
+      "gjs": 4.416342412451362,
+      "python": 0.09002097290384578,
+      "cpp": 15.00707381893668
+    },
+    "string_hash_parse": {
+      "node": 1.0603545931136225,
+      "gjs": 1.3036437246963564,
+      "python": 0.024602700765296803,
+      "cpp": 3.415430959502747
+    },
+    "string_concat_build": {
+      "node": 0.5973959643516842,
+      "gjs": 0.3984215885947047,
+      "python": 0.11930433300377893,
+      "cpp": 0.659041437914717
+    },
+    "string_slice_search": {
+      "node": 0.7522038042205612,
+      "gjs": 0.07253790497257938,
+      "python": 0.07391665376021156,
+      "cpp": 1.2322829960604524
+    },
+    "string_case_ascii": {
+      "node": 0.5966080807104988,
+      "gjs": 0.38860544217687076,
+      "python": 0.15470427955367982,
+      "cpp": 0.5862890469146699
+    },
+    "string_split_join": {
+      "node": 0.5354924766394715,
+      "gjs": 0.2688219663418955,
+      "python": 0.30261613392683323,
+      "cpp": 0.38745575296791424
+    },
+    "string_glob_match": {
+      "node": 0.7025693660551771,
+      "gjs": 0.697563559322034,
+      "python": 0.040490333947334256,
+      "cpp": 3.3910480964942438
+    },
+    "string_rle_encode": {
+      "node": 1.0150079470508582,
+      "gjs": 1.2586841029832447,
+      "python": 0.13383027817926862,
+      "cpp": 2.25770368079002
+    },
+    "binary_search": {
+      "node": 0.6105847602144794,
+      "gjs": 0.5673959068454482,
+      "python": 0.01699833037916869,
+      "cpp": 0.9109103608689223
+    },
+    "hash_table_churn": {
+      "node": 5.138336422852141,
+      "gjs": 2.4811577311577313,
+      "python": 1.006495532745264,
+      "cpp": 4.08604331340269
+    },
+    "bfs_grid_path": {
+      "node": 0.5269599959817097,
+      "gjs": 0.3310268474951564,
+      "python": 0.018411489619283492,
+      "cpp": 1.0213584323343634
+    },
+    "lu_solve_4x4": {
+      "node": 0.5114588236303991,
+      "gjs": 0.32783127005960566,
+      "python": 0.01260633998755904,
+      "cpp": 0.7207988265596724
+    },
+    "shunting_yard_eval": {
+      "node": 0.2625778565348357,
+      "gjs": 0.1870149253731343,
+      "python": 0.02101617165056316,
+      "cpp": 1.0635020196353198
+    },
+    "json_mini_parse": {
+      "node": 2.8933300879834816,
+      "gjs": 1.5189132978031978,
+      "python": 0.10663530983210957,
+      "cpp": 9.667347283214806
+    },
+    "ini_config_parse": {
+      "node": 0.6254660349818489,
+      "gjs": 0.07493641866962782,
+      "python": 0.04444668708055696,
+      "cpp": 1.9046405127598167
+    },
+    "bytecode_stack_vm": {
+      "node": 0.7293890132110541,
+      "gjs": 0.38013025313344806,
+      "python": 0.024607888490397363,
+      "cpp": 0.8950678679026233
+    },
+    "dijkstra_small": {
+      "node": 0.6602018910902446,
+      "gjs": 0.4029253656707088,
+      "python": 0.020494216472339354,
+      "cpp": 1.169064585105399
+    },
+    "knapsack_01_dp": {
+      "node": 0.4546907437608672,
+      "gjs": 0.34041585713695177,
+      "python": 0.02694881783324652,
+      "cpp": 2.4730695192304806
+    },
+    "lz77_compress": {
+      "node": 0.35949270443793746,
+      "gjs": 0.35625734046718,
+      "python": 0.025384819804299127,
+      "cpp": 1.461139705026401
+    },
+    "base64_roundtrip": {
+      "node": 0.5883654323349856,
+      "gjs": 0.3441762854144806,
+      "python": 0.014407570159046543,
+      "cpp": 8.681152899452135
+    },
+    "mergesort_int": {
+      "node": 0.5506662987146095,
+      "gjs": 0.5730122324159022,
+      "python": 0.061237780390086885,
+      "cpp": 1.2380990036062771
+    },
+    "regex_nfa_match": {
+      "node": 0.3372768560395422,
+      "gjs": 0.26011368822870423,
+      "python": 0.02236559958579866,
+      "cpp": 1.150037836226467
+    }
+  },
+  "spread": {
+    "direct_call": {
+      "sqgi": {
+        "min": 0.00318,
+        "max": 0.0033,
+        "relative_range": 0.03715170278637767
+      },
+      "node": {
+        "min": 0.00398865,
+        "max": 0.004086327,
+        "relative_range": 0.024203344069230436
+      },
+      "gjs": {
+        "min": 0.0038725,
+        "max": 0.003975,
+        "relative_range": 0.02626521460602182
+      },
+      "python": {
+        "min": 0.089984373,
+        "max": 0.092584557,
+        "relative_range": 0.028530529346510482
+      },
+      "cpp": {
+        "min": 0.003789655,
+        "max": 0.003931182,
+        "relative_range": 0.03641001431682509
+      }
+    },
+    "branch_call": {
+      "sqgi": {
+        "min": 0.002848,
+        "max": 0.00291,
+        "relative_range": 0.02170108505425271
+      },
+      "node": {
+        "min": 0.003136215,
+        "max": 0.005374955,
+        "relative_range": 0.705805649812273
+      },
+      "gjs": {
+        "min": 0.002895,
+        "max": 0.0030125,
+        "relative_range": 0.03979678238780694
+      },
+      "python": {
+        "min": 0.066646272,
+        "max": 0.071229338,
+        "relative_range": 0.06813106253477762
+      },
+      "cpp": {
+        "min": 0.002782528,
+        "max": 0.002823653,
+        "relative_range": 0.014620387201179856
+      }
+    },
+    "float_call": {
+      "sqgi": {
+        "min": 0.001582,
+        "max": 0.00165,
+        "relative_range": 0.04215747055176684
+      },
+      "node": {
+        "min": 0.001527947,
+        "max": 0.00158186,
+        "relative_range": 0.03498043449627672
+      },
+      "gjs": {
+        "min": 0.00153,
+        "max": 0.00157,
+        "relative_range": 0.025848142164781974
+      },
+      "python": {
+        "min": 0.040830523,
+        "max": 0.04314537,
+        "relative_range": 0.05534397273386841
+      },
+      "cpp": {
+        "min": 0.001528515,
+        "max": 0.001566177,
+        "relative_range": 0.024090035403947163
+      }
+    },
+    "numeric_loop": {
+      "sqgi": {
+        "min": 0.00577,
+        "max": 0.006077,
+        "relative_range": 0.050912106135986734
+      },
+      "node": {
+        "min": 0.005714015,
+        "max": 0.005846425,
+        "relative_range": 0.022716335740614046
+      },
+      "gjs": {
+        "min": 0.0055525,
+        "max": 0.0057525,
+        "relative_range": 0.03557136505113378
+      },
+      "python": {
+        "min": 0.064340688,
+        "max": 0.065935362,
+        "relative_range": 0.02450466071739888
+      },
+      "cpp": {
+        "min": 0.005190662,
+        "max": 0.00519818,
+        "relative_range": 0.0014477835989111312
+      }
+    },
+    "vector": {
+      "sqgi": {
+        "min": 0.00875,
+        "max": 0.00905,
+        "relative_range": 0.033333333333333326
+      },
+      "node": {
+        "min": 0.102228,
+        "max": 0.22203665,
+        "relative_range": 0.9738881873371974
+      },
+      "gjs": {
+        "min": 0.1502,
+        "max": 0.17645,
+        "relative_range": 0.17281105990783407
+      },
+      "python": {
+        "min": 1.79593365,
+        "max": 1.88152635,
+        "relative_range": 0.0467398827100216
+      },
+      "cpp": {
+        "min": 0.00901365,
+        "max": 0.00916015,
+        "relative_range": 0.016248530423016435
+      }
+    },
+    "dynamic_member": {
+      "sqgi": {
+        "min": 0.0063,
+        "max": 0.0065,
+        "relative_range": 0.031249999999999944
+      },
+      "node": {
+        "min": 0.0286913,
+        "max": 0.0313425,
+        "relative_range": 0.09078565961883868
+      },
+      "gjs": {
+        "min": 0.02205,
+        "max": 0.02305,
+        "relative_range": 0.04385964912280706
+      },
+      "python": {
+        "min": 0.26722135,
+        "max": 0.2884645,
+        "relative_range": 0.07643590213193598
+      },
+      "cpp": {
+        "min": 0.0313562,
+        "max": 0.03260215,
+        "relative_range": 0.038287620402650824
+      }
+    },
+    "dynamic_key_get_set": {
+      "sqgi": {
+        "min": 0.0045,
+        "max": 0.0047,
+        "relative_range": 0.043478260869565334
+      },
+      "node": {
+        "min": 0.0178843,
+        "max": 0.0204577,
+        "relative_range": 0.13395101892095881
+      },
+      "gjs": {
+        "min": 0.0114,
+        "max": 0.0121,
+        "relative_range": 0.059574468085106316
+      },
+      "python": {
+        "min": 0.1060938,
+        "max": 0.1136958,
+        "relative_range": 0.07037051436569337
+      },
+      "cpp": {
+        "min": 0.0224509,
+        "max": 0.02284145,
+        "relative_range": 0.01727699821280059
+      }
+    },
+    "object_member_write_fallback": {
+      "sqgi": {
+        "min": 0.0032,
+        "max": 0.0034,
+        "relative_range": 0.05970149253731333
+      },
+      "node": {
+        "min": 0.00456145,
+        "max": 0.0067781,
+        "relative_range": 0.4089873335977932
+      },
+      "gjs": {
+        "min": 0.007,
+        "max": 0.00725,
+        "relative_range": 0.034965034965034995
+      },
+      "python": {
+        "min": 0.1947708,
+        "max": 0.20046805,
+        "relative_range": 0.028863488579866786
+      },
+      "cpp": {
+        "min": 0.0054584,
+        "max": 0.00737005,
+        "relative_range": 0.3500228874851231
+      }
+    },
+    "array_append": {
+      "sqgi": {
+        "min": 0.00365,
+        "max": 0.0038,
+        "relative_range": 0.04054054054054053
+      },
+      "node": {
+        "min": 0.00525555,
+        "max": 0.00941425,
+        "relative_range": 0.7476717845456835
+      },
+      "gjs": {
+        "min": 0.00575,
+        "max": 0.0061,
+        "relative_range": 0.05982905982905991
+      },
+      "python": {
+        "min": 0.0633663,
+        "max": 0.06657235,
+        "relative_range": 0.049534788143973135
+      },
+      "cpp": {
+        "min": 0.0065649,
+        "max": 0.00662765,
+        "relative_range": 0.009517381544621646
+      }
+    },
+    "array_write": {
+      "sqgi": {
+        "min": 0.0009,
+        "max": 0.00095,
+        "relative_range": 0.052631578947368446
+      },
+      "node": {
+        "min": 0.019784,
+        "max": 0.042717,
+        "relative_range": 0.5458243237293037
+      },
+      "gjs": {
+        "min": 0.0019,
+        "max": 0.01615,
+        "relative_range": 7.5
+      },
+      "python": {
+        "min": 0.05126865,
+        "max": 0.05393995,
+        "relative_range": 0.05053317770887762
+      },
+      "cpp": {
+        "min": 0.00077195,
+        "max": 0.0007797,
+        "relative_range": 0.009956320657759575
+      }
+    },
+    "array_read": {
+      "sqgi": {
+        "min": 1.5e-05,
+        "max": 1.7e-05,
+        "relative_range": 0.1333333333333333
+      },
+      "node": {
+        "min": 0.00088697,
+        "max": 0.001135558,
+        "relative_range": 0.2783387992336917
+      },
+      "gjs": {
+        "min": 0.0008775,
+        "max": 0.000945,
+        "relative_range": 0.07541899441340778
+      },
+      "python": {
+        "min": 0.02203736,
+        "max": 0.022719277,
+        "relative_range": 0.03045455834510691
+      },
+      "cpp": {
+        "min": 0.00022274,
+        "max": 0.000222798,
+        "relative_range": 0.00026034886748238896
+      }
+    },
+    "array_float": {
+      "sqgi": {
+        "min": 0.000432,
+        "max": 0.000455,
+        "relative_range": 0.051918735891647895
+      },
+      "node": {
+        "min": 0.000491525,
+        "max": 0.000502452,
+        "relative_range": 0.021750900730537225
+      },
+      "gjs": {
+        "min": 0.0007675,
+        "max": 0.0007975,
+        "relative_range": 0.03833865814696496
+      },
+      "python": {
+        "min": 0.020433978,
+        "max": 0.02115241,
+        "relative_range": 0.03463773503216535
+      },
+      "cpp": {
+        "min": 0.000445427,
+        "max": 0.000445547,
+        "relative_range": 0.00026937236239572214
+      }
+    },
+    "math_intrinsic": {
+      "sqgi": {
+        "min": 0.00845,
+        "max": 0.00915,
+        "relative_range": 0.08045977011494265
+      },
+      "node": {
+        "min": 0.00947635,
+        "max": 0.0184531,
+        "relative_range": 0.9179150263305895
+      },
+      "gjs": {
+        "min": 0.0031,
+        "max": 0.0035,
+        "relative_range": 0.12500000000000006
+      },
+      "python": {
+        "min": 0.1796929,
+        "max": 0.18909035,
+        "relative_range": 0.05212738842197256
+      },
+      "cpp": {
+        "min": 0.00887965,
+        "max": 0.0091688,
+        "relative_range": 0.03248639144332158
+      }
+    },
+    "math_variable": {
+      "sqgi": {
+        "min": 0.0265,
+        "max": 0.02785,
+        "relative_range": 0.05027932960893857
+      },
+      "node": {
+        "min": 0.02985105,
+        "max": 0.0568517,
+        "relative_range": 0.8917889681754602
+      },
+      "gjs": {
+        "min": 0.0321,
+        "max": 0.0328,
+        "relative_range": 0.02163833075734177
+      },
+      "python": {
+        "min": 0.161387,
+        "max": 0.16835825,
+        "relative_range": 0.04248495467357346
+      },
+      "cpp": {
+        "min": 0.02729345,
+        "max": 0.0278909,
+        "relative_range": 0.021773276578375755
+      }
+    },
+    "matrix": {
+      "sqgi": {
+        "min": 0.0051,
+        "max": 0.00545,
+        "relative_range": 0.06862745098039208
+      },
+      "node": {
+        "min": 0.0074263,
+        "max": 0.0076506,
+        "relative_range": 0.029954394001108345
+      },
+      "gjs": {
+        "min": 0.01465,
+        "max": 0.01545,
+        "relative_range": 0.05333333333333336
+      },
+      "python": {
+        "min": 0.35139535,
+        "max": 0.3646387,
+        "relative_range": 0.03658887327593682
+      },
+      "cpp": {
+        "min": 0.00588495,
+        "max": 0.0072907,
+        "relative_range": 0.23766854051312394
+      }
+    },
+    "mandelbrot": {
+      "sqgi": {
+        "min": 0.0173,
+        "max": 0.01835,
+        "relative_range": 0.05932203389830521
+      },
+      "node": {
+        "min": 0.0256426,
+        "max": 0.0625197,
+        "relative_range": 1.0701949893059146
+      },
+      "gjs": {
+        "min": 0.02355,
+        "max": 0.02435,
+        "relative_range": 0.03368421052631573
+      },
+      "python": {
+        "min": 0.677564,
+        "max": 0.69745055,
+        "relative_range": 0.028801574933039854
+      },
+      "cpp": {
+        "min": 0.02115095,
+        "max": 0.02142675,
+        "relative_range": 0.012957512232821766
+      }
+    },
+    "nbody_step": {
+      "sqgi": {
+        "min": 0.0359,
+        "max": 0.03735,
+        "relative_range": 0.03945578231292517
+      },
+      "node": {
+        "min": 0.03566575,
+        "max": 0.0371291,
+        "relative_range": 0.04041275776647938
+      },
+      "gjs": {
+        "min": 0.0737,
+        "max": 0.07745,
+        "relative_range": 0.05040322580645166
+      },
+      "python": {
+        "min": 1.7433978,
+        "max": 1.79338435,
+        "relative_range": 0.02848151996403745
+      },
+      "cpp": {
+        "min": 0.03559525,
+        "max": 0.03615665,
+        "relative_range": 0.01569565964965735
+      }
+    },
+    "sieve_primes": {
+      "sqgi": {
+        "min": 0.0435,
+        "max": 0.0681,
+        "relative_range": 0.5515695067264573
+      },
+      "node": {
+        "min": 0.0589634,
+        "max": 0.06011635,
+        "relative_range": 0.019247431199552596
+      },
+      "gjs": {
+        "min": 0.1552,
+        "max": 0.15825,
+        "relative_range": 0.0195012787723785
+      },
+      "python": {
+        "min": 1.94875015,
+        "max": 2.01518245,
+        "relative_range": 0.03355168107016623
+      },
+      "cpp": {
+        "min": 0.0221987,
+        "max": 0.02335855,
+        "relative_range": 0.05162770718853007
+      }
+    },
+    "gcd_collatz": {
+      "sqgi": {
+        "min": 0.0648,
+        "max": 0.06795,
+        "relative_range": 0.047619047619047616
+      },
+      "node": {
+        "min": 0.084862,
+        "max": 0.1664338,
+        "relative_range": 0.506429406900251
+      },
+      "gjs": {
+        "min": 0.0904,
+        "max": 0.09365,
+        "relative_range": 0.03551912568306014
+      },
+      "python": {
+        "min": 1.3523886,
+        "max": 1.55940435,
+        "relative_range": 0.14830221390837836
+      },
+      "cpp": {
+        "min": 0.0667372,
+        "max": 0.06848785,
+        "relative_range": 0.025670540501504194
+      }
+    },
+    "rk4_oscillator": {
+      "sqgi": {
+        "min": 0.0225,
+        "max": 0.02305,
+        "relative_range": 0.02412280701754394
+      },
+      "node": {
+        "min": 0.02807875,
+        "max": 0.029604,
+        "relative_range": 0.05243147641743735
+      },
+      "gjs": {
+        "min": 0.0257,
+        "max": 0.02665,
+        "relative_range": 0.03653846153846152
+      },
+      "python": {
+        "min": 0.4289737,
+        "max": 0.4543321,
+        "relative_range": 0.05668895283688994
+      },
+      "cpp": {
+        "min": 0.0172821,
+        "max": 0.01786895,
+        "relative_range": 0.033913731926353136
+      }
+    },
+    "bitwise_crc32": {
+      "sqgi": {
+        "min": 0.04235,
+        "max": 0.0442,
+        "relative_range": 0.04272517321016177
+      },
+      "node": {
+        "min": 0.1887567,
+        "max": 0.42666095,
+        "relative_range": 1.2377563037167665
+      },
+      "gjs": {
+        "min": 0.50655,
+        "max": 0.50975,
+        "relative_range": 0.006302934804018301
+      },
+      "python": {
+        "min": 5.5213872,
+        "max": 5.75523555,
+        "relative_range": 0.04145340694146579
+      },
+      "cpp": {
+        "min": 0.0350912,
+        "max": 0.0368987,
+        "relative_range": 0.05131182258458279
+      }
+    },
+    "heapsort_small": {
+      "sqgi": {
+        "min": 0.7016,
+        "max": 0.71905,
+        "relative_range": 0.024458616581400187
+      },
+      "node": {
+        "min": 0.72352945,
+        "max": 0.74094495,
+        "relative_range": 0.02364931362944216
+      },
+      "gjs": {
+        "min": 1.13875,
+        "max": 1.16525,
+        "relative_range": 0.022956642266210393
+      },
+      "python": {
+        "min": 12.5991006,
+        "max": 12.92636245,
+        "relative_range": 0.025649025580404623
+      },
+      "cpp": {
+        "min": 0.61239145,
+        "max": 0.6339627,
+        "relative_range": 0.0350288569416368
+      }
+    },
+    "fsm_dispatch": {
+      "sqgi": {
+        "min": 0.0345,
+        "max": 0.03535,
+        "relative_range": 0.02421652421652412
+      },
+      "node": {
+        "min": 0.05144505,
+        "max": 0.0550833,
+        "relative_range": 0.06909239380717942
+      },
+      "gjs": {
+        "min": 0.0834,
+        "max": 0.08455,
+        "relative_range": 0.013731343283582068
+      },
+      "python": {
+        "min": 2.28299865,
+        "max": 2.3658819,
+        "relative_range": 0.03520501369736929
+      },
+      "cpp": {
+        "min": 0.0234454,
+        "max": 0.02426005,
+        "relative_range": 0.03414391872351648
+      }
+    },
+    "biquad_dsp": {
+      "sqgi": {
+        "min": 0.0427,
+        "max": 0.0436,
+        "relative_range": 0.020954598370197856
+      },
+      "node": {
+        "min": 0.0507342,
+        "max": 0.0957414,
+        "relative_range": 0.8703207198914789
+      },
+      "gjs": {
+        "min": 0.04255,
+        "max": 0.04485,
+        "relative_range": 0.05380116959064335
+      },
+      "python": {
+        "min": 1.73893915,
+        "max": 2.0748378,
+        "relative_range": 0.1923856665973927
+      },
+      "cpp": {
+        "min": 0.0423655,
+        "max": 0.04405685,
+        "relative_range": 0.039716337037624116
+      }
+    },
+    "recursive_tak": {
+      "sqgi": {
+        "min": 0.9533,
+        "max": 0.9813,
+        "relative_range": 0.029084865482497054
+      },
+      "node": {
+        "min": 1.00116345,
+        "max": 1.04114495,
+        "relative_range": 0.039808993697162516
+      },
+      "gjs": {
+        "min": 1.95255,
+        "max": 1.99625,
+        "relative_range": 0.022322682808469375
+      },
+      "python": {
+        "min": 11.14092355,
+        "max": 11.3917369,
+        "relative_range": 0.02222480611716389
+      },
+      "cpp": {
+        "min": 0.32750445,
+        "max": 0.33618105,
+        "relative_range": 0.026340995150811133
+      }
+    },
+    "fft_radix2": {
+      "sqgi": {
+        "min": 0.3068,
+        "max": 0.31425,
+        "relative_range": 0.024188311688311547
+      },
+      "node": {
+        "min": 0.3995799,
+        "max": 0.49572065,
+        "relative_range": 0.23665767822511571
+      },
+      "gjs": {
+        "min": 0.489,
+        "max": 0.4954,
+        "relative_range": 0.01300548668969725
+      },
+      "python": {
+        "min": 8.61017655,
+        "max": 9.04021045,
+        "relative_range": 0.04882988989858425
+      },
+      "cpp": {
+        "min": 0.1726131,
+        "max": 0.17784415,
+        "relative_range": 0.03014899721393892
+      }
+    },
+    "ray_sphere": {
+      "sqgi": {
+        "min": 0.0093,
+        "max": 0.00975,
+        "relative_range": 0.04812834224598938
+      },
+      "node": {
+        "min": 0.01065055,
+        "max": 0.0132832,
+        "relative_range": 0.23067217502924312
+      },
+      "gjs": {
+        "min": 0.0182,
+        "max": 0.0192,
+        "relative_range": 0.05479452054794507
+      },
+      "python": {
+        "min": 0.60210965,
+        "max": 0.64038775,
+        "relative_range": 0.061697503786574036
+      },
+      "cpp": {
+        "min": 0.0091685,
+        "max": 0.00952255,
+        "relative_range": 0.03777984079219752
+      }
+    },
+    "levenshtein_dp": {
+      "sqgi": {
+        "min": 0.26415,
+        "max": 0.26825,
+        "relative_range": 0.015433841520798014
+      },
+      "node": {
+        "min": 0.3629178,
+        "max": 0.3743521,
+        "relative_range": 0.03114944257200364
+      },
+      "gjs": {
+        "min": 0.8477,
+        "max": 0.8673,
+        "relative_range": 0.02306153665137069
+      },
+      "python": {
+        "min": 11.90177,
+        "max": 12.47629335,
+        "relative_range": 0.04787941321909454
+      },
+      "cpp": {
+        "min": 0.08199605,
+        "max": 0.0839454,
+        "relative_range": 0.023539093358192494
+      }
+    },
+    "closure_map_reduce": {
+      "sqgi": {
+        "min": 0.0549,
+        "max": 0.0578,
+        "relative_range": 0.05110132158590308
+      },
+      "node": {
+        "min": 0.0148829,
+        "max": 0.07462355,
+        "relative_range": 0.8299935048921707
+      },
+      "gjs": {
+        "min": 0.0128,
+        "max": 0.0131,
+        "relative_range": 0.02334630350194552
+      },
+      "python": {
+        "min": 0.61789325,
+        "max": 0.68274395,
+        "relative_range": 0.1028708917620341
+      },
+      "cpp": {
+        "min": 0.00360765,
+        "max": 0.00386495,
+        "relative_range": 0.06804088270682651
+      }
+    },
+    "string_hash_parse": {
+      "sqgi": {
+        "min": 0.0159,
+        "max": 0.01625,
+        "relative_range": 0.021739130434782584
+      },
+      "node": {
+        "min": 0.0144374,
+        "max": 0.0153873,
+        "relative_range": 0.06256092099370374
+      },
+      "gjs": {
+        "min": 0.0116,
+        "max": 0.01265,
+        "relative_range": 0.08502024291497981
+      },
+      "python": {
+        "min": 0.6206422,
+        "max": 0.6908607,
+        "relative_range": 0.10730215799304303
+      },
+      "cpp": {
+        "min": 0.00460535,
+        "max": 0.0048602,
+        "relative_range": 0.05406351428753262
+      }
+    },
+    "string_concat_build": {
+      "sqgi": {
+        "min": 0.07485,
+        "max": 0.0813,
+        "relative_range": 0.08242811501597441
+      },
+      "node": {
+        "min": 0.1293725,
+        "max": 0.1317863,
+        "relative_range": 0.018428043178940465
+      },
+      "gjs": {
+        "min": 0.1874,
+        "max": 0.1986,
+        "relative_range": 0.057026476578411346
+      },
+      "python": {
+        "min": 0.63771515,
+        "max": 0.7031575,
+        "relative_range": 0.09977707242108436
+      },
+      "cpp": {
+        "min": 0.110433,
+        "max": 0.122551,
+        "relative_range": 0.10206088363770652
+      }
+    },
+    "string_slice_search": {
+      "sqgi": {
+        "min": 0.07645,
+        "max": 0.0801,
+        "relative_range": 0.04637865311308768
+      },
+      "node": {
+        "min": 0.10171025,
+        "max": 0.1081537,
+        "relative_range": 0.061585611210990814
+      },
+      "gjs": {
+        "min": 1.07565,
+        "max": 1.1025,
+        "relative_range": 0.024747684225079534
+      },
+      "python": {
+        "min": 1.0593426,
+        "max": 1.14333875,
+        "relative_range": 0.07889090643889206
+      },
+      "cpp": {
+        "min": 0.06346285,
+        "max": 0.06516365,
+        "relative_range": 0.026631091736971032
+      }
+    },
+    "string_case_ascii": {
+      "sqgi": {
+        "min": 0.02265,
+        "max": 0.0232,
+        "relative_range": 0.024070021881838006
+      },
+      "node": {
+        "min": 0.0364862,
+        "max": 0.0400654,
+        "relative_range": 0.0934520631281845
+      },
+      "gjs": {
+        "min": 0.0571,
+        "max": 0.06005,
+        "relative_range": 0.050170068027210905
+      },
+      "python": {
+        "min": 0.1435606,
+        "max": 0.1569209,
+        "relative_range": 0.09045494906437757
+      },
+      "cpp": {
+        "min": 0.03779255,
+        "max": 0.0396039,
+        "relative_range": 0.04647591532292714
+      }
+    },
+    "string_split_join": {
+      "sqgi": {
+        "min": 0.0584,
+        "max": 0.06425,
+        "relative_range": 0.09637561779242176
+      },
+      "node": {
+        "min": 0.11136535,
+        "max": 0.115394,
+        "relative_range": 0.03554055627699513
+      },
+      "gjs": {
+        "min": 0.221,
+        "max": 0.2366,
+        "relative_range": 0.06908768821966343
+      },
+      "python": {
+        "min": 0.1982798,
+        "max": 0.21607445,
+        "relative_range": 0.08871413818090809
+      },
+      "cpp": {
+        "min": 0.1558638,
+        "max": 0.1794695,
+        "relative_range": 0.15067815927240027
+      }
+    },
+    "string_glob_match": {
+      "sqgi": {
+        "min": 0.13115,
+        "max": 0.134,
+        "relative_range": 0.021640091116173266
+      },
+      "node": {
+        "min": 0.18209835,
+        "max": 0.1893889,
+        "relative_range": 0.03889230897261637
+      },
+      "gjs": {
+        "min": 0.1852,
+        "max": 0.19185,
+        "relative_range": 0.035222457627118585
+      },
+      "python": {
+        "min": 3.1844688,
+        "max": 3.3895225,
+        "relative_range": 0.06304246613619209
+      },
+      "cpp": {
+        "min": 0.03878305,
+        "max": 0.0402522,
+        "relative_range": 0.03782808132850817
+      }
+    },
+    "string_rle_encode": {
+      "sqgi": {
+        "min": 0.1488,
+        "max": 0.15545,
+        "relative_range": 0.04318181818181829
+      },
+      "node": {
+        "min": 0.14869645,
+        "max": 0.16880575,
+        "relative_range": 0.13253960590668715
+      },
+      "gjs": {
+        "min": 0.1167,
+        "max": 0.12515,
+        "relative_range": 0.06906416019615867
+      },
+      "python": {
+        "min": 1.12234985,
+        "max": 1.18911025,
+        "relative_range": 0.05801664222960543
+      },
+      "cpp": {
+        "min": 0.0667764,
+        "max": 0.07191745,
+        "relative_range": 0.07536991888393195
+      }
+    },
+    "binary_search": {
+      "sqgi": {
+        "min": 0.0782,
+        "max": 0.082,
+        "relative_range": 0.04726368159203977
+      },
+      "node": {
+        "min": 0.13073305,
+        "max": 0.13218875,
+        "relative_range": 0.01105507755527637
+      },
+      "gjs": {
+        "min": 0.13005,
+        "max": 0.162,
+        "relative_range": 0.2254763585038815
+      },
+      "python": {
+        "min": 4.68847025,
+        "max": 4.98977515,
+        "relative_range": 0.06370249048585053
+      },
+      "cpp": {
+        "min": 0.0808019,
+        "max": 0.09063315,
+        "relative_range": 0.11138541648373872
+      }
+    },
+    "hash_table_churn": {
+      "sqgi": {
+        "min": 0.6311,
+        "max": 0.6642,
+        "relative_range": 0.05182807484537699
+      },
+      "node": {
+        "min": 0.1134683,
+        "max": 0.2453325,
+        "relative_range": 1.060929494606215
+      },
+      "gjs": {
+        "min": 0.25495,
+        "max": 0.29475,
+        "relative_range": 0.15462315462315462
+      },
+      "python": {
+        "min": 0.6166204,
+        "max": 0.67212755,
+        "relative_range": 0.08747780241199615
+      },
+      "cpp": {
+        "min": 0.15191505,
+        "max": 0.1581875,
+        "relative_range": 0.040130748267678304
+      }
+    },
+    "bfs_grid_path": {
+      "sqgi": {
+        "min": 0.118,
+        "max": 0.1204,
+        "relative_range": 0.020066889632107017
+      },
+      "node": {
+        "min": 0.2213409,
+        "max": 0.3720351,
+        "relative_range": 0.6639616641008943
+      },
+      "gjs": {
+        "min": 0.3597,
+        "max": 0.36735,
+        "relative_range": 0.021173539994464405
+      },
+      "python": {
+        "min": 6.43649705,
+        "max": 6.82276655,
+        "relative_range": 0.05946318469478115
+      },
+      "cpp": {
+        "min": 0.11585345,
+        "max": 0.11833495,
+        "relative_range": 0.021191479513693313
+      }
+    },
+    "lu_solve_4x4": {
+      "sqgi": {
+        "min": 0.0344,
+        "max": 0.0362,
+        "relative_range": 0.050349650349650436
+      },
+      "node": {
+        "min": 0.06510985,
+        "max": 0.0716812,
+        "relative_range": 0.09401328505352796
+      },
+      "gjs": {
+        "min": 0.10745,
+        "max": 0.20165,
+        "relative_range": 0.8638239339752407
+      },
+      "python": {
+        "min": 2.82817815,
+        "max": 3.0657168,
+        "relative_range": 0.08376204145694531
+      },
+      "cpp": {
+        "min": 0.0494068,
+        "max": 0.0497053,
+        "relative_range": 0.006018418174211534
+      }
+    },
+    "shunting_yard_eval": {
+      "sqgi": {
+        "min": 0.0603,
+        "max": 0.06635,
+        "relative_range": 0.09656823623304081
+      },
+      "node": {
+        "min": 0.2362798,
+        "max": 0.25348105,
+        "relative_range": 0.07209365290853688
+      },
+      "gjs": {
+        "min": 0.3218,
+        "max": 0.3422,
+        "relative_range": 0.060895522388059786
+      },
+      "python": {
+        "min": 2.96067975,
+        "max": 3.24908545,
+        "relative_range": 0.0967467469465414
+      },
+      "cpp": {
+        "min": 0.0584912,
+        "max": 0.0601028,
+        "relative_range": 0.027357379965591046
+      }
+    },
+    "json_mini_parse": {
+      "sqgi": {
+        "min": 0.58295,
+        "max": 0.5966,
+        "relative_range": 0.023363286264441677
+      },
+      "node": {
+        "min": 0.19964065,
+        "max": 0.2145755,
+        "relative_range": 0.07396054919044946
+      },
+      "gjs": {
+        "min": 0.38175,
+        "max": 0.39115,
+        "relative_range": 0.024437800597946237
+      },
+      "python": {
+        "min": 5.4324774,
+        "max": 6.0077849,
+        "relative_range": 0.1050031553465749
+      },
+      "cpp": {
+        "min": 0.059874,
+        "max": 0.060938,
+        "relative_range": 0.017605575540163586
+      }
+    },
+    "ini_config_parse": {
+      "sqgi": {
+        "min": 0.1041,
+        "max": 0.10665,
+        "relative_range": 0.024378585086042032
+      },
+      "node": {
+        "min": 0.165725,
+        "max": 0.17431285,
+        "relative_range": 0.05135189759578259
+      },
+      "gjs": {
+        "min": 1.3932,
+        "max": 1.4364,
+        "relative_range": 0.030948884192427483
+      },
+      "python": {
+        "min": 2.3062346,
+        "max": 2.54883055,
+        "relative_range": 0.10308399882084558
+      },
+      "cpp": {
+        "min": 0.0532997,
+        "max": 0.05712345,
+        "relative_range": 0.0696259001975655
+      }
+    },
+    "bytecode_stack_vm": {
+      "sqgi": {
+        "min": 0.30635,
+        "max": 0.3103,
+        "relative_range": 0.012768708582511747
+      },
+      "node": {
+        "min": 0.42062415,
+        "max": 0.43031585,
+        "relative_range": 0.02285120251927458
+      },
+      "gjs": {
+        "min": 0.81295,
+        "max": 0.8352,
+        "relative_range": 0.02734086999262731
+      },
+      "python": {
+        "min": 12.51638055,
+        "max": 13.2201997,
+        "relative_range": 0.055986756620676516
+      },
+      "cpp": {
+        "min": 0.34521965,
+        "max": 0.34885305,
+        "relative_range": 0.010512815875989652
+      }
+    },
+    "dijkstra_small": {
+      "sqgi": {
+        "min": 0.15965,
+        "max": 0.1653,
+        "relative_range": 0.03506050263729455
+      },
+      "node": {
+        "min": 0.219003,
+        "max": 0.24846085,
+        "relative_range": 0.12068338986939353
+      },
+      "gjs": {
+        "min": 0.39365,
+        "max": 0.41265,
+        "relative_range": 0.047505938242280325
+      },
+      "python": {
+        "min": 7.77389545,
+        "max": 8.34052055,
+        "relative_range": 0.07206042480956218
+      },
+      "cpp": {
+        "min": 0.1361809,
+        "max": 0.14275325,
+        "relative_range": 0.04767919097683819
+      }
+    },
+    "knapsack_01_dp": {
+      "sqgi": {
+        "min": 0.40345,
+        "max": 0.41505,
+        "relative_range": 0.028172434729811777
+      },
+      "node": {
+        "min": 0.7081934,
+        "max": 0.91285425,
+        "relative_range": 0.22600460013413792
+      },
+      "gjs": {
+        "min": 1.1777,
+        "max": 1.22425,
+        "relative_range": 0.03848538712744417
+      },
+      "python": {
+        "min": 15.2326174,
+        "max": 15.63383185,
+        "relative_range": 0.02625927170641452
+      },
+      "cpp": {
+        "min": 0.1658061,
+        "max": 0.1884411,
+        "relative_range": 0.1359512533522329
+      }
+    },
+    "lz77_compress": {
+      "sqgi": {
+        "min": 0.2687,
+        "max": 0.27695,
+        "relative_range": 0.030219780219780144
+      },
+      "node": {
+        "min": 0.7543303,
+        "max": 0.76146935,
+        "relative_range": 0.009400865903361429
+      },
+      "gjs": {
+        "min": 0.7555,
+        "max": 0.7875,
+        "relative_range": 0.04175910217930318
+      },
+      "python": {
+        "min": 10.71399435,
+        "max": 11.50326295,
+        "relative_range": 0.0733898944622397
+      },
+      "cpp": {
+        "min": 0.18464835,
+        "max": 0.18812255,
+        "relative_range": 0.01859447459048622
+      }
+    },
+    "base64_roundtrip": {
+      "sqgi": {
+        "min": 0.04905,
+        "max": 0.05145,
+        "relative_range": 0.04878048780487804
+      },
+      "node": {
+        "min": 0.068333,
+        "max": 0.1972923,
+        "relative_range": 1.5421787458966891
+      },
+      "gjs": {
+        "min": 0.14235,
+        "max": 0.1445,
+        "relative_range": 0.015040223854494475
+      },
+      "python": {
+        "min": 3.389815,
+        "max": 3.70155405,
+        "relative_range": 0.0912886632965349
+      },
+      "cpp": {
+        "min": 0.0056669,
+        "max": 0.0056699,
+        "relative_range": 0.0005293385914300785
+      }
+    },
+    "mergesort_int": {
+      "sqgi": {
+        "min": 1.7053,
+        "max": 1.7474,
+        "relative_range": 0.02442207848710736
+      },
+      "node": {
+        "min": 2.1048834,
+        "max": 3.1633211,
+        "relative_range": 0.3381071268840121
+      },
+      "gjs": {
+        "min": 2.9496,
+        "max": 3.0301,
+        "relative_range": 0.026758409785932653
+      },
+      "python": {
+        "min": 27.7143136,
+        "max": 28.3553673,
+        "relative_range": 0.022772692344956158
+      },
+      "cpp": {
+        "min": 1.38673375,
+        "max": 1.42168755,
+        "relative_range": 0.025104426111467272
+      }
+    },
+    "regex_nfa_match": {
+      "sqgi": {
+        "min": 0.3065,
+        "max": 0.3852,
+        "relative_range": 0.25107672675067794
+      },
+      "node": {
+        "min": 0.91209545,
+        "max": 0.93458315,
+        "relative_range": 0.024197099236115533
+      },
+      "gjs": {
+        "min": 1.14675,
+        "max": 1.24305,
+        "relative_range": 0.07991369652711511
+      },
+      "python": {
+        "min": 13.87746635,
+        "max": 14.455197,
+        "relative_range": 0.04122281826876113
+      },
+      "cpp": {
+        "min": 0.2686804,
+        "max": 0.2762121,
+        "relative_range": 0.02763356187942867
+      }
+    }
+  },
+  "samples": {
+    "direct_call": {
+      "sqgi": [
+        0.003288,
+        0.003227,
+        0.0033,
+        0.00323,
+        0.00318
+      ],
+      "node": [
+        0.004035682,
+        0.00398865,
+        0.004086327,
+        0.004030937,
+        0.00407657
+      ],
+      "gjs": [
+        0.0039025,
+        0.0038725,
+        0.00393,
+        0.003975,
+        0.0039025
+      ],
+      "python": [
+        0.09107388,
+        0.089984373,
+        0.092584557,
+        0.092488217,
+        0.0911369
+      ],
+      "cpp": [
+        0.003887035,
+        0.003873155,
+        0.00389476,
+        0.003789655,
+        0.003931182
+      ]
+    },
+    "branch_call": {
+      "sqgi": [
+        0.00291,
+        0.002857,
+        0.00291,
+        0.002848,
+        0.00285
+      ],
+      "node": [
+        0.005374955,
+        0.003200285,
+        0.003171893,
+        0.003136215,
+        0.003149783
+      ],
+      "gjs": [
+        0.0030125,
+        0.002895,
+        0.002985,
+        0.00294,
+        0.0029525
+      ],
+      "python": [
+        0.06689182,
+        0.066646272,
+        0.069106812,
+        0.067268377,
+        0.071229338
+      ],
+      "cpp": [
+        0.002812853,
+        0.002823653,
+        0.002809205,
+        0.002782528,
+        0.002812855
+      ]
+    },
+    "float_call": {
+      "sqgi": [
+        0.00165,
+        0.001613,
+        0.001638,
+        0.00161,
+        0.001582
+      ],
+      "node": [
+        0.001541233,
+        0.001527947,
+        0.00158186,
+        0.00154057,
+        0.001577403
+      ],
+      "gjs": [
+        0.0015625,
+        0.00153,
+        0.00157,
+        0.0015475,
+        0.00154
+      ],
+      "python": [
+        0.041826542,
+        0.040830523,
+        0.042419498,
+        0.04314537,
+        0.041066048
+      ],
+      "cpp": [
+        0.001566177,
+        0.001559073,
+        0.001565192,
+        0.001528515,
+        0.001563385
+      ]
+    },
+    "numeric_loop": {
+      "sqgi": [
+        0.006077,
+        0.006077,
+        0.00603,
+        0.005935,
+        0.00577
+      ],
+      "node": [
+        0.005828845,
+        0.005714015,
+        0.005846425,
+        0.005805725,
+        0.00583588
+      ],
+      "gjs": [
+        0.0057525,
+        0.0055525,
+        0.00572,
+        0.0056225,
+        0.00561
+      ],
+      "python": [
+        0.065076355,
+        0.065321308,
+        0.065935362,
+        0.064340688,
+        0.06483746
+      ],
+      "cpp": [
+        0.00519818,
+        0.005193342,
+        0.005191777,
+        0.005190662,
+        0.005192765
+      ]
+    },
+    "vector": {
+      "sqgi": [
+        0.009,
+        0.00875,
+        0.00905,
+        0.009,
+        0.0088
+      ],
+      "node": [
+        0.22203665,
+        0.11616935,
+        0.102228,
+        0.1282324,
+        0.12302095
+      ],
+      "gjs": [
+        0.15955,
+        0.1519,
+        0.1502,
+        0.17645,
+        0.15105
+      ],
+      "python": [
+        1.8312562,
+        1.79593365,
+        1.88152635,
+        1.85875615,
+        1.82299675
+      ],
+      "cpp": [
+        0.00916015,
+        0.00901365,
+        0.0090162,
+        0.0090157,
+        0.00905465
+      ]
+    },
+    "dynamic_member": {
+      "sqgi": [
+        0.0065,
+        0.0063,
+        0.00645,
+        0.00635,
+        0.0064
+      ],
+      "node": [
+        0.02886855,
+        0.0286913,
+        0.02993665,
+        0.0313425,
+        0.02920285
+      ],
+      "gjs": [
+        0.02295,
+        0.02205,
+        0.0221,
+        0.0228,
+        0.02305
+      ],
+      "python": [
+        0.26722135,
+        0.2821263,
+        0.2779211,
+        0.2770754,
+        0.2884645
+      ],
+      "cpp": [
+        0.03254185,
+        0.0313562,
+        0.032532,
+        0.03260215,
+        0.0325985
+      ]
+    },
+    "dynamic_key_get_set": {
+      "sqgi": [
+        0.0047,
+        0.0046,
+        0.00465,
+        0.0046,
+        0.0045
+      ],
+      "node": [
+        0.0185862,
+        0.0178843,
+        0.0192115,
+        0.0202468,
+        0.0204577
+      ],
+      "gjs": [
+        0.0121,
+        0.0117,
+        0.0114,
+        0.01185,
+        0.01175
+      ],
+      "python": [
+        0.1069846,
+        0.1060938,
+        0.1136958,
+        0.1080282,
+        0.10872785
+      ],
+      "cpp": [
+        0.02284145,
+        0.0224509,
+        0.0226052,
+        0.0227634,
+        0.02254835
+      ]
+    },
+    "object_member_write_fallback": {
+      "sqgi": [
+        0.0034,
+        0.0032,
+        0.0034,
+        0.00335,
+        0.0033
+      ],
+      "node": [
+        0.00456145,
+        0.0066313,
+        0.00541985,
+        0.00523335,
+        0.0067781
+      ],
+      "gjs": [
+        0.00715,
+        0.007,
+        0.0072,
+        0.00705,
+        0.00725
+      ],
+      "python": [
+        0.1947708,
+        0.19713995,
+        0.1979568,
+        0.19738605,
+        0.20046805
+      ],
+      "cpp": [
+        0.0054584,
+        0.00545945,
+        0.00737005,
+        0.0054855,
+        0.0054615
+      ]
+    },
+    "array_append": {
+      "sqgi": [
+        0.0038,
+        0.0037,
+        0.0038,
+        0.00365,
+        0.00365
+      ],
+      "node": [
+        0.00534845,
+        0.00525555,
+        0.0055622,
+        0.00941425,
+        0.0060802
+      ],
+      "gjs": [
+        0.0061,
+        0.00575,
+        0.00575,
+        0.00585,
+        0.0061
+      ],
+      "python": [
+        0.0647232,
+        0.0633663,
+        0.06652535,
+        0.06657235,
+        0.06412025
+      ],
+      "cpp": [
+        0.0065932,
+        0.00658925,
+        0.0065649,
+        0.00662765,
+        0.0066153
+      ]
+    },
+    "array_write": {
+      "sqgi": [
+        0.00095,
+        0.00095,
+        0.00095,
+        0.00095,
+        0.0009
+      ],
+      "node": [
+        0.0414836,
+        0.0423178,
+        0.042717,
+        0.04201535,
+        0.019784
+      ],
+      "gjs": [
+        0.01615,
+        0.0019,
+        0.0019,
+        0.0019,
+        0.0161
+      ],
+      "python": [
+        0.0527936,
+        0.05393995,
+        0.05299,
+        0.0528623,
+        0.05126865
+      ],
+      "cpp": [
+        0.00077665,
+        0.0007784,
+        0.00077925,
+        0.00077195,
+        0.0007797
+      ]
+    },
+    "array_read": {
+      "sqgi": [
+        1.7e-05,
+        1.5e-05,
+        1.7e-05,
+        1.5e-05,
+        1.5e-05
+      ],
+      "node": [
+        0.000901518,
+        0.00088697,
+        0.000892165,
+        0.001135558,
+        0.000893113
+      ],
+      "gjs": [
+        0.000945,
+        0.0008775,
+        0.000895,
+        0.0009075,
+        0.0008825
+      ],
+      "python": [
+        0.022203568,
+        0.02203736,
+        0.022719277,
+        0.02243093,
+        0.022391295
+      ],
+      "cpp": [
+        0.00022274,
+        0.000222778,
+        0.000222798,
+        0.000222755,
+        0.000222795
+      ]
+    },
+    "array_float": {
+      "sqgi": [
+        0.000447,
+        0.000443,
+        0.000455,
+        0.000438,
+        0.000432
+      ],
+      "node": [
+        0.00050237,
+        0.000491693,
+        0.00050238,
+        0.000491525,
+        0.000502452
+      ],
+      "gjs": [
+        0.0007975,
+        0.0007675,
+        0.0007825,
+        0.0007725,
+        0.000785
+      ],
+      "python": [
+        0.020433978,
+        0.020648203,
+        0.02115241,
+        0.02103264,
+        0.02074131
+      ],
+      "cpp": [
+        0.000445547,
+        0.00044548,
+        0.000445462,
+        0.00044552,
+        0.000445427
+      ]
+    },
+    "math_intrinsic": {
+      "sqgi": [
+        0.00915,
+        0.0087,
+        0.0091,
+        0.0086,
+        0.00845
+      ],
+      "node": [
+        0.0101376,
+        0.00947635,
+        0.0184531,
+        0.0097795,
+        0.00974565
+      ],
+      "gjs": [
+        0.0032,
+        0.0031,
+        0.0035,
+        0.0032,
+        0.00315
+      ],
+      "python": [
+        0.1796929,
+        0.1799387,
+        0.18909035,
+        0.1858963,
+        0.18027855
+      ],
+      "cpp": [
+        0.00915225,
+        0.0091688,
+        0.00887965,
+        0.0088799,
+        0.00890065
+      ]
+    },
+    "math_variable": {
+      "sqgi": [
+        0.02685,
+        0.02715,
+        0.02785,
+        0.02685,
+        0.0265
+      ],
+      "node": [
+        0.03027695,
+        0.0568517,
+        0.03039675,
+        0.02985105,
+        0.0301305
+      ],
+      "gjs": [
+        0.0328,
+        0.03235,
+        0.0321,
+        0.03215,
+        0.0324
+      ],
+      "python": [
+        0.1638415,
+        0.1640875,
+        0.16835825,
+        0.16526225,
+        0.161387
+      ],
+      "cpp": [
+        0.02760035,
+        0.0278909,
+        0.02729345,
+        0.0274396,
+        0.02729465
+      ]
+    },
+    "matrix": {
+      "sqgi": [
+        0.0051,
+        0.0051,
+        0.00545,
+        0.0051,
+        0.0051
+      ],
+      "node": [
+        0.0074263,
+        0.0074848,
+        0.0076506,
+        0.00748805,
+        0.0075227
+      ],
+      "gjs": [
+        0.01545,
+        0.01465,
+        0.01495,
+        0.0152,
+        0.015
+      ],
+      "python": [
+        0.36449075,
+        0.35139535,
+        0.3646387,
+        0.3619502,
+        0.3545643
+      ],
+      "cpp": [
+        0.00613385,
+        0.0072907,
+        0.00589115,
+        0.00591475,
+        0.00588495
+      ]
+    },
+    "mandelbrot": {
+      "sqgi": [
+        0.0177,
+        0.01795,
+        0.01835,
+        0.0177,
+        0.0173
+      ],
+      "node": [
+        0.0621279,
+        0.0256426,
+        0.0262924,
+        0.0344583,
+        0.0625197
+      ],
+      "gjs": [
+        0.02435,
+        0.02355,
+        0.02375,
+        0.02385,
+        0.02355
+      ],
+      "python": [
+        0.68215605,
+        0.677564,
+        0.69745055,
+        0.69196125,
+        0.69046745
+      ],
+      "cpp": [
+        0.02115095,
+        0.02124935,
+        0.02135555,
+        0.02128495,
+        0.02142675
+      ]
+    },
+    "nbody_step": {
+      "sqgi": [
+        0.03675,
+        0.0368,
+        0.03735,
+        0.03665,
+        0.0359
+      ],
+      "node": [
+        0.036458,
+        0.03566575,
+        0.0371291,
+        0.03596185,
+        0.0362101
+      ],
+      "gjs": [
+        0.07745,
+        0.0744,
+        0.07445,
+        0.0737,
+        0.07405
+      ],
+      "python": [
+        1.7542183,
+        1.7433978,
+        1.79338435,
+        1.78144105,
+        1.75505205
+      ],
+      "cpp": [
+        0.03559525,
+        0.03576785,
+        0.03615665,
+        0.03573645,
+        0.0357828
+      ]
+    },
+    "sieve_primes": {
+      "sqgi": [
+        0.0446,
+        0.0445,
+        0.0681,
+        0.0452,
+        0.0435
+      ],
+      "node": [
+        0.05994705,
+        0.0589634,
+        0.06011635,
+        0.05937125,
+        0.0599015
+      ],
+      "gjs": [
+        0.15825,
+        0.158,
+        0.1557,
+        0.1552,
+        0.1564
+      ],
+      "python": [
+        1.97553355,
+        1.94875015,
+        2.01518245,
+        1.97999915,
+        2.0015897
+      ],
+      "cpp": [
+        0.0221987,
+        0.02246075,
+        0.02335855,
+        0.02246565,
+        0.02326175
+      ]
+    },
+    "gcd_collatz": {
+      "sqgi": [
+        0.06615,
+        0.06625,
+        0.06795,
+        0.06615,
+        0.0648
+      ],
+      "node": [
+        0.0874273,
+        0.1610724,
+        0.1642615,
+        0.084862,
+        0.1664338
+      ],
+      "gjs": [
+        0.09365,
+        0.0904,
+        0.0915,
+        0.0911,
+        0.09175
+      ],
+      "python": [
+        1.4081194,
+        1.3523886,
+        1.39590465,
+        1.38887135,
+        1.55940435
+      ],
+      "cpp": [
+        0.0667372,
+        0.06821945,
+        0.06819685,
+        0.06848785,
+        0.067078
+      ]
+    },
+    "rk4_oscillator": {
+      "sqgi": [
+        0.023,
+        0.0225,
+        0.02305,
+        0.02275,
+        0.0228
+      ],
+      "node": [
+        0.02909035,
+        0.02888355,
+        0.029604,
+        0.02807875,
+        0.0293867
+      ],
+      "gjs": [
+        0.02665,
+        0.0262,
+        0.0257,
+        0.026,
+        0.0257
+      ],
+      "python": [
+        0.4472857,
+        0.4543321,
+        0.45131895,
+        0.44732525,
+        0.4289737
+      ],
+      "cpp": [
+        0.0172821,
+        0.01786895,
+        0.0176789,
+        0.0172922,
+        0.0173042
+      ]
+    },
+    "bitwise_crc32": {
+      "sqgi": [
+        0.0432,
+        0.0433,
+        0.0442,
+        0.044,
+        0.04235
+      ],
+      "node": [
+        0.42666095,
+        0.18964845,
+        0.19220605,
+        0.42206205,
+        0.1887567
+      ],
+      "gjs": [
+        0.5077,
+        0.50975,
+        0.50655,
+        0.50755,
+        0.5078
+      ],
+      "python": [
+        5.5213872,
+        5.62646495,
+        5.75523555,
+        5.65806365,
+        5.64123355
+      ],
+      "cpp": [
+        0.0352258,
+        0.0360124,
+        0.0368987,
+        0.0351471,
+        0.0350912
+      ]
+    },
+    "heapsort_small": {
+      "sqgi": [
+        0.7016,
+        0.71345,
+        0.71905,
+        0.7149,
+        0.71145
+      ],
+      "node": [
+        0.73886985,
+        0.7241496,
+        0.74094495,
+        0.72352945,
+        0.73640615
+      ],
+      "gjs": [
+        1.13875,
+        1.1609,
+        1.15015,
+        1.16525,
+        1.15435
+      ],
+      "python": [
+        12.5991006,
+        12.7592313,
+        12.92636245,
+        12.88833375,
+        12.7078259
+      ],
+      "cpp": [
+        0.61975805,
+        0.61239145,
+        0.6339627,
+        0.6158137,
+        0.6137457
+      ]
+    },
+    "fsm_dispatch": {
+      "sqgi": [
+        0.0345,
+        0.0351,
+        0.03535,
+        0.035,
+        0.03515
+      ],
+      "node": [
+        0.05144615,
+        0.05144505,
+        0.0550833,
+        0.05274715,
+        0.05265775
+      ],
+      "gjs": [
+        0.08375,
+        0.0837,
+        0.0834,
+        0.0844,
+        0.08455
+      ],
+      "python": [
+        2.28299865,
+        2.3266247,
+        2.3658819,
+        2.35430245,
+        2.35653495
+      ],
+      "cpp": [
+        0.02426005,
+        0.0238593,
+        0.02379715,
+        0.0234454,
+        0.02403285
+      ]
+    },
+    "biquad_dsp": {
+      "sqgi": [
+        0.0429,
+        0.04345,
+        0.0436,
+        0.0427,
+        0.04295
+      ],
+      "node": [
+        0.0957414,
+        0.05171335,
+        0.05252765,
+        0.0507342,
+        0.0516895
+      ],
+      "gjs": [
+        0.04485,
+        0.04275,
+        0.04255,
+        0.04445,
+        0.04275
+      ],
+      "python": [
+        2.0748378,
+        1.73893915,
+        1.74290535,
+        2.06280895,
+        1.74596505
+      ],
+      "cpp": [
+        0.04338195,
+        0.04248845,
+        0.04405685,
+        0.04258575,
+        0.0423655
+      ]
+    },
+    "recursive_tak": {
+      "sqgi": [
+        0.9582,
+        0.96945,
+        0.9813,
+        0.9533,
+        0.9627
+      ],
+      "node": [
+        1.00433335,
+        1.00116345,
+        1.00296805,
+        1.04114495,
+        1.0410342
+      ],
+      "gjs": [
+        1.9552,
+        1.96325,
+        1.95255,
+        1.99625,
+        1.95765
+      ],
+      "python": [
+        11.28528855,
+        11.14092355,
+        11.3917369,
+        11.23443405,
+        11.2897423
+      ],
+      "cpp": [
+        0.3293953,
+        0.32750445,
+        0.33618105,
+        0.32835915,
+        0.32956865
+      ]
+    },
+    "fft_radix2": {
+      "sqgi": [
+        0.3068,
+        0.30965,
+        0.31425,
+        0.308,
+        0.30725
+      ],
+      "node": [
+        0.40478755,
+        0.4108692,
+        0.49572065,
+        0.3995799,
+        0.40624395
+      ],
+      "gjs": [
+        0.49345,
+        0.4921,
+        0.49005,
+        0.4954,
+        0.489
+      ],
+      "python": [
+        8.61017655,
+        8.6270777,
+        9.04021045,
+        8.9805947,
+        8.80677595
+      ],
+      "cpp": [
+        0.1735066,
+        0.17338485,
+        0.17784415,
+        0.1726131,
+        0.1756752
+      ]
+    },
+    "ray_sphere": {
+      "sqgi": [
+        0.0093,
+        0.00945,
+        0.00975,
+        0.00935,
+        0.0093
+      ],
+      "node": [
+        0.01095435,
+        0.0132832,
+        0.01141295,
+        0.01065055,
+        0.01315725
+      ],
+      "gjs": [
+        0.01825,
+        0.0184,
+        0.0192,
+        0.0182,
+        0.0182
+      ],
+      "python": [
+        0.63574275,
+        0.60404255,
+        0.6204157,
+        0.64038775,
+        0.60210965
+      ],
+      "cpp": [
+        0.0092052,
+        0.0091685,
+        0.0093714,
+        0.00949295,
+        0.00952255
+      ]
+    },
+    "levenshtein_dp": {
+      "sqgi": [
+        0.26825,
+        0.26415,
+        0.268,
+        0.2643,
+        0.26565
+      ],
+      "node": [
+        0.3670788,
+        0.3661133,
+        0.3718902,
+        0.3629178,
+        0.3743521
+      ],
+      "gjs": [
+        0.8499,
+        0.8673,
+        0.84935,
+        0.85085,
+        0.8477
+      ],
+      "python": [
+        12.2918085,
+        11.9993816,
+        12.47629335,
+        11.90177,
+        11.92291595
+      ],
+      "cpp": [
+        0.08199605,
+        0.0828133,
+        0.0838939,
+        0.08237175,
+        0.0839454
+      ]
+    },
+    "closure_map_reduce": {
+      "sqgi": [
+        0.05675,
+        0.05705,
+        0.0578,
+        0.0558,
+        0.0549
+      ],
+      "node": [
+        0.072025,
+        0.07197725,
+        0.07462355,
+        0.07149205,
+        0.0148829
+      ],
+      "gjs": [
+        0.0128,
+        0.01285,
+        0.0131,
+        0.0128,
+        0.01285
+      ],
+      "python": [
+        0.63040865,
+        0.6434655,
+        0.68274395,
+        0.61897135,
+        0.61789325
+      ],
+      "cpp": [
+        0.00360765,
+        0.00378155,
+        0.00386305,
+        0.00360955,
+        0.00386495
+      ]
+    },
+    "string_hash_parse": {
+      "sqgi": [
+        0.0161,
+        0.0161,
+        0.01625,
+        0.0159,
+        0.016
+      ],
+      "node": [
+        0.0151747,
+        0.0144374,
+        0.0153873,
+        0.0151836,
+        0.01524575
+      ],
+      "gjs": [
+        0.01255,
+        0.01265,
+        0.01215,
+        0.01235,
+        0.0116
+      ],
+      "python": [
+        0.6206422,
+        0.6269916,
+        0.6908607,
+        0.6543997,
+        0.68334055
+      ],
+      "cpp": [
+        0.00470725,
+        0.00460535,
+        0.004791,
+        0.0048602,
+        0.0047139
+      ]
+    },
+    "string_concat_build": {
+      "sqgi": [
+        0.07485,
+        0.0774,
+        0.07845,
+        0.07825,
+        0.0813
+      ],
+      "node": [
+        0.1293725,
+        0.13030725,
+        0.13098515,
+        0.1316902,
+        0.1317863
+      ],
+      "gjs": [
+        0.19735,
+        0.1986,
+        0.195,
+        0.1874,
+        0.1964
+      ],
+      "python": [
+        0.63771515,
+        0.65431625,
+        0.7031575,
+        0.65588565,
+        0.6570274
+      ],
+      "cpp": [
+        0.1123394,
+        0.122551,
+        0.11873305,
+        0.110433,
+        0.1199683
+      ]
+    },
+    "string_slice_search": {
+      "sqgi": [
+        0.0781,
+        0.0801,
+        0.0787,
+        0.07645,
+        0.07895
+      ],
+      "node": [
+        0.10171025,
+        0.1019454,
+        0.1046259,
+        0.1081537,
+        0.10616425
+      ],
+      "gjs": [
+        1.1025,
+        1.085,
+        1.07565,
+        1.08495,
+        1.0768
+      ],
+      "python": [
+        1.0647127,
+        1.0608121,
+        1.14333875,
+        1.0593426,
+        1.0715987
+      ],
+      "cpp": [
+        0.0638652,
+        0.06498645,
+        0.06516365,
+        0.06346285,
+        0.06352805
+      ]
+    },
+    "string_case_ascii": {
+      "sqgi": [
+        0.023,
+        0.0227,
+        0.02265,
+        0.02285,
+        0.0232
+      ],
+      "node": [
+        0.0400654,
+        0.0367806,
+        0.03829985,
+        0.03838595,
+        0.0364862
+      ],
+      "gjs": [
+        0.0588,
+        0.05955,
+        0.06005,
+        0.0572,
+        0.0571
+      ],
+      "python": [
+        0.14587015,
+        0.1486107,
+        0.1569209,
+        0.1435606,
+        0.14770115
+      ],
+      "cpp": [
+        0.0380119,
+        0.03946885,
+        0.0396039,
+        0.03897395,
+        0.03779255
+      ]
+    },
+    "string_split_join": {
+      "sqgi": [
+        0.0596,
+        0.06425,
+        0.06115,
+        0.0584,
+        0.0607
+      ],
+      "node": [
+        0.11136535,
+        0.1133536,
+        0.115394,
+        0.1140865,
+        0.11330665
+      ],
+      "gjs": [
+        0.2258,
+        0.2366,
+        0.23055,
+        0.221,
+        0.2214
+      ],
+      "python": [
+        0.20035785,
+        0.1982798,
+        0.21607445,
+        0.20058415,
+        0.20354515
+      ],
+      "cpp": [
+        0.1562981,
+        0.1794695,
+        0.1591981,
+        0.1558638,
+        0.15666305
+      ]
+    },
+    "string_glob_match": {
+      "sqgi": [
+        0.13115,
+        0.1313,
+        0.13185,
+        0.1317,
+        0.134
+      ],
+      "node": [
+        0.18209835,
+        0.18448755,
+        0.1893889,
+        0.1874548,
+        0.18809645
+      ],
+      "gjs": [
+        0.1888,
+        0.1852,
+        0.19185,
+        0.1881,
+        0.1916
+      ],
+      "python": [
+        3.26358195,
+        3.1844688,
+        3.3895225,
+        3.18889415,
+        3.25262815
+      ],
+      "cpp": [
+        0.03883755,
+        0.0400361,
+        0.0402522,
+        0.03882335,
+        0.03878305
+      ]
+    },
+    "string_rle_encode": {
+      "sqgi": [
+        0.1545,
+        0.1488,
+        0.1531,
+        0.154,
+        0.15545
+      ],
+      "node": [
+        0.14869645,
+        0.1499563,
+        0.15172295,
+        0.16880575,
+        0.1517756
+      ],
+      "gjs": [
+        0.12135,
+        0.12235,
+        0.12515,
+        0.1235,
+        0.1167
+      ],
+      "python": [
+        1.1507112,
+        1.12234985,
+        1.18911025,
+        1.1392179,
+        1.1686991
+      ],
+      "cpp": [
+        0.06834165,
+        0.0682109,
+        0.07191745,
+        0.0667764,
+        0.06785365
+      ]
+    },
+    "binary_search": {
+      "sqgi": [
+        0.0782,
+        0.0804,
+        0.082,
+        0.07835,
+        0.0816
+      ],
+      "node": [
+        0.1321123,
+        0.13081325,
+        0.13073305,
+        0.13167705,
+        0.13218875
+      ],
+      "gjs": [
+        0.14125,
+        0.1417,
+        0.1478,
+        0.162,
+        0.13005
+      ],
+      "python": [
+        4.7298763,
+        4.6991137,
+        4.98977515,
+        4.760255,
+        4.68847025
+      ],
+      "cpp": [
+        0.0854621,
+        0.0895677,
+        0.09063315,
+        0.0808019,
+        0.08826335
+      ]
+    },
+    "hash_table_churn": {
+      "sqgi": [
+        0.6311,
+        0.63345,
+        0.6642,
+        0.63865,
+        0.65045
+      ],
+      "node": [
+        0.1134683,
+        0.2453325,
+        0.11648825,
+        0.12804355,
+        0.1242912
+      ],
+      "gjs": [
+        0.2572,
+        0.25745,
+        0.29475,
+        0.2574,
+        0.25495
+      ],
+      "python": [
+        0.6166204,
+        0.6345284,
+        0.67212755,
+        0.6354314,
+        0.63269385
+      ],
+      "cpp": [
+        0.1581875,
+        0.15630035,
+        0.1533601,
+        0.15191505,
+        0.156449
+      ]
+    },
+    "bfs_grid_path": {
+      "sqgi": [
+        0.1203,
+        0.118,
+        0.11905,
+        0.1204,
+        0.1196
+      ],
+      "node": [
+        0.2213409,
+        0.2221735,
+        0.2269622,
+        0.3720351,
+        0.2277902
+      ],
+      "gjs": [
+        0.3613,
+        0.3626,
+        0.36735,
+        0.3597,
+        0.36
+      ],
+      "python": [
+        6.43649705,
+        6.4963974,
+        6.82276655,
+        6.4959437,
+        6.4843322
+      ],
+      "cpp": [
+        0.11833495,
+        0.11711545,
+        0.11585345,
+        0.11709895,
+        0.11692075
+      ]
+    },
+    "lu_solve_4x4": {
+      "sqgi": [
+        0.0362,
+        0.03575,
+        0.03605,
+        0.0344,
+        0.03515
+      ],
+      "node": [
+        0.06510985,
+        0.0698981,
+        0.0668618,
+        0.0716812,
+        0.07152885
+      ],
+      "gjs": [
+        0.1077,
+        0.10995,
+        0.20165,
+        0.10745,
+        0.10905
+      ],
+      "python": [
+        2.83005805,
+        2.83587465,
+        3.0657168,
+        2.82817815,
+        2.8894554
+      ],
+      "cpp": [
+        0.0494068,
+        0.04942445,
+        0.0496041,
+        0.0497053,
+        0.04959775
+      ]
+    },
+    "shunting_yard_eval": {
+      "sqgi": [
+        0.06185,
+        0.06265,
+        0.0652,
+        0.0603,
+        0.06635
+      ],
+      "node": [
+        0.2385959,
+        0.25348105,
+        0.2362798,
+        0.2379701,
+        0.24896625
+      ],
+      "gjs": [
+        0.33845,
+        0.3218,
+        0.335,
+        0.3422,
+        0.32675
+      ],
+      "python": [
+        2.9810377,
+        2.99705385,
+        3.24908545,
+        2.9803875,
+        2.96067975
+      ],
+      "cpp": [
+        0.05987345,
+        0.05883395,
+        0.05890915,
+        0.0584912,
+        0.0601028
+      ]
+    },
+    "json_mini_parse": {
+      "sqgi": [
+        0.5835,
+        0.58295,
+        0.59105,
+        0.58425,
+        0.5966
+      ],
+      "node": [
+        0.20014815,
+        0.19964065,
+        0.2145755,
+        0.20192995,
+        0.2050445
+      ],
+      "gjs": [
+        0.38465,
+        0.39115,
+        0.39005,
+        0.38175,
+        0.38205
+      ],
+      "python": [
+        5.4469463,
+        5.4789544,
+        6.0077849,
+        5.4324774,
+        5.53340365
+      ],
+      "cpp": [
+        0.06049175,
+        0.059874,
+        0.0604354,
+        0.06037715,
+        0.060938
+      ]
+    },
+    "ini_config_parse": {
+      "sqgi": [
+        0.1046,
+        0.1043,
+        0.10535,
+        0.1041,
+        0.10665
+      ],
+      "node": [
+        0.1672353,
+        0.165725,
+        0.16593275,
+        0.17431285,
+        0.16764145
+      ],
+      "gjs": [
+        1.39765,
+        1.39585,
+        1.4364,
+        1.39455,
+        1.3932
+      ],
+      "python": [
+        2.31403205,
+        2.3062346,
+        2.54883055,
+        2.35338125,
+        2.36384015
+      ],
+      "cpp": [
+        0.05712345,
+        0.05535195,
+        0.0532997,
+        0.0545634,
+        0.0549185
+      ]
+    },
+    "bytecode_stack_vm": {
+      "sqgi": [
+        0.30955,
+        0.30635,
+        0.30935,
+        0.3103,
+        0.30925
+      ],
+      "node": [
+        0.42062415,
+        0.4241221,
+        0.43031585,
+        0.4210918,
+        0.42556785
+      ],
+      "gjs": [
+        0.8138,
+        0.81355,
+        0.8352,
+        0.81295,
+        0.8243
+      ],
+      "python": [
+        12.57263755,
+        12.51638055,
+        13.2201997,
+        12.57117205,
+        12.54126025
+      ],
+      "cpp": [
+        0.34885305,
+        0.34521965,
+        0.34561625,
+        0.3455856,
+        0.3487701
+      ]
+    },
+    "dijkstra_small": {
+      "sqgi": [
+        0.16115,
+        0.1606,
+        0.1653,
+        0.15965,
+        0.16245
+      ],
+      "node": [
+        0.2438028,
+        0.244092,
+        0.219003,
+        0.24494985,
+        0.24846085
+      ],
+      "gjs": [
+        0.39995,
+        0.40525,
+        0.41265,
+        0.39895,
+        0.39365
+      ],
+      "python": [
+        7.97236185,
+        7.863194,
+        8.34052055,
+        7.81620595,
+        7.77389545
+      ],
+      "cpp": [
+        0.14275325,
+        0.1377529,
+        0.13784525,
+        0.1361809,
+        0.1396334
+      ]
+    },
+    "knapsack_01_dp": {
+      "sqgi": [
+        0.41505,
+        0.41175,
+        0.4107,
+        0.41415,
+        0.40345
+      ],
+      "node": [
+        0.91285425,
+        0.90556055,
+        0.91135385,
+        0.8919347,
+        0.7081934
+      ],
+      "gjs": [
+        1.21575,
+        1.1777,
+        1.22425,
+        1.20955,
+        1.1996
+      ],
+      "python": [
+        15.2417704,
+        15.591649,
+        15.63383185,
+        15.27896335,
+        15.2326174
+      ],
+      "cpp": [
+        0.1673558,
+        0.1658061,
+        0.1659597,
+        0.1664935,
+        0.1884411
+      ]
+    },
+    "lz77_compress": {
+      "sqgi": [
+        0.273,
+        0.2747,
+        0.27695,
+        0.2687,
+        0.27
+      ],
+      "node": [
+        0.7543303,
+        0.7608793,
+        0.7562128,
+        0.75940345,
+        0.76146935
+      ],
+      "gjs": [
+        0.77015,
+        0.7555,
+        0.7663,
+        0.7875,
+        0.7563
+      ],
+      "python": [
+        10.8800672,
+        10.71399435,
+        11.50326295,
+        10.72250165,
+        10.75445885
+      ],
+      "cpp": [
+        0.18727615,
+        0.18812255,
+        0.18566565,
+        0.18684045,
+        0.18464835
+      ]
+    },
+    "base64_roundtrip": {
+      "sqgi": [
+        0.04915,
+        0.04995,
+        0.05145,
+        0.0492,
+        0.04905
+      ],
+      "node": [
+        0.1896984,
+        0.0789548,
+        0.1972923,
+        0.068333,
+        0.0836215
+      ],
+      "gjs": [
+        0.14295,
+        0.14345,
+        0.1445,
+        0.14255,
+        0.14235
+      ],
+      "python": [
+        3.393393,
+        3.389815,
+        3.70155405,
+        3.4473948,
+        3.41487145
+      ],
+      "cpp": [
+        0.00566745,
+        0.00566735,
+        0.0056699,
+        0.00566785,
+        0.0056669
+      ]
+    },
+    "mergesort_int": {
+      "sqgi": [
+        1.72385,
+        1.73685,
+        1.7474,
+        1.7053,
+        1.7088
+      ],
+      "node": [
+        3.15408265,
+        2.1048834,
+        3.1633211,
+        3.1304803,
+        2.10559095
+      ],
+      "gjs": [
+        3.02745,
+        3.0084,
+        3.0301,
+        2.9496,
+        3.0078
+      ],
+      "python": [
+        28.2983483,
+        28.3553673,
+        27.807077,
+        28.15010585,
+        27.7143136
+      ],
+      "cpp": [
+        1.42168755,
+        1.39233615,
+        1.38673375,
+        1.39144715,
+        1.41541575
+      ]
+    },
+    "regex_nfa_match": {
+      "sqgi": [
+        0.31345,
+        0.3065,
+        0.3416,
+        0.3852,
+        0.30725
+      ],
+      "node": [
+        0.9271098,
+        0.93458315,
+        0.93154085,
+        0.91209545,
+        0.9293552
+      ],
+      "gjs": [
+        1.24305,
+        1.21535,
+        1.14675,
+        1.20505,
+        1.1646
+      ],
+      "python": [
+        13.89106625,
+        14.0148266,
+        14.455197,
+        14.0493615,
+        13.87746635
+      ],
+      "cpp": [
+        0.2762121,
+        0.2689309,
+        0.2686804,
+        0.27255625,
+        0.27516565
+      ]
+    }
+  },
+  "raw": [
+    {
+      "runtime": "interpreter_reference",
+      "command": [
+        "/home/sam/Programming/sqgi/build/sqgi",
+        "/home/sam/Programming/sqgi/benchmarks/harnesses/sqgi_runner.nut",
+        "--bench",
+        "--iterations=20000",
+        "--warmups=0",
+        "--seed=17"
+      ],
+      "stdout": "BENCH\tdirect_call\t400000\t0.048235\t605127\nBENCH\tbranch_call\t400000\t0.051175\t199885\nBENCH\tfloat_call\t400000\t0.035153\t8.2204724409448815\nBENCH\tnumeric_loop\t400000\t0.026943\t199513669\nBENCH\tvector\t20000\t2.868900\t0.045429744966647596\nBENCH\tdynamic_member\t20000\t0.258500\t1639322\nBENCH\tdynamic_key_get_set\t20000\t0.052100\t1041296\nBENCH\tobject_member_write_fallback\t20000\t0.157650\t814944\nBENCH\tarray_append\t20000\t0.050150\t1232783\nBENCH\tarray_write\t20000\t0.024300\t740500\nBENCH\tarray_read\t400000\t0.013543\t1000000\nBENCH\tarray_float\t400000\t0.013710\t800000\nBENCH\tmath_intrinsic\t20000\t0.245450\t302229.23236880655\nBENCH\tmath_variable\t20000\t0.221200\t39178.174009058799\nBENCH\tmatrix\t20000\t0.415150\t-0.14171141907773049\nBENCH\tmandelbrot\t20000\t0.504650\t221807\nBENCH\tnbody_step\t20000\t1.424150\t-226.48863454432671\nBENCH\tsieve_primes\t20000\t2.016050\t7807842\nBENCH\tgcd_collatz\t20000\t1.029250\t824747\nBENCH\trk4_oscillator\t20000\t0.428600\t-13.597700910156199\nBENCH\tbitwise_crc32\t20000\t2.576050\t653456788\nBENCH\theapsort_small\t20000\t9.704700\t1654163351\nBENCH\tfsm_dispatch\t20000\t2.244300\t2657490\nBENCH\tbiquad_dsp\t20000\t1.128450\t3306.2903516543734\nBENCH\trecursive_tak\t20000\t18.130900\t46666\nBENCH\tfft_radix2\t20000\t6.732400\t1280000\nBENCH\tray_sphere\t20000\t0.404250\t1512.3405054897489\nBENCH\tlevenshtein_dp\t20000\t11.789800\t186667\nBENCH\tclosure_map_reduce\t20000\t0.621950\t16799440\nBENCH\tstring_hash_parse\t20000\t0.297150\t958645000\nBENCH\tstring_concat_build\t20000\t0.536700\t4832500\nBENCH\tstring_slice_search\t20000\t0.788300\t20825000\nBENCH\tstring_case_ascii\t20000\t0.117300\t6650000\nBENCH\tstring_split_join\t20000\t0.330000\t7120000\nBENCH\tstring_glob_match\t20000\t2.720000\t70000\nBENCH\tstring_rle_encode\t20000\t1.132700\t5065000\nBENCH\tbinary_search\t20000\t3.301750\t1386670\nBENCH\thash_table_churn\t20000\t0.645500\t800760000\nBENCH\tbfs_grid_path\t20000\t7.174750\t280000\nBENCH\tlu_solve_4x4\t20000\t2.436450\t111064.33922311068\nBENCH\tshunting_yard_eval\t20000\t2.664200\t735000\nBENCH\tjson_mini_parse\t20000\t6.179350\t25194632\nBENCH\tini_config_parse\t20000\t1.883300\t21810000\nBENCH\tbytecode_stack_vm\t20000\t13.921100\t24920000\nBENCH\tdijkstra_small\t20000\t8.807400\t2768750\nBENCH\tknapsack_01_dp\t20000\t14.277300\t3665000\nBENCH\tlz77_compress\t20000\t8.989700\t52625000\nBENCH\tbase64_roundtrip\t20000\t2.194900\t7154088\nBENCH\tmergesort_int\t20000\t23.591100\t525324381\nBENCH\tregex_nfa_match\t20000\t13.965950\t50000\n",
+      "stderr": ""
+    },
+    {
+      "round": 1,
+      "runtime": "sqgi",
+      "command": [
+        "/home/sam/Programming/sqgi/build/sqgi",
+        "/home/sam/Programming/sqgi/benchmarks/harnesses/sqgi_runner.nut",
+        "--bench",
+        "--iterations=20000",
+        "--warmups=5",
+        "--seed=17"
+      ],
+      "stdout": "BENCH\tdirect_call\t400000\t0.003288\t605127\nBENCH\tbranch_call\t400000\t0.002910\t199885\nBENCH\tfloat_call\t400000\t0.001650\t8.2204724409448815\nBENCH\tnumeric_loop\t400000\t0.006077\t199513669\nBENCH\tvector\t20000\t0.009000\t0.045429744966647596\nBENCH\tdynamic_member\t20000\t0.006500\t1639322\nBENCH\tdynamic_key_get_set\t20000\t0.004700\t1041296\nBENCH\tobject_member_write_fallback\t20000\t0.003400\t814944\nBENCH\tarray_append\t20000\t0.003800\t1232783\nBENCH\tarray_write\t20000\t0.000950\t740500\nBENCH\tarray_read\t400000\t0.000017\t1000000\nBENCH\tarray_float\t400000\t0.000447\t800000\nBENCH\tmath_intrinsic\t20000\t0.009150\t302229.23236880655\nBENCH\tmath_variable\t20000\t0.026850\t39178.174009058799\nBENCH\tmatrix\t20000\t0.005100\t-0.14171141907773049\nBENCH\tmandelbrot\t20000\t0.017700\t221807\nBENCH\tnbody_step\t20000\t0.036750\t-226.48863454432671\nBENCH\tsieve_primes\t20000\t0.044600\t7807842\nBENCH\tgcd_collatz\t20000\t0.066150\t824747\nBENCH\trk4_oscillator\t20000\t0.023000\t-13.597700910156199\nBENCH\tbitwise_crc32\t20000\t0.043200\t653456788\nBENCH\theapsort_small\t20000\t0.701600\t1654163351\nBENCH\tfsm_dispatch\t20000\t0.034500\t2657490\nBENCH\tbiquad_dsp\t20000\t0.042900\t3306.2903516543734\nBENCH\trecursive_tak\t20000\t0.958200\t46666\nBENCH\tfft_radix2\t20000\t0.306800\t1280000\nBENCH\tray_sphere\t20000\t0.009300\t1512.3405054897489\nBENCH\tlevenshtein_dp\t20000\t0.268250\t186667\nBENCH\tclosure_map_reduce\t20000\t0.056750\t16799440\nBENCH\tstring_hash_parse\t20000\t0.016100\t958645000\nBENCH\tstring_concat_build\t20000\t0.074850\t4832500\nBENCH\tstring_slice_search\t20000\t0.078100\t20825000\nBENCH\tstring_case_ascii\t20000\t0.023000\t6650000\nBENCH\tstring_split_join\t20000\t0.059600\t7120000\nBENCH\tstring_glob_match\t20000\t0.131150\t70000\nBENCH\tstring_rle_encode\t20000\t0.154500\t5065000\nBENCH\tbinary_search\t20000\t0.078200\t1386670\nBENCH\thash_table_churn\t20000\t0.631100\t800760000\nBENCH\tbfs_grid_path\t20000\t0.120300\t280000\nBENCH\tlu_solve_4x4\t20000\t0.036200\t111064.33922311068\nBENCH\tshunting_yard_eval\t20000\t0.061850\t735000\nBENCH\tjson_mini_parse\t20000\t0.583500\t25194632\nBENCH\tini_config_parse\t20000\t0.104600\t21810000\nBENCH\tbytecode_stack_vm\t20000\t0.309550\t24920000\nBENCH\tdijkstra_small\t20000\t0.161150\t2768750\nBENCH\tknapsack_01_dp\t20000\t0.415050\t3665000\nBENCH\tlz77_compress\t20000\t0.273000\t52625000\nBENCH\tbase64_roundtrip\t20000\t0.049150\t7154088\nBENCH\tmergesort_int\t20000\t1.723850\t525324381\nBENCH\tregex_nfa_match\t20000\t0.313450\t50000\n",
+      "stderr": ""
+    },
+    {
+      "round": 1,
+      "runtime": "node",
+      "command": [
+        "/home/sam/.nvm/versions/node/v26.14.0/bin/node",
+        "/home/sam/Programming/sqgi/benchmarks/harnesses/js_runner.js",
+        "20000",
+        "5",
+        "17"
+      ],
+      "stdout": "BENCH\tdirect_call\t400000\t0.004035682\t605127\nBENCH\tbranch_call\t400000\t0.005374955\t199885\nBENCH\tfloat_call\t400000\t0.001541233\t8.220472440944881\nBENCH\tnumeric_loop\t400000\t0.005828845\t199513669\nBENCH\tvector\t20000\t0.222036650\t0.045429744966647596\nBENCH\tdynamic_member\t20000\t0.028868550\t1639322\nBENCH\tdynamic_key_get_set\t20000\t0.018586200\t1041296\nBENCH\tobject_member_write_fallback\t20000\t0.004561450\t814944\nBENCH\tarray_append\t20000\t0.005348450\t1232783\nBENCH\tarray_write\t20000\t0.041483600\t740500\nBENCH\tarray_read\t400000\t0.000901518\t1000000\nBENCH\tarray_float\t400000\t0.000502370\t800000\nBENCH\tmath_intrinsic\t20000\t0.010137600\t302229.23236880655\nBENCH\tmath_variable\t20000\t0.030276950\t39178.1740090588\nBENCH\tmatrix\t20000\t0.007426300\t-0.1417114190777305\nBENCH\tmandelbrot\t20000\t0.062127900\t221807\nBENCH\tnbody_step\t20000\t0.036458000\t-226.48863454432671\nBENCH\tsieve_primes\t20000\t0.059947050\t7807842\nBENCH\tgcd_collatz\t20000\t0.087427300\t824747\nBENCH\trk4_oscillator\t20000\t0.029090350\t-13.597700910156176\nBENCH\tbitwise_crc32\t20000\t0.426660950\t653456788\nBENCH\theapsort_small\t20000\t0.738869850\t1654163351\nBENCH\tfsm_dispatch\t20000\t0.051446150\t2657490\nBENCH\tbiquad_dsp\t20000\t0.095741400\t3306.2903516543734\nBENCH\trecursive_tak\t20000\t1.004333350\t46666\nBENCH\tfft_radix2\t20000\t0.404787550\t1280000\nBENCH\tray_sphere\t20000\t0.010954350\t1512.340505489749\nBENCH\tlevenshtein_dp\t20000\t0.367078800\t186667\nBENCH\tclosure_map_reduce\t20000\t0.072025000\t16799440\nBENCH\tstring_hash_parse\t20000\t0.015174700\t958645000\nBENCH\tstring_concat_build\t20000\t0.129372500\t4832500\nBENCH\tstring_slice_search\t20000\t0.101710250\t20825000\nBENCH\tstring_case_ascii\t20000\t0.040065400\t6650000\nBENCH\tstring_split_join\t20000\t0.111365350\t7120000\nBENCH\tstring_glob_match\t20000\t0.182098350\t70000\nBENCH\tstring_rle_encode\t20000\t0.148696450\t5065000\nBENCH\tbinary_search\t20000\t0.132112300\t1386670\nBENCH\thash_table_churn\t20000\t0.113468300\t800760000\nBENCH\tbfs_grid_path\t20000\t0.221340900\t280000\nBENCH\tlu_solve_4x4\t20000\t0.065109850\t111064.33922311068\nBENCH\tshunting_yard_eval\t20000\t0.238595900\t735000\nBENCH\tjson_mini_parse\t20000\t0.200148150\t25194632\nBENCH\tini_config_parse\t20000\t0.167235300\t21810000\nBENCH\tbytecode_stack_vm\t20000\t0.420624150\t24920000\nBENCH\tdijkstra_small\t20000\t0.243802800\t2768750\nBENCH\tknapsack_01_dp\t20000\t0.912854250\t3665000\nBENCH\tlz77_compress\t20000\t0.754330300\t52625000\nBENCH\tbase64_roundtrip\t20000\t0.189698400\t7154088\nBENCH\tmergesort_int\t20000\t3.154082650\t525324381\nBENCH\tregex_nfa_match\t20000\t0.927109800\t50000\nSINK\t25076852017.07156\n",
+      "stderr": ""
+    },
+    {
+      "round": 1,
+      "runtime": "gjs",
+      "command": [
+        "/usr/bin/gjs",
+        "-m",
+        "/home/sam/Programming/sqgi/benchmarks/harnesses/js_runner.js",
+        "20000",
+        "5",
+        "17"
+      ],
+      "stdout": "BENCH\tdirect_call\t400000\t0.003902500\t605127\nBENCH\tbranch_call\t400000\t0.003012500\t199885\nBENCH\tfloat_call\t400000\t0.001562500\t8.220472440944881\nBENCH\tnumeric_loop\t400000\t0.005752500\t199513669\nBENCH\tvector\t20000\t0.159550000\t0.045429744966647596\nBENCH\tdynamic_member\t20000\t0.022950000\t1639322\nBENCH\tdynamic_key_get_set\t20000\t0.012100000\t1041296\nBENCH\tobject_member_write_fallback\t20000\t0.007150000\t814944\nBENCH\tarray_append\t20000\t0.006100000\t1232783\nBENCH\tarray_write\t20000\t0.016150000\t740500\nBENCH\tarray_read\t400000\t0.000945000\t1000000\nBENCH\tarray_float\t400000\t0.000797500\t800000\nBENCH\tmath_intrinsic\t20000\t0.003200000\t302229.23236880655\nBENCH\tmath_variable\t20000\t0.032800000\t39178.1740090588\nBENCH\tmatrix\t20000\t0.015450000\t-0.1417114190777305\nBENCH\tmandelbrot\t20000\t0.024350000\t221807\nBENCH\tnbody_step\t20000\t0.077450000\t-226.48863454432671\nBENCH\tsieve_primes\t20000\t0.158250000\t7807842\nBENCH\tgcd_collatz\t20000\t0.093650000\t824747\nBENCH\trk4_oscillator\t20000\t0.026650000\t-13.597700910156199\nBENCH\tbitwise_crc32\t20000\t0.507700000\t653456788\nBENCH\theapsort_small\t20000\t1.138750000\t1654163351\nBENCH\tfsm_dispatch\t20000\t0.083750000\t2657490\nBENCH\tbiquad_dsp\t20000\t0.044850000\t3306.2903516543734\nBENCH\trecursive_tak\t20000\t1.955200000\t46666\nBENCH\tfft_radix2\t20000\t0.493450000\t1280000\nBENCH\tray_sphere\t20000\t0.018250000\t1512.340505489749\nBENCH\tlevenshtein_dp\t20000\t0.849900000\t186667\nBENCH\tclosure_map_reduce\t20000\t0.012800000\t16799440\nBENCH\tstring_hash_parse\t20000\t0.012550000\t958645000\nBENCH\tstring_concat_build\t20000\t0.197350000\t4832500\nBENCH\tstring_slice_search\t20000\t1.102500000\t20825000\nBENCH\tstring_case_ascii\t20000\t0.058800000\t6650000\nBENCH\tstring_split_join\t20000\t0.225800000\t7120000\nBENCH\tstring_glob_match\t20000\t0.188800000\t70000\nBENCH\tstring_rle_encode\t20000\t0.121350000\t5065000\nBENCH\tbinary_search\t20000\t0.141250000\t1386670\nBENCH\thash_table_churn\t20000\t0.257200000\t800760000\nBENCH\tbfs_grid_path\t20000\t0.361300000\t280000\nBENCH\tlu_solve_4x4\t20000\t0.107700000\t111064.33922311068\nBENCH\tshunting_yard_eval\t20000\t0.338450000\t735000\nBENCH\tjson_mini_parse\t20000\t0.384650000\t25194632\nBENCH\tini_config_parse\t20000\t1.397650000\t21810000\nBENCH\tbytecode_stack_vm\t20000\t0.813800000\t24920000\nBENCH\tdijkstra_small\t20000\t0.399950000\t2768750\nBENCH\tknapsack_01_dp\t20000\t1.215750000\t3665000\nBENCH\tlz77_compress\t20000\t0.770150000\t52625000\nBENCH\tbase64_roundtrip\t20000\t0.142950000\t7154088\nBENCH\tmergesort_int\t20000\t3.027450000\t525324381\nBENCH\tregex_nfa_match\t20000\t1.243050000\t50000\nSINK\t25076852017.07156\n",
+      "stderr": ""
+    },
+    {
+      "round": 1,
+      "runtime": "python",
+      "command": [
+        "/home/sam/miniconda3/bin/python3",
+        "/home/sam/Programming/sqgi/benchmarks/harnesses/python_runner.py",
+        "20000",
+        "5",
+        "17"
+      ],
+      "stdout": "BENCH\tdirect_call\t400000\t0.091073880\t605127\nBENCH\tbranch_call\t400000\t0.066891820\t199885\nBENCH\tfloat_call\t400000\t0.041826542\t8.220472440944881\nBENCH\tnumeric_loop\t400000\t0.065076355\t199513669\nBENCH\tvector\t20000\t1.831256200\t0.045429744966647596\nBENCH\tdynamic_member\t20000\t0.267221350\t1639322\nBENCH\tdynamic_key_get_set\t20000\t0.106984600\t1041296\nBENCH\tobject_member_write_fallback\t20000\t0.194770800\t814944\nBENCH\tarray_append\t20000\t0.064723200\t1232783\nBENCH\tarray_write\t20000\t0.052793600\t740500\nBENCH\tarray_read\t400000\t0.022203568\t1000000\nBENCH\tarray_float\t400000\t0.020433978\t800000.0\nBENCH\tmath_intrinsic\t20000\t0.179692900\t302229.23236880655\nBENCH\tmath_variable\t20000\t0.163841500\t39178.1740090588\nBENCH\tmatrix\t20000\t0.364490750\t-0.1417114190777305\nBENCH\tmandelbrot\t20000\t0.682156050\t221807\nBENCH\tnbody_step\t20000\t1.754218300\t-226.48863454432671\nBENCH\tsieve_primes\t20000\t1.975533550\t7807842\nBENCH\tgcd_collatz\t20000\t1.408119400\t824747\nBENCH\trk4_oscillator\t20000\t0.447285700\t-13.597700910156199\nBENCH\tbitwise_crc32\t20000\t5.521387200\t653456788\nBENCH\theapsort_small\t20000\t12.599100600\t1654163351\nBENCH\tfsm_dispatch\t20000\t2.282998650\t2657490\nBENCH\tbiquad_dsp\t20000\t2.074837800\t3306.2903516543734\nBENCH\trecursive_tak\t20000\t11.285288550\t46666\nBENCH\tfft_radix2\t20000\t8.610176550\t1280000.0\nBENCH\tray_sphere\t20000\t0.635742750\t1512.340505489749\nBENCH\tlevenshtein_dp\t20000\t12.291808500\t186667\nBENCH\tclosure_map_reduce\t20000\t0.630408650\t16799440\nBENCH\tstring_hash_parse\t20000\t0.620642200\t958645000\nBENCH\tstring_concat_build\t20000\t0.637715150\t4832500\nBENCH\tstring_slice_search\t20000\t1.064712700\t20825000\nBENCH\tstring_case_ascii\t20000\t0.145870150\t6650000\nBENCH\tstring_split_join\t20000\t0.200357850\t7120000\nBENCH\tstring_glob_match\t20000\t3.263581950\t70000\nBENCH\tstring_rle_encode\t20000\t1.150711200\t5065000\nBENCH\tbinary_search\t20000\t4.729876300\t1386670\nBENCH\thash_table_churn\t20000\t0.616620400\t800760000\nBENCH\tbfs_grid_path\t20000\t6.436497050\t280000\nBENCH\tlu_solve_4x4\t20000\t2.830058050\t111064.33922311068\nBENCH\tshunting_yard_eval\t20000\t2.981037700\t735000\nBENCH\tjson_mini_parse\t20000\t5.446946300\t25194632\nBENCH\tini_config_parse\t20000\t2.314032050\t21810000\nBENCH\tbytecode_stack_vm\t20000\t12.572637550\t24920000\nBENCH\tdijkstra_small\t20000\t7.972361850\t2768750\nBENCH\tknapsack_01_dp\t20000\t15.241770400\t3665000\nBENCH\tlz77_compress\t20000\t10.880067200\t52625000\nBENCH\tbase64_roundtrip\t20000\t3.393393000\t7154088\nBENCH\tmergesort_int\t20000\t28.298348300\t525324381\nBENCH\tregex_nfa_match\t20000\t13.891066250\t50000\nSINK\t25076852017.07156\n",
+      "stderr": ""
+    },
+    {
+      "round": 1,
+      "runtime": "cpp",
+      "command": [
+        "/home/sam/Programming/sqgi/build/sqgi_bench_cpp_kernels",
+        "20000",
+        "5"
+      ],
+      "stdout": "BENCH\tdirect_call\t400000\t0.003887035\t605127\nBENCH\tbranch_call\t400000\t0.002812853\t199885\nBENCH\tfloat_call\t400000\t0.001566177\t8.2204724409448815\nBENCH\tnumeric_loop\t400000\t0.005198180\t199513669\nBENCH\tvector\t20000\t0.009160150\t0.045429744966647596\nBENCH\tdynamic_member\t20000\t0.032541850\t1639322\nBENCH\tdynamic_key_get_set\t20000\t0.022841450\t1041296\nBENCH\tobject_member_write_fallback\t20000\t0.005458400\t814944\nBENCH\tarray_append\t20000\t0.006593200\t1232783\nBENCH\tarray_write\t20000\t0.000776650\t740500\nBENCH\tarray_read\t400000\t0.000222740\t1000000\nBENCH\tarray_float\t400000\t0.000445547\t800000\nBENCH\tmath_intrinsic\t20000\t0.009152250\t302229.23236880655\nBENCH\tmath_variable\t20000\t0.027600350\t39178.174009058799\nBENCH\tmatrix\t20000\t0.006133850\t-0.14171141907773049\nBENCH\tmandelbrot\t20000\t0.021150950\t221807\nBENCH\tnbody_step\t20000\t0.035595250\t-226.48863454432671\nBENCH\tsieve_primes\t20000\t0.022198700\t7807842\nBENCH\tgcd_collatz\t20000\t0.066737200\t824747\nBENCH\trk4_oscillator\t20000\t0.017282100\t-13.597700910156199\nBENCH\tbitwise_crc32\t20000\t0.035225800\t653456788\nBENCH\theapsort_small\t20000\t0.619758050\t1654163351\nBENCH\tfsm_dispatch\t20000\t0.024260050\t2657490\nBENCH\tbiquad_dsp\t20000\t0.043381950\t3306.2903516543734\nBENCH\trecursive_tak\t20000\t0.329395300\t46666\nBENCH\tfft_radix2\t20000\t0.173506600\t1280000\nBENCH\tray_sphere\t20000\t0.009205200\t1512.3405054897489\nBENCH\tlevenshtein_dp\t20000\t0.081996050\t186667\nBENCH\tclosure_map_reduce\t20000\t0.003607650\t16799440\nBENCH\tstring_hash_parse\t20000\t0.004707250\t958645000\nBENCH\tstring_concat_build\t20000\t0.112339400\t4832500\nBENCH\tstring_slice_search\t20000\t0.063865200\t20825000\nBENCH\tstring_case_ascii\t20000\t0.038011900\t6650000\nBENCH\tstring_split_join\t20000\t0.156298100\t7120000\nBENCH\tstring_glob_match\t20000\t0.038837550\t70000\nBENCH\tstring_rle_encode\t20000\t0.068341650\t5065000\nBENCH\tbinary_search\t20000\t0.085462100\t1386670\nBENCH\thash_table_churn\t20000\t0.158187500\t800760000\nBENCH\tbfs_grid_path\t20000\t0.118334950\t280000\nBENCH\tlu_solve_4x4\t20000\t0.049406800\t111064.33922311068\nBENCH\tshunting_yard_eval\t20000\t0.059873450\t735000\nBENCH\tjson_mini_parse\t20000\t0.060491750\t25194632\nBENCH\tini_config_parse\t20000\t0.057123450\t21810000\nBENCH\tbytecode_stack_vm\t20000\t0.348853050\t24920000\nBENCH\tdijkstra_small\t20000\t0.142753250\t2768750\nBENCH\tknapsack_01_dp\t20000\t0.167355800\t3665000\nBENCH\tlz77_compress\t20000\t0.187276150\t52625000\nBENCH\tbase64_roundtrip\t20000\t0.005667450\t7154088\nBENCH\tmergesort_int\t20000\t1.421687550\t525324381\nBENCH\tregex_nfa_match\t20000\t0.276212100\t50000\nSINK\t25076852017.07156\n",
+      "stderr": ""
+    },
+    {
+      "round": 2,
+      "runtime": "node",
+      "command": [
+        "/home/sam/.nvm/versions/node/v26.14.0/bin/node",
+        "/home/sam/Programming/sqgi/benchmarks/harnesses/js_runner.js",
+        "20000",
+        "5",
+        "17"
+      ],
+      "stdout": "BENCH\tdirect_call\t400000\t0.003988650\t605127\nBENCH\tbranch_call\t400000\t0.003200285\t199885\nBENCH\tfloat_call\t400000\t0.001527947\t8.220472440944881\nBENCH\tnumeric_loop\t400000\t0.005714015\t199513669\nBENCH\tvector\t20000\t0.116169350\t0.045429744966647596\nBENCH\tdynamic_member\t20000\t0.028691300\t1639322\nBENCH\tdynamic_key_get_set\t20000\t0.017884300\t1041296\nBENCH\tobject_member_write_fallback\t20000\t0.006631300\t814944\nBENCH\tarray_append\t20000\t0.005255550\t1232783\nBENCH\tarray_write\t20000\t0.042317800\t740500\nBENCH\tarray_read\t400000\t0.000886970\t1000000\nBENCH\tarray_float\t400000\t0.000491693\t800000\nBENCH\tmath_intrinsic\t20000\t0.009476350\t302229.23236880655\nBENCH\tmath_variable\t20000\t0.056851700\t39178.1740090588\nBENCH\tmatrix\t20000\t0.007484800\t-0.1417114190777305\nBENCH\tmandelbrot\t20000\t0.025642600\t221807\nBENCH\tnbody_step\t20000\t0.035665750\t-226.48863454432671\nBENCH\tsieve_primes\t20000\t0.058963400\t7807842\nBENCH\tgcd_collatz\t20000\t0.161072400\t824747\nBENCH\trk4_oscillator\t20000\t0.028883550\t-13.597700910156176\nBENCH\tbitwise_crc32\t20000\t0.189648450\t653456788\nBENCH\theapsort_small\t20000\t0.724149600\t1654163351\nBENCH\tfsm_dispatch\t20000\t0.051445050\t2657490\nBENCH\tbiquad_dsp\t20000\t0.051713350\t3306.2903516543734\nBENCH\trecursive_tak\t20000\t1.001163450\t46666\nBENCH\tfft_radix2\t20000\t0.410869200\t1280000\nBENCH\tray_sphere\t20000\t0.013283200\t1512.340505489749\nBENCH\tlevenshtein_dp\t20000\t0.366113300\t186667\nBENCH\tclosure_map_reduce\t20000\t0.071977250\t16799440\nBENCH\tstring_hash_parse\t20000\t0.014437400\t958645000\nBENCH\tstring_concat_build\t20000\t0.130307250\t4832500\nBENCH\tstring_slice_search\t20000\t0.101945400\t20825000\nBENCH\tstring_case_ascii\t20000\t0.036780600\t6650000\nBENCH\tstring_split_join\t20000\t0.113353600\t7120000\nBENCH\tstring_glob_match\t20000\t0.184487550\t70000\nBENCH\tstring_rle_encode\t20000\t0.149956300\t5065000\nBENCH\tbinary_search\t20000\t0.130813250\t1386670\nBENCH\thash_table_churn\t20000\t0.245332500\t800760000\nBENCH\tbfs_grid_path\t20000\t0.222173500\t280000\nBENCH\tlu_solve_4x4\t20000\t0.069898100\t111064.33922311068\nBENCH\tshunting_yard_eval\t20000\t0.253481050\t735000\nBENCH\tjson_mini_parse\t20000\t0.199640650\t25194632\nBENCH\tini_config_parse\t20000\t0.165725000\t21810000\nBENCH\tbytecode_stack_vm\t20000\t0.424122100\t24920000\nBENCH\tdijkstra_small\t20000\t0.244092000\t2768750\nBENCH\tknapsack_01_dp\t20000\t0.905560550\t3665000\nBENCH\tlz77_compress\t20000\t0.760879300\t52625000\nBENCH\tbase64_roundtrip\t20000\t0.078954800\t7154088\nBENCH\tmergesort_int\t20000\t2.104883400\t525324381\nBENCH\tregex_nfa_match\t20000\t0.934583150\t50000\nSINK\t25076852017.07156\n",
+      "stderr": ""
+    },
+    {
+      "round": 2,
+      "runtime": "gjs",
+      "command": [
+        "/usr/bin/gjs",
+        "-m",
+        "/home/sam/Programming/sqgi/benchmarks/harnesses/js_runner.js",
+        "20000",
+        "5",
+        "17"
+      ],
+      "stdout": "BENCH\tdirect_call\t400000\t0.003872500\t605127\nBENCH\tbranch_call\t400000\t0.002895000\t199885\nBENCH\tfloat_call\t400000\t0.001530000\t8.220472440944881\nBENCH\tnumeric_loop\t400000\t0.005552500\t199513669\nBENCH\tvector\t20000\t0.151900000\t0.045429744966647596\nBENCH\tdynamic_member\t20000\t0.022050000\t1639322\nBENCH\tdynamic_key_get_set\t20000\t0.011700000\t1041296\nBENCH\tobject_member_write_fallback\t20000\t0.007000000\t814944\nBENCH\tarray_append\t20000\t0.005750000\t1232783\nBENCH\tarray_write\t20000\t0.001900000\t740500\nBENCH\tarray_read\t400000\t0.000877500\t1000000\nBENCH\tarray_float\t400000\t0.000767500\t800000\nBENCH\tmath_intrinsic\t20000\t0.003100000\t302229.23236880655\nBENCH\tmath_variable\t20000\t0.032350000\t39178.1740090588\nBENCH\tmatrix\t20000\t0.014650000\t-0.1417114190777305\nBENCH\tmandelbrot\t20000\t0.023550000\t221807\nBENCH\tnbody_step\t20000\t0.074400000\t-226.48863454432671\nBENCH\tsieve_primes\t20000\t0.158000000\t7807842\nBENCH\tgcd_collatz\t20000\t0.090400000\t824747\nBENCH\trk4_oscillator\t20000\t0.026200000\t-13.597700910156199\nBENCH\tbitwise_crc32\t20000\t0.509750000\t653456788\nBENCH\theapsort_small\t20000\t1.160900000\t1654163351\nBENCH\tfsm_dispatch\t20000\t0.083700000\t2657490\nBENCH\tbiquad_dsp\t20000\t0.042750000\t3306.2903516543734\nBENCH\trecursive_tak\t20000\t1.963250000\t46666\nBENCH\tfft_radix2\t20000\t0.492100000\t1280000\nBENCH\tray_sphere\t20000\t0.018400000\t1512.340505489749\nBENCH\tlevenshtein_dp\t20000\t0.867300000\t186667\nBENCH\tclosure_map_reduce\t20000\t0.012850000\t16799440\nBENCH\tstring_hash_parse\t20000\t0.012650000\t958645000\nBENCH\tstring_concat_build\t20000\t0.198600000\t4832500\nBENCH\tstring_slice_search\t20000\t1.085000000\t20825000\nBENCH\tstring_case_ascii\t20000\t0.059550000\t6650000\nBENCH\tstring_split_join\t20000\t0.236600000\t7120000\nBENCH\tstring_glob_match\t20000\t0.185200000\t70000\nBENCH\tstring_rle_encode\t20000\t0.122350000\t5065000\nBENCH\tbinary_search\t20000\t0.141700000\t1386670\nBENCH\thash_table_churn\t20000\t0.257450000\t800760000\nBENCH\tbfs_grid_path\t20000\t0.362600000\t280000\nBENCH\tlu_solve_4x4\t20000\t0.109950000\t111064.33922311068\nBENCH\tshunting_yard_eval\t20000\t0.321800000\t735000\nBENCH\tjson_mini_parse\t20000\t0.391150000\t25194632\nBENCH\tini_config_parse\t20000\t1.395850000\t21810000\nBENCH\tbytecode_stack_vm\t20000\t0.813550000\t24920000\nBENCH\tdijkstra_small\t20000\t0.405250000\t2768750\nBENCH\tknapsack_01_dp\t20000\t1.177700000\t3665000\nBENCH\tlz77_compress\t20000\t0.755500000\t52625000\nBENCH\tbase64_roundtrip\t20000\t0.143450000\t7154088\nBENCH\tmergesort_int\t20000\t3.008400000\t525324381\nBENCH\tregex_nfa_match\t20000\t1.215350000\t50000\nSINK\t25076852017.07156\n",
+      "stderr": ""
+    },
+    {
+      "round": 2,
+      "runtime": "python",
+      "command": [
+        "/home/sam/miniconda3/bin/python3",
+        "/home/sam/Programming/sqgi/benchmarks/harnesses/python_runner.py",
+        "20000",
+        "5",
+        "17"
+      ],
+      "stdout": "BENCH\tdirect_call\t400000\t0.089984373\t605127\nBENCH\tbranch_call\t400000\t0.066646272\t199885\nBENCH\tfloat_call\t400000\t0.040830523\t8.220472440944881\nBENCH\tnumeric_loop\t400000\t0.065321308\t199513669\nBENCH\tvector\t20000\t1.795933650\t0.045429744966647596\nBENCH\tdynamic_member\t20000\t0.282126300\t1639322\nBENCH\tdynamic_key_get_set\t20000\t0.106093800\t1041296\nBENCH\tobject_member_write_fallback\t20000\t0.197139950\t814944\nBENCH\tarray_append\t20000\t0.063366300\t1232783\nBENCH\tarray_write\t20000\t0.053939950\t740500\nBENCH\tarray_read\t400000\t0.022037360\t1000000\nBENCH\tarray_float\t400000\t0.020648203\t800000.0\nBENCH\tmath_intrinsic\t20000\t0.179938700\t302229.23236880655\nBENCH\tmath_variable\t20000\t0.164087500\t39178.1740090588\nBENCH\tmatrix\t20000\t0.351395350\t-0.1417114190777305\nBENCH\tmandelbrot\t20000\t0.677564000\t221807\nBENCH\tnbody_step\t20000\t1.743397800\t-226.48863454432671\nBENCH\tsieve_primes\t20000\t1.948750150\t7807842\nBENCH\tgcd_collatz\t20000\t1.352388600\t824747\nBENCH\trk4_oscillator\t20000\t0.454332100\t-13.597700910156199\nBENCH\tbitwise_crc32\t20000\t5.626464950\t653456788\nBENCH\theapsort_small\t20000\t12.759231300\t1654163351\nBENCH\tfsm_dispatch\t20000\t2.326624700\t2657490\nBENCH\tbiquad_dsp\t20000\t1.738939150\t3306.2903516543734\nBENCH\trecursive_tak\t20000\t11.140923550\t46666\nBENCH\tfft_radix2\t20000\t8.627077700\t1280000.0\nBENCH\tray_sphere\t20000\t0.604042550\t1512.340505489749\nBENCH\tlevenshtein_dp\t20000\t11.999381600\t186667\nBENCH\tclosure_map_reduce\t20000\t0.643465500\t16799440\nBENCH\tstring_hash_parse\t20000\t0.626991600\t958645000\nBENCH\tstring_concat_build\t20000\t0.654316250\t4832500\nBENCH\tstring_slice_search\t20000\t1.060812100\t20825000\nBENCH\tstring_case_ascii\t20000\t0.148610700\t6650000\nBENCH\tstring_split_join\t20000\t0.198279800\t7120000\nBENCH\tstring_glob_match\t20000\t3.184468800\t70000\nBENCH\tstring_rle_encode\t20000\t1.122349850\t5065000\nBENCH\tbinary_search\t20000\t4.699113700\t1386670\nBENCH\thash_table_churn\t20000\t0.634528400\t800760000\nBENCH\tbfs_grid_path\t20000\t6.496397400\t280000\nBENCH\tlu_solve_4x4\t20000\t2.835874650\t111064.33922311068\nBENCH\tshunting_yard_eval\t20000\t2.997053850\t735000\nBENCH\tjson_mini_parse\t20000\t5.478954400\t25194632\nBENCH\tini_config_parse\t20000\t2.306234600\t21810000\nBENCH\tbytecode_stack_vm\t20000\t12.516380550\t24920000\nBENCH\tdijkstra_small\t20000\t7.863194000\t2768750\nBENCH\tknapsack_01_dp\t20000\t15.591649000\t3665000\nBENCH\tlz77_compress\t20000\t10.713994350\t52625000\nBENCH\tbase64_roundtrip\t20000\t3.389815000\t7154088\nBENCH\tmergesort_int\t20000\t28.355367300\t525324381\nBENCH\tregex_nfa_match\t20000\t14.014826600\t50000\nSINK\t25076852017.07156\n",
+      "stderr": ""
+    },
+    {
+      "round": 2,
+      "runtime": "cpp",
+      "command": [
+        "/home/sam/Programming/sqgi/build/sqgi_bench_cpp_kernels",
+        "20000",
+        "5"
+      ],
+      "stdout": "BENCH\tdirect_call\t400000\t0.003873155\t605127\nBENCH\tbranch_call\t400000\t0.002823653\t199885\nBENCH\tfloat_call\t400000\t0.001559073\t8.2204724409448815\nBENCH\tnumeric_loop\t400000\t0.005193342\t199513669\nBENCH\tvector\t20000\t0.009013650\t0.045429744966647596\nBENCH\tdynamic_member\t20000\t0.031356200\t1639322\nBENCH\tdynamic_key_get_set\t20000\t0.022450900\t1041296\nBENCH\tobject_member_write_fallback\t20000\t0.005459450\t814944\nBENCH\tarray_append\t20000\t0.006589250\t1232783\nBENCH\tarray_write\t20000\t0.000778400\t740500\nBENCH\tarray_read\t400000\t0.000222778\t1000000\nBENCH\tarray_float\t400000\t0.000445480\t800000\nBENCH\tmath_intrinsic\t20000\t0.009168800\t302229.23236880655\nBENCH\tmath_variable\t20000\t0.027890900\t39178.174009058799\nBENCH\tmatrix\t20000\t0.007290700\t-0.14171141907773049\nBENCH\tmandelbrot\t20000\t0.021249350\t221807\nBENCH\tnbody_step\t20000\t0.035767850\t-226.48863454432671\nBENCH\tsieve_primes\t20000\t0.022460750\t7807842\nBENCH\tgcd_collatz\t20000\t0.068219450\t824747\nBENCH\trk4_oscillator\t20000\t0.017868950\t-13.597700910156199\nBENCH\tbitwise_crc32\t20000\t0.036012400\t653456788\nBENCH\theapsort_small\t20000\t0.612391450\t1654163351\nBENCH\tfsm_dispatch\t20000\t0.023859300\t2657490\nBENCH\tbiquad_dsp\t20000\t0.042488450\t3306.2903516543734\nBENCH\trecursive_tak\t20000\t0.327504450\t46666\nBENCH\tfft_radix2\t20000\t0.173384850\t1280000\nBENCH\tray_sphere\t20000\t0.009168500\t1512.3405054897489\nBENCH\tlevenshtein_dp\t20000\t0.082813300\t186667\nBENCH\tclosure_map_reduce\t20000\t0.003781550\t16799440\nBENCH\tstring_hash_parse\t20000\t0.004605350\t958645000\nBENCH\tstring_concat_build\t20000\t0.122551000\t4832500\nBENCH\tstring_slice_search\t20000\t0.064986450\t20825000\nBENCH\tstring_case_ascii\t20000\t0.039468850\t6650000\nBENCH\tstring_split_join\t20000\t0.179469500\t7120000\nBENCH\tstring_glob_match\t20000\t0.040036100\t70000\nBENCH\tstring_rle_encode\t20000\t0.068210900\t5065000\nBENCH\tbinary_search\t20000\t0.089567700\t1386670\nBENCH\thash_table_churn\t20000\t0.156300350\t800760000\nBENCH\tbfs_grid_path\t20000\t0.117115450\t280000\nBENCH\tlu_solve_4x4\t20000\t0.049424450\t111064.33922311068\nBENCH\tshunting_yard_eval\t20000\t0.058833950\t735000\nBENCH\tjson_mini_parse\t20000\t0.059874000\t25194632\nBENCH\tini_config_parse\t20000\t0.055351950\t21810000\nBENCH\tbytecode_stack_vm\t20000\t0.345219650\t24920000\nBENCH\tdijkstra_small\t20000\t0.137752900\t2768750\nBENCH\tknapsack_01_dp\t20000\t0.165806100\t3665000\nBENCH\tlz77_compress\t20000\t0.188122550\t52625000\nBENCH\tbase64_roundtrip\t20000\t0.005667350\t7154088\nBENCH\tmergesort_int\t20000\t1.392336150\t525324381\nBENCH\tregex_nfa_match\t20000\t0.268930900\t50000\nSINK\t25076852017.07156\n",
+      "stderr": ""
+    },
+    {
+      "round": 2,
+      "runtime": "sqgi",
+      "command": [
+        "/home/sam/Programming/sqgi/build/sqgi",
+        "/home/sam/Programming/sqgi/benchmarks/harnesses/sqgi_runner.nut",
+        "--bench",
+        "--iterations=20000",
+        "--warmups=5",
+        "--seed=17"
+      ],
+      "stdout": "BENCH\tdirect_call\t400000\t0.003227\t605127\nBENCH\tbranch_call\t400000\t0.002857\t199885\nBENCH\tfloat_call\t400000\t0.001613\t8.2204724409448815\nBENCH\tnumeric_loop\t400000\t0.006077\t199513669\nBENCH\tvector\t20000\t0.008750\t0.045429744966647596\nBENCH\tdynamic_member\t20000\t0.006300\t1639322\nBENCH\tdynamic_key_get_set\t20000\t0.004600\t1041296\nBENCH\tobject_member_write_fallback\t20000\t0.003200\t814944\nBENCH\tarray_append\t20000\t0.003700\t1232783\nBENCH\tarray_write\t20000\t0.000950\t740500\nBENCH\tarray_read\t400000\t0.000015\t1000000\nBENCH\tarray_float\t400000\t0.000443\t800000\nBENCH\tmath_intrinsic\t20000\t0.008700\t302229.23236880655\nBENCH\tmath_variable\t20000\t0.027150\t39178.174009058799\nBENCH\tmatrix\t20000\t0.005100\t-0.14171141907773049\nBENCH\tmandelbrot\t20000\t0.017950\t221807\nBENCH\tnbody_step\t20000\t0.036800\t-226.48863454432671\nBENCH\tsieve_primes\t20000\t0.044500\t7807842\nBENCH\tgcd_collatz\t20000\t0.066250\t824747\nBENCH\trk4_oscillator\t20000\t0.022500\t-13.597700910156199\nBENCH\tbitwise_crc32\t20000\t0.043300\t653456788\nBENCH\theapsort_small\t20000\t0.713450\t1654163351\nBENCH\tfsm_dispatch\t20000\t0.035100\t2657490\nBENCH\tbiquad_dsp\t20000\t0.043450\t3306.2903516543734\nBENCH\trecursive_tak\t20000\t0.969450\t46666\nBENCH\tfft_radix2\t20000\t0.309650\t1280000\nBENCH\tray_sphere\t20000\t0.009450\t1512.3405054897489\nBENCH\tlevenshtein_dp\t20000\t0.264150\t186667\nBENCH\tclosure_map_reduce\t20000\t0.057050\t16799440\nBENCH\tstring_hash_parse\t20000\t0.016100\t958645000\nBENCH\tstring_concat_build\t20000\t0.077400\t4832500\nBENCH\tstring_slice_search\t20000\t0.080100\t20825000\nBENCH\tstring_case_ascii\t20000\t0.022700\t6650000\nBENCH\tstring_split_join\t20000\t0.064250\t7120000\nBENCH\tstring_glob_match\t20000\t0.131300\t70000\nBENCH\tstring_rle_encode\t20000\t0.148800\t5065000\nBENCH\tbinary_search\t20000\t0.080400\t1386670\nBENCH\thash_table_churn\t20000\t0.633450\t800760000\nBENCH\tbfs_grid_path\t20000\t0.118000\t280000\nBENCH\tlu_solve_4x4\t20000\t0.035750\t111064.33922311068\nBENCH\tshunting_yard_eval\t20000\t0.062650\t735000\nBENCH\tjson_mini_parse\t20000\t0.582950\t25194632\nBENCH\tini_config_parse\t20000\t0.104300\t21810000\nBENCH\tbytecode_stack_vm\t20000\t0.306350\t24920000\nBENCH\tdijkstra_small\t20000\t0.160600\t2768750\nBENCH\tknapsack_01_dp\t20000\t0.411750\t3665000\nBENCH\tlz77_compress\t20000\t0.274700\t52625000\nBENCH\tbase64_roundtrip\t20000\t0.049950\t7154088\nBENCH\tmergesort_int\t20000\t1.736850\t525324381\nBENCH\tregex_nfa_match\t20000\t0.306500\t50000\n",
+      "stderr": ""
+    },
+    {
+      "round": 3,
+      "runtime": "gjs",
+      "command": [
+        "/usr/bin/gjs",
+        "-m",
+        "/home/sam/Programming/sqgi/benchmarks/harnesses/js_runner.js",
+        "20000",
+        "5",
+        "17"
+      ],
+      "stdout": "BENCH\tdirect_call\t400000\t0.003930000\t605127\nBENCH\tbranch_call\t400000\t0.002985000\t199885\nBENCH\tfloat_call\t400000\t0.001570000\t8.220472440944881\nBENCH\tnumeric_loop\t400000\t0.005720000\t199513669\nBENCH\tvector\t20000\t0.150200000\t0.045429744966647596\nBENCH\tdynamic_member\t20000\t0.022100000\t1639322\nBENCH\tdynamic_key_get_set\t20000\t0.011400000\t1041296\nBENCH\tobject_member_write_fallback\t20000\t0.007200000\t814944\nBENCH\tarray_append\t20000\t0.005750000\t1232783\nBENCH\tarray_write\t20000\t0.001900000\t740500\nBENCH\tarray_read\t400000\t0.000895000\t1000000\nBENCH\tarray_float\t400000\t0.000782500\t800000\nBENCH\tmath_intrinsic\t20000\t0.003500000\t302229.23236880655\nBENCH\tmath_variable\t20000\t0.032100000\t39178.1740090588\nBENCH\tmatrix\t20000\t0.014950000\t-0.1417114190777305\nBENCH\tmandelbrot\t20000\t0.023750000\t221807\nBENCH\tnbody_step\t20000\t0.074450000\t-226.48863454432671\nBENCH\tsieve_primes\t20000\t0.155700000\t7807842\nBENCH\tgcd_collatz\t20000\t0.091500000\t824747\nBENCH\trk4_oscillator\t20000\t0.025700000\t-13.597700910156199\nBENCH\tbitwise_crc32\t20000\t0.506550000\t653456788\nBENCH\theapsort_small\t20000\t1.150150000\t1654163351\nBENCH\tfsm_dispatch\t20000\t0.083400000\t2657490\nBENCH\tbiquad_dsp\t20000\t0.042550000\t3306.2903516543734\nBENCH\trecursive_tak\t20000\t1.952550000\t46666\nBENCH\tfft_radix2\t20000\t0.490050000\t1280000\nBENCH\tray_sphere\t20000\t0.019200000\t1512.340505489749\nBENCH\tlevenshtein_dp\t20000\t0.849350000\t186667\nBENCH\tclosure_map_reduce\t20000\t0.013100000\t16799440\nBENCH\tstring_hash_parse\t20000\t0.012150000\t958645000\nBENCH\tstring_concat_build\t20000\t0.195000000\t4832500\nBENCH\tstring_slice_search\t20000\t1.075650000\t20825000\nBENCH\tstring_case_ascii\t20000\t0.060050000\t6650000\nBENCH\tstring_split_join\t20000\t0.230550000\t7120000\nBENCH\tstring_glob_match\t20000\t0.191850000\t70000\nBENCH\tstring_rle_encode\t20000\t0.125150000\t5065000\nBENCH\tbinary_search\t20000\t0.147800000\t1386670\nBENCH\thash_table_churn\t20000\t0.294750000\t800760000\nBENCH\tbfs_grid_path\t20000\t0.367350000\t280000\nBENCH\tlu_solve_4x4\t20000\t0.201650000\t111064.33922311068\nBENCH\tshunting_yard_eval\t20000\t0.335000000\t735000\nBENCH\tjson_mini_parse\t20000\t0.390050000\t25194632\nBENCH\tini_config_parse\t20000\t1.436400000\t21810000\nBENCH\tbytecode_stack_vm\t20000\t0.835200000\t24920000\nBENCH\tdijkstra_small\t20000\t0.412650000\t2768750\nBENCH\tknapsack_01_dp\t20000\t1.224250000\t3665000\nBENCH\tlz77_compress\t20000\t0.766300000\t52625000\nBENCH\tbase64_roundtrip\t20000\t0.144500000\t7154088\nBENCH\tmergesort_int\t20000\t3.030100000\t525324381\nBENCH\tregex_nfa_match\t20000\t1.146750000\t50000\nSINK\t25076852017.07156\n",
+      "stderr": ""
+    },
+    {
+      "round": 3,
+      "runtime": "python",
+      "command": [
+        "/home/sam/miniconda3/bin/python3",
+        "/home/sam/Programming/sqgi/benchmarks/harnesses/python_runner.py",
+        "20000",
+        "5",
+        "17"
+      ],
+      "stdout": "BENCH\tdirect_call\t400000\t0.092584557\t605127\nBENCH\tbranch_call\t400000\t0.069106812\t199885\nBENCH\tfloat_call\t400000\t0.042419498\t8.220472440944881\nBENCH\tnumeric_loop\t400000\t0.065935362\t199513669\nBENCH\tvector\t20000\t1.881526350\t0.045429744966647596\nBENCH\tdynamic_member\t20000\t0.277921100\t1639322\nBENCH\tdynamic_key_get_set\t20000\t0.113695800\t1041296\nBENCH\tobject_member_write_fallback\t20000\t0.197956800\t814944\nBENCH\tarray_append\t20000\t0.066525350\t1232783\nBENCH\tarray_write\t20000\t0.052990000\t740500\nBENCH\tarray_read\t400000\t0.022719277\t1000000\nBENCH\tarray_float\t400000\t0.021152410\t800000.0\nBENCH\tmath_intrinsic\t20000\t0.189090350\t302229.23236880655\nBENCH\tmath_variable\t20000\t0.168358250\t39178.1740090588\nBENCH\tmatrix\t20000\t0.364638700\t-0.1417114190777305\nBENCH\tmandelbrot\t20000\t0.697450550\t221807\nBENCH\tnbody_step\t20000\t1.793384350\t-226.48863454432671\nBENCH\tsieve_primes\t20000\t2.015182450\t7807842\nBENCH\tgcd_collatz\t20000\t1.395904650\t824747\nBENCH\trk4_oscillator\t20000\t0.451318950\t-13.597700910156199\nBENCH\tbitwise_crc32\t20000\t5.755235550\t653456788\nBENCH\theapsort_small\t20000\t12.926362450\t1654163351\nBENCH\tfsm_dispatch\t20000\t2.365881900\t2657490\nBENCH\tbiquad_dsp\t20000\t1.742905350\t3306.2903516543734\nBENCH\trecursive_tak\t20000\t11.391736900\t46666\nBENCH\tfft_radix2\t20000\t9.040210450\t1280000.0\nBENCH\tray_sphere\t20000\t0.620415700\t1512.340505489749\nBENCH\tlevenshtein_dp\t20000\t12.476293350\t186667\nBENCH\tclosure_map_reduce\t20000\t0.682743950\t16799440\nBENCH\tstring_hash_parse\t20000\t0.690860700\t958645000\nBENCH\tstring_concat_build\t20000\t0.703157500\t4832500\nBENCH\tstring_slice_search\t20000\t1.143338750\t20825000\nBENCH\tstring_case_ascii\t20000\t0.156920900\t6650000\nBENCH\tstring_split_join\t20000\t0.216074450\t7120000\nBENCH\tstring_glob_match\t20000\t3.389522500\t70000\nBENCH\tstring_rle_encode\t20000\t1.189110250\t5065000\nBENCH\tbinary_search\t20000\t4.989775150\t1386670\nBENCH\thash_table_churn\t20000\t0.672127550\t800760000\nBENCH\tbfs_grid_path\t20000\t6.822766550\t280000\nBENCH\tlu_solve_4x4\t20000\t3.065716800\t111064.33922311068\nBENCH\tshunting_yard_eval\t20000\t3.249085450\t735000\nBENCH\tjson_mini_parse\t20000\t6.007784900\t25194632\nBENCH\tini_config_parse\t20000\t2.548830550\t21810000\nBENCH\tbytecode_stack_vm\t20000\t13.220199700\t24920000\nBENCH\tdijkstra_small\t20000\t8.340520550\t2768750\nBENCH\tknapsack_01_dp\t20000\t15.633831850\t3665000\nBENCH\tlz77_compress\t20000\t11.503262950\t52625000\nBENCH\tbase64_roundtrip\t20000\t3.701554050\t7154088\nBENCH\tmergesort_int\t20000\t27.807077000\t525324381\nBENCH\tregex_nfa_match\t20000\t14.455197000\t50000\nSINK\t25076852017.07156\n",
+      "stderr": ""
+    },
+    {
+      "round": 3,
+      "runtime": "cpp",
+      "command": [
+        "/home/sam/Programming/sqgi/build/sqgi_bench_cpp_kernels",
+        "20000",
+        "5"
+      ],
+      "stdout": "BENCH\tdirect_call\t400000\t0.003894760\t605127\nBENCH\tbranch_call\t400000\t0.002809205\t199885\nBENCH\tfloat_call\t400000\t0.001565192\t8.2204724409448815\nBENCH\tnumeric_loop\t400000\t0.005191777\t199513669\nBENCH\tvector\t20000\t0.009016200\t0.045429744966647596\nBENCH\tdynamic_member\t20000\t0.032532000\t1639322\nBENCH\tdynamic_key_get_set\t20000\t0.022605200\t1041296\nBENCH\tobject_member_write_fallback\t20000\t0.007370050\t814944\nBENCH\tarray_append\t20000\t0.006564900\t1232783\nBENCH\tarray_write\t20000\t0.000779250\t740500\nBENCH\tarray_read\t400000\t0.000222798\t1000000\nBENCH\tarray_float\t400000\t0.000445462\t800000\nBENCH\tmath_intrinsic\t20000\t0.008879650\t302229.23236880655\nBENCH\tmath_variable\t20000\t0.027293450\t39178.174009058799\nBENCH\tmatrix\t20000\t0.005891150\t-0.14171141907773049\nBENCH\tmandelbrot\t20000\t0.021355550\t221807\nBENCH\tnbody_step\t20000\t0.036156650\t-226.48863454432671\nBENCH\tsieve_primes\t20000\t0.023358550\t7807842\nBENCH\tgcd_collatz\t20000\t0.068196850\t824747\nBENCH\trk4_oscillator\t20000\t0.017678900\t-13.597700910156199\nBENCH\tbitwise_crc32\t20000\t0.036898700\t653456788\nBENCH\theapsort_small\t20000\t0.633962700\t1654163351\nBENCH\tfsm_dispatch\t20000\t0.023797150\t2657490\nBENCH\tbiquad_dsp\t20000\t0.044056850\t3306.2903516543734\nBENCH\trecursive_tak\t20000\t0.336181050\t46666\nBENCH\tfft_radix2\t20000\t0.177844150\t1280000\nBENCH\tray_sphere\t20000\t0.009371400\t1512.3405054897489\nBENCH\tlevenshtein_dp\t20000\t0.083893900\t186667\nBENCH\tclosure_map_reduce\t20000\t0.003863050\t16799440\nBENCH\tstring_hash_parse\t20000\t0.004791000\t958645000\nBENCH\tstring_concat_build\t20000\t0.118733050\t4832500\nBENCH\tstring_slice_search\t20000\t0.065163650\t20825000\nBENCH\tstring_case_ascii\t20000\t0.039603900\t6650000\nBENCH\tstring_split_join\t20000\t0.159198100\t7120000\nBENCH\tstring_glob_match\t20000\t0.040252200\t70000\nBENCH\tstring_rle_encode\t20000\t0.071917450\t5065000\nBENCH\tbinary_search\t20000\t0.090633150\t1386670\nBENCH\thash_table_churn\t20000\t0.153360100\t800760000\nBENCH\tbfs_grid_path\t20000\t0.115853450\t280000\nBENCH\tlu_solve_4x4\t20000\t0.049604100\t111064.33922311068\nBENCH\tshunting_yard_eval\t20000\t0.058909150\t735000\nBENCH\tjson_mini_parse\t20000\t0.060435400\t25194632\nBENCH\tini_config_parse\t20000\t0.053299700\t21810000\nBENCH\tbytecode_stack_vm\t20000\t0.345616250\t24920000\nBENCH\tdijkstra_small\t20000\t0.137845250\t2768750\nBENCH\tknapsack_01_dp\t20000\t0.165959700\t3665000\nBENCH\tlz77_compress\t20000\t0.185665650\t52625000\nBENCH\tbase64_roundtrip\t20000\t0.005669900\t7154088\nBENCH\tmergesort_int\t20000\t1.386733750\t525324381\nBENCH\tregex_nfa_match\t20000\t0.268680400\t50000\nSINK\t25076852017.07156\n",
+      "stderr": ""
+    },
+    {
+      "round": 3,
+      "runtime": "sqgi",
+      "command": [
+        "/home/sam/Programming/sqgi/build/sqgi",
+        "/home/sam/Programming/sqgi/benchmarks/harnesses/sqgi_runner.nut",
+        "--bench",
+        "--iterations=20000",
+        "--warmups=5",
+        "--seed=17"
+      ],
+      "stdout": "BENCH\tdirect_call\t400000\t0.003300\t605127\nBENCH\tbranch_call\t400000\t0.002910\t199885\nBENCH\tfloat_call\t400000\t0.001638\t8.2204724409448815\nBENCH\tnumeric_loop\t400000\t0.006030\t199513669\nBENCH\tvector\t20000\t0.009050\t0.045429744966647596\nBENCH\tdynamic_member\t20000\t0.006450\t1639322\nBENCH\tdynamic_key_get_set\t20000\t0.004650\t1041296\nBENCH\tobject_member_write_fallback\t20000\t0.003400\t814944\nBENCH\tarray_append\t20000\t0.003800\t1232783\nBENCH\tarray_write\t20000\t0.000950\t740500\nBENCH\tarray_read\t400000\t0.000017\t1000000\nBENCH\tarray_float\t400000\t0.000455\t800000\nBENCH\tmath_intrinsic\t20000\t0.009100\t302229.23236880655\nBENCH\tmath_variable\t20000\t0.027850\t39178.174009058799\nBENCH\tmatrix\t20000\t0.005450\t-0.14171141907773049\nBENCH\tmandelbrot\t20000\t0.018350\t221807\nBENCH\tnbody_step\t20000\t0.037350\t-226.48863454432671\nBENCH\tsieve_primes\t20000\t0.068100\t7807842\nBENCH\tgcd_collatz\t20000\t0.067950\t824747\nBENCH\trk4_oscillator\t20000\t0.023050\t-13.597700910156199\nBENCH\tbitwise_crc32\t20000\t0.044200\t653456788\nBENCH\theapsort_small\t20000\t0.719050\t1654163351\nBENCH\tfsm_dispatch\t20000\t0.035350\t2657490\nBENCH\tbiquad_dsp\t20000\t0.043600\t3306.2903516543734\nBENCH\trecursive_tak\t20000\t0.981300\t46666\nBENCH\tfft_radix2\t20000\t0.314250\t1280000\nBENCH\tray_sphere\t20000\t0.009750\t1512.3405054897489\nBENCH\tlevenshtein_dp\t20000\t0.268000\t186667\nBENCH\tclosure_map_reduce\t20000\t0.057800\t16799440\nBENCH\tstring_hash_parse\t20000\t0.016250\t958645000\nBENCH\tstring_concat_build\t20000\t0.078450\t4832500\nBENCH\tstring_slice_search\t20000\t0.078700\t20825000\nBENCH\tstring_case_ascii\t20000\t0.022650\t6650000\nBENCH\tstring_split_join\t20000\t0.061150\t7120000\nBENCH\tstring_glob_match\t20000\t0.131850\t70000\nBENCH\tstring_rle_encode\t20000\t0.153100\t5065000\nBENCH\tbinary_search\t20000\t0.082000\t1386670\nBENCH\thash_table_churn\t20000\t0.664200\t800760000\nBENCH\tbfs_grid_path\t20000\t0.119050\t280000\nBENCH\tlu_solve_4x4\t20000\t0.036050\t111064.33922311068\nBENCH\tshunting_yard_eval\t20000\t0.065200\t735000\nBENCH\tjson_mini_parse\t20000\t0.591050\t25194632\nBENCH\tini_config_parse\t20000\t0.105350\t21810000\nBENCH\tbytecode_stack_vm\t20000\t0.309350\t24920000\nBENCH\tdijkstra_small\t20000\t0.165300\t2768750\nBENCH\tknapsack_01_dp\t20000\t0.410700\t3665000\nBENCH\tlz77_compress\t20000\t0.276950\t52625000\nBENCH\tbase64_roundtrip\t20000\t0.051450\t7154088\nBENCH\tmergesort_int\t20000\t1.747400\t525324381\nBENCH\tregex_nfa_match\t20000\t0.341600\t50000\n",
+      "stderr": ""
+    },
+    {
+      "round": 3,
+      "runtime": "node",
+      "command": [
+        "/home/sam/.nvm/versions/node/v26.14.0/bin/node",
+        "/home/sam/Programming/sqgi/benchmarks/harnesses/js_runner.js",
+        "20000",
+        "5",
+        "17"
+      ],
+      "stdout": "BENCH\tdirect_call\t400000\t0.004086327\t605127\nBENCH\tbranch_call\t400000\t0.003171893\t199885\nBENCH\tfloat_call\t400000\t0.001581860\t8.220472440944881\nBENCH\tnumeric_loop\t400000\t0.005846425\t199513669\nBENCH\tvector\t20000\t0.102228000\t0.045429744966647596\nBENCH\tdynamic_member\t20000\t0.029936650\t1639322\nBENCH\tdynamic_key_get_set\t20000\t0.019211500\t1041296\nBENCH\tobject_member_write_fallback\t20000\t0.005419850\t814944\nBENCH\tarray_append\t20000\t0.005562200\t1232783\nBENCH\tarray_write\t20000\t0.042717000\t740500\nBENCH\tarray_read\t400000\t0.000892165\t1000000\nBENCH\tarray_float\t400000\t0.000502380\t800000\nBENCH\tmath_intrinsic\t20000\t0.018453100\t302229.23236880655\nBENCH\tmath_variable\t20000\t0.030396750\t39178.1740090588\nBENCH\tmatrix\t20000\t0.007650600\t-0.1417114190777305\nBENCH\tmandelbrot\t20000\t0.026292400\t221807\nBENCH\tnbody_step\t20000\t0.037129100\t-226.48863454432671\nBENCH\tsieve_primes\t20000\t0.060116350\t7807842\nBENCH\tgcd_collatz\t20000\t0.164261500\t824747\nBENCH\trk4_oscillator\t20000\t0.029604000\t-13.597700910156176\nBENCH\tbitwise_crc32\t20000\t0.192206050\t653456788\nBENCH\theapsort_small\t20000\t0.740944950\t1654163351\nBENCH\tfsm_dispatch\t20000\t0.055083300\t2657490\nBENCH\tbiquad_dsp\t20000\t0.052527650\t3306.2903516543734\nBENCH\trecursive_tak\t20000\t1.002968050\t46666\nBENCH\tfft_radix2\t20000\t0.495720650\t1280000\nBENCH\tray_sphere\t20000\t0.011412950\t1512.340505489749\nBENCH\tlevenshtein_dp\t20000\t0.371890200\t186667\nBENCH\tclosure_map_reduce\t20000\t0.074623550\t16799440\nBENCH\tstring_hash_parse\t20000\t0.015387300\t958645000\nBENCH\tstring_concat_build\t20000\t0.130985150\t4832500\nBENCH\tstring_slice_search\t20000\t0.104625900\t20825000\nBENCH\tstring_case_ascii\t20000\t0.038299850\t6650000\nBENCH\tstring_split_join\t20000\t0.115394000\t7120000\nBENCH\tstring_glob_match\t20000\t0.189388900\t70000\nBENCH\tstring_rle_encode\t20000\t0.151722950\t5065000\nBENCH\tbinary_search\t20000\t0.130733050\t1386670\nBENCH\thash_table_churn\t20000\t0.116488250\t800760000\nBENCH\tbfs_grid_path\t20000\t0.226962200\t280000\nBENCH\tlu_solve_4x4\t20000\t0.066861800\t111064.33922311068\nBENCH\tshunting_yard_eval\t20000\t0.236279800\t735000\nBENCH\tjson_mini_parse\t20000\t0.214575500\t25194632\nBENCH\tini_config_parse\t20000\t0.165932750\t21810000\nBENCH\tbytecode_stack_vm\t20000\t0.430315850\t24920000\nBENCH\tdijkstra_small\t20000\t0.219003000\t2768750\nBENCH\tknapsack_01_dp\t20000\t0.911353850\t3665000\nBENCH\tlz77_compress\t20000\t0.756212800\t52625000\nBENCH\tbase64_roundtrip\t20000\t0.197292300\t7154088\nBENCH\tmergesort_int\t20000\t3.163321100\t525324381\nBENCH\tregex_nfa_match\t20000\t0.931540850\t50000\nSINK\t25076852017.07156\n",
+      "stderr": ""
+    },
+    {
+      "round": 4,
+      "runtime": "python",
+      "command": [
+        "/home/sam/miniconda3/bin/python3",
+        "/home/sam/Programming/sqgi/benchmarks/harnesses/python_runner.py",
+        "20000",
+        "5",
+        "17"
+      ],
+      "stdout": "BENCH\tdirect_call\t400000\t0.092488217\t605127\nBENCH\tbranch_call\t400000\t0.067268377\t199885\nBENCH\tfloat_call\t400000\t0.043145370\t8.220472440944881\nBENCH\tnumeric_loop\t400000\t0.064340688\t199513669\nBENCH\tvector\t20000\t1.858756150\t0.045429744966647596\nBENCH\tdynamic_member\t20000\t0.277075400\t1639322\nBENCH\tdynamic_key_get_set\t20000\t0.108028200\t1041296\nBENCH\tobject_member_write_fallback\t20000\t0.197386050\t814944\nBENCH\tarray_append\t20000\t0.066572350\t1232783\nBENCH\tarray_write\t20000\t0.052862300\t740500\nBENCH\tarray_read\t400000\t0.022430930\t1000000\nBENCH\tarray_float\t400000\t0.021032640\t800000.0\nBENCH\tmath_intrinsic\t20000\t0.185896300\t302229.23236880655\nBENCH\tmath_variable\t20000\t0.165262250\t39178.1740090588\nBENCH\tmatrix\t20000\t0.361950200\t-0.1417114190777305\nBENCH\tmandelbrot\t20000\t0.691961250\t221807\nBENCH\tnbody_step\t20000\t1.781441050\t-226.48863454432671\nBENCH\tsieve_primes\t20000\t1.979999150\t7807842\nBENCH\tgcd_collatz\t20000\t1.388871350\t824747\nBENCH\trk4_oscillator\t20000\t0.447325250\t-13.597700910156199\nBENCH\tbitwise_crc32\t20000\t5.658063650\t653456788\nBENCH\theapsort_small\t20000\t12.888333750\t1654163351\nBENCH\tfsm_dispatch\t20000\t2.354302450\t2657490\nBENCH\tbiquad_dsp\t20000\t2.062808950\t3306.2903516543734\nBENCH\trecursive_tak\t20000\t11.234434050\t46666\nBENCH\tfft_radix2\t20000\t8.980594700\t1280000.0\nBENCH\tray_sphere\t20000\t0.640387750\t1512.340505489749\nBENCH\tlevenshtein_dp\t20000\t11.901770000\t186667\nBENCH\tclosure_map_reduce\t20000\t0.618971350\t16799440\nBENCH\tstring_hash_parse\t20000\t0.654399700\t958645000\nBENCH\tstring_concat_build\t20000\t0.655885650\t4832500\nBENCH\tstring_slice_search\t20000\t1.059342600\t20825000\nBENCH\tstring_case_ascii\t20000\t0.143560600\t6650000\nBENCH\tstring_split_join\t20000\t0.200584150\t7120000\nBENCH\tstring_glob_match\t20000\t3.188894150\t70000\nBENCH\tstring_rle_encode\t20000\t1.139217900\t5065000\nBENCH\tbinary_search\t20000\t4.760255000\t1386670\nBENCH\thash_table_churn\t20000\t0.635431400\t800760000\nBENCH\tbfs_grid_path\t20000\t6.495943700\t280000\nBENCH\tlu_solve_4x4\t20000\t2.828178150\t111064.33922311068\nBENCH\tshunting_yard_eval\t20000\t2.980387500\t735000\nBENCH\tjson_mini_parse\t20000\t5.432477400\t25194632\nBENCH\tini_config_parse\t20000\t2.353381250\t21810000\nBENCH\tbytecode_stack_vm\t20000\t12.571172050\t24920000\nBENCH\tdijkstra_small\t20000\t7.816205950\t2768750\nBENCH\tknapsack_01_dp\t20000\t15.278963350\t3665000\nBENCH\tlz77_compress\t20000\t10.722501650\t52625000\nBENCH\tbase64_roundtrip\t20000\t3.447394800\t7154088\nBENCH\tmergesort_int\t20000\t28.150105850\t525324381\nBENCH\tregex_nfa_match\t20000\t14.049361500\t50000\nSINK\t25076852017.07156\n",
+      "stderr": ""
+    },
+    {
+      "round": 4,
+      "runtime": "cpp",
+      "command": [
+        "/home/sam/Programming/sqgi/build/sqgi_bench_cpp_kernels",
+        "20000",
+        "5"
+      ],
+      "stdout": "BENCH\tdirect_call\t400000\t0.003789655\t605127\nBENCH\tbranch_call\t400000\t0.002782528\t199885\nBENCH\tfloat_call\t400000\t0.001528515\t8.2204724409448815\nBENCH\tnumeric_loop\t400000\t0.005190662\t199513669\nBENCH\tvector\t20000\t0.009015700\t0.045429744966647596\nBENCH\tdynamic_member\t20000\t0.032602150\t1639322\nBENCH\tdynamic_key_get_set\t20000\t0.022763400\t1041296\nBENCH\tobject_member_write_fallback\t20000\t0.005485500\t814944\nBENCH\tarray_append\t20000\t0.006627650\t1232783\nBENCH\tarray_write\t20000\t0.000771950\t740500\nBENCH\tarray_read\t400000\t0.000222755\t1000000\nBENCH\tarray_float\t400000\t0.000445520\t800000\nBENCH\tmath_intrinsic\t20000\t0.008879900\t302229.23236880655\nBENCH\tmath_variable\t20000\t0.027439600\t39178.174009058799\nBENCH\tmatrix\t20000\t0.005914750\t-0.14171141907773049\nBENCH\tmandelbrot\t20000\t0.021284950\t221807\nBENCH\tnbody_step\t20000\t0.035736450\t-226.48863454432671\nBENCH\tsieve_primes\t20000\t0.022465650\t7807842\nBENCH\tgcd_collatz\t20000\t0.068487850\t824747\nBENCH\trk4_oscillator\t20000\t0.017292200\t-13.597700910156199\nBENCH\tbitwise_crc32\t20000\t0.035147100\t653456788\nBENCH\theapsort_small\t20000\t0.615813700\t1654163351\nBENCH\tfsm_dispatch\t20000\t0.023445400\t2657490\nBENCH\tbiquad_dsp\t20000\t0.042585750\t3306.2903516543734\nBENCH\trecursive_tak\t20000\t0.328359150\t46666\nBENCH\tfft_radix2\t20000\t0.172613100\t1280000\nBENCH\tray_sphere\t20000\t0.009492950\t1512.3405054897489\nBENCH\tlevenshtein_dp\t20000\t0.082371750\t186667\nBENCH\tclosure_map_reduce\t20000\t0.003609550\t16799440\nBENCH\tstring_hash_parse\t20000\t0.004860200\t958645000\nBENCH\tstring_concat_build\t20000\t0.110433000\t4832500\nBENCH\tstring_slice_search\t20000\t0.063462850\t20825000\nBENCH\tstring_case_ascii\t20000\t0.038973950\t6650000\nBENCH\tstring_split_join\t20000\t0.155863800\t7120000\nBENCH\tstring_glob_match\t20000\t0.038823350\t70000\nBENCH\tstring_rle_encode\t20000\t0.066776400\t5065000\nBENCH\tbinary_search\t20000\t0.080801900\t1386670\nBENCH\thash_table_churn\t20000\t0.151915050\t800760000\nBENCH\tbfs_grid_path\t20000\t0.117098950\t280000\nBENCH\tlu_solve_4x4\t20000\t0.049705300\t111064.33922311068\nBENCH\tshunting_yard_eval\t20000\t0.058491200\t735000\nBENCH\tjson_mini_parse\t20000\t0.060377150\t25194632\nBENCH\tini_config_parse\t20000\t0.054563400\t21810000\nBENCH\tbytecode_stack_vm\t20000\t0.345585600\t24920000\nBENCH\tdijkstra_small\t20000\t0.136180900\t2768750\nBENCH\tknapsack_01_dp\t20000\t0.166493500\t3665000\nBENCH\tlz77_compress\t20000\t0.186840450\t52625000\nBENCH\tbase64_roundtrip\t20000\t0.005667850\t7154088\nBENCH\tmergesort_int\t20000\t1.391447150\t525324381\nBENCH\tregex_nfa_match\t20000\t0.272556250\t50000\nSINK\t25076852017.07156\n",
+      "stderr": ""
+    },
+    {
+      "round": 4,
+      "runtime": "sqgi",
+      "command": [
+        "/home/sam/Programming/sqgi/build/sqgi",
+        "/home/sam/Programming/sqgi/benchmarks/harnesses/sqgi_runner.nut",
+        "--bench",
+        "--iterations=20000",
+        "--warmups=5",
+        "--seed=17"
+      ],
+      "stdout": "BENCH\tdirect_call\t400000\t0.003230\t605127\nBENCH\tbranch_call\t400000\t0.002848\t199885\nBENCH\tfloat_call\t400000\t0.001610\t8.2204724409448815\nBENCH\tnumeric_loop\t400000\t0.005935\t199513669\nBENCH\tvector\t20000\t0.009000\t0.045429744966647596\nBENCH\tdynamic_member\t20000\t0.006350\t1639322\nBENCH\tdynamic_key_get_set\t20000\t0.004600\t1041296\nBENCH\tobject_member_write_fallback\t20000\t0.003350\t814944\nBENCH\tarray_append\t20000\t0.003650\t1232783\nBENCH\tarray_write\t20000\t0.000950\t740500\nBENCH\tarray_read\t400000\t0.000015\t1000000\nBENCH\tarray_float\t400000\t0.000438\t800000\nBENCH\tmath_intrinsic\t20000\t0.008600\t302229.23236880655\nBENCH\tmath_variable\t20000\t0.026850\t39178.174009058799\nBENCH\tmatrix\t20000\t0.005100\t-0.14171141907773049\nBENCH\tmandelbrot\t20000\t0.017700\t221807\nBENCH\tnbody_step\t20000\t0.036650\t-226.48863454432671\nBENCH\tsieve_primes\t20000\t0.045200\t7807842\nBENCH\tgcd_collatz\t20000\t0.066150\t824747\nBENCH\trk4_oscillator\t20000\t0.022750\t-13.597700910156199\nBENCH\tbitwise_crc32\t20000\t0.044000\t653456788\nBENCH\theapsort_small\t20000\t0.714900\t1654163351\nBENCH\tfsm_dispatch\t20000\t0.035000\t2657490\nBENCH\tbiquad_dsp\t20000\t0.042700\t3306.2903516543734\nBENCH\trecursive_tak\t20000\t0.953300\t46666\nBENCH\tfft_radix2\t20000\t0.308000\t1280000\nBENCH\tray_sphere\t20000\t0.009350\t1512.3405054897489\nBENCH\tlevenshtein_dp\t20000\t0.264300\t186667\nBENCH\tclosure_map_reduce\t20000\t0.055800\t16799440\nBENCH\tstring_hash_parse\t20000\t0.015900\t958645000\nBENCH\tstring_concat_build\t20000\t0.078250\t4832500\nBENCH\tstring_slice_search\t20000\t0.076450\t20825000\nBENCH\tstring_case_ascii\t20000\t0.022850\t6650000\nBENCH\tstring_split_join\t20000\t0.058400\t7120000\nBENCH\tstring_glob_match\t20000\t0.131700\t70000\nBENCH\tstring_rle_encode\t20000\t0.154000\t5065000\nBENCH\tbinary_search\t20000\t0.078350\t1386670\nBENCH\thash_table_churn\t20000\t0.638650\t800760000\nBENCH\tbfs_grid_path\t20000\t0.120400\t280000\nBENCH\tlu_solve_4x4\t20000\t0.034400\t111064.33922311068\nBENCH\tshunting_yard_eval\t20000\t0.060300\t735000\nBENCH\tjson_mini_parse\t20000\t0.584250\t25194632\nBENCH\tini_config_parse\t20000\t0.104100\t21810000\nBENCH\tbytecode_stack_vm\t20000\t0.310300\t24920000\nBENCH\tdijkstra_small\t20000\t0.159650\t2768750\nBENCH\tknapsack_01_dp\t20000\t0.414150\t3665000\nBENCH\tlz77_compress\t20000\t0.268700\t52625000\nBENCH\tbase64_roundtrip\t20000\t0.049200\t7154088\nBENCH\tmergesort_int\t20000\t1.705300\t525324381\nBENCH\tregex_nfa_match\t20000\t0.385200\t50000\n",
+      "stderr": ""
+    },
+    {
+      "round": 4,
+      "runtime": "node",
+      "command": [
+        "/home/sam/.nvm/versions/node/v26.14.0/bin/node",
+        "/home/sam/Programming/sqgi/benchmarks/harnesses/js_runner.js",
+        "20000",
+        "5",
+        "17"
+      ],
+      "stdout": "BENCH\tdirect_call\t400000\t0.004030937\t605127\nBENCH\tbranch_call\t400000\t0.003136215\t199885\nBENCH\tfloat_call\t400000\t0.001540570\t8.220472440944881\nBENCH\tnumeric_loop\t400000\t0.005805725\t199513669\nBENCH\tvector\t20000\t0.128232400\t0.045429744966647596\nBENCH\tdynamic_member\t20000\t0.031342500\t1639322\nBENCH\tdynamic_key_get_set\t20000\t0.020246800\t1041296\nBENCH\tobject_member_write_fallback\t20000\t0.005233350\t814944\nBENCH\tarray_append\t20000\t0.009414250\t1232783\nBENCH\tarray_write\t20000\t0.042015350\t740500\nBENCH\tarray_read\t400000\t0.001135558\t1000000\nBENCH\tarray_float\t400000\t0.000491525\t800000\nBENCH\tmath_intrinsic\t20000\t0.009779500\t302229.23236880655\nBENCH\tmath_variable\t20000\t0.029851050\t39178.1740090588\nBENCH\tmatrix\t20000\t0.007488050\t-0.1417114190777305\nBENCH\tmandelbrot\t20000\t0.034458300\t221807\nBENCH\tnbody_step\t20000\t0.035961850\t-226.48863454432671\nBENCH\tsieve_primes\t20000\t0.059371250\t7807842\nBENCH\tgcd_collatz\t20000\t0.084862000\t824747\nBENCH\trk4_oscillator\t20000\t0.028078750\t-13.597700910156176\nBENCH\tbitwise_crc32\t20000\t0.422062050\t653456788\nBENCH\theapsort_small\t20000\t0.723529450\t1654163351\nBENCH\tfsm_dispatch\t20000\t0.052747150\t2657490\nBENCH\tbiquad_dsp\t20000\t0.050734200\t3306.2903516543734\nBENCH\trecursive_tak\t20000\t1.041144950\t46666\nBENCH\tfft_radix2\t20000\t0.399579900\t1280000\nBENCH\tray_sphere\t20000\t0.010650550\t1512.340505489749\nBENCH\tlevenshtein_dp\t20000\t0.362917800\t186667\nBENCH\tclosure_map_reduce\t20000\t0.071492050\t16799440\nBENCH\tstring_hash_parse\t20000\t0.015183600\t958645000\nBENCH\tstring_concat_build\t20000\t0.131690200\t4832500\nBENCH\tstring_slice_search\t20000\t0.108153700\t20825000\nBENCH\tstring_case_ascii\t20000\t0.038385950\t6650000\nBENCH\tstring_split_join\t20000\t0.114086500\t7120000\nBENCH\tstring_glob_match\t20000\t0.187454800\t70000\nBENCH\tstring_rle_encode\t20000\t0.168805750\t5065000\nBENCH\tbinary_search\t20000\t0.131677050\t1386670\nBENCH\thash_table_churn\t20000\t0.128043550\t800760000\nBENCH\tbfs_grid_path\t20000\t0.372035100\t280000\nBENCH\tlu_solve_4x4\t20000\t0.071681200\t111064.33922311068\nBENCH\tshunting_yard_eval\t20000\t0.237970100\t735000\nBENCH\tjson_mini_parse\t20000\t0.201929950\t25194632\nBENCH\tini_config_parse\t20000\t0.174312850\t21810000\nBENCH\tbytecode_stack_vm\t20000\t0.421091800\t24920000\nBENCH\tdijkstra_small\t20000\t0.244949850\t2768750\nBENCH\tknapsack_01_dp\t20000\t0.891934700\t3665000\nBENCH\tlz77_compress\t20000\t0.759403450\t52625000\nBENCH\tbase64_roundtrip\t20000\t0.068333000\t7154088\nBENCH\tmergesort_int\t20000\t3.130480300\t525324381\nBENCH\tregex_nfa_match\t20000\t0.912095450\t50000\nSINK\t25076852017.07156\n",
+      "stderr": ""
+    },
+    {
+      "round": 4,
+      "runtime": "gjs",
+      "command": [
+        "/usr/bin/gjs",
+        "-m",
+        "/home/sam/Programming/sqgi/benchmarks/harnesses/js_runner.js",
+        "20000",
+        "5",
+        "17"
+      ],
+      "stdout": "BENCH\tdirect_call\t400000\t0.003975000\t605127\nBENCH\tbranch_call\t400000\t0.002940000\t199885\nBENCH\tfloat_call\t400000\t0.001547500\t8.220472440944881\nBENCH\tnumeric_loop\t400000\t0.005622500\t199513669\nBENCH\tvector\t20000\t0.176450000\t0.045429744966647596\nBENCH\tdynamic_member\t20000\t0.022800000\t1639322\nBENCH\tdynamic_key_get_set\t20000\t0.011850000\t1041296\nBENCH\tobject_member_write_fallback\t20000\t0.007050000\t814944\nBENCH\tarray_append\t20000\t0.005850000\t1232783\nBENCH\tarray_write\t20000\t0.001900000\t740500\nBENCH\tarray_read\t400000\t0.000907500\t1000000\nBENCH\tarray_float\t400000\t0.000772500\t800000\nBENCH\tmath_intrinsic\t20000\t0.003200000\t302229.23236880655\nBENCH\tmath_variable\t20000\t0.032150000\t39178.1740090588\nBENCH\tmatrix\t20000\t0.015200000\t-0.1417114190777305\nBENCH\tmandelbrot\t20000\t0.023850000\t221807\nBENCH\tnbody_step\t20000\t0.073700000\t-226.48863454432671\nBENCH\tsieve_primes\t20000\t0.155200000\t7807842\nBENCH\tgcd_collatz\t20000\t0.091100000\t824747\nBENCH\trk4_oscillator\t20000\t0.026000000\t-13.597700910156199\nBENCH\tbitwise_crc32\t20000\t0.507550000\t653456788\nBENCH\theapsort_small\t20000\t1.165250000\t1654163351\nBENCH\tfsm_dispatch\t20000\t0.084400000\t2657490\nBENCH\tbiquad_dsp\t20000\t0.044450000\t3306.2903516543734\nBENCH\trecursive_tak\t20000\t1.996250000\t46666\nBENCH\tfft_radix2\t20000\t0.495400000\t1280000\nBENCH\tray_sphere\t20000\t0.018200000\t1512.340505489749\nBENCH\tlevenshtein_dp\t20000\t0.850850000\t186667\nBENCH\tclosure_map_reduce\t20000\t0.012800000\t16799440\nBENCH\tstring_hash_parse\t20000\t0.012350000\t958645000\nBENCH\tstring_concat_build\t20000\t0.187400000\t4832500\nBENCH\tstring_slice_search\t20000\t1.084950000\t20825000\nBENCH\tstring_case_ascii\t20000\t0.057200000\t6650000\nBENCH\tstring_split_join\t20000\t0.221000000\t7120000\nBENCH\tstring_glob_match\t20000\t0.188100000\t70000\nBENCH\tstring_rle_encode\t20000\t0.123500000\t5065000\nBENCH\tbinary_search\t20000\t0.162000000\t1386670\nBENCH\thash_table_churn\t20000\t0.257400000\t800760000\nBENCH\tbfs_grid_path\t20000\t0.359700000\t280000\nBENCH\tlu_solve_4x4\t20000\t0.107450000\t111064.33922311068\nBENCH\tshunting_yard_eval\t20000\t0.342200000\t735000\nBENCH\tjson_mini_parse\t20000\t0.381750000\t25194632\nBENCH\tini_config_parse\t20000\t1.394550000\t21810000\nBENCH\tbytecode_stack_vm\t20000\t0.812950000\t24920000\nBENCH\tdijkstra_small\t20000\t0.398950000\t2768750\nBENCH\tknapsack_01_dp\t20000\t1.209550000\t3665000\nBENCH\tlz77_compress\t20000\t0.787500000\t52625000\nBENCH\tbase64_roundtrip\t20000\t0.142550000\t7154088\nBENCH\tmergesort_int\t20000\t2.949600000\t525324381\nBENCH\tregex_nfa_match\t20000\t1.205050000\t50000\nSINK\t25076852017.07156\n",
+      "stderr": ""
+    },
+    {
+      "round": 5,
+      "runtime": "cpp",
+      "command": [
+        "/home/sam/Programming/sqgi/build/sqgi_bench_cpp_kernels",
+        "20000",
+        "5"
+      ],
+      "stdout": "BENCH\tdirect_call\t400000\t0.003931182\t605127\nBENCH\tbranch_call\t400000\t0.002812855\t199885\nBENCH\tfloat_call\t400000\t0.001563385\t8.2204724409448815\nBENCH\tnumeric_loop\t400000\t0.005192765\t199513669\nBENCH\tvector\t20000\t0.009054650\t0.045429744966647596\nBENCH\tdynamic_member\t20000\t0.032598500\t1639322\nBENCH\tdynamic_key_get_set\t20000\t0.022548350\t1041296\nBENCH\tobject_member_write_fallback\t20000\t0.005461500\t814944\nBENCH\tarray_append\t20000\t0.006615300\t1232783\nBENCH\tarray_write\t20000\t0.000779700\t740500\nBENCH\tarray_read\t400000\t0.000222795\t1000000\nBENCH\tarray_float\t400000\t0.000445427\t800000\nBENCH\tmath_intrinsic\t20000\t0.008900650\t302229.23236880655\nBENCH\tmath_variable\t20000\t0.027294650\t39178.174009058799\nBENCH\tmatrix\t20000\t0.005884950\t-0.14171141907773049\nBENCH\tmandelbrot\t20000\t0.021426750\t221807\nBENCH\tnbody_step\t20000\t0.035782800\t-226.48863454432671\nBENCH\tsieve_primes\t20000\t0.023261750\t7807842\nBENCH\tgcd_collatz\t20000\t0.067078000\t824747\nBENCH\trk4_oscillator\t20000\t0.017304200\t-13.597700910156199\nBENCH\tbitwise_crc32\t20000\t0.035091200\t653456788\nBENCH\theapsort_small\t20000\t0.613745700\t1654163351\nBENCH\tfsm_dispatch\t20000\t0.024032850\t2657490\nBENCH\tbiquad_dsp\t20000\t0.042365500\t3306.2903516543734\nBENCH\trecursive_tak\t20000\t0.329568650\t46666\nBENCH\tfft_radix2\t20000\t0.175675200\t1280000\nBENCH\tray_sphere\t20000\t0.009522550\t1512.3405054897489\nBENCH\tlevenshtein_dp\t20000\t0.083945400\t186667\nBENCH\tclosure_map_reduce\t20000\t0.003864950\t16799440\nBENCH\tstring_hash_parse\t20000\t0.004713900\t958645000\nBENCH\tstring_concat_build\t20000\t0.119968300\t4832500\nBENCH\tstring_slice_search\t20000\t0.063528050\t20825000\nBENCH\tstring_case_ascii\t20000\t0.037792550\t6650000\nBENCH\tstring_split_join\t20000\t0.156663050\t7120000\nBENCH\tstring_glob_match\t20000\t0.038783050\t70000\nBENCH\tstring_rle_encode\t20000\t0.067853650\t5065000\nBENCH\tbinary_search\t20000\t0.088263350\t1386670\nBENCH\thash_table_churn\t20000\t0.156449000\t800760000\nBENCH\tbfs_grid_path\t20000\t0.116920750\t280000\nBENCH\tlu_solve_4x4\t20000\t0.049597750\t111064.33922311068\nBENCH\tshunting_yard_eval\t20000\t0.060102800\t735000\nBENCH\tjson_mini_parse\t20000\t0.060938000\t25194632\nBENCH\tini_config_parse\t20000\t0.054918500\t21810000\nBENCH\tbytecode_stack_vm\t20000\t0.348770100\t24920000\nBENCH\tdijkstra_small\t20000\t0.139633400\t2768750\nBENCH\tknapsack_01_dp\t20000\t0.188441100\t3665000\nBENCH\tlz77_compress\t20000\t0.184648350\t52625000\nBENCH\tbase64_roundtrip\t20000\t0.005666900\t7154088\nBENCH\tmergesort_int\t20000\t1.415415750\t525324381\nBENCH\tregex_nfa_match\t20000\t0.275165650\t50000\nSINK\t25076852017.07156\n",
+      "stderr": ""
+    },
+    {
+      "round": 5,
+      "runtime": "sqgi",
+      "command": [
+        "/home/sam/Programming/sqgi/build/sqgi",
+        "/home/sam/Programming/sqgi/benchmarks/harnesses/sqgi_runner.nut",
+        "--bench",
+        "--iterations=20000",
+        "--warmups=5",
+        "--seed=17"
+      ],
+      "stdout": "BENCH\tdirect_call\t400000\t0.003180\t605127\nBENCH\tbranch_call\t400000\t0.002850\t199885\nBENCH\tfloat_call\t400000\t0.001582\t8.2204724409448815\nBENCH\tnumeric_loop\t400000\t0.005770\t199513669\nBENCH\tvector\t20000\t0.008800\t0.045429744966647596\nBENCH\tdynamic_member\t20000\t0.006400\t1639322\nBENCH\tdynamic_key_get_set\t20000\t0.004500\t1041296\nBENCH\tobject_member_write_fallback\t20000\t0.003300\t814944\nBENCH\tarray_append\t20000\t0.003650\t1232783\nBENCH\tarray_write\t20000\t0.000900\t740500\nBENCH\tarray_read\t400000\t0.000015\t1000000\nBENCH\tarray_float\t400000\t0.000432\t800000\nBENCH\tmath_intrinsic\t20000\t0.008450\t302229.23236880655\nBENCH\tmath_variable\t20000\t0.026500\t39178.174009058799\nBENCH\tmatrix\t20000\t0.005100\t-0.14171141907773049\nBENCH\tmandelbrot\t20000\t0.017300\t221807\nBENCH\tnbody_step\t20000\t0.035900\t-226.48863454432671\nBENCH\tsieve_primes\t20000\t0.043500\t7807842\nBENCH\tgcd_collatz\t20000\t0.064800\t824747\nBENCH\trk4_oscillator\t20000\t0.022800\t-13.597700910156199\nBENCH\tbitwise_crc32\t20000\t0.042350\t653456788\nBENCH\theapsort_small\t20000\t0.711450\t1654163351\nBENCH\tfsm_dispatch\t20000\t0.035150\t2657490\nBENCH\tbiquad_dsp\t20000\t0.042950\t3306.2903516543734\nBENCH\trecursive_tak\t20000\t0.962700\t46666\nBENCH\tfft_radix2\t20000\t0.307250\t1280000\nBENCH\tray_sphere\t20000\t0.009300\t1512.3405054897489\nBENCH\tlevenshtein_dp\t20000\t0.265650\t186667\nBENCH\tclosure_map_reduce\t20000\t0.054900\t16799440\nBENCH\tstring_hash_parse\t20000\t0.016000\t958645000\nBENCH\tstring_concat_build\t20000\t0.081300\t4832500\nBENCH\tstring_slice_search\t20000\t0.078950\t20825000\nBENCH\tstring_case_ascii\t20000\t0.023200\t6650000\nBENCH\tstring_split_join\t20000\t0.060700\t7120000\nBENCH\tstring_glob_match\t20000\t0.134000\t70000\nBENCH\tstring_rle_encode\t20000\t0.155450\t5065000\nBENCH\tbinary_search\t20000\t0.081600\t1386670\nBENCH\thash_table_churn\t20000\t0.650450\t800760000\nBENCH\tbfs_grid_path\t20000\t0.119600\t280000\nBENCH\tlu_solve_4x4\t20000\t0.035150\t111064.33922311068\nBENCH\tshunting_yard_eval\t20000\t0.066350\t735000\nBENCH\tjson_mini_parse\t20000\t0.596600\t25194632\nBENCH\tini_config_parse\t20000\t0.106650\t21810000\nBENCH\tbytecode_stack_vm\t20000\t0.309250\t24920000\nBENCH\tdijkstra_small\t20000\t0.162450\t2768750\nBENCH\tknapsack_01_dp\t20000\t0.403450\t3665000\nBENCH\tlz77_compress\t20000\t0.270000\t52625000\nBENCH\tbase64_roundtrip\t20000\t0.049050\t7154088\nBENCH\tmergesort_int\t20000\t1.708800\t525324381\nBENCH\tregex_nfa_match\t20000\t0.307250\t50000\n",
+      "stderr": ""
+    },
+    {
+      "round": 5,
+      "runtime": "node",
+      "command": [
+        "/home/sam/.nvm/versions/node/v26.14.0/bin/node",
+        "/home/sam/Programming/sqgi/benchmarks/harnesses/js_runner.js",
+        "20000",
+        "5",
+        "17"
+      ],
+      "stdout": "BENCH\tdirect_call\t400000\t0.004076570\t605127\nBENCH\tbranch_call\t400000\t0.003149783\t199885\nBENCH\tfloat_call\t400000\t0.001577403\t8.220472440944881\nBENCH\tnumeric_loop\t400000\t0.005835880\t199513669\nBENCH\tvector\t20000\t0.123020950\t0.045429744966647596\nBENCH\tdynamic_member\t20000\t0.029202850\t1639322\nBENCH\tdynamic_key_get_set\t20000\t0.020457700\t1041296\nBENCH\tobject_member_write_fallback\t20000\t0.006778100\t814944\nBENCH\tarray_append\t20000\t0.006080200\t1232783\nBENCH\tarray_write\t20000\t0.019784000\t740500\nBENCH\tarray_read\t400000\t0.000893113\t1000000\nBENCH\tarray_float\t400000\t0.000502452\t800000\nBENCH\tmath_intrinsic\t20000\t0.009745650\t302229.23236880655\nBENCH\tmath_variable\t20000\t0.030130500\t39178.1740090588\nBENCH\tmatrix\t20000\t0.007522700\t-0.1417114190777305\nBENCH\tmandelbrot\t20000\t0.062519700\t221807\nBENCH\tnbody_step\t20000\t0.036210100\t-226.48863454432671\nBENCH\tsieve_primes\t20000\t0.059901500\t7807842\nBENCH\tgcd_collatz\t20000\t0.166433800\t824747\nBENCH\trk4_oscillator\t20000\t0.029386700\t-13.597700910156176\nBENCH\tbitwise_crc32\t20000\t0.188756700\t653456788\nBENCH\theapsort_small\t20000\t0.736406150\t1654163351\nBENCH\tfsm_dispatch\t20000\t0.052657750\t2657490\nBENCH\tbiquad_dsp\t20000\t0.051689500\t3306.2903516543734\nBENCH\trecursive_tak\t20000\t1.041034200\t46666\nBENCH\tfft_radix2\t20000\t0.406243950\t1280000\nBENCH\tray_sphere\t20000\t0.013157250\t1512.340505489749\nBENCH\tlevenshtein_dp\t20000\t0.374352100\t186667\nBENCH\tclosure_map_reduce\t20000\t0.014882900\t16799440\nBENCH\tstring_hash_parse\t20000\t0.015245750\t958645000\nBENCH\tstring_concat_build\t20000\t0.131786300\t4832500\nBENCH\tstring_slice_search\t20000\t0.106164250\t20825000\nBENCH\tstring_case_ascii\t20000\t0.036486200\t6650000\nBENCH\tstring_split_join\t20000\t0.113306650\t7120000\nBENCH\tstring_glob_match\t20000\t0.188096450\t70000\nBENCH\tstring_rle_encode\t20000\t0.151775600\t5065000\nBENCH\tbinary_search\t20000\t0.132188750\t1386670\nBENCH\thash_table_churn\t20000\t0.124291200\t800760000\nBENCH\tbfs_grid_path\t20000\t0.227790200\t280000\nBENCH\tlu_solve_4x4\t20000\t0.071528850\t111064.33922311068\nBENCH\tshunting_yard_eval\t20000\t0.248966250\t735000\nBENCH\tjson_mini_parse\t20000\t0.205044500\t25194632\nBENCH\tini_config_parse\t20000\t0.167641450\t21810000\nBENCH\tbytecode_stack_vm\t20000\t0.425567850\t24920000\nBENCH\tdijkstra_small\t20000\t0.248460850\t2768750\nBENCH\tknapsack_01_dp\t20000\t0.708193400\t3665000\nBENCH\tlz77_compress\t20000\t0.761469350\t52625000\nBENCH\tbase64_roundtrip\t20000\t0.083621500\t7154088\nBENCH\tmergesort_int\t20000\t2.105590950\t525324381\nBENCH\tregex_nfa_match\t20000\t0.929355200\t50000\nSINK\t25076852017.07156\n",
+      "stderr": ""
+    },
+    {
+      "round": 5,
+      "runtime": "gjs",
+      "command": [
+        "/usr/bin/gjs",
+        "-m",
+        "/home/sam/Programming/sqgi/benchmarks/harnesses/js_runner.js",
+        "20000",
+        "5",
+        "17"
+      ],
+      "stdout": "BENCH\tdirect_call\t400000\t0.003902500\t605127\nBENCH\tbranch_call\t400000\t0.002952500\t199885\nBENCH\tfloat_call\t400000\t0.001540000\t8.220472440944881\nBENCH\tnumeric_loop\t400000\t0.005610000\t199513669\nBENCH\tvector\t20000\t0.151050000\t0.045429744966647596\nBENCH\tdynamic_member\t20000\t0.023050000\t1639322\nBENCH\tdynamic_key_get_set\t20000\t0.011750000\t1041296\nBENCH\tobject_member_write_fallback\t20000\t0.007250000\t814944\nBENCH\tarray_append\t20000\t0.006100000\t1232783\nBENCH\tarray_write\t20000\t0.016100000\t740500\nBENCH\tarray_read\t400000\t0.000882500\t1000000\nBENCH\tarray_float\t400000\t0.000785000\t800000\nBENCH\tmath_intrinsic\t20000\t0.003150000\t302229.23236880655\nBENCH\tmath_variable\t20000\t0.032400000\t39178.1740090588\nBENCH\tmatrix\t20000\t0.015000000\t-0.1417114190777305\nBENCH\tmandelbrot\t20000\t0.023550000\t221807\nBENCH\tnbody_step\t20000\t0.074050000\t-226.48863454432671\nBENCH\tsieve_primes\t20000\t0.156400000\t7807842\nBENCH\tgcd_collatz\t20000\t0.091750000\t824747\nBENCH\trk4_oscillator\t20000\t0.025700000\t-13.597700910156199\nBENCH\tbitwise_crc32\t20000\t0.507800000\t653456788\nBENCH\theapsort_small\t20000\t1.154350000\t1654163351\nBENCH\tfsm_dispatch\t20000\t0.084550000\t2657490\nBENCH\tbiquad_dsp\t20000\t0.042750000\t3306.2903516543734\nBENCH\trecursive_tak\t20000\t1.957650000\t46666\nBENCH\tfft_radix2\t20000\t0.489000000\t1280000\nBENCH\tray_sphere\t20000\t0.018200000\t1512.340505489749\nBENCH\tlevenshtein_dp\t20000\t0.847700000\t186667\nBENCH\tclosure_map_reduce\t20000\t0.012850000\t16799440\nBENCH\tstring_hash_parse\t20000\t0.011600000\t958645000\nBENCH\tstring_concat_build\t20000\t0.196400000\t4832500\nBENCH\tstring_slice_search\t20000\t1.076800000\t20825000\nBENCH\tstring_case_ascii\t20000\t0.057100000\t6650000\nBENCH\tstring_split_join\t20000\t0.221400000\t7120000\nBENCH\tstring_glob_match\t20000\t0.191600000\t70000\nBENCH\tstring_rle_encode\t20000\t0.116700000\t5065000\nBENCH\tbinary_search\t20000\t0.130050000\t1386670\nBENCH\thash_table_churn\t20000\t0.254950000\t800760000\nBENCH\tbfs_grid_path\t20000\t0.360000000\t280000\nBENCH\tlu_solve_4x4\t20000\t0.109050000\t111064.33922311068\nBENCH\tshunting_yard_eval\t20000\t0.326750000\t735000\nBENCH\tjson_mini_parse\t20000\t0.382050000\t25194632\nBENCH\tini_config_parse\t20000\t1.393200000\t21810000\nBENCH\tbytecode_stack_vm\t20000\t0.824300000\t24920000\nBENCH\tdijkstra_small\t20000\t0.393650000\t2768750\nBENCH\tknapsack_01_dp\t20000\t1.199600000\t3665000\nBENCH\tlz77_compress\t20000\t0.756300000\t52625000\nBENCH\tbase64_roundtrip\t20000\t0.142350000\t7154088\nBENCH\tmergesort_int\t20000\t3.007800000\t525324381\nBENCH\tregex_nfa_match\t20000\t1.164600000\t50000\nSINK\t25076852017.07156\n",
+      "stderr": ""
+    },
+    {
+      "round": 5,
+      "runtime": "python",
+      "command": [
+        "/home/sam/miniconda3/bin/python3",
+        "/home/sam/Programming/sqgi/benchmarks/harnesses/python_runner.py",
+        "20000",
+        "5",
+        "17"
+      ],
+      "stdout": "BENCH\tdirect_call\t400000\t0.091136900\t605127\nBENCH\tbranch_call\t400000\t0.071229338\t199885\nBENCH\tfloat_call\t400000\t0.041066048\t8.220472440944881\nBENCH\tnumeric_loop\t400000\t0.064837460\t199513669\nBENCH\tvector\t20000\t1.822996750\t0.045429744966647596\nBENCH\tdynamic_member\t20000\t0.288464500\t1639322\nBENCH\tdynamic_key_get_set\t20000\t0.108727850\t1041296\nBENCH\tobject_member_write_fallback\t20000\t0.200468050\t814944\nBENCH\tarray_append\t20000\t0.064120250\t1232783\nBENCH\tarray_write\t20000\t0.051268650\t740500\nBENCH\tarray_read\t400000\t0.022391295\t1000000\nBENCH\tarray_float\t400000\t0.020741310\t800000.0\nBENCH\tmath_intrinsic\t20000\t0.180278550\t302229.23236880655\nBENCH\tmath_variable\t20000\t0.161387000\t39178.1740090588\nBENCH\tmatrix\t20000\t0.354564300\t-0.1417114190777305\nBENCH\tmandelbrot\t20000\t0.690467450\t221807\nBENCH\tnbody_step\t20000\t1.755052050\t-226.48863454432671\nBENCH\tsieve_primes\t20000\t2.001589700\t7807842\nBENCH\tgcd_collatz\t20000\t1.559404350\t824747\nBENCH\trk4_oscillator\t20000\t0.428973700\t-13.597700910156199\nBENCH\tbitwise_crc32\t20000\t5.641233550\t653456788\nBENCH\theapsort_small\t20000\t12.707825900\t1654163351\nBENCH\tfsm_dispatch\t20000\t2.356534950\t2657490\nBENCH\tbiquad_dsp\t20000\t1.745965050\t3306.2903516543734\nBENCH\trecursive_tak\t20000\t11.289742300\t46666\nBENCH\tfft_radix2\t20000\t8.806775950\t1280000.0\nBENCH\tray_sphere\t20000\t0.602109650\t1512.340505489749\nBENCH\tlevenshtein_dp\t20000\t11.922915950\t186667\nBENCH\tclosure_map_reduce\t20000\t0.617893250\t16799440\nBENCH\tstring_hash_parse\t20000\t0.683340550\t958645000\nBENCH\tstring_concat_build\t20000\t0.657027400\t4832500\nBENCH\tstring_slice_search\t20000\t1.071598700\t20825000\nBENCH\tstring_case_ascii\t20000\t0.147701150\t6650000\nBENCH\tstring_split_join\t20000\t0.203545150\t7120000\nBENCH\tstring_glob_match\t20000\t3.252628150\t70000\nBENCH\tstring_rle_encode\t20000\t1.168699100\t5065000\nBENCH\tbinary_search\t20000\t4.688470250\t1386670\nBENCH\thash_table_churn\t20000\t0.632693850\t800760000\nBENCH\tbfs_grid_path\t20000\t6.484332200\t280000\nBENCH\tlu_solve_4x4\t20000\t2.889455400\t111064.33922311068\nBENCH\tshunting_yard_eval\t20000\t2.960679750\t735000\nBENCH\tjson_mini_parse\t20000\t5.533403650\t25194632\nBENCH\tini_config_parse\t20000\t2.363840150\t21810000\nBENCH\tbytecode_stack_vm\t20000\t12.541260250\t24920000\nBENCH\tdijkstra_small\t20000\t7.773895450\t2768750\nBENCH\tknapsack_01_dp\t20000\t15.232617400\t3665000\nBENCH\tlz77_compress\t20000\t10.754458850\t52625000\nBENCH\tbase64_roundtrip\t20000\t3.414871450\t7154088\nBENCH\tmergesort_int\t20000\t27.714313600\t525324381\nBENCH\tregex_nfa_match\t20000\t13.877466350\t50000\nSINK\t25076852017.07156\n",
+      "stderr": ""
+    }
+  ]
+}
