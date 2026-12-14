@@ -28,6 +28,9 @@ SQRESULT sqgi_gi_load_namespace(HSQUIRRELVM v, const char *namespace_name,
  * on a class (first arg will be checked for GObject* if it's a method).
  */
 void sqgi_gi_wrap_function(HSQUIRRELVM v, GIFunctionInfo *info);
+/* Whether the GI method has exactly nargs ordinary arguments followed by
+ * a cancellable and one standard completion callback. */
+gboolean sqgi_gi_is_task_method(HSQUIRRELVM v, SQInteger index, SQInteger nargs);
 /* Invalidate outstanding native callbacks while the VM is still alive. */
 void sqgi_gi_shutdown_callbacks(HSQUIRRELVM v);
 

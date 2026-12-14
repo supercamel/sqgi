@@ -142,6 +142,15 @@ check(lstrip("  hi", " ") == "hi", "global lstrip custom chars")
 check(rstrip("hi///", "/") == "hi", "global rstrip custom chars")
 check(strip("   ") == "", "global strip all ws")
 
+// Multi-byte custom sets use byte values, independent of signed char.
+local mixed = "0123456789" + "\x00" + "\xff"
+local edges = "\x00" + "123" + "\xff"
+check(edges.lstrip(mixed) == "", "custom set includes NUL and high bit")
+check((edges+"x"+edges).strip(mixed) == "x", "strip binary boundaries")
+check(("xy"+edges).rstrip(mixed) == "xy", "rstrip binary suffix")
+check(("0123"+edges).lstrip("0123456789") == edges, "stop at excluded NUL")
+check(("1234"+"\xff"+"5678").strip("0123456789") == "\xff", "stop at excluded high byte")
+
 // replace
 check("a-b-c".replace("-", "_") == "a_b_c", "str.replace all")
 check("a-b-c".replace("-", "_", 1) == "a_b-c", "str.replace limit 1")

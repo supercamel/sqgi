@@ -43,7 +43,13 @@ enum SQJitNativeKind {
     SQ_JIT_NATIVE_NUMERIC_ABS,
     SQ_JIT_NATIVE_NUMERIC_MIN,
     SQ_JIT_NATIVE_NUMERIC_MAX,
-    SQ_JIT_NATIVE_NUMERIC_CLAMP
+    SQ_JIT_NATIVE_NUMERIC_CLAMP,
+    SQ_JIT_NATIVE_BYTE_SCAN,
+    SQ_JIT_NATIVE_BYTE_CURSOR,
+    SQ_JIT_NATIVE_APPEND_LITERAL,
+    SQ_JIT_NATIVE_BYTE_LOAD,
+    SQ_JIT_NATIVE_STRING_STRIP,
+    SQ_JIT_NATIVE_TABLE_LOOKUP
 };
 
 enum SQJitNativeReturnShape {
@@ -140,6 +146,19 @@ struct SQJitNative {
     void *_direct_entry; // Optional fast native-to-native entry (SQJitDirectFn)
     SQJitGeneralTier _general_tier;
     SQInteger _native_kind;
+    // Entry points that borrow live caller registers run only on a direct
+    // VM call. After a miss, the installed callee frame runs the bytecode.
+    bool DirectOnly() const {
+#if SQJIT_HAS_X64_NATIVE || SQJIT_HAS_EXTERNAL_NATIVE
+        if(_method_trace) return true;
+#endif
+        return _native_kind == SQ_JIT_NATIVE_TABLE_LOOKUP;
+    }
+    // A speculative native caller cannot replay these stores on bailout.
+    bool HasUnloggedStores() const {
+        return _native_kind == SQ_JIT_NATIVE_SETTER || _native_kind == SQ_JIT_NATIVE_BYTE_CURSOR ||
+            _native_kind == SQ_JIT_NATIVE_APPEND_LITERAL;
+    }
     SQInteger _base_slot;
     SQInteger _field_literal_index;
     SQInteger _array_index;

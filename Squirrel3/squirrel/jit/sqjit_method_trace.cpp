@@ -39,7 +39,6 @@
 
 extern SQFUNCTION sq_native_base_assert();
 extern int sq_stdmath_extra_kind(SQFUNCTION);
-extern bool sq_nativeclosure_is_default_len(SQNativeClosure *);
 extern bool sq_stdmath_leaf_matches(SQLEAFFUNCTION, SQUserPointer, const SQNativeMathSpec *);
 
 namespace

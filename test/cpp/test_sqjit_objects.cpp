@@ -173,9 +173,51 @@ int main()
             CHECK(observe_method(v,_SC("MethodVec"),_SC("bump")).direct.successes>0,"class method array mutation executes natively");
         }
 #endif
+        CHECK(run(v, _SC(R"SQ(
+            class ByteBuffer {
+                data="a\0b"
+                pos=1
+                function remaining() { return data.len()-pos }
+            }
+            function available(s,n) { return s.len()-n }
+            function nonempty(s) {
+                if (typeof s!="string" || !s.len()) return false
+                foreach (c in s) if (c == 0) return false
+                return true
+            }
+            local buf=ByteBuffer()
+            for(local i=0;i<4;++i) {
+                if(!nonempty("abc") || nonempty("")) throw "empty string"
+                if(buf.remaining()!=2 || available(buf.data,0)!=3) throw "embedded NUL"
+            }
+            buf.data=""; buf.pos=2
+            if(buf.remaining()!=-2 || available("",-1)!=1) throw "changed size"
+            class OtherBuffer { pos=2; padding=9; data="abcde" }
+            if(ByteBuffer.remaining.call(OtherBuffer())!=3) throw "different class"
+            if(ByteBuffer.remaining.call({pos=1,data="1234"})!=3) throw "table"
+            buf.data=[1,2,3]
+            if(buf.remaining()!=1 || available(buf.data,2)!=1) throw "array fallback"
+            local count=0
+            buf.data={len=function() { ++count; return 20 }}
+            if(buf.remaining()!=18 || available(buf.data,3)!=17 || count!=2) throw "custom len"
+            buf.data=null
+            local caught=false
+            try { buf.remaining() } catch(_) { caught=true }
+            if(!caught) throw "null receiver"
+        )SQ")), "guarded string lengths in whole functions");
+#if SQJIT_HAS_X64_NATIVE
+        if(enabled) {
+            CHECK(observe_method(v,_SC("ByteBuffer"),_SC("remaining")).direct.successes>0,
+                "method reading a string field executes natively");
+            CHECK(observe(v,_SC("available")).direct.successes>0,
+                "string argument length executes natively");
+        }
+#endif
         // A replaced default delegate must remain observable after compilation.
         sq_getdefaultdelegate(v,OT_STRING); sq_pushstring(v,_SC("len"),-1); sq_newclosure(v,fake_length,0); sq_rawset(v,-3); sq_pop(v,1);
         CHECK(run(v,_SC("local t={active=[1],spare=[2],label=\"init\"}; if(transfer(t,[1,1,1,1],4)!=50) throw \"rebound string delegate\";")),"string length identity guard");
+        CHECK(run(v,_SC("if(!nonempty(\"\") || ByteBuffer().remaining()!=8 || available(\"abc\",2)!=7) throw \"changed delegate\";")),
+            "method and argument use replaced string delegate");
         // Whole-function OO/class inlining: inheritance, polymorphic dispatch,
         // base.constructor/base.method, this.method, 0-field states, array(const, fill),
         // and guard invalidation on class/base/array mutation.

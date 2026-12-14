@@ -11,7 +11,7 @@
 #include <algorithm>
 #include <cstdint>
 
-static bool local_closure_body_supported(SQFunctionProto *p) {
+static bool local_closure_body_supported(SQFunctionProto *p, bool private_arrays = false) {
     if(!p || p->_bgenerator || p->_varparams || p->_ndefaultparams ||
        p->_ninstructions <= 0 || p->_ninstructions > 128 || p->_stacksize <= 0 ||
        p->_stacksize > SQJitLeafPlan::MAX_SCALAR_SLOTS) return false;
@@ -32,6 +32,15 @@ static bool local_closure_body_supported(SQFunctionProto *p) {
         case _OP_EQ: case _OP_NE: case _OP_CMP: case _OP_JCMP: case _OP_JZ: case _OP_JMP:
         case _OP_RETURN: case _OP_INCL: case _OP_PINCL:
         case _OP_GETOUTER: case _OP_SETOUTER:
+            break;
+        case _OP_NEWOBJ:
+            if(!private_arrays || i._arg3 != NOT_ARRAY) return false;
+            break;
+        case _OP_APPENDARRAY:
+            if(!private_arrays || (i._arg2 != AAT_STACK && i._arg2 != AAT_INT)) return false;
+            break;
+        case _OP_EXISTS: case _OP_GET: case _OP_CLONE:
+            if(!private_arrays) return false;
             break;
         default: return false;
         }
@@ -82,7 +91,7 @@ static bool closure_factory_supported(SQFunctionProto *p) {
 
 bool sqjit_lower_local_closures(SQFunctionProto *p, SQObjectPtr *entry, SQClosure *closure,
                           std::vector<SQJitScalarBinding> &out_bindings,
-                          std::vector<SQInteger> &temporary_writes, SQObjectPtr &out_proto, bool indexed_cells) {
+                          std::vector<SQInteger> &temporary_writes, SQObjectPtr &out_proto, bool indexed_cells, bool private_arrays) {
     if(!p || !entry || !closure || closure->_env || sq_type(entry[0]) != OT_TABLE ||
        p->_bgenerator || p->_varparams || p->_ndefaultparams || p->_noutervalues ||
        p->_ninstructions <= 0 || p->_ninstructions > 512 || p->_stacksize <= 0 ||
@@ -106,6 +115,7 @@ bool sqjit_lower_local_closures(SQFunctionProto *p, SQObjectPtr *entry, SQClosur
         }
     }
     if(!has_direct_closure && !has_factory_call) return false;
+    if(private_arrays && (has_factory_call || has_foreach)) return false;
     const bool closure_array = indexed_cells && has_foreach && has_direct_closure &&
                                !has_factory_call && temporary_writes.empty();
     SQBytecodeAnalysis analysis;
@@ -115,7 +125,7 @@ bool sqjit_lower_local_closures(SQFunctionProto *p, SQObjectPtr *entry, SQClosur
         if(f.target >= p->_ninstructions || f.writes.test(0)) return false;
         // A closed lexical block can reuse the source slot while the old
         // cell remains reachable. A single scalar slot cannot represent both.
-        if(p->_instructions[ip].op == _OP_CLOSE || (!closure_array && p->_instructions[ip].op == _OP_SET)) return false;
+        if(p->_instructions[ip].op == _OP_CLOSE || (!closure_array && !private_arrays && p->_instructions[ip].op == _OP_SET)) return false;
     }
     std::vector<LocalClosureDesc> descs;
     std::vector<SQInstruction> code;
@@ -192,6 +202,14 @@ bool sqjit_lower_local_closures(SQFunctionProto *p, SQObjectPtr *entry, SQClosur
         case _OP_EQ: case _OP_NE: op._arg0 += base; op._arg2 += base; op._arg1 = op._arg3 ? lm[op._arg1] : op._arg1 + base; break;
         case _OP_JZ: op._arg0 += base; break;
         case _OP_JCMP: case _OP_AND: case _OP_OR: op._arg0 += base; op._arg2 += base; break;
+        case _OP_NEWOBJ: op._arg0 += base; break;
+        case _OP_APPENDARRAY:
+            op._arg0 += base;
+            if(op._arg2 == AAT_STACK) op._arg1 += base;
+            break;
+        case _OP_GET: case _OP_EXISTS:
+            op._arg0 += base; op._arg1 += base; op._arg2 += base; break;
+        case _OP_CLONE: op._arg0 += base; op._arg1 += base; break;
         case _OP_GETOUTER: op = SQInstruction(_OP_MOVE, op._arg0 + base, (*captures)[op._arg1]); break;
         default: break;
         }
@@ -209,7 +227,7 @@ bool sqjit_lower_local_closures(SQFunctionProto *p, SQObjectPtr *entry, SQClosur
             }
             if(i._arg1 < 0 || i._arg1 >= p->_nfunctions || sq_type(p->_functions[i._arg1]) != OT_FUNCPROTO) return false;
             SQFunctionProto *cp = _funcproto(p->_functions[i._arg1]);
-            if(!local_closure_body_supported(cp) || descs.size() >= 16) return false;
+            if(!local_closure_body_supported(cp, private_arrays) || descs.size() >= 16) return false;
             LocalClosureDesc d; d.proto = cp; d.tag_ip = (SQInteger)code.size();
             for(SQInteger oi = 0; oi < cp->_noutervalues; ++oi) {
                 SQInteger slot = _integer(cp->_outervalues[oi]._src);
@@ -295,7 +313,9 @@ bool sqjit_lower_local_closures(SQFunctionProto *p, SQObjectPtr *entry, SQClosur
     SQInteger num_arrs = 0;
     for(size_t cid = 0; cid < descs.size(); ++cid) tag_cid[descs[cid].tag_ip] = (SQInteger)cid;
     for(SQInteger ip = 0; ip < nins; ++ip) {
-        if(code[ip].op == _OP_NEWOBJ && code[ip]._arg3 == NOT_ARRAY) {
+        // In a private data graph every array is ordinary data. Keeping
+        // its mask plain rejects all stores of a closure tag into an array.
+        if(!private_arrays && code[ip].op == _OP_NEWOBJ && code[ip]._arg3 == NOT_ARRAY) {
             if(num_arrs >= 16) return false;
             arr_id[ip] = num_arrs++;
         }

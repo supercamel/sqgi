@@ -84,14 +84,11 @@ endif()
 #
 # Bytecode and typed kernels select their compilers independently.
 option(SQ_ENABLE_JIT "Build experimental Squirrel bytecode JIT support" ${SQGI_COMPILER_FEATURES_DEFAULT})
-option(SQGI_THREADED_DISPATCH "Use experimental GCC/Clang threaded interpreter dispatch" OFF)
 option(SQGI_ENABLE_KERNELS "Build experimental typed kernel compiler" ${SQGI_COMPILER_FEATURES_DEFAULT})
 option(SQGI_ANDROID_EXPERIMENTAL_COMPILERS "Enable Android LLVM compiler qualification builds" OFF)
 if(ANDROID AND (SQ_ENABLE_JIT OR SQGI_ENABLE_KERNELS) AND NOT SQGI_ANDROID_EXPERIMENTAL_COMPILERS)
     message(FATAL_ERROR "Android compilers require SQGI_ANDROID_EXPERIMENTAL_COMPILERS=ON and a matching Android LLVM 18 build")
 endif()
-set(SQGI_KERNEL_BACKEND "LLVM" CACHE STRING "Kernel compiler backend: LLVM or NATIVE")
-set_property(CACHE SQGI_KERNEL_BACKEND PROPERTY STRINGS LLVM NATIVE)
 # Use the target architecture even when configuring a cross build. Keep an
 # explicit cache selection, including LLVM in an existing build directory.
 set(SQGI_HANDWRITTEN_BACKEND none)
@@ -100,16 +97,34 @@ if((UNIX OR WIN32) AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|amd64)$")
 elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(aarch64|arm64|ARM64)$")
     set(SQGI_HANDWRITTEN_BACKEND aarch64)
 endif()
+# Keep the switch on toolchains and architectures without native timing data.
+set(SQGI_DEFAULT_THREADED_DISPATCH OFF)
+if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU" AND CMAKE_SYSTEM_NAME STREQUAL "Linux" AND
+   SQGI_HANDWRITTEN_BACKEND STREQUAL "x64" AND CMAKE_SIZEOF_VOID_P EQUAL 8)
+    set(SQGI_DEFAULT_THREADED_DISPATCH ON)
+endif()
+option(SQGI_THREADED_DISPATCH "Use GCC/Clang threaded interpreter dispatch" ${SQGI_DEFAULT_THREADED_DISPATCH})
 set(SQGI_DEFAULT_BYTECODE_JIT LLVM)
+set(SQGI_DEFAULT_KERNEL_BACKEND LLVM)
 if(NOT ANDROID AND CMAKE_SIZEOF_VOID_P EQUAL 8 AND
    NOT SQGI_HANDWRITTEN_BACKEND STREQUAL "none")
     set(SQGI_DEFAULT_BYTECODE_JIT AUTO)
+    set(SQGI_DEFAULT_KERNEL_BACKEND NATIVE)
 endif()
+set(SQGI_KERNEL_BACKEND "${SQGI_DEFAULT_KERNEL_BACKEND}" CACHE STRING
+    "Kernel compiler backend: NATIVE or LLVM (deprecated)")
+set_property(CACHE SQGI_KERNEL_BACKEND PROPERTY STRINGS NATIVE LLVM)
 set(SQGI_BYTECODE_JIT_BACKEND "${SQGI_DEFAULT_BYTECODE_JIT}" CACHE STRING
-    "Bytecode compiler: AUTO (handwritten backend if available) or LLVM")
+    "Bytecode compiler: AUTO (handwritten backend if available) or LLVM (deprecated)")
 set_property(CACHE SQGI_BYTECODE_JIT_BACKEND PROPERTY STRINGS AUTO LLVM)
 if(NOT SQGI_BYTECODE_JIT_BACKEND MATCHES "^(AUTO|LLVM)$")
     message(FATAL_ERROR "SQGI_BYTECODE_JIT_BACKEND must be AUTO or LLVM")
+endif()
+if(SQ_ENABLE_JIT AND SQGI_BYTECODE_JIT_BACKEND STREQUAL "LLVM")
+    message(DEPRECATION "The LLVM bytecode JIT is deprecated. Use -DSQGI_BYTECODE_JIT_BACKEND=AUTO for the handwritten JIT or interpreter fallback.")
+endif()
+if(SQGI_ENABLE_KERNELS AND SQGI_KERNEL_BACKEND STREQUAL "LLVM")
+    message(DEPRECATION "The LLVM kernel compiler is deprecated. Use -DSQGI_KERNEL_BACKEND=NATIVE on x86-64 or Linux ARM64, or disable typed kernels with -DSQGI_ENABLE_KERNELS=OFF.")
 endif()
 set(SQGI_HAS_NATIVE_JIT OFF)
 set(SQGI_JIT_BACKEND none)
@@ -220,6 +235,7 @@ set_target_properties(sqgi-json-numbers PROPERTIES CXX_STANDARD 17
 list(APPEND SQGI_DEPS sqgi-json-numbers)
 set(LIBSQGI_SRC
     src/sqgi_vm.c
+    src/sqgi_vm_tables.cpp
     src/sqgi_marshal.c
     src/sqgi_gi.c
     src/sqgi_gi_call_plan.c
@@ -294,6 +310,7 @@ set(SQUIRREL3_SRC
     Squirrel3/squirrel/sqstate.cpp
     Squirrel3/squirrel/sqtable.cpp
     Squirrel3/squirrel/sqvm.cpp
+    Squirrel3/squirrel/sqbytescan.cpp
     Squirrel3/sqstdlib/sqstdaux.cpp
     Squirrel3/sqstdlib/sqstdblob.cpp
     Squirrel3/sqstdlib/sqstdio.cpp
@@ -306,6 +323,7 @@ set(SQUIRREL3_SRC
 if(SQ_ENABLE_JIT)
     list(APPEND SQUIRREL3_SRC
         Squirrel3/squirrel/jit/sqjit.cpp
+        Squirrel3/squirrel/jit/sqjit_byte_scan.cpp
         Squirrel3/squirrel/jit/sqjit_context.cpp
         Squirrel3/squirrel/jit/sqjit_policy.cpp
         Squirrel3/squirrel/jit/sqjit_observe.cpp
@@ -821,6 +839,7 @@ add_sqgi_nut_test(sqgi_test_async                       test_async.nut)
 add_sqgi_nut_test(sqgi_test_async_jsstyle               test_async_jsstyle.nut)
 add_sqgi_nut_test(sqgi_test_async_reentrancy            test_async_reentrancy.nut)
 add_sqgi_nut_test(sqgi_test_async_stack_balance         test_async_stack_balance.nut)
+add_sqgi_nut_test(sqgi_test_inline_async                test_inline_async.nut)
 add_sqgi_nut_test(sqgi_test_callback_async_lifetime     test_callback_async_lifetime.nut)
 add_sqgi_nut_test(sqgi_test_numeric_arrays              test_numeric_arrays.nut)
 add_sqgi_nut_test(sqgi_test_newthread                   test_newthread.nut)
@@ -845,6 +864,9 @@ set_tests_properties(sqgi_test_exception_closures_runtime PROPERTIES
     ENVIRONMENT "${SQGI_TEST_ENV};SQGI_JIT=1;SQGI_JIT_THRESHOLD=1" LABELS "jit")
 add_sqgi_nut_test(sqgi_test_gerror                      test_gerror.nut)
 add_sqgi_nut_test(sqgi_test_gio_async                   test_gio_async.nut)
+add_sqgi_nut_test(sqgi_test_gio_task_methods            test_gio_task_methods.nut)
+add_sqgi_nut_test(sqgi_test_gio_read_string             test_gio_read_string.nut)
+add_sqgi_nut_test(sqgi_test_gio_try_write               test_gio_try_write.nut)
 add_sqgi_nut_test(sqgi_test_subclass                    test_subclass.nut)
 add_sqgi_nut_test(sqgi_test_marshal_fuzz                test_marshal_fuzz.nut)
 set_tests_properties(sqgi_test_marshal_fuzz PROPERTIES TIMEOUT 300 LABELS "slow;fuzz")
@@ -897,6 +919,51 @@ add_sqgi_nut_test(sqgi_test_boxed_record_constructor    test_boxed_record_constr
 add_sqgi_nut_test(sqgi_test_math_extended               test_math_extended.nut)
 add_sqgi_nut_test(sqgi_test_stdlib_helpers              test_stdlib_helpers.nut)
 add_sqgi_nut_test(sqgi_test_system_module               test_system_module.nut)
+add_sqgi_nut_test(sqgi_test_byte_scan_interpreter test_jit_byte_scan.nut)
+add_sqgi_nut_test(sqgi_test_branch_dispatch test_branch_dispatch.nut)
+add_sqgi_nut_test(sqgi_test_branch_dispatch_runtime test_branch_dispatch.nut)
+set_tests_properties(sqgi_test_branch_dispatch PROPERTIES
+    ENVIRONMENT "${SQGI_TEST_ENV};SQGI_JIT=0")
+set_tests_properties(sqgi_test_branch_dispatch_runtime PROPERTIES
+    ENVIRONMENT "${SQGI_TEST_ENV};SQGI_JIT=1;SQGI_JIT_THRESHOLD=1")
+set_tests_properties(sqgi_test_branch_dispatch sqgi_test_branch_dispatch_runtime PROPERTIES
+    PASS_REGULAR_EXPRESSION "test_branch_dispatch.nut passed"
+    LABELS "jit" FAIL_REGULAR_EXPRESSION "AN ERROR HAS OCCURRED" TIMEOUT 30)
+add_sqgi_nut_test(sqgi_test_byte_load_interpreter test_byte_load.nut)
+set_tests_properties(sqgi_test_byte_load_interpreter PROPERTIES
+    ENVIRONMENT "${SQGI_TEST_ENV};SQGI_JIT=0" LABELS "jit"
+    PASS_REGULAR_EXPRESSION "test_byte_load.nut passed")
+add_sqgi_nut_test(sqgi_test_integer_fold_interpreter test_integer_fold.nut)
+set_tests_properties(sqgi_test_integer_fold_interpreter PROPERTIES
+    ENVIRONMENT "${SQGI_TEST_ENV};SQGI_JIT=0" LABELS "jit"
+    PASS_REGULAR_EXPRESSION "test_integer_fold.nut passed")
+add_sqgi_nut_test(sqgi_test_block_reuse test_block_reuse.nut)
+add_sqgi_nut_test(sqgi_test_string_method_interpreter test_jit_string_method.nut)
+set_tests_properties(sqgi_test_string_method_interpreter PROPERTIES
+    ENVIRONMENT "${SQGI_TEST_ENV};SQGI_JIT=0"
+    PASS_REGULAR_EXPRESSION "test_jit_string_method.nut passed"
+    FAIL_REGULAR_EXPRESSION "AN ERROR HAS OCCURRED")
+add_sqgi_nut_test(sqgi_test_table_lookup_interpreter test_jit_table_lookup.nut)
+set_tests_properties(sqgi_test_table_lookup_interpreter PROPERTIES
+    ENVIRONMENT "${SQGI_TEST_ENV};SQGI_JIT=0"
+    PASS_REGULAR_EXPRESSION "test_jit_table_lookup.nut passed"
+    FAIL_REGULAR_EXPRESSION "AN ERROR HAS OCCURRED")
+add_sqgi_nut_test(sqgi_test_append_literal_interpreter test_jit_append_literal.nut)
+set_tests_properties(sqgi_test_append_literal_interpreter PROPERTIES
+    ENVIRONMENT "${SQGI_TEST_ENV};SQGI_JIT=0"
+    PASS_REGULAR_EXPRESSION "test_jit_append_literal.nut passed"
+    FAIL_REGULAR_EXPRESSION "AN ERROR HAS OCCURRED")
+add_sqgi_nut_test(sqgi_test_private_protocol_interpreter test_jit_private_protocol.nut)
+set_tests_properties(sqgi_test_private_protocol_interpreter PROPERTIES
+    ENVIRONMENT "${SQGI_TEST_ENV};SQGI_JIT=0" LABELS "jit"
+    PASS_REGULAR_EXPRESSION "test_jit_private_protocol.nut passed"
+    FAIL_REGULAR_EXPRESSION "AN ERROR HAS OCCURRED")
+add_sqgi_nut_test(sqgi_test_byte_cursor_interpreter test_jit_byte_cursor.nut)
+add_sqgi_nut_test(sqgi_test_byte_fold_interpreter test_jit_byte_fold.nut)
+add_sqgi_nut_test(sqgi_test_byte_pack_interpreter test_jit_byte_pack.nut)
+set_tests_properties(sqgi_test_byte_pack_interpreter PROPERTIES TIMEOUT 15)
+set_tests_properties(sqgi_test_byte_scan_interpreter sqgi_test_byte_cursor_interpreter sqgi_test_byte_fold_interpreter sqgi_test_byte_pack_interpreter PROPERTIES
+    ENVIRONMENT "${SQGI_TEST_ENV};SQGI_JIT=0" LABELS "jit")
 add_sqgi_nut_test(sqgi_test_jit_math                    test_jit_math.nut)
 add_sqgi_nut_test(sqgi_test_jit_loop_regressions        test_jit_loop_regressions.nut)
 set_tests_properties(sqgi_test_jit_loop_regressions PROPERTIES
@@ -929,14 +996,25 @@ set_tests_properties(sqgi_test_table_member_cache sqgi_test_table_member_cache_r
     PASS_REGULAR_EXPRESSION "table member cache tests passed"
     FAIL_REGULAR_EXPRESSION "AN ERROR HAS OCCURRED"
     TIMEOUT 30)
+add_sqgi_nut_test(sqgi_test_table_membership test_table_membership.nut)
+set_tests_properties(sqgi_test_table_membership PROPERTIES
+    ENVIRONMENT "${SQGI_TEST_ENV};SQGI_JIT=0")
+add_sqgi_nut_test(sqgi_test_table_membership_runtime test_table_membership.nut)
+set_tests_properties(sqgi_test_table_membership_runtime PROPERTIES
+    ENVIRONMENT "${SQGI_TEST_ENV};SQGI_JIT=1;SQGI_JIT_THRESHOLD=1")
+set_tests_properties(sqgi_test_table_membership sqgi_test_table_membership_runtime PROPERTIES
+    PASS_REGULAR_EXPRESSION "table membership tests passed"
+    FAIL_REGULAR_EXPRESSION "AN ERROR HAS OCCURRED"
+    TIMEOUT 30)
 add_sqgi_nut_test(sqgi_test_interpreter_dispatch test_interpreter_dispatch.nut)
 set_tests_properties(sqgi_test_interpreter_dispatch PROPERTIES
-    ENVIRONMENT "${SQGI_TEST_ENV};SQGI_JIT=0"
-    PASS_REGULAR_EXPRESSION "interpreter dispatch tests passed")
+    ENVIRONMENT "${SQGI_TEST_ENV};SQGI_JIT=0")
 add_sqgi_nut_test(sqgi_test_interpreter_dispatch_runtime test_interpreter_dispatch.nut)
 set_tests_properties(sqgi_test_interpreter_dispatch_runtime PROPERTIES
-    ENVIRONMENT "${SQGI_TEST_ENV};SQGI_JIT=1;SQGI_JIT_THRESHOLD=1"
-    PASS_REGULAR_EXPRESSION "interpreter dispatch tests passed")
+    ENVIRONMENT "${SQGI_TEST_ENV};SQGI_JIT=1;SQGI_JIT_THRESHOLD=1")
+set_tests_properties(sqgi_test_interpreter_dispatch sqgi_test_interpreter_dispatch_runtime PROPERTIES
+    PASS_REGULAR_EXPRESSION "interpreter dispatch tests passed"
+    FAIL_REGULAR_EXPRESSION "AN ERROR HAS OCCURRED")
 set_tests_properties(sqgi_test_integer_edges PROPERTIES
     ENVIRONMENT "${SQGI_TEST_ENV};SQGI_JIT=0"
     PASS_REGULAR_EXPRESSION "integer edge tests passed")
@@ -987,6 +1065,69 @@ if(SQGI_HAS_NATIVE_JIT)
             -P ${CMAKE_SOURCE_DIR}/test/check_jit_output.cmake)
         set_tests_properties(${name} PROPERTIES WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
     endfunction()
+    if(SQGI_JIT_BACKEND MATCHES "^(x64|aarch64)$")
+        foreach(method IN ITEMS tokenScore packetValue keepOld)
+            add_sqgi_jit_output_test(sqgi_test_private_protocol_${method} test_jit_private_protocol.nut
+                "executed native proto '${method}'")
+            set_tests_properties(sqgi_test_private_protocol_${method} PROPERTIES LABELS "jit"
+                ENVIRONMENT "${SQGI_TEST_ENV};SQGI_JIT=1;SQGI_JIT_THRESHOLD=1;SQGI_JIT_TRACE=1")
+        endforeach()
+    endif()
+    add_sqgi_jit_output_test(sqgi_test_byte_scan_runtime test_jit_byte_scan.nut
+        "byte_scan skipped=[1-9][0-9]*")
+    add_sqgi_jit_output_test(sqgi_test_byte_load_runtime test_byte_load.nut
+        "byte_load bytes=[1-9][0-9]* native=[1-9][0-9]*")
+    # Exercise interpreted reads before LLVM can compile the entire caller.
+    set_tests_properties(sqgi_test_byte_load_runtime PROPERTIES LABELS "jit"
+        ENVIRONMENT "${SQGI_TEST_ENV};SQGI_JIT=1;SQGI_JIT_THRESHOLD=100;SQGI_JIT_TRACE=stats")
+    add_sqgi_jit_output_test(sqgi_test_integer_fold_runtime test_integer_fold.nut
+        "integer_fold bytes=[1-9][0-9]*")
+    set_tests_properties(sqgi_test_integer_fold_runtime PROPERTIES LABELS "jit"
+        ENVIRONMENT "${SQGI_TEST_ENV};SQGI_JIT=1;SQGI_JIT_THRESHOLD=1;SQGI_JIT_TRACE=stats")
+    set_tests_properties(sqgi_test_byte_scan_runtime PROPERTIES LABELS "jit"
+        ENVIRONMENT "${SQGI_TEST_ENV};SQGI_JIT=1;SQGI_JIT_THRESHOLD=1;SQGI_JIT_TRACE=stats")
+    foreach(method IN ITEMS zeroAt highByteAt)
+        add_sqgi_jit_output_test(sqgi_test_byte_search_${method} test_jit_byte_scan.nut
+            "executed native loop in proto '${method}'")
+        set_tests_properties(sqgi_test_byte_search_${method} PROPERTIES LABELS "jit"
+            ENVIRONMENT "${SQGI_TEST_ENV};SQGI_JIT=1;SQGI_JIT_THRESHOLD=1;SQGI_JIT_TRACE=1")
+    endforeach()
+    foreach(method IN ITEMS nextZero nextHigh trimLiteral trimLeft trimRight trimBytes)
+        add_sqgi_jit_output_test(sqgi_test_string_method_${method} test_jit_string_method.nut
+            "name=${method} [^\n]*direct_ok=[1-9][0-9]*")
+        set_tests_properties(sqgi_test_string_method_${method} PROPERTIES LABELS "jit"
+            ENVIRONMENT "${SQGI_TEST_ENV};SQGI_JIT=1;SQGI_JIT_THRESHOLD=1;SQGI_JIT_TRACE=stats")
+    endforeach()
+    foreach(method IN ITEMS readCached copyCached)
+        add_sqgi_jit_output_test(sqgi_test_table_lookup_${method} test_jit_table_lookup.nut
+            "name=${method} [^\n]*direct_ok=[1-9][0-9]*")
+        set_tests_properties(sqgi_test_table_lookup_${method} PROPERTIES LABELS "jit"
+            ENVIRONMENT "${SQGI_TEST_ENV};SQGI_JIT=1;SQGI_JIT_THRESHOLD=1;SQGI_JIT_TRACE=stats")
+    endforeach()
+    foreach(method IN ITEMS addRow duplicate)
+        add_sqgi_jit_output_test(sqgi_test_append_literal_${method} test_jit_append_literal.nut
+            "name=${method} [^\n]*direct_ok=[1-9][0-9]*")
+        set_tests_properties(sqgi_test_append_literal_${method} PROPERTIES LABELS "jit"
+            ENVIRONMENT "${SQGI_TEST_ENV};SQGI_JIT=1;SQGI_JIT_THRESHOLD=1;SQGI_JIT_TRACE=stats")
+    endforeach()
+    foreach(method IN ITEMS advance checkedBig checkedLittle)
+        add_sqgi_jit_output_test(sqgi_test_byte_cursor_${method} test_jit_byte_cursor.nut
+            "name=${method} [^\n]*direct_ok=[1-9][0-9]*")
+        set_tests_properties(sqgi_test_byte_cursor_${method} PROPERTIES LABELS "jit"
+            ENVIRONMENT "${SQGI_TEST_ENV};SQGI_JIT=1;SQGI_JIT_THRESHOLD=3;SQGI_JIT_TRACE=stats")
+    endforeach()
+    foreach(method IN ITEMS readBig readLittle withPrefix)
+        add_sqgi_jit_output_test(sqgi_test_byte_fold_${method} test_jit_byte_fold.nut
+            "executed native loop in proto '${method}'")
+        set_tests_properties(sqgi_test_byte_fold_${method} PROPERTIES LABELS "jit"
+            ENVIRONMENT "${SQGI_TEST_ENV};SQGI_JIT=1;SQGI_JIT_THRESHOLD=1;SQGI_JIT_TRACE=1")
+    endforeach()
+    foreach(method IN ITEMS packBig packLittle packFrom)
+        add_sqgi_jit_output_test(sqgi_test_byte_pack_${method} test_jit_byte_pack.nut
+            "executed native loop in proto '${method}'")
+        set_tests_properties(sqgi_test_byte_pack_${method} PROPERTIES LABELS "jit" TIMEOUT 15
+            ENVIRONMENT "${SQGI_TEST_ENV};SQGI_JIT=1;SQGI_JIT_THRESHOLD=3;SQGI_JIT_TRACE=1")
+    endforeach()
     add_sqgi_jit_output_test(sqgi_test_jit_fastpath_runtime test_jit_fastpath.nut
         "executed native proto 'numeric_variant_kernel'")
     add_sqgi_jit_output_test(sqgi_test_jit_native_runtime test_jit_fastpath.nut
@@ -1404,6 +1545,7 @@ endif()
 add_sqgi_c_test(sqgi_test_cpp_sqnativeleaf test/cpp/test_sqnativeleaf.cpp)
 set_tests_properties(sqgi_test_cpp_sqnativeleaf PROPERTIES LABELS "kernel;runtime")
 add_sqgi_c_test(sqgi_test_c_import_cache test/c/test_import_cache.c)
+add_sqgi_c_test(sqgi_test_c_nested_reads test/c/test_nested_reads.c)
 add_sqgi_c_test(sqgi_test_c_vm_lifecycle test/c/test_vm_lifecycle.c recreate)
 add_test(NAME sqgi_test_c_vm_lifecycle_pending COMMAND sqgi_test_c_vm_lifecycle pending)
 set_tests_properties(sqgi_test_c_vm_lifecycle_pending PROPERTIES

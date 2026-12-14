@@ -3,6 +3,8 @@
 #define _SQFUNCTION_H_
 
 #include "sqopcodes.h"
+#include "sqbytescan.h"
+#include <memory>
 
 #ifdef SQ_ENABLE_JIT
 #include "jit/sqjit.h"
@@ -155,14 +157,20 @@ public:
     static bool Load(SQVM *v,SQUserPointer up,SQREADFUNC read,SQObjectPtr &ret);
 #ifndef NO_GARBAGE_COLLECTOR
     void Mark(SQCollectable **chain);
-    void Finalize(){ _NULL_SQOBJECT_VECTOR(_literals,_nliterals); _membercache.resize(0); }
+    void Finalize(){
+        _NULL_SQOBJECT_VECTOR(_literals,_nliterals);
+        _membercache_offsets.resize(0);
+        _membercache.resize(0);
+    }
     SQObjectType GetType() {return OT_FUNCPROTO;}
 #endif
     SQObjectPtr _sourcename;
     SQObjectPtr _name;
     SQInteger _stacksize;
     bool _bgenerator;
+    bool _byte_scan_checked = false;
     bool _jit_tracked;
+    SQInt32 _integer_fold_ip = -1;
     SQInteger _varparams;
 
     SQInteger _nlocalvarinfos;
@@ -189,12 +197,18 @@ public:
 #ifdef SQ_ENABLE_JIT
     SQJitProto *_jit;
 #endif
+    std::unique_ptr<SQByteScan> _byte_scan;
     SQMemberCache *MemberCacheAt(SQInteger ip)
     {
-        if(ip < 0 || ip >= _ninstructions) return NULL;
-        if(_membercache.empty() && _membercache_offsets.empty()) InitMemberCaches();
-        SQInteger index = _membercache_offsets.empty() ? ip : _membercache_offsets[ip];
-        return index >= 0 && index < (SQInteger)_membercache.size() ? &_membercache[index] : NULL;
+        // The map covers every instruction once initialized. One check
+        // handles both an uninitialized map and an out-of-range IP.
+        if((SQUnsignedInteger)ip >= _membercache_offsets.size()) {
+            if(ip < 0 || ip >= _ninstructions) return NULL;
+            InitMemberCaches();
+        }
+        // The -1 sentinel also fails the unsigned bounds check.
+        const SQUnsignedInteger index = (SQUnsignedInteger)_membercache_offsets[ip];
+        return index < _membercache.size() ? &_membercache[index] : NULL;
     }
     void InitMemberCaches();
     sqvector<SQInt32> _membercache_offsets;

@@ -47,6 +47,8 @@ public:
     // journals without registering an empty child. Call before adding local pins.
     static bool CanReleaseInContext(SQJitContext &context, const SQObjectPtr &value,
         SQUnsignedInteger drops = 1);
+    // Check the active VM temporary and a contiguous range as one drop set.
+    static bool CanDiscardScratch(SQJitContext &context, const SQObjectPtr *scratch, int count);
     void Rollback();
     SQUnsignedInteger Size() const { return _size + _value_size; }
 

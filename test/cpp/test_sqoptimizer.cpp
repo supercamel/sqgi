@@ -3,6 +3,7 @@
 #include "sqfuncproto.h"
 #include "sqclosure.h"
 #include "sqbytecode.h"
+#include "sqstring.h"
 #include <stdio.h>
 #include <string.h>
 #include <vector>
@@ -124,6 +125,81 @@ int main()
                 CHECK(retained, "overflow and division errors are not constant-folded");
             }
             sq_settop(v, top);
+        }
+        sq_close(v);
+    }
+    if(sizeof(SQChar) == 1) {
+        SQVM *v = sq_open(64);
+        CHECK(execute(v, _SC(
+            "function word(s,p) { return (s[p]<<16) | (s[p+1]<<8) | s[p+2] }\n"
+            "function rev(s,p) { return s[p] | (s[p+1]<<8) | (s[p+2]<<16) }\n"
+            "if(word(\"abc\",0)!=0x616263 || rev(\"abc\",0)!=0x636261) throw \"round trip\""
+        ), true), "serialized word loads");
+        SQFunctionProto *p = get_proto(v, _SC("word"));
+        SQFunctionProto *rev = get_proto(v, _SC("rev"));
+        CHECK(p && rev && p->_ninstructions == 14 && rev->_ninstructions == 14 &&
+              p->_instructions[0]._arg3 == 3 &&
+              rev->_instructions[0]._arg3 == (SQByteLoad::Little | 3), "recognize both byte orders");
+        if(p && rev && p->_ninstructions == 14 && rev->_ninstructions == 14) {
+            const SQByteLoad big(p->_instructions[0]._arg3), little(rev->_instructions[0]._arg3);
+            SQObjectPtr stack[6];
+            stack[1] = SQString::Create(v->_sharedstate, _SC("abcd"), 4);
+            stack[2] = SQInteger(1);
+            stack[3] = SQInteger('b');
+            stack[4] = stack[1];
+            stack[5] = SQString::Create(v->_sharedstate, _SC("live"), 4);
+            CHECK(!big.Try(p->_instructions, stack, 1) && _integer(stack[3]) == 'b' &&
+                  sq_type(stack[4]) == OT_STRING && sq_type(stack[5]) == OT_STRING,
+                  "observable scratch release leaves registers unchanged");
+            stack[0] = stack[5];
+            stack[4] = stack[5];
+            stack[3] = SQInteger('a');
+            CHECK(!big.Try(p->_instructions, stack, 1) && _integer(stack[3]) == 'a',
+                  "validate the first GET after a release");
+            stack[3] = SQInteger('b');
+            CHECK(big.Try(p->_instructions, stack, 1) == 3 && _integer(stack[3]) == 0x626364 &&
+                  _integer(stack[4]) == 'd' && _integer(stack[5]) == 8 &&
+                  sq_type(stack[0]) == OT_STRING, "network order scratch retains the live owner");
+            stack[3] = SQInteger('b');
+            CHECK(little.Try(rev->_instructions, stack, 1) == 3 && _integer(stack[3]) == 0x646362 &&
+                  _integer(stack[4]) == 0x640000 && _integer(stack[5]) == 16, "little endian scratch");
+
+            // Truncated and near-matching instruction streams never reach the fast path.
+            const auto size = p->_ninstructions;
+            for(SQInteger n = 0; n < size-1; ++n) {
+                p->_ninstructions = n;
+                CHECK(!SQByteLoad::Match(p, 0), "truncated network order load");
+            }
+            p->_ninstructions = size;
+            for(int i = 0; i < size-1; ++i) {
+                const auto op = p->_instructions[i].op;
+                p->_instructions[i].op = _OP_RETURN;
+                CHECK(!SQByteLoad::Match(p, 0), "do not fuse across a control transfer");
+                p->_instructions[i].op = op;
+            }
+            p->_instructions[4]._arg2 = 3;
+            CHECK(!SQByteLoad::Match(p, 0), "base aliases overwritten result");
+            p->_instructions[4]._arg2 = 2;
+            p->_instructions[3]._arg1 = std::numeric_limits<SQInt32>::max();
+            CHECK(!SQByteLoad::Match(p, 0), "nonconsecutive offsets at signed boundary");
+            p->_instructions[3]._arg1 = 1;
+
+            // Rebuild a missing hint and discard a bogus one on deserialization.
+            Buffer stream;
+            p->_instructions[0]._arg3 = 0;
+            p->_instructions[5]._arg3 = 255;
+            sq_pushroottable(v);
+            sq_pushstring(v, _SC("word"), -1);
+            bool ok = SQ_SUCCEEDED(sq_get(v, -2)) &&
+                      SQ_SUCCEEDED(sq_writeclosure(v, write_buffer, &stream)) &&
+                      SQ_SUCCEEDED(sq_readclosure(v, read_buffer, &stream));
+            p->_instructions[0]._arg3 = 3;
+            p->_instructions[5]._arg3 = 0;
+            HSQOBJECT object;
+            CHECK(ok && SQ_SUCCEEDED(sq_getstackobj(v, -1, &object)) &&
+                  _closure(object)->_function->_instructions[0]._arg3 == 3 &&
+                  _closure(object)->_function->_instructions[5]._arg3 == 0, "rebuild GET hints");
+            sq_settop(v, 0);
         }
         sq_close(v);
     }

@@ -352,7 +352,7 @@ foreach (name in ["images/draft-banner.svg", "images/notes.txt"])
                     self.assertIn("-DSQGI_BYTECODE_JIT_BACKEND=AUTO", command)
                     self.assertIn("-DSQ_ENABLE_JIT=" + ("ON" if enabled else "OFF"), command)
                     self.assertIn("-DSQGI_ENABLE_KERNELS=ON", command)
-                    self.assertIn("-DSQGI_KERNEL_BACKEND=LLVM", command)
+                    self.assertIn("-DSQGI_KERNEL_BACKEND=NATIVE", command)
 
     def test_single_target_auto_selects_platform(self):
         (self.root / "main.nut").write_text('print("win\\n")\n')

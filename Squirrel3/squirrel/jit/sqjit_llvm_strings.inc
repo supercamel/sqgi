@@ -923,19 +923,19 @@ static SQInteger str_guards_ok(StrArtifact *art, SQSharedState *ss, SQObjectPtr 
         if(!_table(del)->GetStr(name, (SQInteger)scstrlen(name), val)) return false;
         return sq_type(val) == OT_NATIVECLOSURE && !_nativeclosure(val)->_env && pred(_nativeclosure(val));
     };
-    if((m & SG_STR_LEN) && !check_del(ss->_string_default_delegate, _SC("len"), sq_nativeclosure_is_default_len)) return 0;
+    if((m & SG_STR_LEN) && !check_del(ss->_string_default_delegate, _SC("len"), [](SQNativeClosure *c) { return c->IsLengthFor(OT_STRING); })) return 0;
     if((m & SG_STR_FIND) && !check_del(ss->_string_default_delegate, _SC("find"), sq_nativeclosure_is_string_find)) return 0;
     if((m & SG_STR_SLICE) && !check_del(ss->_string_default_delegate, _SC("slice"), sq_nativeclosure_is_string_slice)) return 0;
     if((m & SG_STR_TOLOWER) && !check_del(ss->_string_default_delegate, _SC("tolower"), sq_nativeclosure_is_string_tolower)) return 0;
     if((m & SG_STR_TOUPPER) && !check_del(ss->_string_default_delegate, _SC("toupper"), sq_nativeclosure_is_string_toupper)) return 0;
     if((m & SG_INT_TOSTR) && !check_del(ss->_number_default_delegate, _SC("tostring"), sq_nativeclosure_is_default_tostring)) return 0;
-    if((m & SG_ARR_LEN) && !check_del(ss->_array_default_delegate, _SC("len"), sq_nativeclosure_is_default_len)) return 0;
+    if((m & SG_ARR_LEN) && !check_del(ss->_array_default_delegate, _SC("len"), [](SQNativeClosure *c) { return c->IsLengthFor(OT_ARRAY); })) return 0;
     if((m & SG_ARR_JOIN) && !check_del(ss->_array_default_delegate, _SC("join"), sq_nativeclosure_is_array_join)) return 0;
     if((m & SG_ARR_APPEND) && !check_del(ss->_array_default_delegate, _SC("append"), sq_nativeclosure_is_array_append)) return 0;
     if((m & SG_ARR_FILTER) && !check_del(ss->_array_default_delegate, _SC("filter"), sq_nativeclosure_is_array_filter)) return 0;
     if((m & SG_ARR_MAP) && !check_del(ss->_array_default_delegate, _SC("map"), sq_nativeclosure_is_array_map)) return 0;
     if((m & SG_ARR_REDUCE) && !check_del(ss->_array_default_delegate, _SC("reduce"), sq_nativeclosure_is_array_reduce)) return 0;
-    if((m & SG_TBL_LEN) && !check_del(ss->_table_default_delegate, _SC("len"), sq_nativeclosure_is_default_len)) return 0;
+    if((m & SG_TBL_LEN) && !check_del(ss->_table_default_delegate, _SC("len"), [](SQNativeClosure *c) { return c->IsLengthFor(OT_TABLE); })) return 0;
     if(m & SG_ROOT_SPLIT) {
         if(sq_type(stack[0]) != OT_TABLE) return 0;
         SQObjectPtr val;

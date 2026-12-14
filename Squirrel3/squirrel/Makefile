@@ -20,6 +20,7 @@ OBJS= \
 	sqstate.o \
 	sqtable.o \
 	sqmem.o \
+	sqbytescan.o \
 	sqvm.o \
 	sqclass.o
 
@@ -36,6 +37,7 @@ SRCS= \
 	sqstate.cpp \
 	sqtable.cpp \
 	sqmem.cpp \
+	sqbytescan.cpp \
 	sqvm.cpp \
 	sqclass.cpp
 

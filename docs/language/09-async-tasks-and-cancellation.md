@@ -52,7 +52,7 @@ async function load_file(path) {
 }
 ```
 
-`await expr` evaluates `expr`. If it's a task, the function pauses until it settles, and the await expression evaluates to the resolved value (or throws the rejection). If it's a plain value, `await` just yields it as-is.
+`await expr` evaluates `expr`. If it's a task, the function pauses until it settles, and the await expression evaluates to the resolved value (or throws the rejection). An integer waits for that many milliseconds. Other plain values pass through unchanged.
 
 You can only use `await` inside an `async` function.
 
@@ -73,6 +73,50 @@ async function main() {
     print(result[0] + "\n")
 }
 ```
+
+### Waiting inside a helper
+
+Use `async function` when callers need a Task they can start, cancel, or combine with other work. A private helper that always runs inside an async operation can use `sqgi.wait(task)` to pause the caller directly. This saves a separate coroutine, Task and main loop callback for the helper.
+
+```squirrel
+local function readChunk(input) {
+    local bytes = sqgi.wait(input.read_bytes_async(4096, 0))
+    return bytes.get_data()
+}
+
+async function readPrefix(input) {
+    local data = readChunk(input)
+    if (data.len() == 0) throw "empty input"
+    return data
+}
+```
+
+The caller resumes when the input Task settles. A rejection throws at the wait site. A settled Task returns or throws immediately. The helper has no independent cancellation handle. Use the input Task to cancel the I/O. Code following the helper runs in the same turn as its return.
+
+`sqgi.wait` accepts exactly one Task. It rejects calls from the top level, a manually managed `newthread`, or across a native callback such as `array.map`. Use `await` for ordinary async calls and `sqgi.sleep(ms)` for a timer Task.
+
+### Sharing a stack on direct awaits
+
+For an async helper that is usually awaited immediately, `sqgi.inline_async(fn)` returns a new function that can run on its caller's coroutine. It leaves the original function unchanged. Use it when a caller can continue as soon as the helper returns.
+
+```squirrel
+local read = sqgi.inline_async(async function(input) {
+    local bytes = await input.read_bytes_async(4096, 0)
+    return bytes.get_data()
+})
+
+async function readPair(left, right) {
+    local pending = read(left)     // Starts a separate Task.
+    local data = await read(right) // Can share this coroutine.
+    return [await pending, data]
+}
+```
+
+An ordinary call still starts a Task. Store it first when you need to start several operations, register a continuation, or cancel an individual operation. Directly awaiting the returned function lets SQGI skip the intermediate Task and its extra main loop turn. The underlying I/O still suspends and resumes through GLib. An error propagates to the caller's `try` block, and the return value passes through exactly once, even when it is an integer or a Task.
+
+A helper can also forward the call directly to a waiting caller. For example, with `function fetch(input) { return read(input) }`, the expression `await fetch(stream)` can share the caller’s stack. A helper that stores the Task, inspects it, or handles exceptions around the call still receives a separate Task.
+
+The optimization requires the standard `await` operation. SQGI uses the actual method selected at runtime, so an override keeps its own behavior. With a debug hook, a custom await handler, or a call through native code, SQGI may create a separate Task. Avoid depending on the precise number of event loop turns between the helper and its caller.
 
 ### Driving the main loop
 
@@ -119,6 +163,48 @@ local task = sqgi.gio_async(
 )
 local result = await task
 ```
+
+### Reading binary strings
+
+`Gio.InputStream.read_string_async(count, priority = 0)` returns a Task for one read of up to `count` bytes. Use a positive integer for the count. The result is a Squirrel string that preserves NULs and arbitrary bytes. An empty string means EOF. A short read can happen while more data is on the way.
+
+```squirrel
+async function copyInput(input, consume) {
+    while (true) {
+        local data = await input.read_string_async(16384)
+        if (!data.len()) break
+        consume(data)
+    }
+}
+```
+
+The task owns a `Gio.Cancellable`. Call `task.cancel(reason)` to reject the wait and request cancellation. GIO may still be finishing the read when the wait ends. Wait until `input.has_pending()` is false before reusing the stream. GIO errors, including a second concurrent read, reject the task with `sqgi.GError`.
+
+On the default main context, pollable socket reads of up to 64 KiB can wait without reserving a data buffer per connection. The VM keeps one reusable buffer for ready sockets and copies the bytes into each result. Reads above that size and reads handled by GIO's asynchronous API reserve their own buffer until completion.
+
+Use `read_bytes_async` when the consumer needs a `GLib.Bytes` object. To support older SQGI versions, check `"read_string_async" in input`.
+
+### Small nonblocking writes
+
+`Gio.OutputStream.try_write(data, cancellable = null)` attempts one write without waiting for the stream. It accepts a binary Squirrel string or an owned `GLib.Bytes` such as the result of `GLib.Bytes.new`. It returns a byte count immediately. A zero count means that the data was empty, the stream cannot be polled, or the write would block. Switch to an asynchronous write when there is data left. Other GIO errors, including cancellation and an already pending write, throw `sqgi.GError`.
+
+This helper sends one short message. It handles partial writes and works with older SQGI versions too.
+
+```squirrel
+local GLib = import("GLib")
+async function sendMessage(output, data) {
+    local bytes = GLib.Bytes.new(data)
+    local pos = "try_write" in output ? output.try_write(bytes) : 0
+    while (pos < data.len()) {
+        if (pos) bytes = GLib.Bytes.new(data.slice(pos))
+        local n = await output.write_bytes_async(bytes, 0)
+        if (n <= 0) throw "write made no progress"
+        pos += n
+    }
+}
+```
+
+Keep the same buffer and length when retrying a blocked TLS write. The example only creates a new buffer after a successful prefix. A successful immediate write can complete the helper without suspending. For a continuous producer, keep using asynchronous writes so other tasks can run.
 
 ## 9.5 `sqgi.sleep`
 

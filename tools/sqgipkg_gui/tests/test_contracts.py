@@ -101,7 +101,7 @@ class Contracts(unittest.TestCase):
         plan = self.inspect()['configurations'][0]
         command = plan['runtime']['commands'][0]
         for flag in ['-DSQ_ENABLE_JIT=ON', '-DSQGI_ENABLE_KERNELS=ON',
-                     '-DSQGI_BYTECODE_JIT_BACKEND=AUTO', '-DSQGI_KERNEL_BACKEND=LLVM']:
+                     '-DSQGI_BYTECODE_JIT_BACKEND=AUTO', '-DSQGI_KERNEL_BACKEND=NATIVE']:
             self.assertIn(flag, command)
         self.value['runtime']['jit'] = False
         command = self.inspect(stdin=True)['configurations'][0]['runtime']['commands'][0]
@@ -183,7 +183,8 @@ class Contracts(unittest.TestCase):
         self.assertFalse(catalog['fields']['runtime.jit']['common'])
         self.assertTrue(described['runtime']['jit'])
         self.assertTrue(described['runtime']['kernels'])
-        self.assertEqual(described['runtime']['kernel_backend'], 'llvm')
+        actual = subprocess.check_output([str(SQGI), '-e', 'print(sqgi.kernel.backend)'], text=True)
+        self.assertEqual(described['runtime']['kernel_backend'], actual.strip())
         for name, template in described['templates'].items():
             self.assertEqual(template['schema_version'], 2, name)
             self.assertNotIn('runtime', template)

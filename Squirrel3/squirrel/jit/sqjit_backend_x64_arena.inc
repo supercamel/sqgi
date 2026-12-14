@@ -15,7 +15,6 @@
 #include <xmmintrin.h>
 
 extern bool sq_nativeclosure_is_base_array(SQNativeClosure *);
-extern bool sq_nativeclosure_is_default_len(SQNativeClosure *);
 extern bool sq_nativeclosure_is_array_append(SQNativeClosure *);
 extern bool sq_nativeclosure_is_array_pop(SQNativeClosure *);
 extern bool sq_nativeclosure_is_array_sort(SQNativeClosure *);
@@ -95,8 +94,8 @@ struct ArenaArtifact {
                 _nativeclosure(target)->_env || !sq_nativeclosure_is_base_array(_nativeclosure(target)))
                 return SQ_JIT_NATIVE_GUARD_FAILED;
         }
-        if((a->string_length && !arena_length_matches(p->_sharedstate->_string_default_delegate, _RT_STRING)) ||
-           (a->table_length && !arena_length_matches(p->_sharedstate->_table_default_delegate, _RT_TABLE)))
+        if((a->string_length && !arena_length_matches(p->_sharedstate->_string_default_delegate, OT_STRING)) ||
+           (a->table_length && !arena_length_matches(p->_sharedstate->_table_default_delegate, OT_TABLE)))
             return SQ_JIT_NATIVE_GUARD_FAILED;
         for(const auto &binding : a->functions) {
             SQObjectPtr value;
@@ -590,6 +589,7 @@ bool X64Arena::field(const AType &obj, SQString *key, SQInteger src, SQInteger v
         }
     }
     SQInteger index = -1;
+    bool check_text = false;
     if(obj.kind == AK_TBL) {
         auto it = record_fields.find(key);
         if(it == record_fields.end()) return false;
@@ -600,6 +600,8 @@ bool X64Arena::field(const AType &obj, SQString *key, SQInteger src, SQInteger v
         auto it = fields.find(key);
         if(it == fields.end() || (index >= 0 && index != it->second)) return false;
         index = it->second;
+        check_text |= is_text(classes[k].field_types[index].kind) &&
+                      sq_type(classes[k].binding.defaults[index]) == OT_NULL;
     }
     if(index < 0) return false;
     if(receiver != src) {
@@ -633,6 +635,7 @@ bool X64Arena::field(const AType &obj, SQString *key, SQInteger src, SQInteger v
     }
     if(offset <= 127) bytes({0x42,(unsigned char)offset});
     else { bytes({0x82}); word(offset); }
+    if(check_text && value < 0) nonzero();
     return ok;
 }
 
@@ -807,6 +810,15 @@ bool X64Arena::invoke(const ArenaUnit &caller, SQInteger ip)
         ok &= sqjit_native_emit_imul_rax_i32(&buf, sizeof(SQJitArenaIntTbl));
         bytes({0x49,0x03,0x45,offsetof(SQJitObjArena,tbls),0x48,0x8b,0x40,offsetof(SQJitArenaIntTbl,count)});
         break;
+    case AK_PREP_SCAN:
+        array(i._arg1);
+        bytes({0x48,0x89,0xc6}); // mov rsi,rax
+        ok &= sqjit_native_emit_mov_rdx_mem(&buf, base+1);
+        ok &= sqjit_native_emit_mov_rcx_imm64(&buf, (SQInteger)(uintptr_t)
+            _funcproto(caller.proto->_functions[fn.ref_id])->_byte_scan.get());
+        helper((const void *)arena_scan);
+        bytes({0x48,0xff,0xc8}); // dec rax
+        break;
     case AK_PREP_STRING_LEN:
         load(base);
         static_assert(offsetof(ArenaParts,length) == offsetof(ArenaString,length), "shared length load");
@@ -918,6 +930,10 @@ bool X64Arena::invoke(const ArenaUnit &caller, SQInteger ip)
                 array(base);
                 bytes({0x48,0x8b,0x40,offsetof(SQJitArenaArr,len)});
             }
+        } else if(fn.ref_id == 4) {
+            array(base);
+            bytes({0x48,0xc7,0x40,offsetof(SQJitArenaArr,len)}); word(0);
+            load(base);
         } else if(fn.ref_id == 3) {
             array(base);
             bytes({0x48,0x8b,0x48,offsetof(SQJitArenaArr,len),0x48,0x85,0xc9});
@@ -970,7 +986,7 @@ bool X64Arena::find_fixed_arrays(std::vector<SQInteger> &reset)
 {
     constexpr size_t descriptors = sizeof(SQJitObjArena::arr_inline)/sizeof(SQJitArenaArr);
     constexpr SQInteger elements = sizeof(SQJitArenaArr::inline_data)/sizeof(SQInteger);
-    if(units.size() != 1 || arr_elem_types.empty() || arr_elem_types.size() >= descriptors) return false;
+    if(fixed_values || units.size() != 1 || arr_elem_types.empty() || arr_elem_types.size() >= descriptors) return false;
     const auto &u = units.front();
     auto *p = u.proto;
     SQInteger prefix = p->_ninstructions;
@@ -982,7 +998,7 @@ bool X64Arena::find_fixed_arrays(std::vector<SQInteger> &reset)
         const auto &i = p->_instructions[ip];
         if(i.op != _OP_CALL && i.op != _OP_TAILCALL) continue;
         const auto &fn = u.state[ip][i._arg1];
-        if(fn.kind == AK_PREP_ARR && (fn.ref_id == 0 || fn.ref_id == 3))
+        if(fn.kind == AK_PREP_ARR && (fn.ref_id == 0 || fn.ref_id == 3 || fn.ref_id == 4))
             resized |= u.state[ip][i._arg2].mask;
     }
     SQInteger next = 1, temporary = -1;
@@ -1356,6 +1372,9 @@ bool X64Arena::emit(ArenaUnit &u, SQInteger ip, SQJitX64FloatLoops &loops, bool 
     };
     switch(i.op) {
     case _OP_LINE: break;
+    case _OP_THROW:
+        failures.push_back(jump());
+        break;
     case _OP_JMP: branch(0); break;
     case _OP_GETBASE: constant(d, 0); break;
     case _OP_LOADINT: {
@@ -1388,6 +1407,9 @@ bool X64Arena::emit(ArenaUnit &u, SQInteger ip, SQJitX64FloatLoops &loops, bool 
     case _OP_LOAD: case _OP_DLOAD:
         literal_value(d, b);
         if(i.op == _OP_DLOAD) literal_value(c, e);
+        break;
+    case _OP_CLOSURE:
+        copy(d, ArenaUnit::capture(u.proto, b));
         break;
     case _OP_MOVE: case _OP_DMOVE:
         if(st[b].kind == AK_MIXED || optional_number(st[b])) copy(kind_slot(d), kind_slot(b));
@@ -1618,10 +1640,30 @@ bool X64Arena::emit(ArenaUnit &u, SQInteger ip, SQJitX64FloatLoops &loops, bool 
         }
         break;
     }
+    case _OP_CLONE:
+        ok &= sqjit_native_emit_mov_rsi_i64(&buf, st[b].ref_id) &&
+              sqjit_native_emit_mov_rdx_mem(&buf, b);
+        helper((const void *)arena_fixed);
+        store(d);
+        break;
     case _OP_APPENDARRAY:
+        if(st[d].kind == AK_FIXED) {
+            ok &= sqjit_native_emit_mov_rdx_mem(&buf, d);
+            if(c == AAT_STACK) load(b);
+            else imm((SQInt32)b);
+            bytes({0x48,0x89,0x42,(unsigned char)(8*u.offsets.at(ip))});
+            break;
+        }
         append(st[d], ip, d, c == AAT_STACK ? b : -1, c == AAT_LITERAL ? bits(u.proto->_literals[b]) : (SQInt32)b);
         break;
     case _OP_NEWOBJ:
+        if(u.offsets.count(ip)) {
+            ok &= sqjit_native_emit_mov_rsi_i64(&buf, u.offsets.at(ip));
+            bytes({0x31,0xd2}); // xor edx, edx
+            helper((const void *)arena_fixed);
+            store(d);
+            break;
+        }
         if(ip == reusable_array) {
             const auto &a = fixed_arrays.at(1u << u.arr_site_at[ip]);
             bytes({0x49,0xc7,0x85}); word(a.offset + offsetof(SQJitArenaArr,len)); word(0);
@@ -1637,7 +1679,10 @@ bool X64Arena::emit(ArenaUnit &u, SQInteger ip, SQJitX64FloatLoops &loops, bool 
         const SQInteger rhs = b & 0xffff;
         if(i.op != _OP_COMPARITH && !u.analysis.live_in[ip+1].test(d) && fixed_access(u,ip,b,true)) return ok;
         const SQInteger src = i.op == _OP_COMPARITH ? (uint32_t)b >> 16 : b;
-        if(st[src].kind == AK_TBL) {
+        if(st[src].kind == AK_FIXED) {
+            ok &= sqjit_native_emit_mov_rdx_mem(&buf, src);
+            bytes({0x48,0x83,0xc2,(unsigned char)(8*u.offsets.at(ip))});
+        } else if(st[src].kind == AK_TBL) {
             if(i.op != _OP_COMPARITH || !record(st[src], src, st[c], c, -1, _OP_COMPARITH)) return false;
         } else if(st[src].kind == AK_OBJ) {
             auto reg = field_register(st[src].mask,st[c].str_lit);
@@ -1690,7 +1735,11 @@ bool X64Arena::emit(ArenaUnit &u, SQInteger ip, SQJitX64FloatLoops &loops, bool 
         const bool fp = writing ? st[e].kind == AK_FLOAT :
             (ip+1 < u.proto->_ninstructions && !u.state[ip+1].empty() && u.state[ip+1][d].kind == AK_FLOAT);
         if(recv.kind == AK_ROOT || recv.kind == AK_BASE) { constant(d, 0); break; } // symbolic function
-        if(is_text(recv.kind) || recv.kind == AK_PARTS) {
+        if(recv.kind == AK_FIXED) {
+            if(i.op != _OP_GET) return false;
+            load(src);
+            bytes({0x48,0x8b,0x40,(unsigned char)(8*u.offsets.at(ip))});
+        } else if(is_text(recv.kind) || recv.kind == AK_PARTS) {
             if(sizeof(SQChar) != 1 || writing) return false;
             load(src);
             if(literal) ok &= sqjit_native_emit_mov_rcx_imm64(&buf, _integer(u.proto->_literals[b]));
@@ -2256,6 +2305,13 @@ bool X64Arena::body(ArenaUnit &unit, const std::vector<SQInteger> *reset_text)
 bool X64Arena::build(SQFunctionProto *p, SQObjectPtr *entry, SQClosure *closure,
                      SQJitNative *native, SQJitCompileAttempt &attempt)
 {
+    SQObjectPtr inlined;
+    if(hasLocalClone(p)) {
+        std::vector<SQInteger> writes;
+        if(!sqjit_lower_local_closures(p, entry, closure, func_bindings, writes, inlined, false, true) ||
+           !writes.empty()) return false;
+        p = _funcproto(inlined);
+    }
     if(!Analyze(p, entry, closure, native, attempt, false, /*extended_records=*/true,
                 /*tag_members=*/true)) return false;
     artifact.reset(new ArenaArtifact);

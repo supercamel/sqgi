@@ -289,22 +289,24 @@ class SqgiPkgRecipes extends Base.SqgiPkgScripts {
         project.typelibs = [typelib]
     }
 
+    function handwritten_runtime(opts) {
+        return opts.target.starts_with("win-") || (opts.target == "appimage" &&
+            (opts.appimage_arch == "x86_64" || opts.appimage_arch == "aarch64"))
+    }
+
     function runtime_project(opts) {
         // C-PKG-03: configure the standard runtime even in a stale build cache.
-        local handwritten = opts.target.starts_with("win-") || (opts.target == "appimage" &&
-            (opts.appimage_arch == "x86_64" || opts.appimage_arch == "aarch64"))
+        local handwritten = this.handwritten_runtime(opts)
         local options = { SQ_ENABLE_JIT = opts.runtime_jit ? "ON" : "OFF",
             SQGI_ENABLE_KERNELS = "ON", SQGI_BYTECODE_JIT_BACKEND = handwritten ? "AUTO" : "LLVM",
-            SQGI_KERNEL_BACKEND = "LLVM" }
+            SQGI_KERNEL_BACKEND = handwritten ? "NATIVE" : "LLVM" }
         if (opts.target.starts_with("win-")) {
             options.SQGI_WINDOWS_GUI <- this.windows_gui_cmake_value(opts)
             if (opts.windows.package_source == "ooblerg") {
-                local prefix = this.windows_sysroot_prefix_dir(opts)
-                options.SQGI_LLVM_INCLUDE_DIR <- prefix + "/include"
-                options.SQGI_LLVM_LIBRARY <- prefix + "/lib/LLVM-C.lib"
+                options.SQGI_WINDOWS_SYSROOT <- this.windows_sysroot_root(opts)
             }
         }
-        else {
+        else if (!handwritten) {
             local sysroot = this.linux_current_sysroot(opts)
             if (sysroot != "") {
                 // Explicit values also replace host paths in an existing cache.
@@ -339,7 +341,7 @@ class SqgiPkgRecipes extends Base.SqgiPkgScripts {
         local package_runtime = windows ? opts.windows.runtime == "package" : opts.linux.runtime == "package"
         local runtime = { recipe = opts.runtime_recipe && !package_runtime, package = package_runtime ? "sqgi" : null, revision = opts.sqgi_source.ref,
             build_dir = windows ? opts.windows.build_dir : opts.build_dir, commands = [],
-            requested = opts.runtime_recipe && !package_runtime ? { jit = opts.runtime_jit, kernels = true, backend = "LLVM" } : null,
+            requested = opts.runtime_recipe && !package_runtime ? { jit = opts.runtime_jit, kernels = true, backend = this.handwritten_runtime(opts) ? "NATIVE" : "LLVM" } : null,
             verified_binary = null }
         if (runtime.recipe) {
             local source = opts.sqgi_source.dir != "" ? opts.sqgi_source.dir : this.sqgi_source_checkout_dir(opts)

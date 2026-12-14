@@ -467,7 +467,7 @@ bool Builder::native(SQNativeClosure *fn, int base, int count, int top, Value &r
     }
     if(std::none_of(t.bindings.begin(), t.bindings.end(), [&](const Binding &b) { return b.callee == fn; }))
         t.bindings.push_back(std::move(binding));
-    if(count == 1 && sq_type(arg[0].sample) == OT_ARRAY && sq_nativeclosure_is_default_len(fn)) {
+    if(count == 1 && sq_type(arg[0].sample) == OT_ARRAY && fn->IsLengthFor(OT_ARRAY)) {
         auto &obj = objects[arg[0].object];
         ret = integer(obj.fresh ? obj.fields.size() : _array(obj.sample)->Size());
         if(!obj.fresh) {

@@ -20,17 +20,18 @@ SQTable::SQTable(SQSharedState *ss,SQInteger nInitialSize)
 {
     SQInteger pow2size=MINPOWER2;
     while(nInitialSize>pow2size)pow2size=pow2size<<1;
+    INIT_CHAIN();
     AllocNodes(pow2size);
     _usednodes = 0;
     _jit_epoch_guard = false;
     _delegate = NULL;
-    INIT_CHAIN();
     ADD_TO_CHAIN(&_sharedstate->_gc_chain,this);
 }
 
 void SQTable::Remove(const SQObjectPtr &key)
 {
 
+    if(sq_type(key) == OT_NULL) return;
     _HashNode *n = _Get(key, HashObj(key) & (_numofnodes - 1));
     if (n) {
         n->val.Null();
@@ -44,7 +45,7 @@ void SQTable::Remove(const SQObjectPtr &key)
 
 void SQTable::AllocNodes(SQInteger nSize)
 {
-    _HashNode *nodes=(_HashNode *)SQ_MALLOC(sizeof(_HashNode)*nSize);
+    _HashNode *nodes=(_HashNode *)SQ_CONTAINER_ALLOC(_sharedstate, sizeof(_HashNode)*nSize);
     for(SQInteger i=0;i<nSize;i++){
         _HashNode &n = nodes[i];
         new (&n) _HashNode;
@@ -72,14 +73,22 @@ void SQTable::Rehash(bool force)
     else
         return;
     _usednodes = 0;
-    for (SQInteger i=0; i<oldsize; i++) {
-        _HashNode *old = nold+i;
-        if (sq_type(old->key) != OT_NULL)
-            NewSlot(old->key,old->val);
+    // The old keys are distinct. The new capacity always leaves at least
+    // one free slot, even on a same-size rebuild after deletions.
+    for(SQInteger i = 0; i < oldsize; ++i) {
+        auto &old = nold[i];
+        if(sq_type(old.key) != OT_NULL) {
+            auto *bucket = &_nodes[HashObj(old.key) & (_numofnodes - 1)];
+            auto *dest = sq_type(bucket->key) == OT_NULL ? bucket : _firstfree;
+            _Swap(dest->key, old.key);
+            _Swap(dest->val, old.val);
+            const bool room = FinishInsertion(bucket, dest);
+            assert(room);
+            (void)room;
+        }
+        old.~_HashNode();
     }
-    for(SQInteger k=0;k<oldsize;k++)
-        nold[k].~_HashNode();
-    SQ_FREE(nold,oldsize*sizeof(_HashNode));
+    SQ_CONTAINER_FREE(_sharedstate, nold, oldsize*sizeof(_HashNode));
 }
 
 SQTable *SQTable::Clone()
@@ -151,64 +160,56 @@ bool SQTable::GetCacheSlot(const SQObjectPtr &key,SQInteger &index,
     return false;
 }
 
+// The new pair is already in its bucket or in the free node. Link it
+// before advancing _firstfree. Moving a displaced pair by swapping keeps
+// both owners alive, even if the input came from the displaced value.
+bool SQTable::FinishInsertion(_HashNode *bucket, _HashNode *node)
+{
+    if(node != bucket) {
+        _HashNode *home = &_nodes[HashObj(bucket->key) & (_numofnodes - 1)];
+        if(bucket > node && home != bucket) {
+            while(home->next != bucket) {
+                assert(home->next);
+                home = home->next;
+            }
+            home->next = node;
+            _Swap(node->key, bucket->key);
+            _Swap(node->val, bucket->val);
+            node->next = bucket->next;
+            bucket->next = NULL;
+        } else {
+            node->next = bucket->next;
+            bucket->next = node;
+        }
+    }
+    while(sq_type(_firstfree->key) != OT_NULL || _firstfree->next) {
+        if(_firstfree == _nodes) return false;
+        --_firstfree;
+    }
+    ++_usednodes;
+    return true;
+}
+
 bool SQTable::NewSlot(const SQObjectPtr &key,const SQObjectPtr &val)
 {
     assert(sq_type(key) != OT_NULL);
-    SQHash h = HashObj(key) & (_numofnodes - 1);
-    _HashNode *n = _Get(key, h);
-    if (n) {
-        // Replacing a value preserves every cached slot location.
-        n->val = val;
-        if (_jit_epoch_guard && _sharedstate) sqtable_on_epoch_guard_mutate(this, _sharedstate);
-        return false;
-    }
-    _HashNode *mp = &_nodes[h];
-    n = mp;
-
-
-    //key not found I'll insert it
-    //main pos is not free
-
-    if(sq_type(mp->key) != OT_NULL) {
-        n = _firstfree;  /* get a free place */
-        SQHash mph = HashObj(mp->key) & (_numofnodes - 1);
-        _HashNode *othern;  /* main position of colliding node */
-
-        if (mp > n && (othern = &_nodes[mph]) != mp){
-            /* yes; move colliding node into free position */
-            while (othern->next != mp){
-                assert(othern->next != NULL);
-                othern = othern->next;  /* find previous */
-            }
-            othern->next = n;  /* redo the chain with `n' in place of `mp' */
-            n->key = mp->key;
-            n->val = mp->val;/* copy colliding node into free pos. (mp->next also goes) */
-            n->next = mp->next;
-            mp->key.Null();
-            mp->val.Null();
-            mp->next = NULL;  /* now `mp' is free */
-        }
-        else{
-            /* new node will go into free position */
-            n->next = mp->next;  /* chain new position */
-            mp->next = n;
-            mp = n;
+    const SQHash h = HashObj(key) & (_numofnodes - 1);
+    _HashNode *bucket = &_nodes[h];
+    if(sq_type(bucket->key) != OT_NULL || bucket->next) {
+        _HashNode *existing = _Get(key, h);
+        if(existing) {
+            existing->val = val;
+            if(_jit_epoch_guard && _sharedstate) sqtable_on_epoch_guard_mutate(this, _sharedstate);
+            return false;
         }
     }
-    mp->key = key;
-
-    for (;;) {  /* correct `firstfree' */
-        if (sq_type(_firstfree->key) == OT_NULL && _firstfree->next == NULL) {
-            mp->val = val;
-            _usednodes++;
-            if (_jit_epoch_guard && _sharedstate) sqtable_on_epoch_guard_mutate(this, _sharedstate);
-            return true;  /* OK; table still has a free place */
-        }
-        else if (_firstfree == _nodes) break;  /* cannot decrement from here */
-        else (_firstfree)--;
-    }
-    Rehash(true);
-    return NewSlot(key, val);
+    _HashNode *dest = sq_type(bucket->key) == OT_NULL ? bucket : _firstfree;
+    dest->key = key;
+    dest->val = val;
+    // Rehash counts the newly inserted pair as it transfers the nodes.
+    if(!FinishInsertion(bucket, dest)) Rehash(true);
+    if(_jit_epoch_guard && _sharedstate) sqtable_on_epoch_guard_mutate(this, _sharedstate);
+    return true;
 }
 
 SQInteger SQTable::Next(bool getweakrefs,const SQObjectPtr &refpos, SQObjectPtr &outkey, SQObjectPtr &outval)
@@ -232,10 +233,8 @@ SQInteger SQTable::Next(bool getweakrefs,const SQObjectPtr &refpos, SQObjectPtr 
 
 bool SQTable::Set(const SQObjectPtr &key, const SQObjectPtr &val)
 {
-    _HashNode *n = _Get(key, HashObj(key) & (_numofnodes - 1));
-    if (n) {
-        // Replacing a value preserves every cached slot location.
-        n->val = val;
+    if(auto *slot = GetRawSlot(key)) {
+        *slot = val;
         if (_jit_epoch_guard && _sharedstate) sqtable_on_epoch_guard_mutate(this, _sharedstate);
         return true;
     }
@@ -258,5 +257,5 @@ void SQTable::Clear()
     _ClearNodes();
     _usednodes = 0;
     Rehash(true);
-    if (_jit_epoch_guard && _sharedstate) _sharedstate->_jit_class_epoch++;
+    if (_jit_epoch_guard && _sharedstate) sqtable_on_epoch_guard_mutate(this, _sharedstate);
 }

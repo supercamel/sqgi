@@ -156,8 +156,9 @@ void sqgi_vm_free(HSQUIRRELVM v)
     if (!v) return;
     sqgi_gi_shutdown_callbacks(v);
     sqgi_subclass_shutdown(v);
-    sqgi_async_shutdown(v);
+    /* Cancelling an outstanding native read can emit GObject signals. */
     sqgi_signal_shutdown(v);
+    sqgi_async_shutdown(v);
     sqgi_signal_mark_vm_closing(v);
     sq_close(v);
 }

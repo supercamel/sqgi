@@ -1,20 +1,512 @@
 #include "sqpcheader.h"
 #include "sqvm.h"
+#include "sqfuncproto.h"
+#include "sqclosure.h"
 #ifdef SQ_ENABLE_JIT
 #include "jit/sqjit_context.h"
 #include "jit/sqjit_observe.h"
 #include "jit/sqjit_platform.h"
-#include "sqfuncproto.h"
-#include "sqclosure.h"
 #include "sqtable.h"
 #endif
 #include <stdio.h>
 
+static int releases;
+static SQInteger replacement_length(HSQUIRRELVM v)
+{
+    sq_pushinteger(v, 92);
+    return 1;
+}
+
+static SQInteger read_captures(HSQUIRRELVM v)
+{
+    SQInteger first, second;
+    if(SQ_FAILED(sq_getinteger(v, 2, &first)) || SQ_FAILED(sq_getinteger(v, 3, &second)))
+        return sq_throwerror(v, _SC("missing native captures"));
+    sq_pushinteger(v, 100 * first + second);
+    return 1;
+}
+
+static bool check_native_captures(SQVM *v)
+{
+    sq_pushinteger(v, 17);
+    sq_pushinteger(v, 23);
+    sq_newclosure(v, read_captures, 2);
+    sq_pushroottable(v);
+    if(SQ_FAILED(sq_bindenv(v, -2))) return false;
+    sq_pushinteger(v, 31);
+    if(SQ_FAILED(sq_setfreevariable(v, -2, 1))) return false;
+    SQInteger value;
+    if(!sq_getfreevariable(v, -2, 1) || SQ_FAILED(sq_getinteger(v, -1, &value)) || value != 17)
+        return false;
+    sq_pop(v, 1);
+    if(sq_getfreevariable(v, -1, 2)) return false;
+    sq_pushroottable(v);
+    if(SQ_FAILED(sq_call(v, 1, SQTrue, SQTrue))) return false;
+    bool ok = SQ_SUCCEEDED(sq_getinteger(v, -1, &value)) && value == 2331;
+    sq_pop(v, 3);
+    return ok;
+}
+
+static SQRESULT leaf_length(SQUserPointer, const void *, SQInteger, SQUnsignedInteger,
+    HSQOBJECT *result, const SQChar **)
+{
+    result->_type = OT_INTEGER;
+    result->_unVal.nInteger = 71;
+    return SQ_OK;
+}
+
+// Both the literal len shortcut and compiled code must consult the live
+// closure. Bind the array method through the embedding API after warmup.
+static bool check_bound_array_delegate(SQVM *v)
+{
+    const SQInteger owner = sq_gettop(v) + 1;
+    sq_newarray(v, 6); // Strong owner of the bound environment.
+    const SQChar *source = _SC("return function(a) { local n=a.len(); return n+1 }");
+    if(SQ_FAILED(sq_compilebuffer(v, source, scstrlen(source), _SC("bound-len"), SQTrue))) return false;
+    sq_pushroottable(v);
+    if(SQ_FAILED(sq_call(v, 1, SQTrue, SQTrue))) return false;
+    auto length = [v](SQInteger expected) {
+        sq_pushroottable(v);
+        sq_newarray(v, 2);
+        if(SQ_FAILED(sq_call(v, 2, SQTrue, SQTrue))) return false;
+        SQInteger n = 0;
+        bool ok = SQ_SUCCEEDED(sq_getinteger(v, -1, &n)) && n == expected;
+        sq_pop(v, 1);
+        return ok;
+    };
+    for(int i = 0; i < 32; ++i) if(!length(3)) return false;
+    sq_getdefaultdelegate(v, OT_ARRAY);
+    sq_pushstring(v, _SC("len"), -1);
+    if(SQ_FAILED(sq_rawget(v, -2))) return false;
+    sq_push(v, owner);
+    if(SQ_FAILED(sq_bindenv(v, -2))) return false;
+    sq_remove(v, -2);
+    sq_pushstring(v, _SC("len"), -1);
+    sq_push(v, -2);
+    if(SQ_FAILED(sq_rawset(v, -4))) return false;
+    sq_pop(v, 2);
+    return length(7) && length(7);
+}
+
+static bool check_changed_params(SQVM *v)
+{
+    sq_getdefaultdelegate(v, OT_ARRAY);
+    sq_pushstring(v, _SC("push"), -1);
+    if(SQ_FAILED(sq_rawget(v, -2)) || SQ_FAILED(sq_setparamscheck(v, 2, _SC("ai")))) return false;
+    sq_pop(v, 2);
+    const SQChar *source = _SC("local a = []; a.push(1); try { a.push(null) } "
+        "catch (e) { return a.len() == 1 } return false");
+    if(SQ_FAILED(sq_compilebuffer(v, source, scstrlen(source), _SC("checked-push"), SQTrue))) return false;
+    sq_pushroottable(v);
+    if(SQ_FAILED(sq_call(v, 1, SQTrue, SQTrue))) return false;
+    SQBool result = SQFalse;
+    bool ok = SQ_SUCCEEDED(sq_getbool(v, -1, &result)) && result;
+    sq_pop(v, 2);
+    return ok;
+}
+
+// A prepared call has to use the current native method, including a
+// replacement built-in with a different operation or a custom callback.
+static bool check_case_delegate(SQVM *v)
+{
+    const SQInteger top = sq_gettop(v);
+    const SQChar *source = _SC("return function(s) { local result=s.tolower(); return result }");
+    if(SQ_FAILED(sq_compilebuffer(v, source, scstrlen(source), _SC("live-case"), SQTrue))) return false;
+    sq_pushroottable(v);
+    if(SQ_FAILED(sq_call(v, 1, SQTrue, SQTrue))) return false;
+    auto converted = [v](const SQChar *expected) {
+        sq_pushroottable(v);
+        sq_pushstring(v, _SC("Ex"), -1);
+        if(SQ_FAILED(sq_call(v, 2, SQTrue, SQTrue))) return false;
+        const SQChar *result;
+        SQInteger n;
+        bool ok = expected ? SQ_SUCCEEDED(sq_getstring(v, -1, &result)) && !scstrcmp(result, expected)
+                           : SQ_SUCCEEDED(sq_getinteger(v, -1, &n)) && n == 92;
+        sq_pop(v, 1);
+        return ok;
+    };
+    for(int i = 0; i < 32; ++i) if(!converted(_SC("ex"))) return false;
+    sq_getdefaultdelegate(v, OT_STRING);
+    sq_pushstring(v, _SC("tolower"), -1);
+    sq_pushstring(v, _SC("toupper"), -1);
+    if(SQ_FAILED(sq_rawget(v, -3)) || SQ_FAILED(sq_rawset(v, -3))) return false;
+    sq_pop(v, 1);
+    if(!converted(_SC("EX"))) return false;
+    sq_getdefaultdelegate(v, OT_STRING);
+    sq_pushstring(v, _SC("tolower"), -1);
+    sq_newclosure(v, replacement_length, 0);
+    if(SQ_FAILED(sq_rawset(v, -3))) return false;
+    sq_pop(v, 1);
+    bool ok = converted(NULL);
+    sq_settop(v, top);
+    return ok;
+}
+
+static bool check_live_string_delegate(SQVM *v)
+{
+    const SQChar *source = _SC("return function(s) { local n=s.len(); return n+1 }");
+    if(SQ_FAILED(sq_compilebuffer(v, source, scstrlen(source), _SC("live-len"), SQTrue))) return false;
+    sq_pushroottable(v);
+    if(SQ_FAILED(sq_call(v, 1, SQTrue, SQTrue))) return false;
+    auto length = [v](SQInteger expected) {
+        sq_pushroottable(v);
+        sq_pushstring(v, _SC("a\0b"), 3);
+        if(SQ_FAILED(sq_call(v, 2, SQTrue, SQTrue))) return false;
+        SQInteger n = 0;
+        bool ok = SQ_SUCCEEDED(sq_getinteger(v, -1, &n)) && n == expected;
+        sq_pop(v, 1);
+        return ok;
+    };
+    for(int i = 0; i < 32; ++i) if(!length(4)) return false;
+    // In-place changes do not pass through SQTable's mutation barrier.
+    sq_getdefaultdelegate(v, OT_STRING);
+    sq_pushstring(v, _SC("len"), -1);
+    if(SQ_FAILED(sq_rawget(v, -2)) || SQ_FAILED(sq_setnativeleaf(v, -1, leaf_length, NULL))) return false;
+    sq_pop(v, 2);
+    if(!length(72) || !length(72)) return false;
+    sq_getdefaultdelegate(v, OT_STRING);
+    sq_pushstring(v, _SC("len"), -1);
+    sq_newclosure(v, replacement_length, 0);
+    if(SQ_FAILED(sq_rawset(v, -3))) return false;
+    sq_pop(v, 1);
+    return length(93) && length(93);
+}
+
+static SQInteger count_release(SQUserPointer, SQInteger)
+{
+    ++releases;
+    return 0;
+}
+
+static int direct_reads, framed_reads;
+
+static SQInteger read_integer()
+{
+    ++direct_reads;
+    return 41;
+}
+
+static SQInteger framed_integer(HSQUIRRELVM v)
+{
+    ++framed_reads;
+    SQInteger capture;
+    if(sq_gettop(v) != 2 || SQ_FAILED(sq_getinteger(v, 2, &capture)))
+        return sq_throwerror(v, _SC("expected one capture"));
+    sq_pushinteger(v, capture);
+    return 1;
+}
+
+static bool check_integer_getter(SQVM *v)
+{
+    const SQInteger top = sq_gettop(v);
+    const SQChar *src = _SC("return function(read) { local n = read(); return n+1 }");
+    if(SQ_FAILED(sq_compilebuffer(v, src, scstrlen(src), _SC("getter"), SQTrue))) return false;
+    sq_pushroottable(v);
+    if(SQ_FAILED(sq_call(v, 1, SQTrue, SQTrue))) return false;
+    sq_remove(v, -2);
+    const auto *p = _closure(v->Top())->_function;
+    SQInteger base = -1;
+    for(SQInteger i = 0; i < p->_ninstructions; ++i)
+        if(p->_instructions[i].op == _OP_CALL) base = p->_instructions[i]._arg2;
+    if(base < 2) return false;
+
+    static SQNativeClosure::IntegerGetter getter = read_integer;
+    auto push_getter = [v]() {
+        sq_pushinteger(v, 41);
+        sq_newclosure(v, framed_integer, 1);
+        _nativeclosure(v->Top())->SetIntegerGetter(&getter);
+    };
+    auto check = [=](SQInteger expected, int direct, int framed, int sentinel = 0) {
+        direct_reads = framed_reads = 0;
+        const int before = releases;
+        sq_push(v, top+1);
+        sq_pushroottable(v);
+        sq_push(v, -3);
+        if(sentinel) {
+            // A hook in the capture, result or LeaveFrame cleanup slot
+            // must run exactly once, with the ordinary native frame.
+            const SQInteger index = v->_top - 2 + base + sentinel;
+            if(index >= (SQInteger)v->_stack.size() || sq_type(v->_stack[index]) != OT_NULL) return false;
+            sq_newuserdata(v, 1);
+            sq_setreleasehook(v, -1, count_release);
+            _Swap(v->_stack[index], v->Top());
+            sq_pop(v, 1);
+        }
+        if(SQ_FAILED(sq_call(v, 2, SQTrue, SQTrue))) return false;
+        SQInteger n;
+        bool ok = SQ_SUCCEEDED(sq_getinteger(v, -1, &n)) && n == expected &&
+            direct_reads == direct && framed_reads == framed && releases == before + !!sentinel;
+        sq_pop(v, 2);
+        return ok;
+    };
+
+    push_getter();
+    // With enough live registers the captured value and pushed result
+    // survive LeaveFrame. The following live slot must remain untouched.
+    auto *callee = _nativeclosure(v->Top());
+    SQInteger start = v->_top;
+    sq_pushroottable(v);
+    sq_pushnull(v);
+    sq_pushnull(v);
+    sq_pushinteger(v, 87);
+    SQObjectPtr value;
+    bool suspend = true, tailcall = true;
+    if(!v->CallNative(callee, 1, start, value, -1, suspend, tailcall) || suspend || tailcall ||
+       v->_top != start + 4 || sq_type(value) != OT_INTEGER || _integer(value) != 41 ||
+       sq_type(v->_stack[start+1]) != OT_INTEGER || _integer(v->_stack[start+1]) != 41 ||
+       sq_type(v->_stack[start+2]) != OT_INTEGER || _integer(v->_stack[start+2]) != 41 ||
+       sq_type(v->_stack[start+3]) != OT_INTEGER || _integer(v->_stack[start+3]) != 87)
+        return false;
+    sq_pop(v, 4);
+    if(!check(42,1,0)) return false;
+    for(int slot = 1; slot <= 3; ++slot) if(!check(42,0,1,slot)) return false;
+    sq_setnativedebughook(v, [](HSQUIRRELVM,SQInteger,const SQChar *,SQInteger,const SQChar *) {});
+    bool debug = check(42,0,1);
+    sq_setnativedebughook(v, NULL);
+    if(!debug || !check(42,1,0)) return false;
+    sq_pushroottable(v);
+    if(SQ_FAILED(sq_bindenv(v, -2)) || !check(42,0,1)) return false;
+    sq_pop(v, 1);
+    sq_pushinteger(v, 17);
+    if(SQ_FAILED(sq_setfreevariable(v, -2, 0)) || !check(18,0,1)) return false;
+    push_getter();
+    if(SQ_FAILED(sq_setparamscheck(v, 1, _SC("."))) || !check(42,0,1)) return false;
+    push_getter();
+    if(SQ_FAILED(sq_setnativeleaf(v, -1, leaf_length, NULL)) || !check(72,0,0)) return false;
+    sq_settop(v, top);
+    return true;
+}
+
+static bool check_block_reuse()
+{
+    SQSmallBlocks pool, other;
+    if(SQSmallBlocks::Capacity(1) != 16 || SQSmallBlocks::Capacity(16) != 16 ||
+       SQSmallBlocks::Capacity(17) != 32 || SQSmallBlocks::Capacity(640) != 640 ||
+       SQSmallBlocks::Capacity(641) != 641 || SQSmallBlocks::Capacity(1279) != 1279 ||
+       SQSmallBlocks::Capacity(1280) != 1280 || SQSmallBlocks::Capacity(1281) != 1281 ||
+       SQSmallBlocks::Capacity(~SQUnsignedInteger(0)) != ~SQUnsignedInteger(0))
+        return false;
+    void *first = pool.Take(1);
+    pool.Put(first, 1);
+    void *separate = other.Take(16);
+    void *same = pool.Take(16);
+    bool ok = first == same && same != separate;
+    other.Put(separate, 16);
+    pool.Put(same, 16);
+    // Each larger class is an exact size. Keep the first allocation alive
+    // in the cache while probing the next class and a second shared state.
+    for (SQUnsignedInteger bytes = 768; bytes <= 1280; bytes += 128) {
+        void *block = pool.Take(bytes);
+        pool.Put(block, bytes);
+        void *neighbor = pool.Take(bytes - 1);
+        void *independent = other.Take(bytes);
+        void *again = pool.Take(bytes);
+        ok = ok && again == block && again != neighbor && again != independent;
+        pool.Put(again, bytes);
+        pool.Put(neighbor, bytes - 1);
+        other.Put(independent, bytes);
+    }
+    // Cross both the cache depth and capacity limits. Write the full
+    // requested size after recycling to catch undersized blocks under ASan.
+    for(SQUnsignedInteger size = 1; size <= 1281; ++size) {
+        unsigned char *slots[40];
+        for(unsigned i = 0; i < 40; ++i) {
+            slots[i] = (unsigned char *)pool.Take(size);
+            memset(slots[i], i, size);
+        }
+        for(unsigned i = 0; i < 40; ++i) {
+            ok = ok && slots[i][0] == i && slots[i][size - 1] == i;
+            pool.Put(slots[i], size);
+        }
+    }
+    return ok;
+}
+
+// Reserve from a native callback while several Squirrel frames have open
+// captures. Force enough growth to exercise relocation on ordinary heaps.
+static SQInteger reserve_from_callback(HSQUIRRELVM v)
+{
+    SQInteger slots;
+    if(SQ_FAILED(sq_getinteger(v, 2, &slots)) || !v->_openouters ||
+       SQ_FAILED(sq_reservestack(v, slots))) return sq_throwerror(v, _SC("reserve failed"));
+    bool valid = v->Registers() == v->_stack._vals + v->_stackbase;
+    for(auto *p = v->_openouters; p; p = p->_next) {
+        if(p->_valptr != &v->_stack[p->_idx]) {
+            valid = false;
+            // Keep the scope safe to unwind even if the check fails.
+            p->_valptr = &v->_stack[p->_idx];
+        }
+    }
+    sq_pushbool(v, valid);
+    return 1;
+}
+
+static bool check_stack_growth(SQVM *v)
+{
+    SQInteger top = sq_gettop(v);
+    const SQChar *source = _SC(R"SQ(
+        local reserve = vargv[0]
+        local total = 0
+        function nestedGrowth(depth, reserve, bump) {
+            local n = depth
+            local read = function() { return n }
+            if(depth) {
+                local result = nestedGrowth(depth-1, reserve, bump)
+                if(read()!=depth || result!=depth-1) throw "return into wrong frame"
+            } else {
+                if(!reserve(32768) || !reserve(1)) throw "reserve or reuse"
+                bump(2)
+                try {
+                    if(!reserve(131072)) throw "second relocation"
+                    n = 7
+                    throw 10
+                } catch(e) {
+                    if(e!=10 || read()!=7) throw "unwind after resize"
+                    n = 0
+                    bump(e)
+                }
+            }
+            return read()
+        }
+        local bump = function(by) { total+=by }
+        local result = nestedGrowth(24, reserve, bump)
+        if(result!=24 || total!=12) throw "outer write lost"
+        return result+total
+    )SQ");
+    if(SQ_FAILED(sq_compilebuffer(v, source, scstrlen(source), _SC("stack-growth"), SQTrue))) return false;
+    sq_pushroottable(v);
+    sq_newclosure(v, reserve_from_callback, 0);
+    if(SQ_FAILED(sq_call(v, 2, SQTrue, SQTrue))) return false;
+    SQInteger answer;
+    bool ok = SQ_SUCCEEDED(sq_getinteger(v, -1, &answer)) && answer == 36 &&
+        !v->_openouters && v->Registers() == v->_stack._vals + v->_stackbase;
+    sq_settop(v, top);
+    return ok;
+}
+
+// An embedder can also grow an idle stack between suspend and wakeup.
+static bool check_suspended_growth(SQVM *root)
+{
+    SQVM *v = sq_newthread(root, 64);
+    const SQChar *src = _SC(R"SQ(
+        local n = 5
+        local add = function(delta) { n+=delta }
+        local delta = suspend(n)
+        add(delta)
+        return n
+    )SQ");
+    if(SQ_FAILED(sq_compilebuffer(v, src, scstrlen(src), _SC("suspended-growth"), SQTrue))) return false;
+    sq_pushroottable(v);
+    if(SQ_FAILED(sq_call(v, 1, SQTrue, SQTrue)) || !v->_suspended || !v->_openouters) return false;
+    SQInteger result;
+    if(SQ_FAILED(sq_getinteger(v, -1, &result)) || result != 5) return false;
+    sq_pop(v, 1);
+    if(SQ_FAILED(sq_reservestack(v, 65536))) return false;
+    sq_pushinteger(v, 32);
+    bool ok = SQ_SUCCEEDED(sq_wakeupvm(v, SQTrue, SQTrue, SQTrue, SQFalse)) &&
+        SQ_SUCCEEDED(sq_getinteger(v, -1, &result)) && result == 37 &&
+        !v->_suspended && !v->_openouters && v->Registers() == v->_stack._vals;
+    sq_pop(root, 1);
+    return ok;
+}
+
+static bool check_child_stacks()
+{
+    const int slots = SQSharedState::ChildStackSlots;
+    const int limit = SQSharedState::MaxSpareStacks;
+    SQVM *root = sq_open(64);
+    SQVM *other = sq_open(64);
+    for(int i = 0; i < limit + 3; ++i) {
+        SQVM *child = sq_newthread(root, slots);
+        sq_pushinteger(child, i);
+        // PopGet leaves a reference outside the visible stack.
+        sq_settop(child, slots - 1);
+        sq_newuserdata(child, 8);
+        sq_setreleasehook(child, -1, count_release);
+        child->PopGet();
+        sq_setforeignptr(child, root);
+    }
+    sq_settop(root, 0);
+    bool ok = releases == limit + 3 && _ss(root)->_spare_count == limit &&
+              _ss(other)->_spare_count == 0;
+    SQVM *small = sq_newthread(root, 64);
+    ok = ok && small->_stack.size() == 64 && _ss(root)->_spare_count == limit;
+    for(int i = 0; i < limit; ++i) {
+        SQVM *child = sq_newthread(root, slots);
+        ok = ok && sq_gettop(child) == 0 && !sq_getforeignptr(child) &&
+             child->_stack.size() == slots && _ss(root)->_spare_count == unsigned(limit - i - 1);
+        for(int j = 0; j < slots; ++j)
+            ok = ok && sq_type(child->_stack[j]) == OT_NULL;
+        sq_pushinteger(child, i);
+    }
+    sq_close(other);
+    sq_close(root);
+    return ok && releases == limit + 3;
+}
+
+// A native closure must keep its captured instance alive. Reusing storage
+// after the last reference drops must never revive a weak reference, retain
+// the previous release hook or alias the inline user data of a clone.
+static bool check_native_storage(SQVM *v)
+{
+    const SQInteger top = sq_gettop(v);
+    const int before = releases;
+    const SQInteger sizes[] = {0, 7, 641, 1281};
+    const int rounds = 80;
+    for(SQInteger size : sizes) {
+        if(SQ_FAILED(sq_newclass(v, SQFalse)) ||
+           SQ_FAILED(sq_setclassudsize(v, -1, size))) return false;
+        for(int i = 0; i < rounds; ++i) {
+            SQUserPointer data = nullptr, copy = nullptr;
+            if(SQ_FAILED(sq_createinstance(v, -1)) || sq_getreleasehook(v, -1) ||
+               SQ_FAILED(sq_getinstanceup(v, -1, &data, nullptr, SQTrue)) ||
+               bool(data) != bool(size)) return false;
+            if(size) memset(data, i, size);
+            if(SQ_FAILED(sq_clone(v, -1)) ||
+               SQ_FAILED(sq_getinstanceup(v, -1, &copy, nullptr, SQTrue))) return false;
+            if(size) {
+                if(!copy || data == copy) return false;
+                memset(copy, i+1, size);
+                if(((unsigned char *)data)[size-1] != i) return false;
+            }
+            sq_poptop(v);
+            sq_setreleasehook(v, -1, count_release);
+            sq_weakref(v, -1);
+            sq_push(v, -2);
+            sq_newclosure(v, replacement_length, 1);
+            sq_remove(v, -3); // class, weak instance, closure
+            int initial = releases;
+            if(SQ_FAILED(sq_getweakrefval(v, -2)) || sq_gettype(v, -1) != OT_INSTANCE)
+                return false;
+            sq_pop(v, 2); // release last owner
+            if(releases != initial + 1 || SQ_FAILED(sq_getweakrefval(v, -1)) ||
+               sq_gettype(v, -1) != OT_NULL) return false;
+            sq_pop(v, 2);
+        }
+        sq_poptop(v);
+    }
+    return releases == before + rounds * int(sizeof(sizes) / sizeof(*sizes)) && sq_gettop(v) == top;
+}
+
 int main()
 {
     int failures = 0;
+    if(!check_block_reuse()) {
+        puts("FAIL: small blocks must be isolated, reusable and large enough");
+        ++failures;
+    }
+    if(!check_child_stacks()) {
+        puts("FAIL: child stacks must be cleared, bounded and local to their VM");
+        ++failures;
+    }
     for(int enabled = 0; enabled < 2; ++enabled) {
         SQVM *v = sq_open(64);
+        if(!check_native_storage(v)) {
+            puts("FAIL: captured instances and native closure ownership");
+            ++failures;
+            sq_close(v);
+            continue;
+        }
 #ifdef SQ_ENABLE_JIT
         sqjit_context(v->_sharedstate).enabled = enabled != 0;
         sqjit_context(v->_sharedstate).threshold = 1;
@@ -22,6 +514,27 @@ int main()
 #endif
         const SQChar *source = _SC(R"SQ(
             function check(c, message) { if(!c) throw message }
+            class First { field = 1 }
+            class Last { extra = false; field = 2 }
+            function readField(x) { return x.field }
+            local a = First(), b = Last()
+            for(local i = 0; i < 8; i++) {
+                check(readField(a) == 1 && readField(a) == 1 && readField(b) == 2 &&
+                      readField({field = 3}) == 3, "field hint belongs to the class")
+            }
+            function saveWeak(x) {
+                local referent = {}
+                x.field = referent.weakref()
+                check(readField(x) == referent && readField(x) == referent, "weak field read")
+            }
+            saveWeak(a)
+            check(readField(a) == null, "expired weak field read")
+            function sizeOf(s) { local n = s.len(); return n }
+            check(sizeOf("abc") == 3 && sizeOf([]) == 0 && sizeOf([1,2]) == 2 &&
+                  sizeOf({len=function(){return 7}}) == 7, "polymorphic length call")
+            local wrong = false
+            try { "abc".len(7) } catch (_) { wrong = true }
+            check(wrong, "only fuse zero-argument length calls")
             foreach(value in [0, -7, 9223372036854775807])
                 check(typeof value=="integer", "cached integer type name");
             foreach(value in [0.0, -0.0, 1.25, 1.0/0.0, 0.0/0.0])
@@ -155,6 +668,34 @@ int main()
             else ++failures;
         }
 #endif
+        if(!check_stack_growth(v) || !check_suspended_growth(v)) {
+            puts("FAIL: native stack reservation must preserve open captures and frame registers");
+            ++failures;
+        }
+        if(!check_integer_getter(v)) {
+            puts("FAIL: direct native getter and frame fallbacks");
+            ++failures;
+        }
+        if(!check_native_captures(v)) {
+            puts("FAIL: cloned native captures must keep independent storage and order");
+            ++failures;
+        }
+        if(!check_changed_params(v)) {
+            puts("FAIL: array push must respect a changed parameter mask");
+            ++failures;
+        }
+        if(!check_bound_array_delegate(v)) {
+            puts("FAIL: warmed array length must use the bound receiver");
+            ++failures;
+        }
+        if(!check_case_delegate(v)) {
+            puts("FAIL: case conversion must resolve the current string delegate");
+            ++failures;
+        }
+        if(!check_live_string_delegate(v)) {
+            puts("FAIL: length must resolve the current string delegate");
+            ++failures;
+        }
         sq_close(v);
     }
     return failures ? 1 : 0;

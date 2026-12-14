@@ -624,17 +624,16 @@ bool SQJitLocalGraphPlan::Build(SQFunctionProto *p, const std::vector<SQInteger>
 }
 SQFunctionProto *SQJitLocalGraphPlan::Lowered() const {return sq_type(lowered)==OT_FUNCPROTO?_funcproto(lowered):nullptr;}
 
-extern bool sq_nativeclosure_is_default_len(SQNativeClosure *);
 extern bool sq_nativeclosure_is_table_setdelegate(SQNativeClosure *);
 SQInteger sqjit_graph_lengths_match(SQSharedState *ss,SQInteger flags) {
     if(flags&1){
         const auto *slot=_table(ss->_string_default_delegate)->GetRawSlot(ss->_array_len_key);
         if(!slot)return 0;
         const SQObject &value=sq_type(*slot)==OT_WEAKREF?_weakref(*slot)->_obj:static_cast<const SQObject &>(*slot);
-        if(sq_type(value)!=OT_NATIVECLOSURE || !sq_nativeclosure_is_default_len(_nativeclosure(value)))return 0;
+        if(sq_type(value)!=OT_NATIVECLOSURE || !_nativeclosure(value)->IsLengthFor(OT_STRING))return 0;
     }
     if((flags&2) && (sq_type(ss->_array_len_closure)!=OT_NATIVECLOSURE ||
-        !sq_nativeclosure_is_default_len(_nativeclosure(ss->_array_len_closure))))return 0;
+        !_nativeclosure(ss->_array_len_closure)->IsLengthFor(OT_ARRAY)))return 0;
     if(flags&4){
         SQObjectPtr val;
         if(sq_type(ss->_table_default_delegate)!=OT_TABLE ||

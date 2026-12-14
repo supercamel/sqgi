@@ -8,6 +8,7 @@
 #include "jit/sqjit.h"
 #include "jit/sqjit_backend.h"
 #include "jit/sqjit_context.h"
+#include "jit/sqjit_write_log.h"
 #include <cstdio>
 
 static int failures=0, releases=0;
@@ -180,7 +181,65 @@ if(!caught) throw "vec_oob";
     }
 }
 
+static void test_cursor_ownership() {
+    SQVM *v = sq_open(128);
+    auto &ctx = sqjit_context(v->_sharedstate);
+    ctx.enabled = true;
+    ctx.threshold = 1;
+    bool ok = run(v, R"(
+        class Reader {
+            limit = 10
+            pos = 0
+            function move(n) {
+                if (n < 0 || n > limit - pos) throw "bounds"
+                pos += n
+            }
+        }
+        reader <- Reader()
+        moveFn <- Reader.move
+        reader.move(0)
+    )");
+    CHECK(ok);
+    if(ok) {
+        SQObjectPtr method = named(v, "moveFn");
+        auto cl = _closure(method);
+        auto jit = cl->_function->_jit;
+        auto native = jit ? jit->_entry : nullptr;
+        CHECK(native && native->_native_kind == SQ_JIT_NATIVE_BYTE_CURSOR);
+        if(native) {
+            SQObjectPtr args[5] = {named(v, "reader"), SQObjectPtr(SQInteger(1))}, out;
+            CHECK(!sqjit_try_execute_closure(v, cl, args, 2, out, 4));
+            SQJitExecutionScope active(ctx, v);
+            auto call = (SQJitNativeObjectFn)native->_code.Entry();
+            {
+                SQJitWriteLog parent(16, sq_vm_malloc, &ctx);
+                CHECK(call(args, &out, cl) == SQ_JIT_NATIVE_GUARD_FAILED);
+            }
+            // Two references can still be a final drop when both slots die.
+            int previous = releases;
+            sq_newuserdata(v, 1);
+            sq_setreleasehook(v, -1, release_hook);
+            HSQOBJECT user;
+            sq_getstackobj(v, -1, &user);
+            args[2] = user;
+            v->temp_reg = user;
+            sq_pop(v, 1);
+            CHECK(call(args, &out, cl) == SQ_JIT_NATIVE_GUARD_FAILED);
+            CHECK(releases == previous && sq_type(args[2]) == OT_USERDATA);
+            // The second GETK moves slot 4's old owner to the VM temporary.
+            _Swap(args[2], args[4]);
+            CHECK(call(args, &out, cl) == SQ_JIT_NATIVE_RETURNED);
+            CHECK(releases == previous && sq_type(v->temp_reg) == OT_USERDATA);
+            v->temp_reg.Null();
+            CHECK(releases == previous+1);
+            CHECK(run(v, "if(reader.pos != 1) throw \"cursor replay\""));
+        }
+    }
+    sq_close(v);
+}
+
 int main() {
+    test_cursor_ownership();
     for(bool enabled:{false,true}) {
         SQVM *v=sq_open(1024);
         sq_enabledebuginfo(v,SQTrue);

@@ -6,8 +6,6 @@
 #include "sqfuncproto.h"
 #include "sqtable.h"
 
-void sqjit_try_number_call(SQVM *vm, const SQInstruction &prep);
-
 struct SQJitDispatch {
     // Direct-mapped by bytecode address. A collision or recycled address can
     // only change the first slot probed. No object or node survives a lookup.

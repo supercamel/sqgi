@@ -15,10 +15,12 @@
 #include "sqarray.h"
 #include "sqclass.h"
 #include "sqmembercache.h"
+#include "sqnativebuiltins.h"
 #include "sqmemberslot.h"
 #ifdef SQ_ENABLE_JIT
 #include "jit/sqjit.h"
 #include "jit/sqjit_context.h"
+#include "jit/sqjit_diagnostics.h"
 #include "jit/sqjit_feedback.h"
 #if SQJIT_HAS_X64_NATIVE || SQJIT_HAS_EXTERNAL_NATIVE
 #include "jit/sqjit_dispatch.h"
@@ -36,23 +38,70 @@
 #include <limits>
 
 #define TOP() (_stack._vals[_top-1])
-#define TARGET _stack._vals[_stackbase+arg0]
-#define STK(a) _stack._vals[_stackbase+(a)]
+#define TARGET STK(arg0)
+#define STK(a) Registers()[(a)]
 
-extern bool sq_nativeclosure_is_array_append(SQNativeClosure *nclosure);
-extern bool sq_nativeclosure_is_default_len(SQNativeClosure *nclosure);
-extern bool sq_nativeclosure_is_default_tostring(SQNativeClosure *nclosure);
-extern bool sq_nativeclosure_is_string_slice(SQNativeClosure *nclosure);
-extern bool sq_nativeclosure_is_string_find(SQNativeClosure *nclosure);
-extern bool sq_nativeclosure_is_string_tolower(SQNativeClosure *nclosure);
-extern bool sq_nativeclosure_is_string_toupper(SQNativeClosure *nclosure);
-
-static inline SQMemberCache *sq_vm_member_cache_for(SQFunctionProto *func, SQInteger ip)
+// Fuse a prepared numeric conversion with its immediately following CALL.
+// PREPCALLK has already resolved the live delegate and populated both slots.
+static void sq_vm_try_number_call(SQVM *vm, const SQInstruction &prep)
 {
-    if(!func || ip < 0 || ip >= func->_ninstructions) {
-        return NULL;
-    }
-    return func->MemberCacheAt(ip);
+    auto *frame = vm->ci;
+    const auto *proto = _closure(frame->_closure)->_function;
+    const auto *call = frame->_ip;
+    if(call >= proto->_instructions + proto->_ninstructions ||
+       call->op != _OP_CALL || call->_arg1 != prep._arg0 || call->_arg2 != prep._arg3 ||
+       call->_arg3 != 1 || vm->_debughook || vm->_nnativecalls >= MAX_NATIVE_CALLS) return;
+
+    const SQInteger base = vm->_stackbase + call->_arg2;
+    SQObjectPtr *stack = vm->_stack._vals;
+    const auto &target = stack[vm->_stackbase + prep._arg0];
+    if(base + 1 + MIN_STACK_OVERHEAD > (SQInteger)vm->_stack.size() ||
+       (vm->_openouters && vm->_openouters->_valptr >= stack + base) ||
+       !sq_isnumeric(stack[base]) || sq_type(target) != OT_NATIVECLOSURE) return;
+
+    // A normal call leaves its pushed result in the caller's register if
+    // that register is live. Let CallNative handle observable releases.
+    if(base >= vm->_top || ISREFCOUNTED(sq_type(stack[base + 1])) ||
+       (base + 2 >= vm->_top && sq_type(stack[base + 2]) != OT_NULL)) return;
+
+    const auto callee = _nativeclosure(target);
+    SQObjectPtr value;
+    if(sq_type(stack[base]) == OT_INTEGER &&
+       sq_native_number_matches(callee, sq_native_number_tochar())) {
+        const SQChar ch = (SQChar)_integer(stack[base]);
+        value = SQString::Create(vm->_sharedstate, &ch, 1);
+    } else if(sq_native_number_matches(callee, sq_native_number_tofloat())) {
+        value = tofloat(stack[base]);
+    } else return;
+
+    ++frame->_ip;
+    if(base + 1 < vm->_top) stack[base + 1] = value;
+    else stack[base + 1].Null();
+    if(call->_arg0 != 0xFF) stack[vm->_stackbase + call->_arg0] = value;
+}
+
+// PREPCALLK has already written the live method and receiver. Consume only
+// a matching adjacent zero-argument CALL, preserving both scratch slots
+// and the normal instruction pointer when the method was replaced.
+static inline void sq_vm_try_length(SQVM *vm, const SQInstruction &prep)
+{
+    const SQInstruction *call = vm->ci->_ip;
+    auto *p = _closure(vm->ci->_closure)->_function;
+    if(call >= p->_instructions + p->_ninstructions || call->op != _OP_CALL ||
+       call->_arg1 != prep._arg0 || call->_arg2 != prep._arg3 ||
+       call->_arg3 != 1 || vm->_debughook) return;
+
+    auto *stack = vm->Registers();
+    const SQObjectPtr &method = stack[prep._arg0], &self = stack[prep._arg3];
+    if(sq_type(method) != OT_NATIVECLOSURE ||
+       !_nativeclosure(method)->IsLengthFor(sq_type(self))) return;
+
+    SQInteger length;
+    if(sq_type(self) == OT_STRING) length = _string(self)->_len;
+    else if(sq_type(self) == OT_ARRAY) length = _array(self)->Size();
+    else return;
+    ++vm->ci->_ip;
+    if(call->_arg0 != 0xFF) stack[call->_arg0] = length;
 }
 
 static inline bool sq_vm_integer_bitwise(SQUnsignedInteger op, SQInteger left, SQInteger right, SQObjectPtr &out)
@@ -154,7 +203,7 @@ bool SQVM::ARITH_OP(SQUnsignedInteger op,SQObjectPtr &trg,const SQObjectPtr &o1,
     return true;
 }
 
-SQVM::SQVM(SQSharedState *ss)
+SQVM::SQVM(SQSharedState *ss) : _callstackdata(SQRuntimeStorage(ss))
 {
     _sharedstate=ss;
     _suspended = SQFalse;
@@ -187,14 +236,33 @@ void SQVM::Finalize()
     _debughook_closure.Null();
     temp_reg.Null();
     _callstackdata.resize(0);
-    SQInteger size=_stack.size();
-    for(SQInteger i=0;i<size;i++)
-        _stack[i].Null();
+    // PopGet and tail calls can leave values above _top. Check every
+    // slot, skipping runs of nulls in the unused part of a child stack.
+    const SQUnsignedInteger count = _stack.size();
+    SQUnsignedInteger i = 0;
+    while(i + 8 <= count) {
+        const SQObjectPtr *slot = _stack._vals + i;
+        // Every non-null type has a distinct bit outside OT_NULL.
+        if((sq_type(slot[0]) | sq_type(slot[1]) | sq_type(slot[2]) | sq_type(slot[3]) |
+            sq_type(slot[4]) | sq_type(slot[5]) | sq_type(slot[6]) | sq_type(slot[7])) == OT_NULL) {
+            i += 8;
+        } else {
+            for(unsigned j = 0; j < 8; ++j, ++i)
+                if(sq_type(_stack[i]) != OT_NULL) _stack[i].Null();
+        }
+    }
+    for(; i < count; ++i)
+        if(sq_type(_stack[i]) != OT_NULL) _stack[i].Null();
 }
 
 SQVM::~SQVM()
 {
     Finalize();
+    SQSharedState *ss = _ss(this);
+    if(_stack.size() == SQSharedState::ChildStackSlots &&
+       _stack.capacity() == SQSharedState::ChildStackSlots &&
+       ss->_spare_count < SQSharedState::MaxSpareStacks)
+        _stack.swap(ss->_spare_stacks[ss->_spare_count++]);
     REMOVE_FROM_CHAIN(&_ss(this)->_gc_chain,this);
 }
 
@@ -541,12 +609,16 @@ bool SQVM::TypeOf(const SQObjectPtr &obj1,SQObjectPtr &dest)
 
 bool SQVM::Init(SQVM *friendvm, SQInteger stacksize)
 {
-    _stack.resize(stacksize);
+    SQSharedState *ss = _ss(this);
+    if(friendvm && stacksize == SQSharedState::ChildStackSlots && ss->_spare_count)
+        _stack.swap(ss->_spare_stacks[--ss->_spare_count]);
+    else
+        _stack.resize(stacksize);
     _alloccallsstacksize = 4;
     _callstackdata.resize(_alloccallsstacksize);
     _callsstacksize = 0;
     _callsstack = &_callstackdata[0];
-    _stackbase = 0;
+    SetStackBase(0);
     _top = 0;
     if(!friendvm) {
         _roottable = SQTable::Create(_ss(this), 0);
@@ -659,7 +731,7 @@ bool SQVM::Return(SQInteger _arg0, SQInteger _arg1, SQObjectPtr &retval)
     }
     if (dest) {
         if(_arg0 != 0xFF) {
-            *dest = _stack._vals[_stackbase+_arg1];
+            *dest = STK(_arg1);
         }
         else {
             dest->Null();
@@ -683,6 +755,22 @@ bool SQVM::PLOCAL_INC(SQInteger op,SQObjectPtr &target, SQObjectPtr &a, SQObject
 
 bool SQVM::DerefInc(SQInteger op,SQObjectPtr &target, SQObjectPtr &self, SQObjectPtr &key, SQObjectPtr &incr, bool postfix,SQInteger selfidx)
 {
+    // A plain integer field needs just one lookup. Do not carry a raw
+    // address across a metamethod, a release hook or an epoch change.
+    if((sq_type(self) == OT_INSTANCE || (sq_type(self) == OT_TABLE && !_table(self)->_jit_epoch_guard)) &&
+       sq_type(key) == OT_STRING && sq_type(incr) == OT_INTEGER &&
+       (&target == &key || !ISREFCOUNTED(sq_type(target))) &&
+       (op == '+' || op == '-' || op == '*')) {
+        SQObjectPtr *field = sq_member_raw_slot(self, key);
+        if(field && sq_type(*field) == OT_INTEGER) {
+            const SQInteger old = _integer(*field);
+            const SQUnsignedInteger x = (SQUnsignedInteger)old, y = (SQUnsignedInteger)_integer(incr);
+            const SQInteger result = (SQInteger)(op == '+' ? x + y : op == '-' ? x - y : x * y);
+            _integer(*field) = result;
+            target = postfix ? old : result;
+            return true;
+        }
+    }
     SQObjectPtr tmp, tself = self, tkey = key;
     if (!Get(tself, tkey, tmp, 0, selfidx)) { return false; }
     _RET_ON_FAIL(ARITH_OP( op , target, tmp, incr))
@@ -874,17 +962,9 @@ bool SQVM::IsEqual(const SQObjectPtr &o1,const SQObjectPtr &o2,bool &res)
 
 bool SQVM::IsFalse(SQObjectPtr &o)
 {
-    if(((sq_type(o) & SQOBJECT_CANBEFALSE)
-        && ( ((sq_type(o) == OT_FLOAT) && (_float(o) == SQFloat(0.0))) ))
-#if !defined(SQUSEDOUBLE) || (defined(SQUSEDOUBLE) && defined(_SQ64))
-        || (_integer(o) == 0) )  //OT_NULL|OT_INTEGER|OT_BOOL
-#else
-        || (((sq_type(o) != OT_FLOAT) && (_integer(o) == 0))) )  //OT_NULL|OT_INTEGER|OT_BOOL
-#endif
-    {
-        return true;
-    }
-    return false;
+    // A float needs a numeric comparison for signed zero and for builds
+    // where SQFloat is wider than SQInteger. Other tags use the raw word.
+    return sq_type(o) == OT_FLOAT ? _float(o) == SQFloat(0) : _integer(o) == 0;
 }
 extern SQInstructionDesc g_InstrDesc[];
 #ifdef SQ_ENABLE_JIT
@@ -897,11 +977,20 @@ static inline SQJitExecResult sq_vm_enter_jit(SQVM *vm, SQObjectPtr &out)
 #if SQJIT_HAS_X64_NATIVE || SQJIT_HAS_EXTERNAL_NATIVE
     SQJitContext &ctx = *vm->_sharedstate->_jit_context;
     SQJitProto *jit = proto->_jit;
-    if(jit && jit->_eligibility == SQ_JIT_NEVER && !jit->_watches_callback &&
-       !ctx.collect_stats && !vm->_debughook) {
-        // Backoff counts all frame entries, even ones without native code.
-        ++ctx.proto_tick;
-        return SQ_JIT_EXEC_NOT_EXECUTED;
+    if(jit && !jit->_watches_callback && !ctx.collect_stats && !vm->_debughook) {
+        if(jit->_eligibility == SQ_JIT_NEVER) {
+            // Backoff counts all frame entries, even ones without native code.
+            ++ctx.proto_tick;
+            return SQ_JIT_EXEC_NOT_EXECUTED;
+        }
+        // A compiled entry with no pending feedback needs no more heating.
+        // Count its frame as usual, including the exact retry boundary.
+        if(jit->_entry && !jit->_feedback && ctx.enabled &&
+           jit->_guard_backoff_until > 0 && ctx.proto_tick < jit->_guard_backoff_until - 1) {
+            ++jit->_hot_count;
+            ++ctx.proto_tick;
+            return SQ_JIT_EXEC_NOT_EXECUTED;
+        }
     }
 #endif
     sqjit_on_function_enter(vm, proto);
@@ -1047,7 +1136,7 @@ exception_restore:
                     && (!_closure(t)->_function->_bgenerator)){
                     SQObjectPtr clo = t;
                     SQInteger last_top = _top;
-                    if(_openouters) CloseOuters(&(_stack._vals[_stackbase]));
+                    if(_openouters) CloseOuters(Registers());
                     for (SQInteger i = 0; i < arg3; i++) STK(i) = STK(arg2 + i);
                     _GUARD(StartCall(_closure(clo), ci->_target, arg3, _stackbase, true));
                     if (last_top >= _top) {
@@ -1084,11 +1173,7 @@ exception_restore:
                             SQClosure *jitclosure = _closure(clo);
                             SQFunctionProto *jitproto = jitclosure->_function;
                             if(jit_enabled && jitproto && jitproto->_jit && jitproto->_jit->_entry) {
-                                SQObjectPtr jitres;
-                                if(sqjit_try_execute_vm_call(this, jitclosure, _stackbase + arg2, arg3, jitres)) {
-                                    if(sarg0 != -1) {
-                                        _Swap(TARGET, jitres);
-                                    }
+                                if(sqjit_try_execute_vm_call(this, jitclosure, _i_)) {
                                     SQ_VM_NEXT(_OP_CALL);
                                 }
                             }
@@ -1112,8 +1197,9 @@ exception_restore:
 #endif
                         SQ_VM_NEXT(_OP_CALL);
                     case OT_NATIVECLOSURE: {
-                        if(arg3 == 1 &&
-                            sq_nativeclosure_is_default_len(_nativeclosure(clo))) {
+                        const auto *native = _nativeclosure(clo);
+                        const SQBuiltin builtin = native->_builtin;
+                        if(arg3 == 1 && native->IsLengthFor(sq_type(STK(arg2)))) {
                             SQObjectPtr &self = STK(arg2);
                             switch(sq_type(self)) {
                             case OT_ARRAY:
@@ -1135,7 +1221,7 @@ exception_restore:
                                 break;
                             }
                         }
-                        if(arg3 == 2 && sq_nativeclosure_is_array_append(_nativeclosure(clo))) {
+                        if(arg3 == 2 && builtin == SQBuiltin::Append) {
                             SQObjectPtr &self = STK(arg2);
                             if(sq_type(self) == OT_ARRAY) {
                                 _array(self)->Append(STK(arg2 + 1));
@@ -1145,7 +1231,7 @@ exception_restore:
                                 SQ_VM_NEXT(_OP_CALL);
                             }
                         }
-                        if((arg3 == 2 || arg3 == 3) && sq_nativeclosure_is_string_find(_nativeclosure(clo))) {
+                        if((arg3 == 2 || arg3 == 3) && builtin == SQBuiltin::Find) {
                             SQObjectPtr &self = STK(arg2);
                             SQObjectPtr &sub = STK(arg2 + 1);
                             if(sq_type(self) == OT_STRING && sq_type(sub) == OT_STRING &&
@@ -1173,7 +1259,7 @@ exception_restore:
                                 SQ_VM_NEXT(_OP_CALL);
                             }
                         }
-                        if((arg3 == 2 || arg3 == 3) && sq_nativeclosure_is_string_slice(_nativeclosure(clo))) {
+                        if((arg3 == 2 || arg3 == 3) && builtin == SQBuiltin::Slice) {
                             SQObjectPtr &self = STK(arg2);
                             if(sq_type(self) == OT_STRING && sq_type(STK(arg2 + 1)) == OT_INTEGER &&
                                 (arg3 == 2 || sq_type(STK(arg2 + 2)) == OT_INTEGER)) {
@@ -1183,67 +1269,20 @@ exception_restore:
                                 if(sidx < 0) sidx += slen;
                                 if(eidx < 0) eidx += slen;
                                 if(sidx >= 0 && eidx >= sidx && eidx <= slen) {
-                                    if(sarg0 != -1) {
-                                        SQInteger rlen = eidx - sidx;
-                                        if(rlen == 0) {
-                                            TARGET = _ss(this)->GetEmptyString();
-                                        } else if(rlen == slen) {
-                                            TARGET = self;
-                                        } else if(rlen == 1 && (unsigned char)_stringval(self)[sidx] < 128) {
-                                            unsigned char ch = (unsigned char)_stringval(self)[sidx];
-                                            TARGET = _ss(this)->GetAsciiCharString(ch);
-                                        } else {
-                                            SQString *res = SQString::CreateUninterned(_ss(this), rlen, rlen);
-                                            memcpy(res->_val, _stringval(self) + sidx, sq_rsl(rlen));
-                                            TARGET = res;
-                                        }
-                                    }
+                                    if(sarg0 != -1) TARGET = _string(self)->Slice(sidx, eidx-sidx);
                                     SQ_VM_NEXT(_OP_CALL);
                                 }
                             }
                         }
-                        if(arg3 == 1 && sq_type(STK(arg2)) == OT_STRING) {
-                            SQNativeClosure *nc = _nativeclosure(clo);
-                            if(sq_nativeclosure_is_string_tolower(nc)) {
-                                if(sarg0 != -1) {
-                                    SQObjectPtr &self = STK(arg2);
-                                    SQInteger slen = _string(self)->_len;
-                                    if(slen == 0) {
-                                        TARGET = self;
-                                    } else {
-                                        const SQChar *src = _stringval(self);
-                                        SQString *res = SQString::CreateUninterned(_ss(this), slen, slen);
-                                        SQChar *dst = res->_val;
-                                        for(SQInteger i = 0; i < slen; ++i) {
-                                            SQChar c = src[i];
-                                            dst[i] = (c >= _SC('A') && c <= _SC('Z')) ? (SQChar)(c + (_SC('a') - _SC('A'))) : c;
-                                        }
-                                        TARGET = res;
-                                    }
-                                }
-                                SQ_VM_NEXT(_OP_CALL);
+                        if(arg3 == 1 && (builtin == SQBuiltin::Lower || builtin == SQBuiltin::Upper) &&
+                           sq_type(STK(arg2)) == OT_STRING) {
+                            if(sarg0 != -1) {
+                                auto input = _string(STK(arg2));
+                                TARGET = input->ChangeCase(0, input->_len, builtin == SQBuiltin::Upper);
                             }
-                            if(sq_nativeclosure_is_string_toupper(nc)) {
-                                if(sarg0 != -1) {
-                                    SQObjectPtr &self = STK(arg2);
-                                    SQInteger slen = _string(self)->_len;
-                                    if(slen == 0) {
-                                        TARGET = self;
-                                    } else {
-                                        const SQChar *src = _stringval(self);
-                                        SQString *res = SQString::CreateUninterned(_ss(this), slen, slen);
-                                        SQChar *dst = res->_val;
-                                        for(SQInteger i = 0; i < slen; ++i) {
-                                            SQChar c = src[i];
-                                            dst[i] = (c >= _SC('a') && c <= _SC('z')) ? (SQChar)(c - (_SC('a') - _SC('A'))) : c;
-                                        }
-                                        TARGET = res;
-                                    }
-                                }
-                                SQ_VM_NEXT(_OP_CALL);
-                            }
+                            SQ_VM_NEXT(_OP_CALL);
                         }
-                        if(arg3 == 1 && sq_nativeclosure_is_default_tostring(_nativeclosure(clo))) {
+                        if(arg3 == 1 && builtin == SQBuiltin::ToString) {
                             SQObjectPtr &self = STK(arg2);
                             if(sq_type(self) == OT_INTEGER) {
                                 if(sarg0 != -1) {
@@ -1340,12 +1379,33 @@ exception_restore:
             SQ_VM_CASE(_OP_PREPCALLK) {
                     SQObjectPtr &key = _i_.op == _OP_PREPCALLK?(ci->_literals)[arg1]:STK(arg1);
                     SQObjectPtr &o = STK(arg2);
+                    if(_i_.op == _OP_PREPCALLK && sq_type(o) == OT_STRING && sq_type(key) == OT_STRING) {
+                        // A string can only resolve a named method through its
+                        // default delegate. Probe the live slot, including weak
+                        // references. Missing names still use normal lookup.
+                        SQObjectPtr *slot = _table(_ss(this)->_string_default_delegate)->GetRawSlot(key);
+                        if(slot) {
+                            temp_reg = _realval(*slot);
+                            STK(arg3) = o;
+                            _Swap(TARGET, temp_reg);
+                            if(_string(key) == _string(_ss(this)->_array_len_key)
+#ifdef SQ_ENABLE_JIT
+                               && !SQ_JIT_FB_CUR()
+#endif
+                            ) sq_vm_try_length(this, _i_);
+                            SQ_VM_NEXT(_OP_PREPCALLK);
+                        }
+                    }
                     if(_i_.op == _OP_PREPCALLK && sq_type(o) == OT_ARRAY && sq_type(key) == OT_STRING) {
                         SQString *keystr = _string(key);
                         SQSharedState *ss = _ss(this);
                         if(keystr == _string(ss->_array_len_key)) {
                             STK(arg3) = o;
                             TARGET = ss->_array_len_closure;
+#ifdef SQ_ENABLE_JIT
+                            if(!SQ_JIT_FB_CUR())
+#endif
+                                sq_vm_try_length(this, _i_);
                             SQ_VM_NEXT(_OP_PREPCALLK);
                         }
                         if(keystr == _string(ss->_array_push_key)) {
@@ -1366,22 +1426,22 @@ exception_restore:
                         SQ_VM_NEXT(_OP_PREPCALLK);
                     }
 #endif
+                    SQFunctionProto *func = _closure(ci->_closure)->_function;
                     SQMemberCache *member_cache = _i_.op == _OP_PREPCALLK ?
-                        sq_vm_member_cache_for(_closure(ci->_closure)->_function,
-                        (SQInteger)((ci->_ip - 1) -
-                        _closure(ci->_closure)->_function->_instructions)) : NULL;
+                        func->MemberCacheAt(ci->_ip - 1 - func->_instructions) : NULL;
                     if(member_cache &&
                         (sq_member_cache_hit(member_cache, o, key, temp_reg, _ss(this)) ||
                         sq_member_cache_fill(member_cache, o, key, temp_reg, _ss(this)))) {
                         STK(arg3) = o;
                         _Swap(TARGET,temp_reg);
 #if defined(SQ_ENABLE_JIT) && (SQJIT_HAS_X64_NATIVE || SQJIT_HAS_EXTERNAL_NATIVE)
-                        if(sites) {
-                            sites->Learn(ci->_ip, member_cache);
-                            if(member_cache->_kind == SQ_MEMBER_CACHE_NUMBER_DELEGATE_SLOT)
-                                sqjit_try_number_call(this, _i_);
-                        }
+                        if(sites) sites->Learn(ci->_ip, member_cache);
 #endif
+                        if(member_cache->_kind == SQ_MEMBER_CACHE_NUMBER_DELEGATE_SLOT
+#ifdef SQ_ENABLE_JIT
+                           && !SQ_JIT_FB_CUR()
+#endif
+                        ) sq_vm_try_number_call(this, _i_);
                         SQ_VM_NEXT(_OP_PREPCALLK);
                     }
                     if (!Get(o, key, temp_reg,0,arg2)) {
@@ -1433,9 +1493,18 @@ exception_restore:
                     }
                 }
                 SQFunctionProto *func = _closure(ci->_closure)->_function;
-                SQMemberCache *member_cache = sq_vm_member_cache_for(func,
-                    (SQInteger)((ci->_ip - 1) - func->_instructions));
-                if(!(member_cache &&
+                SQMemberCache *member_cache = func->MemberCacheAt(ci->_ip - 1 - func->_instructions);
+                // The common field read does not need to probe all delegate
+                // and method kinds. Read the current instance after checking
+                // its exact class and the cached index.
+                if(sq_type(recv) == OT_INSTANCE && member_cache &&
+                   member_cache->_kind == SQ_MEMBER_CACHE_INSTANCE_FIELD &&
+                   sq_type(member_cache->_owner) == OT_CLASS &&
+                   _instance(recv)->_class == _class(member_cache->_owner) &&
+                   (SQUnsignedInteger)member_cache->_index < _instance(recv)->_class->_defaultvalues.size()) {
+                    temp_reg = _realval(_instance(recv)->_values[member_cache->_index]);
+                }
+                else if(!(member_cache &&
                     (sq_member_cache_hit(member_cache, recv,
                     key, temp_reg, _ss(this)) ||
                     sq_member_cache_fill(member_cache, recv,
@@ -1465,12 +1534,14 @@ exception_restore:
                     SQInteger index = _integer(STK(arg2));
                     if((SQUnsignedInteger)index < (SQUnsignedInteger)array->Size()) slot = &array->_values[index];
                 }
-                else slot = sq_member_raw_slot(STK(arg1), STK(arg2));
+                // Guarded tables must run SQTable::Set to refresh cached
+                // default methods as well as invalidate native code.
+                else if(sq_type(STK(arg1)) != OT_TABLE || !_table(STK(arg1))->_jit_epoch_guard)
+                    slot = sq_member_raw_slot(STK(arg1), STK(arg2));
                 // Existing fields have ordinary assignment semantics. Missing
                 // fields and other receivers still use delegation/metamethods.
                 if(slot) {
                     *slot = STK(arg3);
-                    if(sq_type(STK(arg1)) == OT_TABLE && _table(STK(arg1))->_jit_epoch_guard) _ss(this)->_jit_class_epoch++;
                 }
                 else if(!Set(STK(arg1), STK(arg2), STK(arg3),arg1)) { SQ_THROW(); }
 #ifdef SQ_ENABLE_JIT
@@ -1479,7 +1550,6 @@ exception_restore:
                 if(arg0 != 0xFF) TARGET = STK(arg3);
                 SQ_VM_NEXT(_OP_SET);
             }
-#ifdef SQ_VM_THREADED
             SQ_VM_CASE(_OP_GET) {
                 if(sq_type(STK(arg2)) == OT_INTEGER) {
                     SQInteger index = _integer(STK(arg2));
@@ -1504,10 +1574,23 @@ exception_restore:
                             SQInteger ch = (SQInteger)((SQUnsignedInteger)(unsigned char)str->_val[index]);
                             if(!ISREFCOUNTED(sq_type(TARGET)) && !ISREFCOUNTED(sq_type(temp_reg))) {
                                 TARGET = ch;
-                                SQ_VM_NEXT(_OP_GET);
+                            } else {
+                                temp_reg = ch;
+                                _Swap(TARGET, temp_reg);
                             }
-                            temp_reg = ch;
-                            _Swap(TARGET, temp_reg);
+                            if(arg3 && !_debughook && !ISREFCOUNTED(sq_type(temp_reg))
+#ifdef SQ_ENABLE_JIT
+                               && !SQ_JIT_FB_CUR()
+#endif
+                            ) {
+                                if(int n = SQByteLoad(arg3).Try(&_i_, Registers(), index)) {
+                                    ci->_ip += 6*(n-1);
+#ifdef SQ_ENABLE_JIT
+                                    if(jit_enabled && _sharedstate->_jit_context->collect_stats)
+                                        _sharedstate->_jit_context->Diagnostics().total.byte_load_bytes += n;
+#endif
+                                }
+                            }
                             SQ_VM_NEXT(_OP_GET);
                         }
                     }
@@ -1524,46 +1607,6 @@ exception_restore:
                 _Swap(TARGET,temp_reg);
                 SQ_VM_NEXT(_OP_GET);
             }
-#else
-            SQ_VM_CASE(_OP_GET)
-                if(sq_type(STK(arg2)) == OT_INTEGER) {
-                    SQInteger index = _integer(STK(arg2));
-                    if(sq_type(STK(arg1)) == OT_ARRAY) {
-                        SQArray *arr = _array(STK(arg1));
-                        if((SQUnsignedInteger)index < (SQUnsignedInteger)arr->Size()) {
-                            const SQObjectPtr &val = arr->_values[index];
-#ifdef SQ_ENABLE_JIT
-                            if(SQJitFeedback *fb = SQ_JIT_FB_CUR()) sqjit_feedback_record_member_get(fb, SQ_JIT_FB_IP(), STK(arg1), STK(arg2), _realval(val));
-#endif
-                            if(!ISREFCOUNTED(sq_type(val)) && !ISREFCOUNTED(sq_type(TARGET)) && !ISREFCOUNTED(sq_type(temp_reg))) {
-                                TARGET = val;
-                                SQ_VM_NEXT(_OP_GET);
-                            }
-                            temp_reg = _realval(val);
-                            _Swap(TARGET, temp_reg);
-                            SQ_VM_NEXT(_OP_GET);
-                        }
-                    } else if(sq_type(STK(arg1)) == OT_STRING) {
-                        SQString *str = _string(STK(arg1));
-                        if((SQUnsignedInteger)index < (SQUnsignedInteger)str->_len) {
-                            SQInteger ch = (SQInteger)((SQUnsignedInteger)(unsigned char)str->_val[index]);
-                            if(!ISREFCOUNTED(sq_type(TARGET)) && !ISREFCOUNTED(sq_type(temp_reg))) {
-                                TARGET = ch;
-                                SQ_VM_NEXT(_OP_GET);
-                            }
-                            temp_reg = ch;
-                            _Swap(TARGET, temp_reg);
-                            SQ_VM_NEXT(_OP_GET);
-                        }
-                    }
-                }
-                if(!Get(STK(arg1), STK(arg2), temp_reg, 0,arg1)) { SQ_THROW(); }
-#ifdef SQ_ENABLE_JIT
-                if(SQJitFeedback *fb = SQ_JIT_FB_CUR()) sqjit_feedback_record_member_get(fb, SQ_JIT_FB_IP(), STK(arg1), STK(arg2), temp_reg);
-#endif
-                _Swap(TARGET,temp_reg);//TARGET = temp_reg;
-                SQ_VM_NEXT(_OP_GET);
-#endif
             SQ_VM_CASE(_OP_EQ){
                 const SQObjectPtr &o1 = STK(arg2), &o2 = COND_LITERAL;
 #ifdef SQ_ENABLE_JIT
@@ -1711,8 +1754,7 @@ exception_restore:
 #endif
                 {
                     SQObjectPtr &o = STK(arg0);
-                    SQObjectType t = sq_type(o);
-                    bool is_false = (t == OT_INTEGER || t == OT_BOOL) ? (_integer(o) == 0) : IsFalse(o);
+                    bool is_false = IsFalse(o);
                     if(is_false) ci->_ip += (sarg1);
                 }
                 SQ_VM_NEXT(_OP_JZ);
@@ -1849,8 +1891,7 @@ exception_restore:
                 SQ_VM_NEXT(_OP_INSTANCEOF);
             SQ_VM_CASE(_OP_AND) {
                 SQObjectPtr &o = STK(arg2);
-                SQObjectType t = sq_type(o);
-                bool is_false = (t == OT_INTEGER || t == OT_BOOL) ? (_integer(o) == 0) : IsFalse(o);
+                bool is_false = IsFalse(o);
                 if(is_false) {
                     TARGET = o;
                     ci->_ip += (sarg1);
@@ -1858,8 +1899,7 @@ exception_restore:
             } SQ_VM_NEXT(_OP_AND);
             SQ_VM_CASE(_OP_OR) {
                 SQObjectPtr &o = STK(arg2);
-                SQObjectType t = sq_type(o);
-                bool is_false = (t == OT_INTEGER || t == OT_BOOL) ? (_integer(o) == 0) : IsFalse(o);
+                bool is_false = IsFalse(o);
                 if(!is_false) {
                     TARGET = o;
                     ci->_ip += (sarg1);
@@ -1868,8 +1908,7 @@ exception_restore:
             SQ_VM_CASE(_OP_NEG) _GUARD(NEG_OP(TARGET,STK(arg1))); SQ_VM_NEXT(_OP_NEG);
             SQ_VM_CASE(_OP_NOT) {
                 SQObjectPtr &o = STK(arg1);
-                SQObjectType t = sq_type(o);
-                TARGET = (t == OT_INTEGER || t == OT_BOOL) ? (_integer(o) == 0) : IsFalse(o);
+                TARGET = IsFalse(o);
             } SQ_VM_NEXT(_OP_NOT);
             SQ_VM_CASE(_OP_BWNOT)
                 if(sq_type(STK(arg1)) == OT_INTEGER) {
@@ -1888,7 +1927,7 @@ exception_restore:
             SQ_VM_CASE(_OP_YIELD){
                 if(ci->_generator) {
                     if(sarg1 != MAX_FUNC_STACKSIZE) temp_reg = STK(arg1);
-					if (_openouters) CloseOuters(&_stack._vals[_stackbase]);
+					if (_openouters) CloseOuters(Registers());
                     _GUARD(ci->_generator->Yield(this,arg2));
 					traps -= ci->_etraps;
                     if(sarg1 != MAX_FUNC_STACKSIZE) _Swap(STK(arg1),temp_reg);//STK(arg1) = temp_reg;
@@ -1908,6 +1947,27 @@ exception_restore:
                 traps += ci->_etraps;
                 SQ_VM_NEXT(_OP_RESUME);
             SQ_VM_CASE(_OP_FOREACH){ int tojump;
+                if(arg0 == 1 && arg2 == 2 && sq_type(STK(1)) == OT_STRING &&
+                   (sq_type(STK(4)) == OT_NULL ||
+                    (sq_type(STK(4)) == OT_INTEGER && _integer(STK(4)) == 1)) &&
+                   !_debughook &&
+                   SQByteScan::TryLoop(this, _closure(ci->_closure), tojump)) {
+                    ci->_ip += tojump;
+                    SQ_VM_NEXT(_OP_FOREACH);
+                }
+                if(sarg1 >= 19 && sq_type(STK(arg0)) == OT_STRING &&
+                   sq_type(STK(arg2+2)) == OT_NULL && !_debughook &&
+#ifdef SQ_ENABLE_JIT
+                   !SQ_JIT_FB_CUR() &&
+#endif
+                   SQByteScan::TryIntegerFold(this, _closure(ci->_closure))) {
+#ifdef SQ_ENABLE_JIT
+                    if(jit_enabled && _sharedstate->_jit_context->collect_stats)
+                        _sharedstate->_jit_context->Diagnostics().total.integer_fold_bytes += _string(STK(arg0))->_len;
+#endif
+                    ci->_ip += sarg1;
+                    SQ_VM_NEXT(_OP_FOREACH);
+                }
                 _GUARD(FOREACH_OP(STK(arg0),STK(arg2),STK(arg2+1),STK(arg2+2),arg2,sarg1,tojump));
                 ci->_ip += tojump; }
                 SQ_VM_NEXT(_OP_FOREACH);
@@ -1982,8 +2042,8 @@ exception_trap:
                 if(_openouters) CloseOuters(&_stack._vals[et._stackbase + et._extarget]);
                 ci->_ip = et._ip;
                 _top = et._stacksize;
-                _stackbase = et._stackbase;
-                _stack._vals[_stackbase + et._extarget] = currerror;
+                SetStackBase(et._stackbase);
+                STK(et._extarget) = currerror;
                 _etraps.pop_back(); traps--; ci->_etraps--;
                 while(last_top >= _top) _stack._vals[last_top--].Null();
                 goto exception_restore;
@@ -2075,6 +2135,30 @@ bool SQVM::CallNative(SQNativeClosure *nclosure, SQInteger nargs, SQInteger newb
         }
     }
 
+    if(nclosure->_builtin == SQBuiltin::IntegerGetter && nargs == 1 && !_debughook &&
+       newbase < _top && newtop + MIN_STACK_OVERHEAD <= (SQInteger)_stack.size() &&
+       (!_openouters || _openouters->_valptr < _stack._vals + newbase)) {
+        // Mirror the capture and result left in live caller registers.
+        // Let the full frame perform any potentially observable releases.
+        SQObjectPtr *stack = _stack._vals;
+        const SQObjectPtr &capture = nclosure->OuterValues()[0];
+        SQObjectPtr &slot = stack[newtop - 1];
+        const bool same = ISREFCOUNTED(sq_type(slot)) && sq_type(slot) == sq_type(capture) &&
+                          _refcounted(slot) == _refcounted(capture);
+        if((!ISREFCOUNTED(sq_type(slot)) || same) &&
+           !ISREFCOUNTED(sq_type(stack[newtop])) &&
+           (newtop + 1 < _top || sq_type(stack[newtop + 1]) == OT_NULL)) {
+            if(newtop - 1 >= _top) slot.Null();
+            else if(!same) slot = capture;
+            SQInteger value = nclosure->ReadInteger();
+            if(newtop < _top) stack[newtop] = value;
+            else stack[newtop].Null();
+            suspend = tailcall = false;
+            retval = value;
+            return true;
+        }
+    }
+
     // These registered callbacks cannot touch the VM or return objects. The
     // caller's stack roots the arguments and closure throughout execution.
     // Retain ordinary frames for debugger visibility and bound environments.
@@ -2104,7 +2188,7 @@ bool SQVM::CallNative(SQNativeClosure *nclosure, SQInteger nargs, SQInteger newb
 
     SQInteger outers = nclosure->_noutervalues;
     for (SQInteger i = 0; i < outers; i++) {
-        _stack._vals[newbase+nargs+i] = nclosure->_outervalues[i];
+        _stack._vals[newbase+nargs+i] = nclosure->OuterValues()[i];
     }
     if(nclosure->_env) {
         _stack._vals[newbase] = nclosure->_env->_obj;
@@ -2640,15 +2724,14 @@ bool SQVM::EnterFrame(SQInteger newbase, SQInteger newtop, bool tailcall)
         ci->_ncalls++;
     }
 
-    _stackbase = newbase;
+    SetStackBase(newbase);
     _top = newtop;
     if(newtop + MIN_STACK_OVERHEAD > (SQInteger)_stack.size()) {
         if(_nmetamethodscall) {
             Raise_Error(_SC("stack overflow, cannot resize stack while in a metamethod"));
             return false;
         }
-        _stack.resize(newtop + (MIN_STACK_OVERHEAD << 2));
-        RelocateOuters();
+        ResizeStack(newtop + (MIN_STACK_OVERHEAD << 2));
     }
     return true;
 }
@@ -2660,7 +2743,7 @@ void SQVM::LeaveFrame() {
 
     /* First clean out the call stack frame */
     ci->_closure.Null();
-    _stackbase -= ci->_prevstkbase;
+    SetStackBase(_stackbase - ci->_prevstkbase);
     _top = _stackbase + ci->_prevtop;
     ci = (css) ? &_callsstack[css-1] : NULL;
 
@@ -2670,8 +2753,10 @@ void SQVM::LeaveFrame() {
     }
 }
 
-void SQVM::RelocateOuters()
+void SQVM::ResizeStack(SQInteger slots)
 {
+    _stack.resize(slots);
+    _registers = _stack._vals + _stackbase;
     SQOuter *p = _openouters;
     while (p) {
         p->_valptr = _stack._vals + p->_idx;

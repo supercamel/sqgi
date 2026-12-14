@@ -42,6 +42,7 @@ public:
 private:
 
 ///////////////////////////
+    bool FinishInsertion(_HashNode *bucket, _HashNode *node);
     void AllocNodes(SQInteger nSize);
     void Rehash(bool force);
     SQTable(SQSharedState *ss, SQInteger nInitialSize);
@@ -61,7 +62,7 @@ public:
     static SQInteger RawNodeValueOffset() { return offsetof(_HashNode, val); }
     static SQTable* Create(SQSharedState *ss,SQInteger nInitialSize)
     {
-        SQTable *newtable = (SQTable*)SQ_MALLOC(sizeof(SQTable));
+        SQTable *newtable = (SQTable*)SQ_CONTAINER_ALLOC(ss, sizeof(SQTable));
         new (newtable) SQTable(ss, nInitialSize);
         newtable->_delegate = NULL;
         return newtable;
@@ -73,7 +74,7 @@ public:
         SetDelegate(NULL);
         REMOVE_FROM_CHAIN(&_sharedstate->_gc_chain, this);
         for (SQInteger i = 0; i < _numofnodes; i++) _nodes[i].~_HashNode();
-        SQ_FREE(_nodes, _numofnodes * sizeof(_HashNode));
+        SQ_CONTAINER_FREE(_sharedstate, _nodes, _numofnodes * sizeof(_HashNode));
     }
 #ifndef NO_GARBAGE_COLLECTOR
     void Mark(SQCollectable **chain);
@@ -86,11 +87,14 @@ public:
             if(_rawval(n->key) == _rawval(key) && sq_type(n->key) == sq_type(key)){
                 return n;
             }
-            if(sq_type(n->key) == OT_STRING && sq_type(key) == OT_STRING &&
-                _string(n->key)->_len == _string(key)->_len &&
-                _string(n->key)->Hash() == _string(key)->Hash() &&
-                !memcmp(_stringval(n->key), _stringval(key), sq_rsl(_string(key)->_len))) {
-                return n;
+            if(sq_type(n->key) == OT_STRING && sq_type(key) == OT_STRING) {
+                // Insertion and lookup both selected the bucket via Hash().
+                // Equal hashes still need a byte comparison for collisions.
+                auto *stored = _string(n->key);
+                auto *probe = _string(key);
+                assert(stored->_hashvalid && probe->_hashvalid);
+                if(stored->_hash == probe->_hash && stored->_len == probe->_len &&
+                    !memcmp(stored->_val, probe->_val, sq_rsl(probe->_len))) return n;
             }
         }while((n = n->next));
         return NULL;
@@ -168,7 +172,7 @@ public:
     {
         SQHash h = _string(key)->Hash() & (_numofnodes - 1);
         _HashNode *mp = &_nodes[h];
-        if (sq_type(mp->key) == OT_NULL && mp->next == NULL && mp != _firstfree) {
+        if (!_jit_epoch_guard && sq_type(mp->key) == OT_NULL && mp->next == NULL && mp != _firstfree) {
             mp->key = key;
             _Swap(mp->val, val);
             _usednodes++;
@@ -184,7 +188,11 @@ public:
     void Clear();
     void Release()
     {
-        sq_delete(this, SQTable);
+#ifndef NO_GARBAGE_COLLECTOR
+        SQSharedState *ss = _sharedstate;
+#endif
+        this->~SQTable();
+        SQ_CONTAINER_FREE(ss, this, sizeof(SQTable));
     }
 
 };

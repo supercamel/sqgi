@@ -141,8 +141,8 @@ source setting. Use `inherit` for a specific source revision or `runtime.jit:
 false`. Package mode rejects native application entries and incompatible
 baselines. `check` and `explain` resolve this selection without downloads.
 
-This mode downloads runtime dependencies, including LLVM's shared library, but
-does not require LLVM development packages, a C++ compiler, or a runtime source
+This mode downloads the published runtime's dependencies. Building the
+runtime from source is unnecessary, so you can skip the compiler and source
 checkout. Native source recipes added by the application still need their build
 tools. The interpreter and `libsqgi` are architecture-checked before staging;
 the SQGI editor, packaging tools, and headers are excluded from the AppImage.
@@ -180,7 +180,7 @@ currently supports Meson projects.
 Windows installs provide a native `sqgipkg.exe`, usable from PowerShell or CMD.
 Windows dependency packages come exclusively from Ooblerg. Both native Windows
 and Ubuntu 24.04 cross builds use its `x86_64-w64-mingw32` catalog and `/mingw64`
-prefix. Source runtime recipes use the published LLVM 18 SDK.
+prefix. Source runtime recipes use the handwritten x86-64 compilers.
 
 Windows package preparation requires Python 3. `sqgipkg` downloads, verifies,
 and extracts Ooblerg archives into a private sysroot. Standard native recipes

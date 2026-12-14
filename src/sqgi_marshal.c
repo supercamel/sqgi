@@ -163,7 +163,15 @@ void sqgi_push_gi_argument_with_length(HSQUIRRELVM v, GIArgument *arg,
                                      gssize array_length)
 {
     GITypeTag tag = g_type_info_get_tag(type_info);
+    GIBaseInfo *iface = tag == GI_TYPE_TAG_INTERFACE ? g_type_info_get_interface(type_info) : NULL;
+    sqgi_push_gi_value(v, arg, type_info, tag, iface, transfer, array_length);
+    if (iface) g_base_info_unref(iface);
+}
 
+void sqgi_push_gi_value(HSQUIRRELVM v, GIArgument *arg, GITypeInfo *type_info,
+                        GITypeTag tag, GIBaseInfo *iface, GITransfer transfer,
+                        gssize array_length)
+{
     switch (tag) {
     case GI_TYPE_TAG_VOID:
         sq_pushnull(v);
@@ -222,7 +230,6 @@ void sqgi_push_gi_argument_with_length(HSQUIRRELVM v, GIArgument *arg,
     }
 
     case GI_TYPE_TAG_INTERFACE: {
-        GIBaseInfo *iface = g_type_info_get_interface(type_info);
         GIInfoType itype = g_base_info_get_type(iface);
 
         if (itype == GI_INFO_TYPE_ENUM || itype == GI_INFO_TYPE_FLAGS) {
@@ -230,27 +237,13 @@ void sqgi_push_gi_argument_with_length(HSQUIRRELVM v, GIArgument *arg,
         } else if (itype == GI_INFO_TYPE_OBJECT || itype == GI_INFO_TYPE_INTERFACE) {
             if (arg->v_pointer) {
                 GObject *obj = G_OBJECT(arg->v_pointer);
-                /* Floating-ref handling: a method or function that returns a
-                 * floating GInitiallyUnowned (Gtk widgets, GtkTreeIter ctors,
-                 * etc.) needs the float sunk so the wrapper's strong ref
-                 * keeps the object alive. Without this, the object dies the
-                 * next time anything calls g_object_ref_sink on it (e.g. a
-                 * container.append() call), even though Squirrel still holds
-                 * the wrapper. */
-                if (g_object_is_floating(obj)) {
-                    g_object_ref_sink(obj);     /* claim the float */
-                    sqgi_push_gobject(v, obj);   /* +1 for wrapper */
-                    g_object_unref(obj);        /* release our claim */
-                } else if (transfer == GI_TRANSFER_NOTHING) {
+                /* Give the wrapper exactly one reference. Claim a floating
+                 * or transferred reference directly, retain borrowed ones. */
+                if (g_object_is_floating(obj))
+                    g_object_ref_sink(obj);
+                else if (transfer == GI_TRANSFER_NOTHING)
                     g_object_ref(obj);
-                    sqgi_push_gobject(v, obj);
-                    g_object_unref(obj);
-                } else {
-                    /* TRANSFER_EVERYTHING / CONTAINER: callee gave us
-                     * ownership; transfer it to the wrapper. */
-                    sqgi_push_gobject(v, obj);
-                    g_object_unref(obj);
-                }
+                sqgi_gi_object_push_instance(v, obj);
             } else {
                 sq_pushnull(v);
             }
@@ -271,7 +264,6 @@ void sqgi_push_gi_argument_with_length(HSQUIRRELVM v, GIArgument *arg,
                 if (gv && (floating || transfer == GI_TRANSFER_EVERYTHING)) {
                     g_variant_unref(gv);
                 }
-                g_base_info_unref(iface);
                 break;
             }
             if (arg->v_pointer) {
@@ -286,7 +278,6 @@ void sqgi_push_gi_argument_with_length(HSQUIRRELVM v, GIArgument *arg,
                     if (sqgi_cairo_try_push_foreign(
                             v, full_key, arg->v_pointer,
                             transfer == GI_TRANSFER_EVERYTHING)) {
-                        g_base_info_unref(iface);
                         break;
                     }
                 }
@@ -309,7 +300,6 @@ void sqgi_push_gi_argument_with_length(HSQUIRRELVM v, GIArgument *arg,
         } else {
             sq_pushnull(v);
         }
-        g_base_info_unref(iface);
         break;
     }
 
@@ -496,6 +486,15 @@ SQRESULT sqgi_get_gi_argument(HSQUIRRELVM v, SQInteger idx,
                               GIArgument *arg, GITypeInfo *type_info)
 {
     GITypeTag tag = g_type_info_get_tag(type_info);
+    GIBaseInfo *iface = tag == GI_TYPE_TAG_INTERFACE ? g_type_info_get_interface(type_info) : NULL;
+    SQRESULT rc = sqgi_get_gi_value(v, idx, arg, type_info, tag, iface);
+    if (iface) g_base_info_unref(iface);
+    return rc;
+}
+
+SQRESULT sqgi_get_gi_value(HSQUIRRELVM v, SQInteger idx, GIArgument *arg,
+                           GITypeInfo *type_info, GITypeTag tag, GIBaseInfo *iface)
+{
     memset(arg, 0, sizeof(*arg));
 
     switch (tag) {
@@ -746,18 +745,16 @@ SQRESULT sqgi_get_gi_argument(HSQUIRRELVM v, SQInteger idx,
     }
 
     case GI_TYPE_TAG_INTERFACE: {
-        GIBaseInfo *iface = g_type_info_get_interface(type_info);
         GIInfoType itype = g_base_info_get_type(iface);
         if (itype == GI_INFO_TYPE_ENUM || itype == GI_INFO_TYPE_FLAGS) {
             SQInteger i;
             if (SQ_FAILED(sq_getinteger(v, idx, &i))) {
-                g_base_info_unref(iface);
                 return SQ_ERROR;
             }
             arg->v_int32 = (gint32)i;
         } else if (itype == GI_INFO_TYPE_OBJECT || itype == GI_INFO_TYPE_INTERFACE) {
             GObject *obj = sqgi_get_gobject(v, idx);
-            if (!obj) { g_base_info_unref(iface); return SQ_ERROR; }
+            if (!obj) return SQ_ERROR;
             arg->v_pointer = obj;
         } else {
             SQUserPointer p = NULL;
@@ -767,7 +764,6 @@ SQRESULT sqgi_get_gi_argument(HSQUIRRELVM v, SQInteger idx,
             snprintf(full_key, sizeof(full_key), "%s.%s", ns, name);
             int cairo_result = sqgi_cairo_try_get_foreign(v, idx, full_key, &p);
             if (cairo_result != 0) {
-                g_base_info_unref(iface);
                 if (cairo_result < 0) return SQ_ERROR;
                 arg->v_pointer = p;
                 break;
@@ -776,13 +772,11 @@ SQRESULT sqgi_get_gi_argument(HSQUIRRELVM v, SQInteger idx,
                 arg->v_pointer = p;
             } else {
                 if (SQ_FAILED(sq_getuserpointer(v, idx, &p))) {
-                    g_base_info_unref(iface);
                     return SQ_ERROR;
                 }
                 arg->v_pointer = p;
             }
         }
-        g_base_info_unref(iface);
         break;
     }
 

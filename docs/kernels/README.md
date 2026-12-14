@@ -9,9 +9,8 @@ module can be used.
 ## Build and run
 
 The default desktop build enables typed kernels and the bytecode JIT.
-The default kernel backend uses LLVM 18 development headers and a matching library.
-On Ubuntu 24.04, install `llvm-18-dev` along with the normal
-[build dependencies](../index.md#build-from-source-on-linux).
+On x86-64 and Linux ARM64, both compilers use handwritten backends.
+Install the standard [build dependencies](../index.md#build-from-source-on-linux).
 
 ```sh
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
@@ -19,21 +18,15 @@ cmake --build build -j4
 build/sqgi demo/kernels/geometry.nut
 ```
 
-For LLVM outside the normal search paths, set `LLVM_ROOT`, or set
-`SQGI_LLVM_INCLUDE_DIR` and `SQGI_LLVM_LIBRARY` explicitly.
-
-Fresh desktop builds on x86-64 and Linux ARM64 use the handwritten bytecode
-JIT. Reconfigure an existing build with `-DSQGI_BYTECODE_JIT_BACKEND=AUTO`
-to select it, or choose `-DSQGI_BYTECODE_JIT_BACKEND=LLVM` for LLVM bytecode
-compilation. The typed kernel backend is independent of this setting.
-
-To use both handwritten compilers on x86-64 or Linux ARM64 without LLVM, run
+**LLVM is deprecated** for both the JIT and the kernel compiler. CI covers
+the handwritten backends. CMake preserves cached settings, so pass both flags
+to migrate an existing build directory on x86-64 or Linux ARM64.
 
 ```sh
-cmake -S . -B build-native -DCMAKE_BUILD_TYPE=Release \
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release \
   -DSQGI_BYTECODE_JIT_BACKEND=AUTO -DSQGI_KERNEL_BACKEND=NATIVE
-cmake --build build-native -j4
-ctest --test-dir build-native -L '^kernel$' --output-on-failure
+cmake --build build -j4
+ctest --test-dir build -L '^kernel$' --output-on-failure
 ```
 
 For interpreted bytecode, add `-DSQ_ENABLE_JIT=OFF`. The native kernel backend
@@ -45,7 +38,16 @@ memory. The on-disk `.sqko` object cache is specific to LLVM.
 If SQGI was built with `SQGI_ENABLE_KERNELS=OFF`, the `sqgi.kernel` table is absent.
 The prebuilt Android runtime has kernels disabled. An
 [Android source build](../packaging/android.md#selecting-sqgi-sources)
-can enable LLVM kernels.
+can enable the deprecated LLVM kernels.
+
+### Legacy LLVM builds
+
+On desktop architectures without a handwritten backend, CMake retains the
+LLVM fallback. The legacy options `-DSQGI_KERNEL_BACKEND=LLVM` and
+`-DSQGI_BYTECODE_JIT_BACKEND=LLVM` require LLVM 18 development headers and
+a matching library. For a custom installation, set `LLVM_ROOT` or specify
+`SQGI_LLVM_INCLUDE_DIR` and `SQGI_LLVM_LIBRARY`. To build an interpreter
+without either compiler, use `-DSQ_ENABLE_JIT=OFF -DSQGI_ENABLE_KERNELS=OFF`.
 
 When distributing an LLVM-enabled application, include the LLVM runtime library
 and its dependencies. End users do not need compiler tools or development headers.

@@ -61,8 +61,9 @@ File scanning stays within declared inputs and existing scanning semantics.
 Local schema-invalid input yields diagnostics while preserving authored data.
 
 **C-PKG-03 Runtime defaults:** runtime_recipe configure commands explicitly set
-JIT ON, kernels ON and kernel backend LLVM. They select the handwritten bytecode
-JIT (AUTO) for x86-64 and Linux ARM64 and LLVM for other desktop targets. An explicit
+JIT ON and kernels ON. They select the handwritten bytecode JIT (AUTO)
+and kernel compiler (NATIVE) for x86-64 and Linux ARM64. Other desktop
+targets retain the deprecated LLVM fallback. An explicit
 runtime.jit=false sets JIT OFF only. These options appear on reconfiguration too.
 Expose requested runtime settings separately from verified binary/build metadata.
 Existing runtime metadata cannot be inferred solely from source defaults.
@@ -81,13 +82,8 @@ manifest Linux overrides, per-architecture overrides and forced CLI flags keep
 their existing precedence; manifests without these recipes retain their prior
 defaults. Test ordinary no-feature source recipes and explicit opt-outs.
 
-Linux source-runtime sysroot seeds include target-qualified `llvm-18-dev`.
-This is required with `runtime.jit=false` too because kernels remain enabled.
-When a private Linux sysroot is selected, runtime CMake options explicitly point
-`SQGI_LLVM_INCLUDE_DIR` to its `usr/lib/llvm-18/include` and
-`SQGI_LLVM_LIBRARY` to its target-triplet `libLLVM-18.so`. Reconfiguration
-overrides stale host cache values. Existing-runtime and native-only recipes do
-not gain this build dependency. Automatic Linux runtime package selection for
+Linux source-runtime sysroots only need LLVM development packages and
+paths for legacy targets without handwritten compilers. Automatic Linux runtime package selection for
 SQGI entries includes `gir1.2-glib-2.0` so both GLib and GObject typelibs are
 staged through the ordinary package path. Preserve explicit automatic-package
 opt-outs. Test both Linux architectures, JIT-disabled recipes, no-source
@@ -117,15 +113,14 @@ configurations, replace that recipe's source build with the named package and
 its complete dependencies. `stage:false` selects development-only seeds.
 Linux retains the original recipe. Reject this field
 for the native application's entry recipe. Explicit package choices
-work with automatic package selection disabled. Source runtime builds add
-`llvm18` to development/runtime preparation and configure its include and
-LLVM-C.lib paths on every build. Prebuilt runtime builds copy SQGI from the
+work with automatic package selection disabled. Source runtime builds select
+the private Windows sysroot and use both handwritten compilers. Prebuilt runtime builds copy SQGI from the
 provider and execute no source-runtime recipe.
 
 Use a distinct `_ooblerg-x86_64` private output sysroot, provider-specific
 cross-file directory and `windows-x86_64-ooblerg` recipe build directory, so
 retired MSYS2 build caches cannot be reused. Windows CI bootstraps the same
-Ooblerg SDK, including LLVM 18; Ubuntu 24.04 uses its MinGW cross compiler.
+Ooblerg SDK. Ubuntu 24.04 uses its MinGW cross compiler.
 The CLI exposes Windows sysroot/repository/cache options without MSYS2 aliases.
 Resolve index dependencies in deterministic dependency-first order, including
 meta packages and cycles, with missing dependencies fatal. Verify archive hashes

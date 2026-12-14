@@ -5,6 +5,24 @@ struct ArenaString {
     SQInteger length;
 };
 
+// The array belongs to this invocation. A zero return requests interpreter
+// replay for an observable out-of-bounds access. Encode false/true as 1/2.
+static SQInteger arena_scan(void *, const SQJitArenaArr *set, const ArenaString *text,
+                            const SQByteScan *scan)
+{
+    if(!text->length) return 1 + scan->empty;
+    for(SQInteger i = 0; i < text->length; ++i) {
+        const unsigned char c = (unsigned char)text->bytes[i];
+        unsigned rule = scan->accept[c], bit = SQByteScan::AcceptFalse;
+        if(rule & SQByteScan::ReadsArray) {
+            if(c >= set->len) return 0;
+            if(set->data[c]) bit = SQByteScan::AcceptTrue;
+        }
+        if(!(rule & bit)) return 1 + scan->failed;
+    }
+    return 1 + scan->passed;
+}
+
 struct ArenaParts {
     ArenaString *items;
     SQInteger length;
@@ -137,6 +155,17 @@ struct ArenaExecution {
         return static_cast<SQChar *>(reserve((size_t)len * sizeof(SQChar)));
     }
 };
+
+// Only scalar words and pinned literal pointers can be stored here. Private
+// rows never change length and remain valid until the enclosing call exits.
+static SQInteger *arena_fixed(ArenaExecution *exec, SQInteger count, const SQInteger *source)
+{
+    const size_t bytes = (size_t)count * sizeof(SQInteger);
+    auto *row = static_cast<SQInteger *>(exec->reserve(bytes));
+    if(row && source) std::memcpy(row, source, bytes);
+    return row;
+}
+
 
 static void arena_text_reset(ArenaExecution *exec)
 {

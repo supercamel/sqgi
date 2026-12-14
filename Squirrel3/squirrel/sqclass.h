@@ -118,7 +118,7 @@ public:
             return inst;
         }
         SQInteger size = calcinstancesize(theclass);
-        SQInstance *newinst = (SQInstance *)SQ_MALLOC(size);
+        SQInstance *newinst = (SQInstance *)SQ_CONTAINER_ALLOC(ss, size);
         new (newinst) SQInstance(ss, theclass,size);
         if(theclass->_udsize) {
             newinst->_userpointer = ((unsigned char *)newinst) + (size - theclass->_udsize);
@@ -129,7 +129,7 @@ public:
     SQInstance *Clone(SQSharedState *ss)
     {
         SQInteger size = calcinstancesize(_class);
-        SQInstance *newinst = (SQInstance *)SQ_MALLOC(size);
+        SQInstance *newinst = (SQInstance *)SQ_CONTAINER_ALLOC(ss, size);
         new (newinst) SQInstance(ss, this,size);
         if(_class->_udsize) {
             newinst->_userpointer = ((unsigned char *)newinst) + (size - _class->_udsize);
@@ -169,8 +169,9 @@ public:
             return;
         }
         SQInteger size = _memsize;
+        auto ss = _opt_ss(this);
         this->~SQInstance();
-        SQ_FREE(this, size);
+        SQ_CONTAINER_FREE(ss, this, size);
     }
     void Recycle(SQClass *cls);
     void Finalize();

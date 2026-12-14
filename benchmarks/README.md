@@ -1,12 +1,14 @@
 # SQGI Cross-Runtime Benchmarks
 
-The suite compares SQGI with Node.js, GJS, Python, and an optimized C++ baseline. The default run includes **144 kernels**. The original 76 keep their source, order, scales, and correctness checks.
+The suite compares SQGI with Node.js, GJS, Python, and an optimized C++ baseline. The default run includes **148 kernels**. The original 76 keep their source, order, scales, and correctness checks.
 
 ## Choosing a workload
 
 | Flag | Cases | When to use it |
 |---|---:|---|
-| `--kernel-set all` | 144 | Default for new comparisons |
+| `--kernel-set all` | 148 | Default for new comparisons |
+| `--kernel-set protocol` | 4 | Decode fields, validate header bytes, append pairs and copy cached metadata |
+| `--kernel-set columns144` | 144 | Replay the suite before the protocol cases |
 | `--kernel-set traces142` | 142 | Replay the suite through channel mix and rollup tree |
 | `--kernel-set columns` | 2 | Exercise computed keys on mixed records and changing sort order |
 | `--kernel-set maps140` | 140 | Repeat the suite through order amendments and station totals |
@@ -65,6 +67,71 @@ python3 tools/run_sqgi_node_benchmarks.py --sqgi build-x64/sqgi \
 ```
 
 The warmed comparison drivers report each group separately in `summary`. They divide the median SQGI time per kernel by the reference median, then take an equal-weight geometric mean. For two SQGI builds the numerator is the candidate. Lower ratios are better. Wins count ratios below 1 and exclude ties. A group measured alone can differ from the same group in a full run because process history affects compilation and allocation. Compare like settings and check individual kernels as well as the mean.
+
+## Protocol processing
+
+Four cases isolate work from Squeeze and sqsql. They exercise normal Squirrel
+code, including the loops around the helpers. They do not open sockets, serve
+requests or query a database.
+
+| Case | Work per iteration | What the checksum tests |
+|---|---|---|
+| [Wire fields](cases/wire_fields/wire_fields.nut) | Read a name terminated by a zero byte and a big-endian integer | Binary string contents, field length and final cursor position |
+| [Header tokens](cases/header_tokens/header_tokens.nut) | Check each byte against a range and a captured array | Early returns, embedded zeros and changes to the table |
+| [Response pairs](cases/response_pairs/response_pairs.nut) | Append two pairs through chained methods, periodically clearing the list | Receiver identity, fresh arrays and writes through aliases |
+| [Field copies](cases/field_copies/field_copies.nut) | Copy cached metadata or build a fallback on a miss | Independent copies, misses and replacement of a cache entry |
+
+To run these cases alongside Node, GJS, Python and C++, start at the repository
+root. Choose an available CPU on the machine doing the comparison.
+
+```sh
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release \
+  -DSQGI_BYTECODE_JIT_BACKEND=AUTO -DSQGI_KERNEL_BACKEND=NATIVE
+cmake --build build --target sqgi-bin sqgi_bench_cpp_kernels --parallel
+python3 tools/run_runtime_benchmarks.py --sqgi build/sqgi \
+  --cpp build/sqgi_bench_cpp_kernels --kernel-set protocol \
+  --iterations 80000 --warmups 5 --runs 5 --threshold 1 --cpu 4 \
+  --output /tmp/sqgi-protocol.json
+```
+
+Use `--kernel-set columns144` to replay the preceding suite. To compare two
+SQGI executables over all 148 cases, use the current harness for both.
+
+```sh
+python3 tools/run_execution_benchmarks.py --baseline build-old/sqgi \
+  --candidate build/sqgi --cpu 4 --runs 5 --iterations 80000 \
+  --output /tmp/sqgi-all.json
+```
+
+The low threshold measures hot code. The normal threshold also matters for
+short requests. The `sqgi_test_benchmark_kernels` CTest checks the four outer
+loops in JIT traces at a threshold of 1,000 on both handwritten backends.
+The `sqgi_test_private_protocol_` tests cover malformed data, captured arrays,
+cache misses, reference identity and recovery after a guard fails.
+
+### Local x86-64 results
+
+On a Core i7-12700 running Linux, the commands above gave these median
+times in nanoseconds per iteration with the handwritten x86-64 backend and
+Node v26.15.0. Each process ran five warmups before the timed loop.
+
+| Case | SQGI | Node |
+|---|---:|---:|
+| Wire fields | 20.24 | 13.45 |
+| Header tokens | 5.15 | 9.06 |
+| Response pairs | 18.16 | 18.83 |
+| Field copies | 9.43 | 19.20 |
+
+The geometric mean of SQGI time divided by Node time was 0.798 across
+these four cases. Node still finished the wire reader about a third sooner.
+Compared with SQGI `fa2fee3` using the same harness, the elapsed time ratio
+was 0.909 across all 148 cases and 0.998 across the original 144. Both
+Release builds used GCC and their default interpreter dispatch settings.
+Short loops can vary by several percent between runs. Repeat individual
+cases with `--case NAME --iterations 6000000 --runs 25` to investigate them.
+
+These measurements cover hot loops on one machine. ARM64 performance and
+end-to-end HTTP throughput require separate measurements.
 
 ## Computed keys and changing sort order
 
@@ -318,7 +385,7 @@ python3 tools/run_runtime_benchmarks.py \
   --output /tmp/sqgi-benchmarks.json
 ```
 
-Use `--sqgi-llvm build-llvm/sqgi` to include an LLVM build and `--sqgi-baseline build-old/sqgi` to compare an earlier build in the same rounds. Each runtime is checked against the interpreter before its sample is recorded.
+For historical comparisons only, use `--sqgi-llvm build-llvm/sqgi` to include a deprecated LLVM build and `--sqgi-baseline build-old/sqgi` to compare an earlier build in the same rounds. Each runtime is checked against the interpreter before its sample is recorded.
 
 Use `--case=<name>` to run a single benchmark in any runtime.
 

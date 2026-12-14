@@ -1869,6 +1869,26 @@ static void float_vm_call_window(SQVM *v, SQClosure *reader, const SQObjectPtr &
             sq_type(owned_result) == OT_FLOAT && _float(owned_result) == expected,
             "the output release hook runs after native success is recorded");
 
+        // The bytecode path writes only on success and 0xff discards the result.
+        const SQInstruction discard(_OP_CALL, 0xff, 0, 0, nargs);
+        const SQInstruction alias(_OP_CALL, 1, 0, 0, nargs);
+        v->_top = first + nargs - 1;
+        CHECK(!sqjit_try_execute_vm_call(v, reader, alias) &&
+            sq_type(stack[1]) == OT_FLOAT && _float(stack[1]) == SQFloat(2.0),
+            "a short argument window preserves the destination on a miss");
+        v->_top = first + nargs;
+        const SQInstruction past_top(_OP_CALL, nargs, 0, 0, nargs);
+        CHECK(!sqjit_try_execute_vm_call(nullptr, reader, alias) &&
+            !sqjit_try_execute_vm_call(v, reader, past_top),
+            "reject an invalid destination before the native call runs");
+        CHECK(sqjit_try_execute_vm_call(v, reader, discard) &&
+            sq_type(stack[1]) == OT_FLOAT && _float(stack[1]) == SQFloat(2.0),
+            "discard a native result without writing a register");
+        CHECK(sqjit_try_execute_vm_call(v, reader, alias) &&
+            sq_type(stack[1]) == OT_FLOAT && _float(stack[1]) == expected,
+            "a native result can replace an argument after it was read");
+        stack[1] = SQFloat(2.0);
+
         // CALL may place its result in a register formerly holding an argument.
         CHECK(sqjit_try_execute_vm_call(v, reader, first, nargs, stack[0]) &&
             sq_type(stack[0]) == OT_FLOAT && _float(stack[0]) == expected,

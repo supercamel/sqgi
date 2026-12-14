@@ -15,20 +15,21 @@ void sq_vm_free(void *p,SQUnsignedInteger size);
 #define sq_aligning(v) (((size_t)(v) + (SQ_ALIGNMENT-1)) & (~(SQ_ALIGNMENT-1)))
 
 //sqvector mini vector class, supports objects by value
-template<typename T> class sqvector
+struct SQHeapStorage {
+    void *Take(SQUnsignedInteger bytes) { return sq_vm_malloc(bytes); }
+    void Put(void *ptr, SQUnsignedInteger bytes) { sq_vm_free(ptr, bytes); }
+};
+
+template<typename T, typename Storage = SQHeapStorage> class sqvector : private Storage
 {
 public:
-    sqvector()
-    {
-        _vals = NULL;
-        _size = 0;
-        _allocated = 0;
-    }
-    sqvector(const sqvector<T>& v)
+    sqvector() : _vals(NULL), _size(0), _allocated(0) {}
+    explicit sqvector(const Storage &storage) : Storage(storage), _vals(NULL), _size(0), _allocated(0) {}
+    sqvector(const sqvector &v) : Storage(v), _vals(NULL), _size(0), _allocated(0)
     {
         copy(v);
     }
-    void copy(const sqvector<T>& v)
+    void copy(const sqvector &v)
     {
         if(_size) {
             resize(0); //destroys all previous stuff
@@ -47,7 +48,7 @@ public:
         if(_allocated) {
             for(SQUnsignedInteger i = 0; i < _size; i++)
                 _vals[i].~T();
-            SQ_FREE(_vals, (_allocated * sizeof(T)));
+            this->Put(_vals, _allocated * sizeof(T));
         }
     }
     void reserve(SQUnsignedInteger newsize) { if(newsize > _allocated) _realloc(newsize); }
@@ -100,17 +101,30 @@ public:
         _size--;
         _vals[_size].~T();
     }
+    void swap(sqvector &other) {
+        Storage storage = *this;
+        static_cast<Storage &>(*this) = other;
+        static_cast<Storage &>(other) = storage;
+        T *values = _vals;
+        SQUnsignedInteger size = _size, allocated = _allocated;
+        _vals = other._vals;
+        _size = other._size;
+        _allocated = other._allocated;
+        other._vals = values;
+        other._size = size;
+        other._allocated = allocated;
+    }
     SQUnsignedInteger capacity() { return _allocated; }
     inline T &back() const { return _vals[_size - 1]; }
     inline T& operator[](SQUnsignedInteger pos) const{ return _vals[pos]; }
-    static SQInteger RawValuesOffset() { return (SQInteger)(size_t)&(((sqvector<T> *)0)->_vals); }
-    static SQInteger RawSizeOffset() { return (SQInteger)(size_t)&(((sqvector<T> *)0)->_size); }
+    static SQInteger RawValuesOffset() { return (SQInteger)(size_t)&(((sqvector *)0)->_vals); }
+    static SQInteger RawSizeOffset() { return (SQInteger)(size_t)&(((sqvector *)0)->_size); }
     T* _vals;
 private:
     void _realloc(SQUnsignedInteger newsize)
     {
         newsize = (newsize > 0)?newsize:4;
-        T *newvals = (T*)SQ_MALLOC(newsize * sizeof(T));
+        T *newvals = (T*)this->Take(newsize * sizeof(T));
         SQUnsignedInteger ncopy = _size < newsize ? _size : newsize;
         for(SQUnsignedInteger i = 0; i < ncopy; i++) {
             new ((void *)&newvals[i]) T(_vals[i]);
@@ -119,7 +133,7 @@ private:
             _vals[i].~T();
         }
         if(_allocated) {
-            SQ_FREE(_vals, _allocated * sizeof(T));
+            this->Put(_vals, _allocated * sizeof(T));
         }
         _vals = newvals;
         _allocated = newsize;

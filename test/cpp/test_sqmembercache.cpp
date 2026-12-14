@@ -13,6 +13,114 @@ int main()
     int rc = 0;
     SQVM *v = sq_open(64);
     {
+        SQObjectPtr owner(SQTable::Create(v->_sharedstate, 0));
+        auto *t = _table(owner);
+        SQObjectPtr value(SQArray::Create(v->_sharedstate, 0));
+        SQObjectPtr weak(_array(value)->GetWeakRef(OT_ARRAY));
+        CHECK(!t->Set(SQObjectPtr(), value), "null cannot address an unused bucket");
+        t->Remove(SQObjectPtr());
+        CHECK(t->CountUsed() == 0 && _array(value)->_uiRef == 1,
+            "null mutation leaves size and references alone");
+        for(SQInteger i = 0; i < 256; ++i) {
+            SQObjectPtr key(i);
+            CHECK(t->NewSlot(key, i % 2 ? weak : value),
+                "inserting a new key reports success even at a resize boundary");
+            CHECK(!t->NewSlot(key, i % 2 ? weak : value) && t->CountUsed() == i + 1,
+                "replacing a key leaves the count unchanged");
+        }
+        CHECK(_array(value)->_uiRef == 129, "growth retains exactly one reference per strong slot");
+        for(SQInteger i = 0; i < 256; ++i) {
+            SQObjectPtr key(i);
+            auto *slot = t->GetRawSlot(key);
+            CHECK(slot && sq_type(*slot) == (i % 2 ? OT_WEAKREF : OT_ARRAY) &&
+                _rawval(*slot) == _rawval(i % 2 ? weak : value), "growth and shrink keep the raw value");
+            t->Remove(key);
+        }
+        CHECK(t->CountUsed() == 0 && _array(value)->_uiRef == 1, "all transferred owners released");
+
+        SQObjectPtr zero((SQInteger)0), four((SQInteger)4), three((SQInteger)3);
+        t->NewSlot(zero, zero);
+        t->NewSlot(four, value);
+        // 4 collides with 0 in a four-slot table, so it occupies slot 3.
+        auto *source = t->GetRawSlot(four);
+        CHECK(source && t->NewSlot(three, *source), "insert from a displaced slot");
+        SQObjectPtr found;
+        CHECK(t->Get(three, found) && _rawval(found) == _rawval(value) &&
+            t->Get(four, found) && _rawval(found) == _rawval(value),
+            "both keys retain the aliased value during relocation");
+        t->Remove(zero);
+        CHECK(!t->NewSlot(four, three) && t->CountUsed() == 2 &&
+            t->Get(four, found) && _integer(found) == 3, "replacement finds a key past a deleted head");
+    }
+    {
+        SQObjectPtr owner(SQTable::Create(v->_sharedstate, 16));
+        auto *t = _table(owner);
+        t->_jit_epoch_guard = true;
+        for(int i = 0; i < 32; ++i) {
+            SQChar text[32];
+            scsprintf(text, 32, _SC("k%d"), i);
+            SQObjectPtr key(SQString::Create(v->_sharedstate, text)), val((SQInteger)i);
+            auto epoch = v->_sharedstate->_jit_class_epoch;
+            CHECK(t->NewSlotStrMove(key, val) && sq_type(val) == OT_NULL &&
+                v->_sharedstate->_jit_class_epoch == epoch + 1,
+                "a guarded move publishes one mutation even on resize");
+        }
+    }
+    {
+        // Compare with independent storage while keys share just four home
+        // buckets. Keep deleting and reinserting so rebuilds also see holes.
+        SQObjectPtr owner(SQTable::Create(v->_sharedstate, 0));
+        auto *t = _table(owner);
+        SQInteger model[64] = {};
+        SQUnsignedInteger state = 73;
+        for(SQInteger step = 1; step <= 4096; ++step) {
+            state = (state * 1664525 + 1013904223) & 0xffffffffu;
+            SQInteger i = (state >> 16) % 64;
+            SQObjectPtr key(128 * i + i % 4);
+            if(state & 0x80) {
+                t->Remove(key);
+                model[i] = 0;
+            } else {
+                CHECK(t->NewSlot(key, SQObjectPtr(step)) == (model[i] == 0),
+                    "insertion agrees with independent membership");
+                model[i] = step;
+            }
+            SQInteger count = 0;
+            for(SQInteger k = 0; k < 64; ++k) {
+                SQObjectPtr val;
+                bool present = t->Get(SQObjectPtr(128 * k + k % 4), val);
+                CHECK(present == (model[k] != 0) && (!present || _integer(val) == model[k]),
+                    "collision chain retains all live entries");
+                if(model[k]) ++count;
+            }
+            CHECK(t->CountUsed() == count, "slot count matches independent model");
+        }
+    }
+    {
+        // At length 32 the string hash samples odd positions. These keys
+        // differ only at byte zero, so even their full hashes collide.
+        SQObjectPtr owner(SQTable::Create(v->_sharedstate, 0));
+        auto *t = _table(owner);
+        auto makeKey = [v](SQChar first) {
+            SQObjectPtr key(SQString::CreateUninterned(v->_sharedstate, 32));
+            _string(key)->_val[0] = first;
+            for(int i = 1; i < 32; ++i) _string(key)->_val[i] = (SQChar)i;
+            return key;
+        };
+        auto a = makeKey('a'), b = makeKey('b');
+        CHECK(t->NewSlot(a, SQObjectPtr((SQInteger)7)) && t->NewSlot(b, SQObjectPtr((SQInteger)8)),
+            "same hash and length with distinct bytes creates two slots");
+        CHECK(_string(a)->Hash() == _string(b)->Hash(), "intentional full hash collision");
+        SQObjectPtr val;
+        CHECK(t->Get(makeKey('a'), val) && _integer(val) == 7 &&
+            t->Get(makeKey('b'), val) && _integer(val) == 8 && !t->Get(makeKey('c'), val),
+            "fresh equal strings resolve by content and colliding misses stay absent");
+        CHECK(!t->NewSlot(makeKey('b'), a) && t->CountUsed() == 2, "equal string replacement");
+        t->Remove(makeKey('a'));
+        CHECK(t->Get(makeKey('b'), val) && _rawval(val) == _rawval(a),
+            "colliding string remains after deletion");
+    }
+    {
         SQObjectPtr table(SQTable::Create(v->_sharedstate, 0));
         SQObjectPtr key(SQString::Create(v->_sharedstate, _SC("record")));
         SQObjectPtr value(SQArray::Create(v->_sharedstate, 2)), fetched;
@@ -176,6 +284,32 @@ int main()
             (SQUnsignedInteger)p->_ninstructions * sizeof(SQMemberCache), "sparse cache uses less memory than instruction-wide records");
         CHECK(sq_type(p->_membercache[0]._owner) == OT_NULL,
             "table cache stores no receiver after its lifetime ends");
+    }
+    // Probe holes first and visit both ends before iterating. A dense
+    // chain of accesses and a sparse function must have identical rules.
+    for(int sites : {0, 1, 254, 255, 256, 513}) {
+        for(int gap : {1, 3}) {
+            const SQInteger count = gap * sites + 1;
+            SQObjectPtr owner(SQFunctionProto::Create(v->_sharedstate, count, 0, 0, 0, 0, 0, 0, 0));
+            auto *p = _funcproto(owner);
+            for(SQInteger i = 0; i < count; ++i)
+                p->_instructions[i] = SQInstruction(_OP_MOVE);
+            for(int i = 0; i < sites; ++i)
+                p->_instructions[1 + i*gap] = SQInstruction(i % 2 ? _OP_GETK : _OP_PREPCALLK);
+            CHECK(!p->MemberCacheAt(-1) && !p->MemberCacheAt(count), "reject out-of-range instructions");
+            CHECK(!p->MemberCacheAt(0), "non-member instructions have no cache record");
+            CHECK(p->_membercache.size() == (SQUnsignedInteger)sites, "allocate exactly one record per site");
+            for(int i = sites-1; i >= 0; --i) {
+                auto *cell = p->MemberCacheAt(1 + i*gap);
+                CHECK(cell == &p->_membercache[i], "lookups use their own stable record");
+                if(cell) cell->_index = i;
+            }
+            for(int i = 0; i < sites; ++i) {
+                auto *cell = p->MemberCacheAt(1 + i*gap);
+                CHECK(cell && cell->_index == i, "later probes preserve earlier entries");
+                if(gap > 1) CHECK(!p->MemberCacheAt(2 + i*gap), "holes cannot alias an access");
+            }
+        }
     }
     sq_close(v);
     return rc ? 1 : 0;

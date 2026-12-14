@@ -47,7 +47,7 @@ struct SQVM : public CHAINABLE_OBJ
         SQBool _root;
     };
 
-typedef sqvector<CallInfo> CallInfoVec;
+typedef sqvector<CallInfo, SQRuntimeStorage> CallInfoVec;
 public:
     void DebugHookProxy(SQInteger type, const SQChar * sourcename, SQInteger line, const SQChar * funcname);
     static void _DebugHookProxy(HSQUIRRELVM v, SQInteger type, const SQChar * sourcename, SQInteger line, const SQChar * funcname);
@@ -96,7 +96,8 @@ public:
     void Raise_ParamTypeError(SQInteger nparam,SQInteger typemask,SQInteger type);
 
     void FindOuter(SQObjectPtr &target, SQObjectPtr *stackindex);
-    void RelocateOuters();
+    // Stack growth must update every borrowed address into the stack.
+    void ResizeStack(SQInteger slots);
     void CloseOuters(SQObjectPtr *stackindex);
 
     bool TypeOf(const SQObjectPtr &obj1, SQObjectPtr &dest);
@@ -132,7 +133,11 @@ public:
     }
     bool EnterFrame(SQInteger newbase, SQInteger newtop, bool tailcall);
     void LeaveFrame();
-    void Release(){ sq_delete(this,SQVM); }
+    void Release() {
+        SQSharedState *ss = _sharedstate;
+        this->~SQVM();
+        ss->_blocks.Put(this, sizeof(SQVM));
+    }
 ////////////////////////////////////////////////////////////////////////////
     //stack functions for the api
     void Remove(SQInteger n);
@@ -152,6 +157,22 @@ public:
 
     SQInteger _top;
     SQInteger _stackbase;
+    CallInfo *ci;
+    // LLVM also installs and restores call frames directly.
+    static SQInteger RawRegistersOffset() { return (SQInteger)(size_t)&(((SQVM *)0)->_registers); }
+    // The VM owns this pointer. Calls can grow the stack, so callers
+    // must reload it after returning from native or script code.
+    SQObjectPtr *Registers() const {
+        assert(_registers == _stack._vals + _stackbase);
+        return _registers;
+    }
+private:
+    SQObjectPtr *_registers;
+    void SetStackBase(SQInteger base) {
+        _stackbase = base;
+        _registers = _stack._vals + base;
+    }
+public:
     SQOuter *_openouters;
     SQObjectPtr _roottable;
     SQObjectPtr _lasterror;
@@ -167,10 +188,9 @@ public:
     CallInfo* _callsstack;
     SQInteger _callsstacksize;
     SQInteger _alloccallsstacksize;
-    sqvector<CallInfo>  _callstackdata;
+    CallInfoVec _callstackdata;
 
     ExceptionsTraps _etraps;
-    CallInfo *ci;
     SQUserPointer _foreignptr;
     //VMs sharing the same state
     SQSharedState *_sharedstate;

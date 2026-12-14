@@ -31,6 +31,14 @@ void sqgi_push_gi_argument_with_length(HSQUIRRELVM v, GIArgument *arg,
 SQRESULT sqgi_get_gi_argument(HSQUIRRELVM v, SQInteger idx,
                               GIArgument *arg, GITypeInfo *type_info);
 
+/* Prepared GI calls borrow immutable metadata from their closure. The
+ * interface must be present exactly when tag is GI_TYPE_TAG_INTERFACE. */
+void sqgi_push_gi_value(HSQUIRRELVM v, GIArgument *arg, GITypeInfo *type_info,
+                        GITypeTag tag, GIBaseInfo *iface, GITransfer transfer,
+                        gssize array_length);
+SQRESULT sqgi_get_gi_value(HSQUIRRELVM v, SQInteger idx, GIArgument *arg,
+                           GITypeInfo *type_info, GITypeTag tag, GIBaseInfo *iface);
+
 /*
  * sqgi_push_gvalue
  *

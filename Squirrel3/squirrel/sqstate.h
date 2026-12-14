@@ -59,11 +59,66 @@ struct SQObjectPtr;
 
 struct SQJitContext;
 
+// Small transient allocations are common in string and container operations.
+// Keep a bounded number of dead blocks per shared state. No live object,
+// weak reference or GC link survives a trip through the cache.
+class SQSmallBlocks {
+    struct Block { Block *next; };
+    struct Bin { Block *head; unsigned count; };
+    // Larger call frames and hash tables grow geometrically. Cache their
+    // exact sizes without rounding up arbitrary strings or userdata.
+    enum { Step = 16, Small = 640, LargeStep = 128, MaxBytes = 1280,
+           SmallBins = Small / Step, Bins = SmallBins + (MaxBytes - Small) / LargeStep };
+    static unsigned Index(SQUnsignedInteger bytes) {
+        if(bytes && bytes <= Small) return (unsigned)((bytes-1) / Step);
+        if(bytes > Small && bytes <= MaxBytes && bytes % LargeStep == 0)
+            return SmallBins + (unsigned)((bytes-Small) / LargeStep) - 1;
+        return Bins;
+    }
+    Bin bins[Bins] = {};
+public:
+    SQSmallBlocks() = default;
+    SQSmallBlocks(const SQSmallBlocks &) = delete;
+    SQSmallBlocks &operator=(const SQSmallBlocks &) = delete;
+    ~SQSmallBlocks();
+    static SQUnsignedInteger Capacity(SQUnsignedInteger bytes) {
+        return bytes <= Small ? (bytes + Step-1) & ~SQUnsignedInteger(Step-1) : bytes;
+    }
+    void *Take(SQUnsignedInteger bytes) {
+        const unsigned i = Index(bytes);
+        if(i < Bins) {
+            Bin &bin = bins[i];
+            if(bin.head) {
+                Block *b = bin.head;
+                bin.head = b->next;
+                --bin.count;
+                return b;
+            }
+        }
+        return sq_vm_malloc(Capacity(bytes));
+    }
+    void Put(void *storage, SQUnsignedInteger bytes) {
+        const unsigned i = Index(bytes);
+        if(i < Bins) {
+            Bin &bin = bins[i];
+            // At most 208,000 bytes per shared state, allocated on demand.
+            if(bin.count < (bytes <= 160 ? 32u : bytes <= Small ? 8u : 16u)) {
+                bin.head = new (storage) Block{bin.head};
+                ++bin.count;
+                return;
+            }
+        }
+        sq_vm_free(storage, Capacity(bytes));
+    }
+};
+
 struct SQSharedState
 {
 #ifdef SQ_ENABLE_JIT
     SQJitContext *_jit_context;
 #endif
+    // Declared before object fields so it is drained after their destructors.
+    SQSmallBlocks _blocks;
     SQSharedState();
     ~SQSharedState();
     void Init();
@@ -88,6 +143,12 @@ public:
 #ifndef NO_GARBAGE_COLLECTOR
     SQCollectable *_gc_chain;
 #endif
+    // Async calls can suspend several children at once. Keep only cleared
+    // slot storage, never threads, call frames or closures. Bound the cache
+    // to 512 KiB on builds with 16-byte slots.
+    enum { ChildStackSlots = 1024, MaxSpareStacks = 32 };
+    SQObjectPtrVec _spare_stacks[MaxSpareStacks];
+    unsigned _spare_count = 0;
     SQObjectPtr _root_vm;
     SQObjectPtr _table_default_delegate;
     static const SQRegFunction _table_default_delegate_funcz[];
@@ -164,5 +225,28 @@ private:
 
 bool CompileTypemask(SQIntVec &res,const SQChar *typemask);
 
+
+// Only runtime vectors opt in. Compiler and other vectors keep their
+// original allocator and layout.
+struct SQRuntimeStorage {
+    explicit SQRuntimeStorage(SQSharedState *ss) : state(ss) {}
+    void *Take(SQUnsignedInteger bytes) {
+        return state ? state->_blocks.Take(bytes) : sq_vm_malloc(bytes);
+    }
+    void Put(void *ptr, SQUnsignedInteger bytes) {
+        if(state) state->_blocks.Put(ptr, bytes);
+        else sq_vm_free(ptr, bytes);
+    }
+    SQSharedState *state;
+};
+
+// Non-GC containers do not carry a shared state.
+#ifndef NO_GARBAGE_COLLECTOR
+#define SQ_CONTAINER_ALLOC(ss, bytes) ((ss)->_blocks.Take(bytes))
+#define SQ_CONTAINER_FREE(ss, ptr, bytes) ((ss)->_blocks.Put(ptr, bytes))
+#else
+#define SQ_CONTAINER_ALLOC(ss, bytes) sq_vm_malloc(bytes)
+#define SQ_CONTAINER_FREE(ss, ptr, bytes) sq_vm_free(ptr, bytes)
+#endif
 
 #endif //_SQSTATE_H_

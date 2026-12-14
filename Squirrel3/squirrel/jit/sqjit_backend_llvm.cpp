@@ -48,7 +48,6 @@
 #if defined(__x86_64__) || defined(_M_X64)
 #include <xmmintrin.h>
 #endif
-extern bool sq_nativeclosure_is_default_len(SQNativeClosure *);
 extern bool sq_nativeclosure_is_array_append(SQNativeClosure *);
 extern bool sq_nativeclosure_is_base_array(SQNativeClosure *);
 extern bool sq_nativeclosure_is_default_tostring(SQNativeClosure *);
@@ -96,7 +95,7 @@ SQInteger vector_init_fill(NumericVector *v,SQInteger count,SQInteger fill){
 }
 SQInteger vector_bindings_match(SQSharedState *ss){
     return sq_type(ss->_array_append_closure)==OT_NATIVECLOSURE && sq_nativeclosure_is_array_append(_nativeclosure(ss->_array_append_closure)) &&
-        sq_type(ss->_array_len_closure)==OT_NATIVECLOSURE && sq_nativeclosure_is_default_len(_nativeclosure(ss->_array_len_closure));
+        sq_type(ss->_array_len_closure)==OT_NATIVECLOSURE && _nativeclosure(ss->_array_len_closure)->IsLengthFor(OT_ARRAY);
 }
 void checked(LLVMErrorRef error) {
     if(!error) return;

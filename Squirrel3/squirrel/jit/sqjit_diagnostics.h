@@ -19,6 +19,9 @@ struct SQJitDiagReason {
 };
 
 struct SQJitDiagStats {
+    SQInteger byte_scan_skipped;
+    SQInteger byte_load_bytes, byte_load_native;
+    SQInteger integer_fold_bytes;
     SQInteger proto_enters;
     SQInteger proto_hot;
     SQInteger proto_compile_attempts;

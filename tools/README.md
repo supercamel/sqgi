@@ -2478,7 +2478,7 @@ Linux runtime choice. `windows.packages` adds runtime dependencies such as
 `gserial` and `gworldscene`; `windows.build_packages` supplies development-only
 seeds. A source recipe's `windows_package` names an Ooblerg alternative for
 Windows while preserving the independent Linux source/prebuilt choice. Custom recipes without that
-field still cross-compile. Source-built SQGI uses Ooblerg's LLVM 18 SDK.
+field still cross-compile. Source-built SQGI uses the handwritten x86-64 compilers.
 
 Preparation requires Python 3 and uses repository SHA-256 digests, complete
 dependency closures, separate provider sysroots and build directories, and the

@@ -50,13 +50,13 @@ HSQUIRRELVM sq_open(SQInteger initialstacksize)
     SQVM *v;
     sq_new(ss, SQSharedState);
     ss->Init();
-    v = (SQVM *)SQ_MALLOC(sizeof(SQVM));
+    v = (SQVM *)ss->_blocks.Take(sizeof(SQVM));
     new (v) SQVM(ss);
     ss->_root_vm = v;
     if(v->Init(NULL, initialstacksize)) {
         return v;
     } else {
-        sq_delete(v, SQVM);
+        v->Release();
         return NULL;
     }
     return v;
@@ -68,14 +68,14 @@ HSQUIRRELVM sq_newthread(HSQUIRRELVM friendvm, SQInteger initialstacksize)
     SQVM *v;
     ss=_ss(friendvm);
 
-    v= (SQVM *)SQ_MALLOC(sizeof(SQVM));
+    v= (SQVM *)ss->_blocks.Take(sizeof(SQVM));
     new (v) SQVM(ss);
 
     if(v->Init(friendvm, initialstacksize)) {
         friendvm->Push(v);
         return v;
     } else {
-        sq_delete(v, SQVM);
+        v->Release();
         return NULL;
     }
 }
@@ -403,7 +403,7 @@ void sq_newclosure(HSQUIRRELVM v,SQFUNCTION func,SQUnsignedInteger nfreevars)
     SQNativeClosure *nc = SQNativeClosure::Create(_ss(v), func,nfreevars);
     nc->_nparamscheck = 0;
     for(SQUnsignedInteger i = 0; i < nfreevars; i++) {
-        nc->_outervalues[i] = v->Top();
+        nc->OuterValues()[i] = v->Top();
         v->Pop();
     }
     v->Push(SQObjectPtr(nc));
@@ -440,12 +440,23 @@ SQRESULT sq_setnativeclosurename(HSQUIRRELVM v,SQInteger idx,const SQChar *name)
     return sq_throwerror(v,_SC("the object is not a nativeclosure"));
 }
 
+// Mutating the original closure in place bypasses SQTable's delegate write
+// barrier. Invalidate code that folded the lookup under the same epoch.
+static void invalidate_builtin(SQVM *v, SQNativeClosure *nc)
+{
+    if(nc->_builtin != SQBuiltin::Generic) {
+        nc->_builtin = SQBuiltin::Generic;
+        ++_ss(v)->_jit_class_epoch;
+    }
+}
+
 SQRESULT sq_setparamscheck(HSQUIRRELVM v,SQInteger nparamscheck,const SQChar *typemask)
 {
     SQObject o = stack_get(v, -1);
     if(!sq_isnativeclosure(o))
         return sq_throwerror(v, _SC("native closure expected"));
     SQNativeClosure *nc = _nativeclosure(o);
+    invalidate_builtin(v, nc);
     nc->_nparamscheck = nparamscheck;
     if(typemask) {
         SQIntVec res;
@@ -761,6 +772,7 @@ SQRESULT sq_setnativeleaf(HSQUIRRELVM v,SQInteger idx,SQLEAFFUNCTION function,SQ
 {
     SQObjectPtr &object = stack_get(v,idx);
     if(sq_type(object) != OT_NATIVECLOSURE) return SQ_ERROR;
+    invalidate_builtin(v, _nativeclosure(object));
     _nativeclosure(object)->_leaf = function;
     _nativeclosure(object)->_leaf_context = context;
     return SQ_OK;
@@ -1194,7 +1206,7 @@ SQRESULT sq_reservestack(HSQUIRRELVM v,SQInteger nsize)
         if(v->_nmetamethodscall) {
             return sq_throwerror(v,_SC("cannot resize stack while in a metamethod"));
         }
-        v->_stack.resize(v->_stack.size() + ((v->_top + nsize) - v->_stack.size()));
+        v->ResizeStack(v->_top + nsize);
     }
     return SQ_OK;
 }
@@ -1381,7 +1393,7 @@ const SQChar *sq_getfreevariable(HSQUIRRELVM v,SQInteger idx,SQUnsignedInteger n
     case OT_NATIVECLOSURE:{
         SQNativeClosure *clo = _nativeclosure(self);
         if(clo->_noutervalues > nval) {
-            v->Push(clo->_outervalues[nval]);
+            v->Push(clo->OuterValues()[nval]);
             name = _SC("@NATIVE");
         }
                           }
@@ -1406,7 +1418,8 @@ SQRESULT sq_setfreevariable(HSQUIRRELVM v,SQInteger idx,SQUnsignedInteger nval)
         break;
     case OT_NATIVECLOSURE:
         if(_nativeclosure(self)->_noutervalues > nval){
-            _nativeclosure(self)->_outervalues[nval] = stack_get(v,-1);
+            invalidate_builtin(v, _nativeclosure(self));
+            _nativeclosure(self)->OuterValues()[nval] = stack_get(v,-1);
         }
         else return sq_throwerror(v,_SC("invalid free var index"));
         break;

@@ -19,10 +19,10 @@
 #include "sqjit_specialize.h"
 #include "sqbytecode.h"
 #include "sqjit_context.h"
+#include "sqjit_call_window.h"
 #include "sqjit_write_log.h"
 #include "sqjit_intrinsics.h"
 
-extern bool sq_nativeclosure_is_default_len(SQNativeClosure *);
 
 static bool sqjit_member_get_value(const SQObjectPtr &target, const SQObjectPtr *key,
     SQObjectPtr &value)
@@ -182,7 +182,7 @@ static SQInteger sqjit_accessor_entry(SQObjectPtr *stack, SQObjectPtr *outres,
         case SQ_JIT_NATIVE_FIELD_ARRAY_CHECKED_ACCESSOR:
             // The proof below folds only the VM's builtin array length call.
             if(sq_type(proto->_sharedstate->_array_len_closure) != OT_NATIVECLOSURE ||
-                !sq_nativeclosure_is_default_len(_nativeclosure(proto->_sharedstate->_array_len_closure)))
+                !_nativeclosure(proto->_sharedstate->_array_len_closure)->IsLengthFor(OT_ARRAY))
                 return SQ_JIT_NATIVE_GUARD_FAILED;
             // Fall through to the same live type/index/bounds checks.
         case SQ_JIT_NATIVE_FIELD_ARRAY_DYNAMIC_ACCESSOR:
@@ -200,7 +200,7 @@ static SQInteger sqjit_accessor_entry(SQObjectPtr *stack, SQObjectPtr *outres,
         case SQ_JIT_NATIVE_FIELD_ARRAY_CHECKED_SETTER:
         case SQ_JIT_NATIVE_FIELD_ARRAY_CHECKED_FLOAT_SETTER: {
             if(sq_type(proto->_sharedstate->_array_len_closure) != OT_NATIVECLOSURE ||
-                !sq_nativeclosure_is_default_len(_nativeclosure(proto->_sharedstate->_array_len_closure)) ||
+                !_nativeclosure(proto->_sharedstate->_array_len_closure)->IsLengthFor(OT_ARRAY) ||
                 sq_type(value) != OT_ARRAY || native->_index_slot < 0 ||
                 native->_index_slot >= MAX_FUNC_STACKSIZE ||
                 sq_type(stack[native->_index_slot]) != OT_INTEGER) {
@@ -236,7 +236,7 @@ static SQInteger sqjit_accessor_entry(SQObjectPtr *stack, SQObjectPtr *outres,
         }
         case SQ_JIT_NATIVE_FIELD_ARRAY_LEN_ACCESSOR:
             if(sq_type(proto->_sharedstate->_array_len_closure) != OT_NATIVECLOSURE ||
-                !sq_nativeclosure_is_default_len(_nativeclosure(proto->_sharedstate->_array_len_closure)) ||
+                !_nativeclosure(proto->_sharedstate->_array_len_closure)->IsLengthFor(OT_ARRAY) ||
                 sq_type(value) != OT_ARRAY) {
                 return SQ_JIT_NATIVE_GUARD_FAILED;
             }
@@ -1367,10 +1367,180 @@ static bool sqjit_compile_guarded_setter_proto(SQFunctionProto *proto, SQJitNati
     return true;
 }
 
+// A fluent collection method, e.g. rows.append([key, value]); return this.
+// Check the live field and delegate before allocating or publishing anything.
+// A failed guard must leave the ordinary bytecode free to run exactly once.
+static SQInteger append_literal(SQObjectPtr *stack, SQObjectPtr *out, SQClosure *cl)
+{
+    if(!stack || !out || !cl || cl->_env) return SQ_JIT_NATIVE_GUARD_FAILED;
+    auto *p = cl->_function;
+    auto *ss = p->_sharedstate;
+    auto &ctx = sqjit_context(ss);
+    auto *vm = ctx.active_vm;
+    SQJitCallWindow window{};
+    if(!vm || ctx.active_logs || !SQJitCallWindow::Locate(vm, stack, window) ||
+       window.live < p->_nparameters || window.capacity < p->_stacksize + MIN_STACK_OVERHEAD ||
+       (vm->_openouters && vm->_openouters->_valptr >= stack))
+        return SQ_JIT_NATIVE_GUARD_FAILED;
+
+    const auto *c = p->_instructions;
+    auto *field = sq_member_raw_slot(stack[0], p->_literals[c[0]._arg1]);
+    if(!field || sq_type(*field) != OT_ARRAY) return SQ_JIT_NATIVE_GUARD_FAILED;
+    const auto &method = _string(p->_literals[c[1]._arg1]) == _string(ss->_array_append_key) ?
+        ss->_array_append_closure : ss->_array_push_closure;
+    if(sq_type(method) != OT_NATIVECLOSURE || _nativeclosure(method)->_builtin != SQBuiltin::Append)
+        return SQ_JIT_NATIVE_GUARD_FAILED;
+
+    // GETK leaves the previous method register in temp_reg. PREPCALLK
+    // overwrites the next slot, and NEWOBJ replaces the last slot.
+    auto *scratch = stack + p->_nparameters;
+    if(!SQJitWriteLog::CanDiscardScratch(ctx, scratch+1, 2))
+        return SQ_JIT_NATIVE_GUARD_FAILED;
+    if(window.live <= p->_stacksize && sq_type(stack[p->_stacksize]) != OT_NULL)
+        return SQ_JIT_NATIVE_GUARD_FAILED;
+
+    // A direct call borrows only the caller's live slots. A real frame
+    // publishes all three, then Return clears those beyond the caller.
+    _Swap(vm->temp_reg, scratch[0]);
+    const auto live = window.live - p->_nparameters;
+    if(live > 0) scratch[0] = method; else scratch[0].Null();
+    if(live > 1) scratch[1] = *field; else scratch[1].Null();
+    SQObjectPtr row(SQArray::Create(ss, 0));
+    auto *values = _array(row);
+    const SQInteger n = c[2]._arg1;
+    values->Reserve(n);
+    for(SQInteger i = 0; i < n; ++i) values->_values.push_back(stack[c[3+i]._arg1]);
+    if(live > 2) scratch[2] = row; else scratch[2].Null();
+    _array(*field)->Append(row);
+    *out = stack[0];
+    return SQ_JIT_NATIVE_RETURNED;
+}
+
+static bool compile_append_literal(SQFunctionProto *p, SQJitNative *native)
+{
+    if(!p || !native || !p->_sharedstate || p->_bgenerator || p->_varparams || p->_ndefaultparams ||
+       p->_noutervalues || p->_nparameters < 1 || p->_stacksize != p->_nparameters + 3 || p->_ninstructions < 6)
+        return false;
+    const auto *c = p->_instructions;
+    const SQInteger r = p->_nparameters, n = p->_ninstructions - 5;
+    if(c[0].op != _OP_GETK || c[0]._arg0 != r || c[0]._arg2 != 0 ||
+       c[1].op != _OP_PREPCALLK || c[1]._arg0 != r || c[1]._arg2 != r || c[1]._arg3 != r+1 ||
+       c[2].op != _OP_NEWOBJ || c[2]._arg0 != r+2 || c[2]._arg1 != n || c[2]._arg3 != NOT_ARRAY)
+        return false;
+    for(int i = 0; i < 2; ++i) {
+        const auto k = c[i]._arg1;
+        if(k < 0 || k >= p->_nliterals || sq_type(p->_literals[k]) != OT_STRING) return false;
+    }
+    const auto *key = _string(p->_literals[c[1]._arg1]);
+    if(key != _string(p->_sharedstate->_array_append_key) &&
+       key != _string(p->_sharedstate->_array_push_key)) return false;
+    for(SQInteger i = 0; i < n; ++i) {
+        const auto &a = c[3+i];
+        if(a.op != _OP_APPENDARRAY || a._arg0 != r+2 || a._arg2 != AAT_STACK ||
+           a._arg1 < 0 || a._arg1 >= r) return false;
+    }
+    const auto &call = c[3+n], &ret = c[4+n];
+    if(call.op != _OP_CALL || call._arg0 != 0xff || call._arg1 != r || call._arg2 != r+1 ||
+       call._arg3 != 2 || ret.op != _OP_RETURN || ret._arg0 != 1 || ret._arg1 != 0) return false;
+    native->_native_kind = SQ_JIT_NATIVE_APPEND_LITERAL;
+    native->_stack_storage_slots = p->_stacksize;
+    native->_stack_live_slots = r;
+    native->_code.SetStub((void *)append_literal);
+    return true;
+}
+
+// A common early return from a memoized function:
+//   if (key in cache) return [clone] cache[key]
+// An optional null check can initialize the captured table. Only a hit
+// skips the frame. On a miss the VM still executes the entire function.
+template<bool initialize, bool copy>
+static SQInteger lookup_hit(SQObjectPtr *stack, SQObjectPtr *out, SQClosure *cl)
+{
+    if(!stack || !out || !cl || cl->_env) return SQ_JIT_NATIVE_GUARD_FAILED;
+    auto *p = cl->_function;
+    auto &ctx = sqjit_context(p->_sharedstate);
+    auto *vm = ctx.active_vm;
+    SQJitCallWindow window{};
+    if(!vm || ctx.active_logs || !SQJitCallWindow::Locate(vm, stack, window) ||
+       window.live < 2 || window.capacity < p->_stacksize + MIN_STACK_OVERHEAD ||
+       (vm->_openouters && vm->_openouters->_valptr >= stack))
+        return SQ_JIT_NATIVE_GUARD_FAILED;
+
+    // Closures sharing one prototype can capture different tables. Never
+    // retain a slot across calls, changes of table, deletion or resizing.
+    const auto &outer = cl->_outervalues[p->_instructions[0]._arg1];
+    if(sq_type(outer) != OT_OUTER || !_outer(outer)->_valptr) return SQ_JIT_NATIVE_GUARD_FAILED;
+    const auto &cache = *_outer(outer)->_valptr;
+    if(sq_type(cache) != OT_TABLE) return SQ_JIT_NATIVE_GUARD_FAILED;
+    const auto *value = _table(cache)->GetRawSlot(stack[1]);
+    if(!value || sq_type(*value) == OT_WEAKREF || (copy && sq_type(*value) != OT_ARRAY))
+        return SQ_JIT_NATIVE_GUARD_FAILED;
+    if(!SQJitWriteLog::CanDiscardScratch(ctx, stack + 2, initialize ? 2 : 1))
+        return SQ_JIT_NATIVE_GUARD_FAILED;
+    // LeaveFrame would clear the callee's dead slots through its top.
+    for(SQInteger i = window.live; i <= p->_stacksize; ++i)
+        if(sq_type(stack[i]) != OT_NULL) return SQ_JIT_NATIVE_GUARD_FAILED;
+
+    // GET swaps the table into temp_reg. Keep the return operand only if
+    // it belongs to the live frame. Array cloning has no user hooks.
+    if(copy) *out = _array(*value)->Clone();
+    else *out = *value;
+    vm->temp_reg = cache;
+    if(window.live > 2) stack[2] = *out;
+    if(initialize && window.live > 3) stack[3].Null();
+    return SQ_JIT_NATIVE_RETURNED;
+}
+
+static bool compile_lookup_hit(SQFunctionProto *p, SQJitNative *native)
+{
+    if(!p || p->_nparameters != 2 || p->_varparams || p->_bgenerator ||
+       p->_ninstructions < 7 || p->_stacksize < 3 || p->_stacksize > MAX_FUNC_STACKSIZE) return false;
+    const auto *c = p->_instructions;
+    const SQInteger outer = c[0]._arg1;
+    if(c[0].op != _OP_GETOUTER || c[0]._arg0 != 2 || outer < 0 || outer >= p->_noutervalues)
+        return false;
+    const bool initialize = c[1].op == _OP_LOADNULLS;
+    if(initialize) {
+        // If the live outer is a table, the EQ with null is false. The
+        // entire initializer is on the unexecuted arm of this branch.
+        if(p->_stacksize < 4 || c[1]._arg0 != 3 || c[1]._arg1 != 1 ||
+           c[2].op != _OP_EQ || c[2]._arg0 != 2 || c[2]._arg1 != 3 ||
+           c[2]._arg2 != 2 || c[2]._arg3 || c[3].op != _OP_JZ ||
+           c[3]._arg0 != 2 || c[3]._arg1 < 0 || c[3]._arg1 > p->_ninstructions - 11)
+            return false;
+        c += 4 + c[3]._arg1;
+    }
+    if(c[0].op != _OP_GETOUTER || c[0]._arg0 != 2 || c[0]._arg1 != outer ||
+       c[1].op != _OP_EXISTS || c[1]._arg0 != 2 || c[1]._arg1 != 2 || c[1]._arg2 != 1 ||
+       c[2].op != _OP_JZ || c[2]._arg0 != 2 ||
+       c[3].op != _OP_GETOUTER || c[3]._arg0 != 2 || c[3]._arg1 != outer ||
+       c[4].op != _OP_GET || c[4]._arg0 != 2 || c[4]._arg1 != 2 || c[4]._arg2 != 1)
+        return false;
+    const bool copy = c[5].op == _OP_CLONE;
+    if(copy && (c[5]._arg0 != 2 || c[5]._arg1 != 2)) return false;
+    const auto &ret = c[copy ? 6 : 5];
+    if(ret.op != _OP_RETURN || ret._arg0 != 1 || ret._arg1 != 2 ||
+       c[2]._arg1 != (copy ? 4 : 3) || &ret + 1 >= p->_instructions + p->_ninstructions)
+        return false;
+
+    SQJitNativeObjectFn entry = initialize ?
+        (copy ? lookup_hit<true,true> : lookup_hit<true,false>) :
+        (copy ? lookup_hit<false,true> : lookup_hit<false,false>);
+    native->_code.SetStub((void *)entry);
+    native->_native_kind = SQ_JIT_NATIVE_TABLE_LOOKUP;
+    native->_stack_storage_slots = p->_stacksize;
+    native->_stack_live_slots = 2;
+    return true;
+}
+
 bool sqjit_compile_specialized_proto(SQFunctionProto *proto, SQObjectPtr *entry_stack,
     SQJitNative *native)
 {
-    bool compiled = sqjit_compile_numeric_select_proto(proto, native) ||
+    if(sqjit_compile_byte_cursor(proto, native) || sqjit_compile_string_method(proto, native) ||
+       compile_append_literal(proto, native) || compile_lookup_hit(proto, native)) return true;
+    bool compiled = sqjit_compile_byte_load(proto, native) ||
+        sqjit_compile_byte_scan(proto, native) ||
+        sqjit_compile_numeric_select_proto(proto, native) ||
         sqjit_compile_accessor_proto(proto, entry_stack, native) ||
         sqjit_compile_guarded_accessor_proto(proto, native) ||
         sqjit_compile_checked_accessor_proto(proto, native) ||

@@ -13,7 +13,6 @@
 #include <string>
 
 extern bool sq_nativeclosure_is_base_array(SQNativeClosure *);
-extern bool sq_nativeclosure_is_default_len(SQNativeClosure *);
 extern bool sq_nativeclosure_is_array_append(SQNativeClosure *);
 extern bool sq_nativeclosure_is_array_pop(SQNativeClosure *);
 extern bool sq_nativeclosure_is_array_sort(SQNativeClosure *);
@@ -241,9 +240,9 @@ struct A64ArenaArtifact {
         if(a->arrayStages && !array_methods_match(ss, a->arrayStages))
             return SQ_JIT_NATIVE_GUARD_FAILED;
         if(a->text_methods && !a->text_matches(ss, stack[0])) return SQ_JIT_NATIVE_GUARD_FAILED;
-        if(a->tableLength && !arena_length_matches(ss->_table_default_delegate, _RT_TABLE))
+        if(a->tableLength && !arena_length_matches(ss->_table_default_delegate, OT_TABLE))
             return SQ_JIT_NATIVE_GUARD_FAILED;
-        if(a->stringLength && !arena_length_matches(ss->_string_default_delegate, _RT_STRING))
+        if(a->stringLength && !arena_length_matches(ss->_string_default_delegate, OT_STRING))
             return SQ_JIT_NATIVE_GUARD_FAILED;
         if(a->delegates & 8) {
             SQObjectPtr fn;
@@ -998,6 +997,13 @@ bool A64ArenaCompiler::invoke(const ArenaUnit &u, int ip)
         }
         break;
     }
+    case AK_PREP_SCAN:
+        mov(1, get(i._arg1, 1));
+        mov(2, get(base+1, 2));
+        imm(3, (SQInteger)(uintptr_t)_funcproto(u.proto->_functions[fn.ref_id])->_byte_scan.get());
+        call((const void *)arena_scan, u, ip);
+        ok &= sqjit_a64_emit_sub_imm(&code, 0, 0, 1);
+        break;
     case AK_PREP_STRING_LEN:
         if(recv.kind == AK_PARTS) {
             ldr(0, get(base, 9), offsetof(ArenaParts, length));
@@ -1053,7 +1059,7 @@ bool A64ArenaCompiler::field(const ArenaUnit &u, int ip, int receiver, SQString 
     const auto &st = u.state[ip];
     const auto &obj = st[receiver];
     int off = -1, bit = -1;
-    bool tagged = false;
+    bool tagged = false, checkText = false;
     if(!key) {
         // Only immutable prototype literals have a finite identity set.
         // Reuse the ordinary field path (including its presence check) for
@@ -1095,6 +1101,7 @@ bool A64ArenaCompiler::field(const ArenaUnit &u, int ip, int receiver, SQString 
         const auto &type = classes[k].field_types[it->second];
         if(off != -1 && (off != at || tagged != tagged_field(type))) return false;
         tagged = tagged_field(type);
+        checkText |= is_text(type.kind) && sq_type(classes[k].binding.defaults[it->second]) == OT_NULL;
         off = at;
     }
     if(off < 0) return false;
@@ -1136,6 +1143,12 @@ bool A64ArenaCompiler::field(const ArenaUnit &u, int ip, int receiver, SQString 
         if(fpRegs[src] >= 0) ok &= sqjit_a64_emit_str_float(&code, fpRegs[src], ptr, off);
         else str(get(src, 9), ptr, off);
         if(dst != 255) copy(dst, src);
+    } else if(i.op == _OP_INC || i.op == _OP_PINC) {
+        ldr(9, ptr, off);
+        if(i._arg3 == 1) ok &= sqjit_a64_emit_add_imm(&code, 10, 9, 1);
+        else ok &= sqjit_a64_emit_sub_imm(&code, 10, 9, 1);
+        str(10, ptr, off);
+        if(dst != 255) put(dst, i.op == _OP_PINC ? 9 : 10);
     } else if(i.op == _OP_COMPARITH) {
         int rhs = i._arg1 & 0xffff;
         ldr(9, ptr, off);
@@ -1157,6 +1170,7 @@ bool A64ArenaCompiler::field(const ArenaUnit &u, int ip, int receiver, SQString 
         ok &= sqjit_a64_emit_ldr_float(&code, fpRegs[dst], ptr, off);
     } else {
         ldr(output(dst), ptr, off);
+        if(checkText) { zero(output(dst)); guard(SQ_JIT_A64_EQ); }
         put(dst, output(dst));
     }
     return ok;
@@ -1291,6 +1305,9 @@ bool A64ArenaCompiler::emit(const ArenaUnit &u, int ip)
         if(op == _OP_DLOAD) literal(b, u.proto->_literals[c]);
         break;
     }
+    case _OP_CLOSURE:
+        copy(d, ArenaUnit::capture(u.proto, a));
+        break;
     case _OP_MOVE: case _OP_DMOVE:
         if(st[a].kind == AK_MIXED || optional_number(st[a])) { ldr(10,20,tag(a)); str(10,20,tag(d)); }
         copy(d, a);
@@ -1345,6 +1362,10 @@ bool A64ArenaCompiler::emit(const ArenaUnit &u, int ip)
         put(d, output(d));
         break;
     }
+    case _OP_THROW:
+        zero(31);
+        guard(SQ_JIT_A64_EQ);
+        break;
     case _OP_JMP: branch(ip+1+a); break;
     case _OP_JZ:
         truth(d, st[d].kind);
@@ -1421,8 +1442,19 @@ bool A64ArenaCompiler::emit(const ArenaUnit &u, int ip)
         }
         break;
     }
+    case _OP_CLONE:
+        imm(1, st[a].ref_id);
+        mov(2, get(a, 2));
+        call((const void *)arena_fixed, u, ip);
+        put(d, 0);
+        break;
     case _OP_NEWOBJ:
-        if(c == NOT_ARRAY) create(u, ip, d, -1);
+        if(u.offsets.count(ip)) {
+            imm(1, u.offsets.at(ip));
+            mov(2, 31);
+            call((const void *)arena_fixed, u, ip);
+            put(d, 0);
+        } else if(c == NOT_ARRAY) create(u, ip, d, -1);
         else if(c == NOT_TABLE && record_fields.empty()) {
             call((const void *)A64ArenaStorage::makeTable, u, ip);
             put(d, 0);
@@ -1433,6 +1465,12 @@ bool A64ArenaCompiler::emit(const ArenaUnit &u, int ip)
         } else return false;
         break;
     case _OP_APPENDARRAY:
+        if(st[d].kind == AK_FIXED) {
+            int ptr = get(d, 9);
+            if(b == AAT_STACK) str(get(a, 10), ptr, u.offsets.at(ip)*8);
+            else { imm(10, (SQInt32)a); str(10, ptr, u.offsets.at(ip)*8); }
+            break;
+        }
         mov(1, array(u, ip, d));
         if(b == AAT_STACK) mov(2, get(a, 2));
         else if(b == AAT_LITERAL) imm(2, bits(u.proto->_literals[a]));
@@ -1494,6 +1532,10 @@ bool A64ArenaCompiler::emit(const ArenaUnit &u, int ip)
                 if(!comparator(units[fn.ref_id])) return false;
                 call((const void *)arena_sort, u, ip);
                 if(d != 255) put(d, 0);
+            } else if(st[a].ref_id == 4) {
+                cachedArray = -1;
+                str(31, ptr, offsetof(SQJitArenaArr,len));
+                if(d != 255) put(d, ptr);
             } else if(st[a].ref_id == 3) {
                 ldr(10, ptr, offsetof(SQJitArenaArr,len));
                 zero(10);
@@ -1528,6 +1570,12 @@ bool A64ArenaCompiler::emit(const ArenaUnit &u, int ip)
         // Root functions and base methods are resolved and guarded by the plan.
         if((op == _OP_GETK && st[b].kind == AK_BASE) ||
            (op != _OP_SET && st[receiver].kind == AK_ROOT)) { put(d, 31); break; }
+        if(st[receiver].kind == AK_FIXED) {
+            if(op != _OP_GET) return false;
+            ldr(10, get(receiver, 9), u.offsets.at(ip)*8);
+            put(d, 10);
+            break;
+        }
         if(st[receiver].kind == AK_PARTS) return false;
         if(op == _OP_GET && is_text(st[a].kind)) {
             if(sizeof(SQChar) != 1 || st[a].nullable) return false;
@@ -1588,10 +1636,15 @@ bool A64ArenaCompiler::emit(const ArenaUnit &u, int ip)
     case _OP_INC: case _OP_PINC: case _OP_COMPARITH: {
         bool inc = op != _OP_COMPARITH;
         int recv = inc ? a : (uint32_t)a >> 16;
-        if(!inc && (st[recv].kind == AK_OBJ || st[recv].kind == AK_TBL))
+        if(st[recv].kind == AK_OBJ || (!inc && st[recv].kind == AK_TBL))
             return field(u, ip, recv, st[b].str_lit);
-        int index = checkedIndex(u, ip, recv, b);
-        ok &= sqjit_a64_emit_add_reg_lsl(&code, 11, 16, index, 3);
+        if(st[recv].kind == AK_FIXED) {
+            int ptr = get(recv, 11);
+            ok &= sqjit_a64_emit_add_imm(&code, 11, ptr, u.offsets.at(ip)*8);
+        } else {
+            int index = checkedIndex(u, ip, recv, b);
+            ok &= sqjit_a64_emit_add_reg_lsl(&code, 11, 16, index, 3);
+        }
         ldr(9, 11, 0);
         if(inc) step(10, 9);
         else {
@@ -1850,13 +1903,13 @@ bool A64ArenaCompiler::build(SQFunctionProto *p, SQObjectPtr *stack, SQClosure *
     const bool scalar = scalarCalls || sqjit_a64_scalar_body(p, original != nullptr);
     if(!Analyze(p, stack, cl, native, analysis, scalar, /*extended_records=*/true,
                 /*tag_members=*/true, /*project_inputs=*/!scalar && !original)) return false;
-    // Restrict borrowed strings to one private frame. No VM string
-    // argument, class field or nested call can outlive a cursor reset.
-    if((text_methods || text_storage) && (scalar || units.size() != 1 || !classes.empty() ||
-                                         sizeof(SQChar) != 1)) return false;
+    // A slice may cross private method boundaries. text_checkpoint()
+    // disables scratch reuse whenever a second frame or class is present.
+    if((text_methods || text_storage) && (scalar || sizeof(SQChar) != 1)) return false;
+    if((units.size() != 1 || !classes.empty()) && (text_methods & ~(1u << TEXT_SLICE))) return false;
     for(const auto &v : arr_elem_types) {
         if(v.kind == AK_ARR) nested = true;
-        else if(v.kind != AK_OBJ && v.kind != AK_TBL && v.kind != AK_INT && v.kind != AK_FLOAT && v.kind != AK_BOOL &&
+        else if(v.kind != AK_FIXED && v.kind != AK_OBJ && v.kind != AK_TBL && v.kind != AK_INT && v.kind != AK_FLOAT && v.kind != AK_BOOL &&
                 v.kind != AK_NULL && v.kind != AK_MIXED && !is_text(v.kind) && v.kind != AK_UNSET) return false;
     }
     for(auto &a : root_args) if(a.kind == AK_VIEW) return false;
@@ -2061,9 +2114,11 @@ static bool sqjit_a64_try_arena(SQFunctionProto *p, SQObjectPtr *stack, SQClosur
             compiler.reductionStart = writes.front();
             return compiler.build(_funcproto(lowered), stack, cl, native, analysis, p);
         }
-        if(sqjit_lower_local_closures(p, stack, cl, compiler.func_bindings, writes, lowered, true))
+        if(sqjit_lower_local_closures(p, stack, cl, compiler.func_bindings, writes, lowered, true,
+                                      A64ArenaCompiler::hasLocalClone(p)))
             return compiler.build(_funcproto(lowered), stack, cl, native, analysis, p);
-        return false;
+        // Keep private byte predicates intact for shared arena analysis.
+        return A64ArenaCompiler().build(p, stack, cl, native, analysis);
     }
     if(kind == A64PrivateKind::Container || kind == A64PrivateKind::Local)
         return compiler.build(p, stack, cl, native, analysis);

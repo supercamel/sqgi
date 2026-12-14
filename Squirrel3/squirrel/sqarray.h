@@ -5,24 +5,29 @@
 struct SQArray : public CHAINABLE_OBJ
 {
 private:
-    SQArray(SQSharedState *ss,SQInteger nsize){_values.resize(nsize); INIT_CHAIN();ADD_TO_CHAIN(&_ss(this)->_gc_chain,this);}
+    typedef sqvector<SQObjectPtr, SQRuntimeStorage> Values;
+    SQArray(SQSharedState *ss,SQInteger nsize) : _values(SQRuntimeStorage(ss)) {
+        _values.resize(nsize);
+        INIT_CHAIN();
+        ADD_TO_CHAIN(&_ss(this)->_gc_chain,this);
+    }
     ~SQArray()
     {
         REMOVE_FROM_CHAIN(&_ss(this)->_gc_chain,this);
     }
 public:
     static SQArray* Create(SQSharedState *ss,SQInteger nInitialSize){
-        SQArray *newarray=(SQArray*)SQ_MALLOC(sizeof(SQArray));
+        SQArray *newarray=(SQArray*)SQ_CONTAINER_ALLOC(ss, sizeof(SQArray));
         new (newarray) SQArray(ss,nInitialSize);
         return newarray;
     }
     static SQInteger RawValuesOffset() {
         return (SQInteger)(size_t)&(((SQArray *)0)->_values) +
-            SQObjectPtrVec::RawValuesOffset();
+            Values::RawValuesOffset();
     }
     static SQInteger RawSizeOffset() {
         return (SQInteger)(size_t)&(((SQArray *)0)->_values) +
-            SQObjectPtrVec::RawSizeOffset();
+            Values::RawSizeOffset();
     }
 #ifndef NO_GARBAGE_COLLECTOR
     void Mark(SQCollectable **chain);
@@ -94,9 +99,13 @@ public:
     }
     void Release()
     {
-        sq_delete(this,SQArray);
+#ifndef NO_GARBAGE_COLLECTOR
+        SQSharedState *ss = _sharedstate;
+#endif
+        this->~SQArray();
+        SQ_CONTAINER_FREE(ss, this, sizeof(SQArray));
     }
 
-    SQObjectPtrVec _values;
+    Values _values;
 };
 #endif //_SQARRAY_H_

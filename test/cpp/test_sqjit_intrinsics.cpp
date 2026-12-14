@@ -403,6 +403,26 @@ static int mutating_builtin_contracts(SQVM *v, bool enabled)
     CHECK(SQ_SUCCEEDED(sq_newslot(v, -3, SQFalse)), "expose string delegate");
     sq_pop(v, 1);
     CHECK(run(v, _SC(R"SQ(
+        function pack_chars(x,n) {
+            local s="";
+            for(local i=0;i<n;i++) {
+                s+=(x&255).tochar();
+                x=x>>>8;
+            }
+            return s;
+        }
+        if(pack_chars(0x434241,3)!="ABC") throw "pack warmup";
+        local original=number_methods.tochar, calls=0;
+        number_methods.tochar=function() {
+            calls++;
+            if(calls==2) throw "replacement";
+            return "x";
+        };
+        local threw=false;
+        try { pack_chars(0x434241,3) } catch(e) { threw=e=="replacement" }
+        number_methods.tochar=original;
+        if(!threw || calls!=2 || pack_chars(0x434241,3)!="ABC")
+            throw "pack delegate guard or restore";
         function transform(a,n) {
             local sum=0.0;
             for(local i=0;i<n;i++) {
@@ -453,6 +473,8 @@ static int mutating_builtin_contracts(SQVM *v, bool enabled)
     )SQ")), "mutating regions preserve numeric and string built-ins");
 #if SQJIT_HAS_X64_NATIVE
     if(enabled) {
+        CHECK(observe(v, _SC("pack_chars")).loop.successes > 0,
+            "byte packing executes native code before delegate replacement");
         CHECK(observe(v, _SC("transform")).frame.successes > 0, "array mutations execute native conversions");
         for(const SQChar *name : {_SC("rotate_labels"), _SC("count_labels"), _SC("invalidate_number"),
             _SC("invalidate_string"), _SC("invalidate_dynamic")})

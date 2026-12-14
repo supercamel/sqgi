@@ -56,7 +56,6 @@
 #include <xmmintrin.h>
 #endif
 
-extern bool sq_nativeclosure_is_default_len(SQNativeClosure *);
 extern bool sq_nativeclosure_is_array_append(SQNativeClosure *);
 extern bool sq_nativeclosure_is_default_tostring(SQNativeClosure *);
 extern int sq_stdmath_extra_kind(SQFUNCTION);
@@ -336,11 +335,10 @@ static SQInteger gen_set_general(SQVM *vm, SQClosure *cur_clo, SQInteger stackba
     SQObjectPtr &recv = stack[recv_reg];
     SQObjectPtr &key = stack[key_reg];
     SQObjectPtr &val = stack[val_reg];
-    if(sq_type(recv) == OT_TABLE) {
+    if(sq_type(recv) == OT_TABLE && !_table(recv)->_jit_epoch_guard) {
         SQObjectPtr *slot = _table(recv)->GetRawSlot(key);
         if(slot) {
             *slot = val;
-            if(_table(recv)->_jit_epoch_guard) _ss(vm)->_jit_class_epoch++;
             if(dst != 255) stack[dst] = val;
             return 1;
         }
@@ -355,7 +353,10 @@ static SQInteger gen_newslot(SQVM *vm, SQClosure *cur_clo, SQInteger stackbase, 
                              SQInteger dst, SQInteger recv_reg, SQInteger key_reg, SQInteger val_reg) {
     sync_ci_ip(vm, cur_clo, ip);
     SQObjectPtr *stack = &vm->_stack._vals[stackbase];
-    if(sq_type(stack[recv_reg]) == OT_TABLE && sq_type(stack[key_reg]) != OT_NULL) {
+    // The receiver can acquire a delegate after this function compiles.
+    // Let the VM resolve _newslot for missing keys and _delslot even on hits.
+    if(sq_type(stack[recv_reg]) == OT_TABLE && !_table(stack[recv_reg])->_delegate &&
+       sq_type(stack[key_reg]) != OT_NULL) {
         _table(stack[recv_reg])->NewSlot(stack[key_reg], stack[val_reg]);
         if(dst != 255) stack[dst] = stack[val_reg];
         return 1;
@@ -370,7 +371,7 @@ static SQInteger gen_delete(SQVM *vm, SQClosure *cur_clo, SQInteger stackbase, S
                             SQInteger dst, SQInteger recv_reg, SQInteger key_reg) {
     sync_ci_ip(vm, cur_clo, ip);
     SQObjectPtr *stack = &vm->_stack._vals[stackbase];
-    if(sq_type(stack[recv_reg]) == OT_TABLE) {
+    if(sq_type(stack[recv_reg]) == OT_TABLE && !_table(stack[recv_reg])->_delegate) {
         SQObjectPtr val;
         if(_table(stack[recv_reg])->Get(stack[key_reg], val)) {
             _table(stack[recv_reg])->Remove(stack[key_reg]);
@@ -818,7 +819,7 @@ static SQInteger gen_call_general(SQVM *vm, SQClosure *cur_clo, SQInteger stackb
     }
     case OT_NATIVECLOSURE: {
         SQNativeClosure *nc = _nativeclosure(clo);
-        if(nargs == 1 && sq_nativeclosure_is_default_len(nc)) {
+        if(nargs == 1 && nc->IsLengthFor(sq_type(stack[base_reg]))) {
             const SQObjectPtr &self = stack[base_reg];
             if(sq_type(self) == OT_ARRAY) { if(dst != 255) stack[dst] = _array(self)->Size(); return 1; }
             if(sq_type(self) == OT_STRING) { if(dst != 255) stack[dst] = _string(self)->_len; return 1; }
@@ -1386,10 +1387,10 @@ static bool build_proto_plan(
                     if(i._arg3 == 1 && key_is_str("len", 3)) {
                         SQObjectPtr slen_val;
                         bool arr_ok = sq_type(ss->_array_len_closure) == OT_NATIVECLOSURE &&
-                                      sq_nativeclosure_is_default_len(_nativeclosure(ss->_array_len_closure));
+                                      _nativeclosure(ss->_array_len_closure)->IsLengthFor(OT_ARRAY);
                         bool str_ok = _table(ss->_string_default_delegate)->GetStr(_SC("len"), 3, slen_val) &&
                                       sq_type(slen_val) == OT_NATIVECLOSURE &&
-                                      sq_nativeclosure_is_default_len(_nativeclosure(slen_val));
+                                      _nativeclosure(slen_val)->IsLengthFor(OT_STRING);
                         if(arr_ok && str_ok) {
                             plan.call_specs[ip] = CallSiteSpec(CallSiteSpec::CS_LEN, prep, pi._arg2, {}, nullptr, nullptr, true);
                             plan.skip_prep[prep] = true; plan.needs_epoch = true; matched = true;
@@ -2444,11 +2445,14 @@ struct GenEmitter {
         LLVMBuildStore(b, LLVMBuildLoad2(b, pointer, vals_pp, "svp"), svals_alloca);
     }
 
-    LLVMValueRef raw_slot_ptr(SQInteger abs_slot_offset) {
+    LLVMValueRef stack_slot_ptr(LLVMValueRef idx) {
         auto svals = LLVMBuildLoad2(b, pointer, svals_alloca, "sv");
-        auto idx = LLVMBuildAdd(b, sbase_v, integer(abs_slot_offset), "si");
         auto off = LLVMBuildMul(b, idx, integer((SQInteger)sizeof(SQObjectPtr)), "so");
         return LLVMBuildGEP2(b, i8, svals, &off, 1, "sp");
+    }
+
+    LLVMValueRef raw_slot_ptr(SQInteger abs_slot_offset) {
+        return stack_slot_ptr(LLVMBuildAdd(b, sbase_v, integer(abs_slot_offset), "si"));
     }
 
     LLVMValueRef slot_ptr(FrameState &F, SQInteger r) {
@@ -2958,6 +2962,8 @@ struct GenEmitter {
         LLVMBuildStore(b, LLVMBuildAdd(b, css, integer(1), "css1"), css_p);
         LLVMBuildStore(b, nci, ci_vp);
         LLVMBuildStore(b, newbase, sb_p);
+        auto regs_p = byte_gep(vm_p, SQVM::RawRegistersOffset(), "regsp");
+        LLVMBuildStore(b, stack_slot_ptr(newbase), regs_p);
         LLVMBuildStore(b, newtop, top_p);
         LLVMBuildStore(b, LLVMBuildAdd(b, nnat, integer(1), "nn1"), nnat_p);
 
@@ -2989,7 +2995,9 @@ struct GenEmitter {
         LLVMBuildStore(b, prev_ci2, ci_vp);
         LLVMBuildStore(b, prev_sb, sb_p);
         LLVMBuildStore(b, prev_top, top_p);
+        // Recompute after the call in case it relocated the value stack.
         reload_svals();
+        LLVMBuildStore(b, stack_slot_ptr(prev_sb), regs_p);
         LLVMBuildBr(b, done_bb);
 
         LLVMBasicBlockRef fail_bb = err_bb;

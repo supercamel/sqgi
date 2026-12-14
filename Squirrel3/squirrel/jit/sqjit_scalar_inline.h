@@ -17,7 +17,7 @@ struct SQJitScalarBinding {
 };
 bool sqjit_lower_local_closures(SQFunctionProto *proto, SQObjectPtr *entry, SQClosure *closure,
     std::vector<SQJitScalarBinding> &bindings, std::vector<SQInteger> &temporary_writes, SQObjectPtr &lowered,
-    bool indexed_cells = false);
+    bool indexed_cells = false, bool private_arrays = false);
 struct SQJitParamClosureBinding {
     SQInteger param = -1;
     SQObjectPtr proto; // SQFunctionProto (refcounted, non-GC)

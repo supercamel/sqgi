@@ -190,6 +190,26 @@ bool SQJitWriteLog::CanRelease(const SQObjectPtr &value, SQUnsignedInteger drops
     return false;
 }
 
+// Replacing scratch values must not invoke a hook or invalidate a weak
+// reference. Count repeated owners across the VM temporary and all slots.
+bool SQJitWriteLog::CanDiscardScratch(SQJitContext &ctx, const SQObjectPtr *scratch, int count)
+{
+    if(!ctx.active_vm) return false;
+    const auto &temp = ctx.active_vm->temp_reg;
+    if(!SQJitWriteLog::CanReleaseInContext(ctx, temp)) return false;
+    for(int i = 0; i < count; ++i) {
+        const auto &old = scratch[i];
+        if(!ISREFCOUNTED(sq_type(old))) continue;
+        SQUnsignedInteger drops = 1;
+        if(sq_type(old) == sq_type(temp) && _refcounted(old) == _refcounted(temp)) ++drops;
+        for(int j = 0; j < i; ++j)
+            if(sq_type(old) == sq_type(scratch[j]) && _refcounted(old) == _refcounted(scratch[j]))
+                ++drops;
+        if(!SQJitWriteLog::CanReleaseInContext(ctx, old, drops)) return false;
+    }
+    return true;
+}
+
 bool SQJitWriteLog::CanReleaseInContext(SQJitContext &context,
     const SQObjectPtr &value, SQUnsignedInteger drops)
 {

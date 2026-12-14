@@ -89,16 +89,16 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y cmake ninja-build meson build-essential pkg-config nsis \
             libglib2.0-dev libgirepository1.0-dev libffi-dev libcairo2-dev \
-            llvm-18-dev libxml2-utils gir1.2-gtk-4.0 gir1.2-soup-3.0 glib-networking python3-venv \
+            libxml2-utils gir1.2-gtk-4.0 gir1.2-soup-3.0 glib-networking python3-venv \
             nodejs vim gir1.2-gtksource-5
       - name: Build the default runtime and host tools
         run: |
           cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DPython3_EXECUTABLE=/usr/bin/python3
           cmake --build build --parallel 4
-      - name: Check the default x64 JIT and LLVM kernel selection
+      - name: Check the default x64 JIT and native kernel selection
         run: |
           grep -Fx 'SQGI_BYTECODE_JIT_BACKEND:STRING=AUTO' build/CMakeCache.txt
-          grep -Fx 'SQGI_KERNEL_BACKEND:STRING=LLVM' build/CMakeCache.txt
+          grep -Fx 'SQGI_KERNEL_BACKEND:STRING=NATIVE' build/CMakeCache.txt
           ctest --test-dir build -N -R '^sqgi_test_jit_method_traces$' | grep -F 'Total Tests: 1'
           ctest --test-dir build -L '^jit$' --parallel 2 \
             --no-tests=error --output-on-failure --output-junit "$GITHUB_WORKSPACE/build/jit-tests.xml"

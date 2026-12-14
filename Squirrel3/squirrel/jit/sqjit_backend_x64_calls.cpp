@@ -21,15 +21,10 @@
 #include "sqjit_virtual_array.h"
 #include "sqjit_write_log.h"
 
-extern bool sq_nativeclosure_is_default_len(SQNativeClosure *closure);
-static SQInteger string_length_guard(SQClosure *closure, const SQObjectPtr *key)
+static bool is_length_key(const SQObjectPtr &key)
 {
-    SQObjectPtr value;
-    if(!closure || !_table(_opt_ss(closure)->_string_default_delegate)->Get(*key, value) ||
-        sq_type(value) != OT_NATIVECLOSURE) return 0;
-    SQNativeClosure *c = _nativeclosure(value);
-    return !c->_env && sq_nativeclosure_is_default_len(c) && c->_nparamscheck == 1 &&
-        c->_typecheck.size() == 1 && c->_typecheck[0] == _RT_STRING;
+    return sq_type(key) == OT_STRING && _string(key)->_len == 3 &&
+        scstrcmp(_stringval(key), _SC("len")) == 0;
 }
 
 SQJitX64Calls::SQJitX64Calls(SQFunctionProto *proto, SQObjectPtr *entry, SQJitNativeCodeBuffer &buf, std::vector<SQObjectPtr> &dependencies,
@@ -238,11 +233,10 @@ bool SQJitX64Calls::HoistGuards(const SQBytecodeAnalysis &analysis, SQInteger fi
             if(!ConversionGuard(key)) return false;
             _hoisted_conversion = true;
         }
-        if(string_length_stable && !_hoisted_string_length && sq_type(key) == OT_STRING &&
-            scstrcmp(_stringval(key), _SC("len")) == 0) {
+        if(string_length_stable && !_hoisted_string_length && is_length_key(key)) {
             if(!sqjit_native_emit_mov_rdi_mem(&_buf, _closure_slot) ||
                 !sqjit_native_emit_mov_rsi_i64(&_buf, (SQInteger)(intptr_t)&key) ||
-                !sqjit_native_emit_mov_rax_ptr(&_buf, (const void *)string_length_guard) ||
+                !sqjit_native_emit_mov_rax_ptr(&_buf, (const void *)sqjit_string_length_guard) ||
                 !sqjit_native_emit_call_rax(&_buf) || !GuardResult()) return false;
             _hoisted_string_length = true;
         }
@@ -547,14 +541,28 @@ bool SQJitX64Calls::Prepare(const SQInstruction &i, SQInteger first, SQInteger l
         source.stack_object_reg < 0 || sq_type(_entry[source.stack_object_reg]) != OT_TABLE)) return false;
     Prepared prepared;
     prepared.receiver = i._arg3;
-    if(_loop && source.kind == SQ_JIT_SLOT_STRING_PTR && sq_type(key) == OT_STRING &&
-        scstrcmp(_stringval(key), _SC("len")) == 0) {
-        if((!_hoisted_string_length && (!sqjit_native_emit_mov_rdi_mem(&_buf, _closure_slot) ||
+    const bool stack_string = source.kind == SQ_JIT_SLOT_STACK_OBJECT &&
+        source.stack_object_reg >= 0 && sq_type(_entry[source.stack_object_reg]) == OT_STRING;
+    if((source.kind == SQ_JIT_SLOT_STRING_PTR || stack_string) && is_length_key(key)) {
+        // Only borrow a stack argument across the immediately following
+        // zero-argument call. Heap reads already carry their ownership guard.
+        if(stack_string || !_loop) {
+            if(ip >= last || _analysis->leaders[ip + 1]) return false;
+            const SQInstruction &call = _proto->_instructions[ip + 1];
+            if((call.op != _OP_CALL && call.op != _OP_TAILCALL) ||
+                call._arg1 != i._arg0 || call._arg2 != i._arg3 || call._arg3 != 1 ||
+                _analysis->live_in[ip + 2].test(i._arg3)) return false;
+        }
+        if(!_hoisted_string_length && (!sqjit_native_emit_mov_rdi_mem(&_buf, _closure_slot) ||
             !sqjit_native_emit_mov_rsi_i64(&_buf, (SQInteger)(intptr_t)&key) ||
-            !sqjit_native_emit_mov_rax_ptr(&_buf, (const void *)string_length_guard) ||
-            !sqjit_native_emit_call_rax(&_buf) || !GuardResult())) ||
-            !sqjit_native_emit_mov_rax_mem(&_buf, i._arg2) ||
-            !sqjit_native_emit_mov_mem_rax(&_buf, i._arg3)) return false;
+            !sqjit_native_emit_mov_rax_ptr(&_buf, (const void *)sqjit_string_length_guard) ||
+            !sqjit_native_emit_call_rax(&_buf) || !GuardResult())) return false;
+        if(stack_string) {
+            if(!sqjit_native_emit_cmp_stack_type_i32(&_buf, source.stack_object_reg, OT_STRING) ||
+               !_guard() || !sqjit_native_emit_mov_rax_stack_value(&_buf, source.stack_object_reg)) return false;
+        }
+        else if(!sqjit_native_emit_mov_rax_mem(&_buf, i._arg2)) return false;
+        if(!sqjit_native_emit_mov_mem_rax(&_buf, i._arg3)) return false;
         _slots[i._arg3] = source;
         prepared.string_length = true;
     }

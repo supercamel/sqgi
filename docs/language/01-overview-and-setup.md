@@ -65,7 +65,6 @@ Required packages (Debian/Ubuntu names):
 - `libgirepository1.0-dev`
 - `libffi-dev`
 - `libcairo2-dev`
-- `llvm-18-dev` for the default typed kernel backend and for builds using the LLVM bytecode JIT
 - `pkg-config`
 
 From the project root:

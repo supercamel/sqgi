@@ -243,8 +243,10 @@ foreach (name in ["sqgi", "example"]) p.stage_windows_package(opts, "app", name)
         self.manifest(value)
         plan = json.loads(self.run_pkg('explain', '--json'))['configurations'][-1]
         configure = plan['runtime']['commands'][0]
-        self.assertTrue(any('_ooblerg-x86_64/mingw64/lib/LLVM-C.lib' in a.replace('\\', '/') for a in configure))
-        self.assertIn('llvm18', plan['packages'])
+        self.assertTrue(any('_ooblerg-x86_64' in a.replace('\\', '/') for a in configure))
+        self.assertIn('-DSQGI_KERNEL_BACKEND=NATIVE', configure)
+        self.assertNotIn('llvm18', plan['packages'])
+        self.assertNotIn('llvm18', plan['build_packages'])
         value['windows']['package_source'] = 'msys2'
         self.manifest(value)
         self.assertIn('must be ooblerg', self.run_pkg('explain', '--json', ok=False))
@@ -394,7 +396,7 @@ if (p.windows_dll_in_bundle("payload", "llvm-c.DLL") == null) throw "case-sensit
             '--windows-repo-url', 'https://invalid.example/v1', '--windows-package-cache', 'cache',
             '--no-windows-download', '--refresh-windows-packages'))
         commands = result['configurations'][0]['runtime']['commands']
-        self.assertTrue(any('custom-sdk/mingw64/lib/LLVM-C.lib' in arg.replace('\\', '/')
+        self.assertTrue(any('custom-sdk' in arg.replace('\\', '/')
                             for arg in commands[0]), commands)
         self.assertFalse((self.root / 'custom-sdk').exists())
         self.assertFalse((self.root / 'cache').exists())
@@ -800,7 +802,7 @@ foreach (arch in ["x86_64", "aarch64"]) {{
 }}
 ''')
 
-    def test_source_runtime_llvm_and_base_gi_dependencies(self):
+    def test_source_runtime_native_and_base_gi_dependencies(self):
         module = json.dumps((ROOT / 'tools/sqgipkg_lib/build.nut').as_posix())
         self.run_script(f'''
 local R = import({module}), GLib = import("GLib")
@@ -817,13 +819,13 @@ foreach (arch in ["x86_64", "aarch64"]) {{
         opts.runtime_jit = jit
         local seeds = pkg.linux_deb_sysroot_seed_packages(opts)
         local expected = "llvm-18-dev:" + (arch == "aarch64" ? "arm64" : "amd64")
-        if (seeds.find(expected) == null) throw "target LLVM seed missing"
+        if (seeds.find(expected) != null) throw "unexpected LLVM development dependency"
         local project = pkg.runtime_project(opts), options = project.options
-        if (options.SQGI_LLVM_INCLUDE_DIR != GLib.build_filenamev([opts.linux.sysroot, "usr", "lib", "llvm-18", "include"])) throw "host LLVM headers selected"
-        if (options.SQGI_LLVM_LIBRARY != GLib.build_filenamev([opts.linux.sysroot, "usr", "lib", pkg.linux_current_triplet(opts), "libLLVM-18.so"])) throw "host LLVM library selected"
+        if ("SQGI_LLVM_INCLUDE_DIR" in options || "SQGI_LLVM_LIBRARY" in options) throw "obsolete LLVM paths"
         if (options.SQGI_ENABLE_KERNELS != "ON") throw "kernels disabled"
         local command = pkg.recipe_commands(opts, project, "source")[0]
-        if (command.find("-DSQGI_LLVM_INCLUDE_DIR=" + options.SQGI_LLVM_INCLUDE_DIR) == null) throw "cache override missing"
+        if (command.find("-DSQGI_KERNEL_BACKEND=NATIVE") == null ||
+            command.find("-DSQGI_BYTECODE_JIT_BACKEND=AUTO") == null) throw "cache override missing"
     }}
     pkg.apply_linux_package_defaults(opts); pkg.apply_linux_package_defaults(opts)
     if (opts.linux.deb.packages.len() != 1 || opts.linux.deb.packages[0] != "gir1.2-glib-2.0") throw "base GI missing or duplicated"

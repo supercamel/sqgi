@@ -91,13 +91,12 @@ git clone https://github.com/supercamel/sqgi.git
 cd sqgi
 
 sudo apt install cmake build-essential pkg-config \
-  libglib2.0-dev libgirepository1.0-dev libffi-dev libcairo2-dev llvm-18-dev
+  libglib2.0-dev libgirepository1.0-dev libffi-dev libcairo2-dev
 ```
 
-Fresh desktop builds use the handwritten bytecode JIT on x86-64 and
-Linux ARM64. Typed kernels use LLVM by default. The
-[compiler options](kernels/README.md#build-and-run) describe how to select
-each backend independently, including LLVM-free builds on supported hosts.
+Fresh desktop builds use the handwritten bytecode JIT and kernel compiler on
+x86-64 and Linux ARM64. Both LLVM backends are deprecated. See the
+[compiler options](kernels/README.md#build-and-run) to migrate a cached build.
 
 ```sh
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
@@ -133,7 +132,7 @@ sqgi my_script.nut
 ## Build Windows from source with Ooblerg
 
 Use PowerShell, Git, and Python 3. The SDK helper downloads verified Ooblerg
-packages, including the native GCC toolchain and the LLVM 18 C API SDK.
+packages, including the native GCC toolchain.
 
 ```powershell
 $sdk = Join-Path $PWD 'build-ooblerg-sdk'
@@ -145,8 +144,6 @@ $env:PKG_CONFIG_LIBDIR = "$prefix/lib/pkgconfig;$prefix/share/pkgconfig"
 $env:GI_TYPELIB_PATH = "$prefix/lib/girepository-1.0"
 cmake -S . -B build-windows -G Ninja -DCMAKE_BUILD_TYPE=Release `
   "-DCMAKE_PREFIX_PATH=$prefix" `
-  "-DSQGI_LLVM_INCLUDE_DIR=$prefix/include" `
-  "-DSQGI_LLVM_LIBRARY=$prefix/lib/LLVM-C.lib" `
   -DCMAKE_INSTALL_PREFIX=C:/sqgi
 cmake --build build-windows
 cmake --install build-windows

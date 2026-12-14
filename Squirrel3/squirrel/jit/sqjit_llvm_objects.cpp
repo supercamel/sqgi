@@ -23,7 +23,6 @@
 #include <memory>
 #include <mutex>
 #include <stdexcept>
-extern bool sq_nativeclosure_is_default_len(SQNativeClosure *closure);
 extern bool sq_nativeclosure_is_array_append(SQNativeClosure *closure);
 namespace {
 // Addresses, never owning SQObjectPtrs. Each activation starts empty. The
@@ -263,7 +262,7 @@ static SQInteger boxed_step(SQJitContext *context, SQObjectPtr *stack,
             return 1;
         }
         if(i._arg3!=1 || sq_type(callee)!=OT_NATIVECLOSURE ||
-            !sq_nativeclosure_is_default_len(_nativeclosure(callee))) return 0;
+            !_nativeclosure(callee)->IsLengthFor(sq_type(receiver))) return 0;
         // This is the VM's existing default-length shortcut: no native frame,
         // argument clearing, environment replacement or user callback occurs.
         switch(sq_type(receiver)) {

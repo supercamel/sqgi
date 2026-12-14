@@ -169,6 +169,13 @@ void sqjit_diag_dump_stats(SQJitContext &ctx)
         (unsigned long long)ctx.proto_timing.attempts, (unsigned long long)ctx.loop_timing.attempts,
         (unsigned long long)ctx.checked_timing.ns, (unsigned long long)ctx.checked_timing.attempts);
     if(!ctx.trace_stats) return;
+    scprintf(_SC("[sqjit:stats] byte_scan skipped=%lld\n"),
+        (long long)ctx.Diagnostics().total.byte_scan_skipped);
+    scprintf(_SC("[sqjit:stats] byte_load bytes=%lld native=%lld\n"),
+        (long long)ctx.Diagnostics().total.byte_load_bytes,
+        (long long)ctx.Diagnostics().total.byte_load_native);
+    scprintf(_SC("[sqjit:stats] integer_fold bytes=%lld\n"),
+        (long long)ctx.Diagnostics().total.integer_fold_bytes);
 
     scprintf(_SC("[sqjit:stats] proto enters=%d hot=%d compile=%d success=%d fail=%d\n"),
         (SQInt32)ctx.Diagnostics().total.proto_enters,

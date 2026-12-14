@@ -2,6 +2,7 @@
     see copyright notice in squirrel.h
 */
 #include "sqpcheader.h"
+#include "sqnativebuiltins.h"
 #include "sqvm.h"
 #include "sqstring.h"
 #include "sqtable.h"
@@ -185,12 +186,15 @@ static SQInteger base_assert(HSQUIRRELVM v)
 
 SQFUNCTION sq_native_base_assert() { return base_assert; }
 
-static SQInteger get_slice_params(HSQUIRRELVM v,SQInteger &sidx,SQInteger &eidx,SQObjectPtr &o)
+// The argument mask checks the caller before bindenv installs the receiver.
+// Check the actual object before using the array or string representation.
+static SQInteger get_slice_params(HSQUIRRELVM v,SQInteger &sidx,SQInteger &eidx,SQObjectPtr &o,SQObjectType expected)
 {
     SQInteger top = sq_gettop(v);
     sidx=0;
     eidx=0;
     o=stack_get(v,1);
+    if(sq_type(o) != expected) return sq_throwerror(v, _SC("invalid slice receiver"));
     if(top>1){
         SQObjectPtr &start=stack_get(v,2);
         if(sq_type(start)!=OT_NULL && sq_isnumeric(start)){
@@ -470,11 +474,6 @@ static SQInteger default_delegate_len(HSQUIRRELVM v)
     return 1;
 }
 
-bool sq_nativeclosure_is_default_len(SQNativeClosure *nclosure)
-{
-    return nclosure && nclosure->_function == default_delegate_len;
-}
-
 static SQInteger default_delegate_tofloat(HSQUIRRELVM v)
 {
     SQObjectPtr &o=stack_get(v,1);
@@ -500,9 +499,7 @@ static SQInteger default_delegate_tofloat(HSQUIRRELVM v)
     return 1;
 }
 
-#ifdef SQ_ENABLE_JIT
 SQFUNCTION sq_native_number_tofloat() { return default_delegate_tofloat; }
-#endif
 
 static SQInteger default_delegate_tointeger(HSQUIRRELVM v);
 SQFUNCTION sq_native_number_tointeger() { return default_delegate_tointeger; }
@@ -545,7 +542,7 @@ static SQInteger default_delegate_tostring(HSQUIRRELVM v)
 
 bool sq_nativeclosure_is_default_tostring(SQNativeClosure *nclosure)
 {
-    return nclosure && nclosure->_function == default_delegate_tostring;
+    return nclosure && nclosure->_builtin == SQBuiltin::ToString;
 }
 
 static SQInteger obj_delegate_weakref(HSQUIRRELVM v)
@@ -568,7 +565,15 @@ static SQInteger number_delegate_tochar(HSQUIRRELVM v)
     return 1;
 }
 
+bool sq_native_number_matches(SQNativeClosure *callee, SQFUNCTION expected)
+{
+    // A bound native closure replaces the numeric receiver before executing.
+    return !callee->_env && !callee->_leaf && !callee->_noutervalues &&
+        callee->_function == expected && callee->_nparamscheck == 1 &&
+        callee->_typecheck.size() == 1 && callee->_typecheck[0] == (_RT_INTEGER | _RT_FLOAT | _RT_BOOL);
+}
 
+SQFUNCTION sq_native_number_tochar() { return number_delegate_tochar; }
 
 /////////////////////////////////////////////////////////////////
 //TABLE DEFAULT DELEGATE
@@ -799,6 +804,7 @@ const SQRegFunction SQSharedState::_table_default_delegate_funcz[]={
 
 static SQInteger array_append(HSQUIRRELVM v)
 {
+    if(sq_type(stack_get(v,1)) != OT_ARRAY) return sq_throwerror(v, _SC("array expected"));
     _array(stack_get(v,1))->Append(v->GetUp(-1));
     v->Pop();
     return 1;
@@ -806,7 +812,7 @@ static SQInteger array_append(HSQUIRRELVM v)
 
 bool sq_nativeclosure_is_array_append(SQNativeClosure *nclosure)
 {
-    return nclosure && nclosure->_function == array_append;
+    return nclosure && nclosure->_builtin == SQBuiltin::Append;
 }
 
 bool sq_nativeclosure_is_base_array(SQNativeClosure *nclosure)
@@ -1127,7 +1133,7 @@ static SQInteger array_slice(HSQUIRRELVM v)
 {
     SQInteger sidx,eidx;
     SQObjectPtr o;
-    if(get_slice_params(v,sidx,eidx,o)==-1)return -1;
+    if(get_slice_params(v,sidx,eidx,o,OT_ARRAY)==-1)return -1;
     SQInteger alen = _array(o)->Size();
     if(sidx < 0)sidx = alen + sidx;
     if(eidx < 0)eidx = alen + eidx;
@@ -1459,24 +1465,13 @@ static SQInteger string_slice(HSQUIRRELVM v)
 {
     SQInteger sidx,eidx;
     SQObjectPtr o;
-    if(SQ_FAILED(get_slice_params(v,sidx,eidx,o)))return -1;
+    if(SQ_FAILED(get_slice_params(v,sidx,eidx,o,OT_STRING)))return -1;
     SQInteger slen = _string(o)->_len;
     if(sidx < 0)sidx = slen + sidx;
     if(eidx < 0)eidx = slen + eidx;
     if(eidx < sidx) return sq_throwerror(v,_SC("wrong indexes"));
     if(eidx > slen || sidx < 0) return sq_throwerror(v, _SC("slice out of range"));
-    SQInteger rlen = eidx - sidx;
-    if(rlen == 0) {
-        v->Push(_ss(v)->GetEmptyString());
-    } else if(rlen == slen) {
-        v->Push(o);
-    } else if(rlen == 1 && (unsigned char)_stringval(o)[sidx] < 128) {
-        v->Push(_ss(v)->GetAsciiCharString((unsigned char)_stringval(o)[sidx]));
-    } else {
-        SQString *res = SQString::CreateUninterned(_ss(v), rlen, rlen);
-        memcpy(res->_val, &_stringval(o)[sidx], sq_rsl(rlen));
-        v->Push(res);
-    }
+    v->Push(_string(o)->Slice(sidx, eidx-sidx));
     return 1;
 }
 
@@ -1503,38 +1498,46 @@ static SQInteger string_find(HSQUIRRELVM v)
     return sq_throwerror(v,_SC("invalid param"));
 }
 
-static inline SQChar sq_ascii_tolower(SQChar c) { return (c >= _SC('A') && c <= _SC('Z')) ? (SQChar)(c + (_SC('a') - _SC('A'))) : c; }
-static inline SQChar sq_ascii_toupper(SQChar c) { return (c >= _SC('a') && c <= _SC('z')) ? (SQChar)(c - (_SC('a') - _SC('A'))) : c; }
+// Convert ASCII letters only. Unchanged strings, including already-normalized
+// keys, can keep their original storage. The caller has checked the range.
+SQString *SQString::ChangeCase(SQInteger start, SQInteger end, bool upper)
+{
+    const SQChar first = upper ? _SC('a') : _SC('A');
+    const SQChar last = upper ? _SC('z') : _SC('Z');
+    while(start < end && (_val[start] < first || _val[start] > last)) ++start;
+    if(start == end) return this;
 
-#define STRING_TOFUNCZ(func, asciifunc) static SQInteger string_##func(HSQUIRRELVM v) \
-{\
-    SQInteger sidx,eidx; \
-    SQObjectPtr str; \
-    if(SQ_FAILED(get_slice_params(v,sidx,eidx,str)))return -1; \
-    SQInteger slen = _string(str)->_len; \
-    if(sidx < 0)sidx = slen + sidx; \
-    if(eidx < 0)eidx = slen + eidx; \
-    if(eidx < sidx) return sq_throwerror(v,_SC("wrong indexes")); \
-    if(eidx > slen || sidx < 0) return sq_throwerror(v,_SC("slice out of range")); \
-    if(slen == 0 || sidx == eidx) { v->Push(str); return 1; } \
-    const SQChar *sthis=_stringval(str); \
-    SQString *res = SQString::CreateUninterned(_ss(v), slen, slen); \
-    SQChar *snew = res->_val; \
-    if(sidx > 0) memcpy(snew, sthis, sq_rsl(sidx)); \
-    for(SQInteger i=sidx;i<eidx;i++) snew[i] = asciifunc(sthis[i]); \
-    if(eidx < slen) memcpy(snew + eidx, sthis + eidx, sq_rsl(slen - eidx)); \
-    v->Push(res); \
-    return 1; \
+    auto result = CreateUninterned(_sharedstate, _len);
+    if(start) memcpy(result->_val, _val, sq_rsl(start));
+    for(SQInteger i = start; i < end; ++i) {
+        const SQChar ch = _val[i];
+        result->_val[i] = ch >= first && ch <= last ? SQChar(ch ^ 32) : ch;
+    }
+    if(end < _len) memcpy(result->_val + end, _val + end, sq_rsl(_len - end));
+    return result;
 }
 
+static SQInteger string_change_case(HSQUIRRELVM v, bool upper)
+{
+    SQInteger start, end;
+    SQObjectPtr input;
+    if(SQ_FAILED(get_slice_params(v, start, end, input, OT_STRING))) return -1;
+    auto str = _string(input);
+    if(start < 0) start += str->_len;
+    if(end < 0) end += str->_len;
+    if(end < start) return sq_throwerror(v, _SC("wrong indexes"));
+    if(end > str->_len || start < 0) return sq_throwerror(v, _SC("slice out of range"));
+    v->Push(str->ChangeCase(start, end, upper));
+    return 1;
+}
 
-STRING_TOFUNCZ(tolower, sq_ascii_tolower)
-STRING_TOFUNCZ(toupper, sq_ascii_toupper)
+static SQInteger string_tolower(HSQUIRRELVM v) { return string_change_case(v, false); }
+static SQInteger string_toupper(HSQUIRRELVM v) { return string_change_case(v, true); }
 
-bool sq_nativeclosure_is_string_slice(SQNativeClosure *nclosure) { return nclosure && nclosure->_function == string_slice; }
-bool sq_nativeclosure_is_string_find(SQNativeClosure *nclosure) { return nclosure && nclosure->_function == string_find; }
-bool sq_nativeclosure_is_string_tolower(SQNativeClosure *nclosure) { return nclosure && nclosure->_function == string_tolower; }
-bool sq_nativeclosure_is_string_toupper(SQNativeClosure *nclosure) { return nclosure && nclosure->_function == string_toupper; }
+bool sq_nativeclosure_is_string_slice(SQNativeClosure *nclosure) { return nclosure && nclosure->_builtin == SQBuiltin::Slice; }
+bool sq_nativeclosure_is_string_find(SQNativeClosure *nclosure) { return nclosure && nclosure->_builtin == SQBuiltin::Find; }
+bool sq_nativeclosure_is_string_tolower(SQNativeClosure *nclosure) { return nclosure && nclosure->_builtin == SQBuiltin::Lower; }
+bool sq_nativeclosure_is_string_toupper(SQNativeClosure *nclosure) { return nclosure && nclosure->_builtin == SQBuiltin::Upper; }
 
 static const SQChar *sq_find_substr(const SQChar *hay, SQInteger hlen, const SQChar *needle, SQInteger nlen)
 {
@@ -1617,23 +1620,48 @@ static SQInteger string_rfind(HSQUIRRELVM v)
     return 0;
 }
 
-static SQInteger string_strip_impl(HSQUIRRELVM v, bool do_left, bool do_right)
+SQString *SQString::Strip(const SQString *set, bool do_left, bool do_right)
 {
-    const SQChar *str = NULL, *chars = NULL;
-    SQInteger slen = 0, chars_len = 0;
-    sq_getstringandsize(v, 1, &str, &slen);
-    if(sq_gettop(v) > 1) {
-        sq_getstringandsize(v, 2, &chars, &chars_len);
-    }
+    const SQChar *str = _val, *chars = set ? set->_val : nullptr;
+    const SQInteger slen = _len, chars_len = set ? set->_len : 0;
     SQInteger start = 0;
     SQInteger end = slen;
-    if(do_left) {
-        while(start < end && sq_str_strip_match(str[start], chars, chars_len)) start++;
+#ifndef SQUNICODE
+    // Long custom sets otherwise cost a linear search for every byte.
+    // Index by unsigned byte, including NUL and non-ASCII data.
+    if(chars_len > 8 && slen >= 4) {
+        bool allowed[256] = {};
+        for(SQInteger i = 0; i < chars_len; ++i)
+            allowed[(unsigned char)chars[i]] = true;
+        if(do_left)
+            while(start < end && allowed[(unsigned char)str[start]]) ++start;
+        if(do_right)
+            while(end > start && allowed[(unsigned char)str[end - 1]]) --end;
+    } else
+#endif
+    {
+        if(do_left)
+            while(start < end && sq_str_strip_match(str[start], chars, chars_len)) ++start;
+        if(do_right)
+            while(end > start && sq_str_strip_match(str[end - 1], chars, chars_len)) --end;
     }
-    if(do_right) {
-        while(end > start && sq_str_strip_match(str[end - 1], chars, chars_len)) end--;
-    }
-    v->Push(SQString::Create(_ss(v), str + start, end - start));
+    if(start == end) return _string(_sharedstate->GetEmptyString());
+    if(start == 0 && end == slen && _instringtable) return this;
+    return Create(_sharedstate, str + start, end - start);
+}
+
+static SQInteger string_strip_impl(HSQUIRRELVM v, bool do_left, bool do_right)
+{
+    // A bound environment can replace the receiver after argument checks.
+    // Preserve the ordinary fallback for failed string lookups.
+    auto string_arg = [v](SQInteger i) -> SQString * {
+        const SQChar *text;
+        return SQ_SUCCEEDED(sq_getstring(v, i, &text)) ? _string(stack_get(v, i)) : nullptr;
+    };
+    auto input = string_arg(1);
+    auto set = sq_gettop(v) > 1 ? string_arg(2) : nullptr;
+    if(input) v->Push(input->Strip(set, do_left, do_right));
+    else v->Push(_ss(v)->GetEmptyString());
     return 1;
 }
 
@@ -1807,6 +1835,30 @@ static SQInteger string_pad_impl(HSQUIRRELVM v, bool pad_left)
 
 static SQInteger string_pad_start(HSQUIRRELVM v) { return string_pad_impl(v, true); }
 static SQInteger string_pad_end(HSQUIRRELVM v) { return string_pad_impl(v, false); }
+
+SQBuiltin sq_classify_delegate(const SQNativeClosure &method)
+{
+    const SQFUNCTION function = method._function;
+    // These three methods share a function, but each accepts only its own
+    // receiver type. An alias must retain the original method's contract.
+    if(function == default_delegate_len && method._nparamscheck == 1 && method._typecheck.size() == 1) {
+        switch(method._typecheck[0]) {
+        case _RT_ARRAY: return SQBuiltin::ArrayLength;
+        case _RT_STRING: return SQBuiltin::StringLength;
+        case _RT_TABLE: return SQBuiltin::TableLength;
+        }
+    }
+    if(function == array_append) return SQBuiltin::Append;
+    if(function == string_strip) return SQBuiltin::Strip;
+    if(function == string_lstrip) return SQBuiltin::LeftStrip;
+    if(function == string_rstrip) return SQBuiltin::RightStrip;
+    if(function == string_find) return SQBuiltin::Find;
+    if(function == string_slice) return SQBuiltin::Slice;
+    if(function == string_tolower) return SQBuiltin::Lower;
+    if(function == string_toupper) return SQBuiltin::Upper;
+    if(function == default_delegate_tostring) return SQBuiltin::ToString;
+    return SQBuiltin::Generic;
+}
 
 const SQRegFunction SQSharedState::_string_default_delegate_funcz[]={
     {_SC("len"),default_delegate_len,1, _SC("s")},
@@ -2429,6 +2481,12 @@ bool sq_nativeclosure_is_array_reduce(SQNativeClosure *nclosure)
 bool sq_nativeclosure_is_array_sort(SQNativeClosure *nclosure)
 {
     return nclosure && nclosure->_function == array_sort;
+}
+
+bool sq_nativeclosure_is_array_clear(SQNativeClosure *nclosure)
+{
+    return nclosure && nclosure->_function == obj_clear && nclosure->_nparamscheck == 1 &&
+        nclosure->_typecheck.size() == 1 && nclosure->_typecheck[0] == -1;
 }
 
 bool sq_nativeclosure_is_array_pop(SQNativeClosure *nclosure)

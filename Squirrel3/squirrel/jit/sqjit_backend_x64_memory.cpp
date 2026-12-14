@@ -552,8 +552,8 @@ bool SQJitX64Memory::MemberSetLiteral(SQInteger dst, SQInteger base, SQInteger l
     return true;
 }
 
-bool SQJitX64Memory::EmitInstanceInteger(SQInteger dst, SQInteger source, SQClass *klass,
-    SQInteger offset, SQInteger &done)
+bool SQJitX64Memory::EmitInstanceField(SQInteger dst, SQInteger source, SQClass *klass,
+    SQInteger offset, SQObjectType type, SQInteger &done)
 {
     // The artifact pins the weak reference, so even allocator reuse cannot
     // make a different class look like the layout that supplied this offset.
@@ -570,13 +570,13 @@ bool SQJitX64Memory::EmitInstanceInteger(SQInteger dst, SQInteger source, SQClas
         !sqjit_native_emit_mov_rdx_i64(&_buf, (SQInteger)(intptr_t)ref) ||
         !byte(0x48) || !byte(0x39) || !byte(0x91) || !disp(offsetof(SQClass, _weakref)) ||
         !sqjit_native_emit_jcc_placeholder(&_buf, SQ_JIT_JCC_NE, &other_class) ||
-        // cmp dword [rax+field.type],OT_INTEGER; mov rax,[rax+field.value]
-        !byte(0x81) || !byte(0xb8) || !disp(offset + offsetof(SQObject, _type)) || !disp(OT_INTEGER) ||
+        // cmp dword [rax+field.type],type; mov rax,[rax+field.value]
+        !byte(0x81) || !byte(0xb8) || !disp(offset + offsetof(SQObject, _type)) || !disp(type) ||
         !_guard(SQ_JIT_JCC_NE) ||
         !byte(0x48) || !byte(0x8b) || !byte(0x80) || !disp(offset + offsetof(SQObject, _unVal)) ||
         !sqjit_native_emit_mov_mem_rax(&_buf, dst) || !sqjit_native_emit_jmp_placeholder(&_buf, &done))
         return false;
-    // A different class or table can still satisfy the original numeric read.
+    // A different class or table can still satisfy the original typed read.
     return sqjit_native_patch_i32(&_buf, other_type, _buf.size - other_type - 4) &&
         sqjit_native_patch_i32(&_buf, other_class, _buf.size - other_class - 4);
 }
@@ -613,12 +613,13 @@ bool SQJitX64Memory::MemberGet(SQInteger dst, SQInteger base, SQInteger literal,
     }
     else {
         SQInteger done = -1;
-        if(sq_type(sample) == OT_INTEGER && sq_type(_entry[source]) == OT_INSTANCE) {
+        if((sq_type(sample) == OT_INTEGER || sq_type(sample) == OT_STRING) &&
+            sq_type(_entry[source]) == OT_INSTANCE) {
             SQClass *klass = _instance(_entry[source])->_class;
             SQObjectPtr *field = klass->_members->GetRawSlot(_proto->_literals[literal]);
             if(klass->_locked && field && _isfield(*field)) {
                 SQInteger offset = offsetof(SQInstance, _values) + _member_idx(*field) * sizeof(SQObjectPtr);
-                if(!EmitInstanceInteger(dst, source, klass, offset, done)) return false;
+                if(!EmitInstanceField(dst, source, klass, offset, type, done)) return false;
             }
         }
         if(!sqjit_native_emit_mov_rdi_r13(&_buf) || !sqjit_native_emit_mov_rsi_i64(&_buf, source) ||

@@ -411,7 +411,7 @@ void sqjit_on_function_enter(SQVM *v, SQFunctionProto *proto)
 
     jit->_hot_count++;
     SQClosure *closure = (v && v->ci) ? _closure(v->ci->_closure) : NULL;
-    SQObjectPtr *entry_stack = (v && v->ci) ? &v->_stack._vals[v->_stackbase] : NULL;
+    SQObjectPtr *entry_stack = (v && v->ci) ? v->Registers() : NULL;
 #if SQJIT_HAS_X64_NATIVE || SQJIT_HAS_EXTERNAL_NATIVE
     if(entry_stack && jit->_watches_callback) {
         reconsider_callback(jit, jit->_first_loop, entry_stack, proto);
@@ -511,7 +511,7 @@ SQJitCallWindow native_call_window(SQVM *v, SQObjectPtr *stack, SQInteger raw_ca
 __attribute__((always_inline))
 #endif
 inline bool try_execute_closure(SQVM *v, SQClosure *closure, SQObjectPtr *stack,
-    SQInteger nargs, SQObjectPtr &outres, const SQJitCallWindow &window)
+    SQInteger nargs, SQObjectPtr &result, const SQJitCallWindow &window)
 {
     if(!v || !closure) return false;
     SQJitContext *active = v->_sharedstate->_jit_context;
@@ -522,6 +522,9 @@ inline bool try_execute_closure(SQVM *v, SQClosure *closure, SQObjectPtr *stack,
     ++ctx.proto_tick;
     SQJitProto *jit = proto ? proto->_jit : nullptr;
     SQJitNative *native = jit ? jit->_entry : nullptr;
+    // Most calls during backoff cannot enter native code. Keep stats
+    // collection and the retry tick on the normal path.
+    if(jit && jit->_guard_backoff_until > ctx.proto_tick && !ctx.collect_stats) return false;
     if(ctx.collect_stats) {
         ++ctx.Diagnostics().total.direct_call_attempts;
         SQJitDiagProtoStats *diag = proto ? sqjit_diag_get_proto(proto) : nullptr;
@@ -529,7 +532,6 @@ inline bool try_execute_closure(SQVM *v, SQClosure *closure, SQObjectPtr *stack,
     }
 
     constexpr SQInteger unavailable = -1; // A policy or storage miss does not consume the guard budget.
-    SQObjectPtr result;
     auto invoke = [&]() -> SQInteger {
         if(!native || proto->_bgenerator || proto->_varparams ||
             proto->_nparameters != nargs || native->_requires_vm_frame)
@@ -571,10 +573,15 @@ inline bool try_execute_closure(SQVM *v, SQClosure *closure, SQObjectPtr *stack,
         native->_native_trace_executed = true;
         scprintf(_SC("[sqjit] executed native proto '%s' by direct call\n"), sqjit_diag_proto_name(proto));
     }
-    if(status != SQ_JIT_NATIVE_RETURNED) return false;
-    // Replacing the destination can run a release hook. Finish using the callee first.
-    _Swap(outres, result);
-    return true;
+    return status == SQ_JIT_NATIVE_RETURNED;
+}
+
+inline bool try_vm_call(SQVM *v, SQClosure *closure, SQInteger first, SQInteger nargs, SQObjectPtr &result)
+{
+    if(!v || !v->ci) return false;
+    const SQJitCallWindow window = SQJitCallWindow::FromIndex(v, first);
+    if(window.capacity <= 0 || window.live <= 0 || nargs > window.live || nargs > window.capacity) return false;
+    return try_execute_closure(v, closure, &v->_stack._vals[first], nargs, result, window);
 }
 
 } // namespace
@@ -593,15 +600,30 @@ bool sqjit_try_execute_closure(SQVM *v, SQClosure *closure, SQObjectPtr *stack,
     SQInteger nargs, SQObjectPtr &outres, SQInteger raw_capacity)
 {
     const SQJitCallWindow window = raw_capacity < nargs ? SQJitCallWindow{} : native_call_window(v, stack, raw_capacity);
-    return try_execute_closure(v, closure, stack, nargs, outres, window);
+    SQObjectPtr result;
+    if(!try_execute_closure(v, closure, stack, nargs, result, window)) return false;
+    // Replacing the destination can run a release hook. Finish using the callee first.
+    _Swap(outres, result);
+    return true;
 }
 
 bool sqjit_try_execute_vm_call(SQVM *v, SQClosure *closure, SQInteger first, SQInteger nargs, SQObjectPtr &out)
 {
-    if(!v || !v->ci) return false;
-    const SQJitCallWindow window = SQJitCallWindow::FromIndex(v, first);
-    if(window.capacity <= 0 || window.live <= 0 || nargs > window.live || nargs > window.capacity) return false;
-    return try_execute_closure(v, closure, &v->_stack._vals[first], nargs, out, window);
+    SQObjectPtr result;
+    if(!try_vm_call(v, closure, first, nargs, result)) return false;
+    _Swap(out, result);
+    return true;
+}
+
+bool sqjit_try_execute_vm_call(SQVM *v, SQClosure *closure, const SQInstruction &call)
+{
+    if(!v || (call._arg0 != 0xff && call._arg0 >= v->_top - v->_stackbase)) return false;
+    SQObjectPtr result;
+    if(!try_vm_call(v, closure, v->_stackbase + call._arg2, call._arg3, result)) return false;
+    // Resolve the destination only after success. The native call can
+    // relocate the stack, and releasing the old target can reenter the VM.
+    if(call._arg0 != 0xff) _Swap(v->Registers()[call._arg0], result);
+    return true;
 }
 
 static bool sqjit_find_loop_region(SQFunctionProto *proto, SQJitContext &ctx,
@@ -742,9 +764,14 @@ bool sqjit_try_execute_current_loop(SQVM *v, SQInteger header_ip, bool *error)
         if(loop->hot_count < ctx.threshold) {
             return false;
         }
+        // Bounded byte operations can use native code even on the short
+        // ranges normally deferred by the general loop compiler.
+        const bool byte_loop = sqjit_compile_byte_fold(proto, region, loop->code) ||
+                               sqjit_compile_byte_pack(proto, region, loop->code) ||
+                               sqjit_compile_byte_search(proto, region, loop->code);
 #if SQJIT_HAS_EXTERNAL_NATIVE
         if(ctx.threshold > 1 && !SQJitProto::HasHeader(jit->_streaming_store_headers, header_ip)) {
-            const SQObjectPtr *frame = &v->_stack._vals[v->_stackbase];
+            const SQObjectPtr *frame = v->Registers();
             if(streaming_array_store(proto, region, frame)) {
                 SQJitProto::MarkHeader(jit->_streaming_store_headers, header_ip);
                 const auto &cmp = proto->_instructions[header_ip];
@@ -753,8 +780,8 @@ bool sqjit_try_execute_current_loop(SQVM *v, SQInteger header_ip, bool *error)
         }
 #endif
 #if SQJIT_HAS_X64_NATIVE || SQJIT_HAS_EXTERNAL_NATIVE
-        if(ctx.threshold > 1 && !SQJitProto::HasHeader(jit->_short_counted_headers, header_ip) &&
-            short_counted_loop(proto, region, &v->_stack._vals[v->_stackbase])) {
+        if(!byte_loop && ctx.threshold > 1 && !SQJitProto::HasHeader(jit->_short_counted_headers, header_ip) &&
+            short_counted_loop(proto, region, v->Registers())) {
             SQJitProto::MarkHeader(jit->_short_counted_headers, header_ip);
             return false;
         }
@@ -773,8 +800,9 @@ bool sqjit_try_execute_current_loop(SQVM *v, SQInteger header_ip, bool *error)
         SQJitCompileResult result;
         {
             SQJitCompileTimer timer(ctx, ctx.loop_timing);
-            result = sqjit_backend_compile_loop(proto,
-                &v->_stack._vals[v->_stackbase], closure, region.start, header_ip, region.end, region.exit, jit, &loop->code);
+            result = byte_loop ? SQJitCompileResult::Success(SQ_JIT_BACKEND_CPP) :
+                sqjit_backend_compile_loop(proto,
+                v->Registers(), closure, region.start, header_ip, region.end, region.exit, jit, &loop->code);
         }
         if(ctx.collect_stats) {
             SQJitDiagLoopStats *entry = sqjit_diag_get_loop(proto, header_ip);
@@ -788,7 +816,7 @@ bool sqjit_try_execute_current_loop(SQVM *v, SQInteger header_ip, bool *error)
             sqjit_loop_reject_header(jit, header_ip);
 #if SQJIT_HAS_X64_NATIVE || SQJIT_HAS_EXTERNAL_NATIVE
             if(result.category != SQ_JIT_REJECT_INVALID_BYTECODE)
-                note_callback_target(proto, &v->_stack._vals[v->_stackbase], *loop, region);
+                note_callback_target(proto, v->Registers(), *loop, region);
 #endif
             if(ctx.trace) {
                 scprintf(_SC("[sqjit] loop in proto '%s' at ip %d is not native eligible\n"),
@@ -806,7 +834,7 @@ bool sqjit_try_execute_current_loop(SQVM *v, SQInteger header_ip, bool *error)
         loop->header = header_ip;
         loop->exit = region.exit;
 #if SQJIT_HAS_X64_NATIVE || SQJIT_HAS_EXTERNAL_NATIVE
-        note_callback_target(proto, &v->_stack._vals[v->_stackbase], *loop, region);
+        note_callback_target(proto, v->Registers(), *loop, region);
 #endif
         jit->_version++;
         if(ctx.collect_stats) {
@@ -833,7 +861,7 @@ bool sqjit_try_execute_current_loop(SQVM *v, SQInteger header_ip, bool *error)
         SQJitNativeLoopFn fn = (SQJitNativeLoopFn)code.Entry();
         SQInteger status;
         { SQJitExecutionScope execution(ctx, v);
-          status = fn(&v->_stack._vals[v->_stackbase], &next_ip, closure); }
+          status = fn(v->Registers(), &next_ip, closure); }
         if(status != SQ_JIT_NATIVE_RETURNED && ctx.collect_stats) {
             ctx.Diagnostics().total.loop_exec_guard_failures++;
             SQJitDiagLoopStats *entry = sqjit_diag_get_loop(proto, header_ip);
@@ -866,7 +894,7 @@ bool sqjit_try_execute_current_loop(SQVM *v, SQInteger header_ip, bool *error)
                 try {
                     SQJitCompileTimer timer(ctx, ctx.loop_timing);
                     result = sqjit_backend_compile_loop(proto,
-                        &v->_stack._vals[v->_stackbase],closure,region.start,header_ip,region.end,region.exit,jit,
+                        v->Registers(),closure,region.start,header_ip,region.end,region.exit,jit,
                         &loop->alternate_code);
                 }
                 catch(const std::bad_alloc &) {
@@ -1006,10 +1034,8 @@ SQJitExecResult sqjit_try_execute_current(SQVM *v, SQObjectPtr &outres)
         return SQ_JIT_EXEC_NOT_EXECUTED;
     }
 
-#if SQJIT_HAS_X64_NATIVE || SQJIT_HAS_EXTERNAL_NATIVE
-    if(native->_method_trace) return SQ_JIT_EXEC_NOT_EXECUTED;
-#endif
-    SQObjectPtr *stack = &v->_stack._vals[v->_stackbase];
+    if(native->DirectOnly()) return SQ_JIT_EXEC_NOT_EXECUTED;
+    SQObjectPtr *stack = v->Registers();
     if(!sqjit_native_call_fits_stack(v, stack,
         native->_stack_storage_slots < 0 ? proto->_stacksize : native->_stack_storage_slots,
         native->_stack_live_slots) || !sqjit_native_precheck(native, stack)) {
@@ -1048,7 +1074,18 @@ SQJitExecResult sqjit_try_execute_current(SQVM *v, SQObjectPtr &outres)
                 (long long)(proto->_jit->_feedback ? proto->_jit->_feedback->version : -1),
                 (long long)proto->_jit->_compiled_fb_version);
         }
-        sqjit_record_side_exit(proto, true);
+            // Resuming a specialized scan or append does not by itself
+            // give the caller new information. Retry if its own feedback
+            // widens, as for an ordinary side exit.
+            bool retry_inline = true;
+            if(v->_callsstacksize == frame_depth + 1 && sq_type(v->ci->_closure) == OT_CLOSURE) {
+                auto *callee = _closure(v->ci->_closure)->_function;
+                if(callee && callee->_jit && callee->_jit->_entry) {
+                    auto kind = callee->_jit->_entry->_native_kind;
+                    retry_inline = kind != SQ_JIT_NATIVE_BYTE_SCAN && kind != SQ_JIT_NATIVE_APPEND_LITERAL;
+                }
+            }
+            sqjit_record_side_exit(proto, retry_inline);
             if(proto->_jit->_compile_gen >= 4) {
                 sqjit_proto_note_guard_fail(proto, proto->_jit);
             }
@@ -1110,7 +1147,7 @@ SQJitExecResult sqjit_try_execute_current(SQVM *v, SQObjectPtr &outres)
         return_slot = native->_frame_return;
     else
 #endif
-        v->_stack._vals[v->_stackbase] = result;
+        v->Registers()[0] = result;
     if(v->Return(return_slot < 0 ? 0xff : 1, return_slot, v->temp_reg)) {
         _Swap(outres, v->temp_reg);
         if(ctx.trace && !native->_native_trace_executed) {

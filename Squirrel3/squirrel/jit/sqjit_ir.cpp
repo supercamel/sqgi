@@ -54,7 +54,6 @@
 #include <xmmintrin.h>
 #endif
 
-extern bool sq_nativeclosure_is_default_len(SQNativeClosure *);
 extern int sq_stdmath_extra_kind(SQFUNCTION);
 
 namespace {
@@ -109,7 +108,7 @@ static SQInteger ir_default_len_alive(SQSharedState *ss) {
     if(!ss || sq_type(ss->_array_default_delegate) != OT_TABLE) return 0;
     SQObjectPtr v;
     if(!_table(ss->_array_default_delegate)->GetStr(_SC("len"), 3, v)) return 0;
-    return (sq_type(v) == OT_NATIVECLOSURE && sq_nativeclosure_is_default_len(_nativeclosure(v))) ? 1 : 0;
+    return (sq_type(v) == OT_NATIVECLOSURE && _nativeclosure(v)->IsLengthFor(OT_ARRAY)) ? 1 : 0;
 }
 
 static void ir_release_ref(SQRefCounted *rc) {
@@ -160,7 +159,7 @@ static SQInteger ir_class_get(SQClass *cls, SQString *key, SQObjectPtr *out) {
 
 static void ir_ensure_stack(SQVM *vm, SQInteger needed) {
     if(needed > (SQInteger)vm->_stack.size()) {
-        vm->_stack.resize(needed);
+        vm->ResizeStack(needed);
     }
 }
 
@@ -309,7 +308,7 @@ static SQInteger ir_call_closure_direct(SQVM *vm, SQClosure *clo, SQInteger newb
        nargs >= min_args && nargs <= fp->_nparameters && jit && jit->_entry && jit->_entry->_direct_entry) {
         SQJitNative *nat = jit->_entry;
         SQInteger needed = newbase + fp->_stacksize + 8;
-        if(needed > (SQInteger)vm->_stack.size()) vm->_stack.resize(needed);
+        if(needed > (SQInteger)vm->_stack.size()) vm->ResizeStack(needed);
         if(nargs < fp->_nparameters) {
             SQInteger first_def = fp->_nparameters - fp->_ndefaultparams;
             for(SQInteger p = nargs; p < fp->_nparameters; ++p) {
@@ -2089,9 +2088,9 @@ struct IRBuilder {
                             }
                         }
                     } else if(scstrcmp(ks, _SC("len")) == 0) {
-                        if(sq_nativeclosure_is_default_len(nc) && !nc->_env &&
+                        if(nc->IsLengthFor(OT_ARRAY) && !nc->_env &&
                            sq_type(F.ss->_array_len_closure) == OT_NATIVECLOSURE &&
-                           sq_nativeclosure_is_default_len(_nativeclosure(F.ss->_array_len_closure))) {
+                           _nativeclosure(F.ss->_array_len_closure)->IsLengthFor(OT_ARRAY)) {
                             F.needs_epoch = true;
                             F.needs_default_len = true;
                             F.expected_len_clo = _nativeclosure(F.ss->_array_len_closure);
@@ -4130,6 +4129,8 @@ struct IRToLLVM {
                         LLVMBuildStore(b, LLVMBuildAdd(b, css, integer(1), "css1"), css_p);
                         LLVMBuildStore(b, nci, ci_vp);
                         LLVMBuildStore(b, newbase, sb_p);
+                        auto regs_p = byte_gep(vm_p, SQVM::RawRegistersOffset(), "regsp");
+                        LLVMBuildStore(b, stack_slot_ptr(newbase), regs_p);
                         LLVMBuildStore(b, newtop, top_p);
                         LLVMBuildStore(b, LLVMBuildAdd(b, nnat, integer(1), "nn1"), nnat_p);
 
@@ -4158,7 +4159,9 @@ struct IRToLLVM {
                         LLVMBuildStore(b, prev_ci2, ci_vp);
                         LLVMBuildStore(b, prev_sb, sb_p);
                         LLVMBuildStore(b, prev_top, top_p);
+                        // Recompute after the call in case it relocated the value stack.
                         reload_svals();
+                        LLVMBuildStore(b, stack_slot_ptr(prev_sb), regs_p);
                         LLVMBuildBr(b, done_bb);
 
                         LLVMPositionBuilderAtEnd(b, epil_bb);

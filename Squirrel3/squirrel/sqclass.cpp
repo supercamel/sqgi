@@ -42,7 +42,7 @@ void SQClass::Finalize() {
     while(_instance_freelist) {
         SQInstance *inst = _instance_freelist;
         _instance_freelist = (SQInstance *)inst->_userpointer;
-        SQ_FREE(inst, inst->_memsize);
+        SQ_CONTAINER_FREE(_opt_ss(this), inst, inst->_memsize);
     }
     _instance_freelist_count = 64; // sentinel: do not recycle into finalized class
     _attributes.Null();
@@ -340,7 +340,7 @@ void SQInstance::Recycle(SQClass *cls)
     } else {
         SQInteger size = _memsize;
         __ObjRelease(cls);
-        SQ_FREE(this, size);
+        SQ_CONTAINER_FREE(_opt_ss(this), this, size);
     }
 }
 

@@ -19,6 +19,10 @@ struct SQString : public SQRefCounted
 public:
     static SQString *Create(SQSharedState *ss, const SQChar *, SQInteger len = -1 );
     static SQString *CreateUninterned(SQSharedState *ss, SQInteger len, SQInteger alloclen = -1);
+    // Take a reference immediately. Slice and ChangeCase require a valid range.
+    SQString *Strip(const SQString *chars, bool left, bool right);
+    SQString *ChangeCase(SQInteger start, SQInteger end, bool upper);
+    SQString *Slice(SQInteger start, SQInteger length);
     SQInteger Next(const SQObjectPtr &refpos, SQObjectPtr &outkey, SQObjectPtr &outval);
     void Release();
     SQHash Hash()

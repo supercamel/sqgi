@@ -11,6 +11,7 @@
 #include "jit/sqjit.h"
 #include "jit/sqjit_context.h"
 #include "jit/sqjit_policy.h"
+#include "jit/sqjit_specialize.h"
 #include "jit/sqjit_diagnostics.h"
 #include "jit/sqjit_observe.h"
 #include "jit/sqjit_write_log.h"
@@ -1964,9 +1965,296 @@ static void check_handwritten_dispatch(int &rc)
 }
 #endif
 
+static void check_string_methods(int &rc)
+{
+    SQVM *v = sq_open(64);
+    if(!v) { CHECK(false, "open string method VM"); return; }
+    auto &ctx = sqjit_context(v->_sharedstate);
+    ctx.enabled = true;
+    ctx.threshold = 1;
+    ctx.trace = ctx.collect_stats = false;
+    sq_pushroottable(v);
+    sq_pushstring(v, _SC("methods"), -1);
+    sq_getdefaultdelegate(v, OT_STRING);
+    CHECK(SQ_SUCCEEDED(sq_newslot(v, -3, SQFalse)), "expose string delegate");
+    sq_pop(v, 1);
+    CHECK(run(v, _SC(R"SQ(
+        class Tokens {
+            text = "a:b:c:"
+            cursor = 0
+            bound = 6
+            function readToken() {
+                local bytes = text, i = cursor, n = bound
+                while (i < n && bytes[i] != 58) ++i
+                if (i >= n) throw "missing"
+                local result = bytes.slice(cursor, i)
+                cursor = i + 1
+                return result
+            }
+        }
+        read <- Tokens.readToken
+        stream <- Tokens()
+        function trim(x) { return x.strip("_") }
+        if (stream.readToken()!="a" || trim("_x_")!="x") throw "warm"
+    )SQ")), "compile both string helpers");
+    auto *reader = proto(v, _SC("read")), *trim = proto(v, _SC("trim"));
+    CHECK(reader && reader->_jit && reader->_jit->_entry && reader->_jit->_entry->HasUnloggedStores(),
+        "cursor update must not be replayed by a speculative caller");
+    CHECK(trim && trim->_jit && trim->_jit->_entry, "compile the trim helper");
+    {
+        SQObjectPtr fn, stream, out(SQInteger(17));
+        auto *root = _table(v->_roottable);
+        if(!root->GetStr(_SC("read"), 4, fn) || !root->GetStr(_SC("stream"), 6, stream) ||
+           !v->EnterFrame(0, 1, false)) {
+            CHECK(false, "prepare direct string call");
+        } else {
+            v->ci->_closure = fn;
+            auto *s = v->_stack._vals;
+            s[0] = stream;
+            auto call = [&]() { return sqjit_try_execute_vm_call(v, _closure(fn), 0, 1, out); };
+            {
+                SQJitWriteLog pending(16, sq_vm_malloc, &ctx);
+                CHECK(!call() && _integer(out) == 17, "guard before committing a speculative read");
+            }
+            v->temp_reg = SQTable::Create(v->_sharedstate, 0);
+            s[1] = s[7] = v->temp_reg;
+            CHECK(!call() && _integer(out) == 17 && sq_type(s[1]) == OT_TABLE &&
+                sq_type(s[7]) == OT_TABLE && sq_type(v->temp_reg) == OT_TABLE,
+                "guard before dropping the final scratch alias");
+            v->temp_reg.Null(); s[1].Null(); s[7].Null();
+            CHECK(call() && sq_type(out) == OT_STRING && _string(out)->_len == 1 &&
+                _stringval(out)[0] == 'b' && sq_type(v->temp_reg) == OT_INTEGER &&
+                _integer(v->temp_reg) == 58, "read once and preserve the last GETK temporary");
+            for(int i = 1; i <= 8; ++i)
+                CHECK(sq_type(s[i]) == OT_NULL, "no hidden references beyond the caller's top");
+            v->LeaveFrame();
+        }
+    }
+    {
+        SQObjectPtr fn, out(SQInteger(17));
+        if(!_table(v->_roottable)->GetStr(_SC("trim"), 4, fn) || !v->EnterFrame(0, 7, false)) {
+            CHECK(false, "prepare direct trim call");
+        } else {
+            v->ci->_closure = fn;
+            auto *s = v->_stack._vals;
+            s[0] = v->_roottable;
+            s[1] = SQString::Create(v->_sharedstate, _SC("_a_"));
+            s[2] = SQInteger(18);
+            auto call = [&]() { return sqjit_try_execute_vm_call(v, _closure(fn), 0, 2, out); };
+            s[4] = s[5] = s[6] = SQTable::Create(v->_sharedstate, 0);
+            CHECK(!call() && _integer(out) == 17 && _integer(s[2]) == 18 &&
+                sq_type(s[4]) == OT_TABLE && sq_type(s[5]) == OT_TABLE && sq_type(s[6]) == OT_TABLE,
+                "count all aliases across the native return slots before releasing a final owner");
+            s[4].Null();
+            s[5] = SQInteger(19);
+            s[6] = s[1];
+            CHECK(call() && sq_type(out) == OT_STRING && _string(out)->_len == 1 &&
+                _stringval(out)[0] == 'a' && sq_type(v->temp_reg) == OT_INTEGER &&
+                _integer(v->temp_reg) == 18 && sq_type(s[5]) == OT_NULL && sq_type(s[6]) == OT_NULL,
+                "clear both native return slots even inside a larger caller frame");
+            v->LeaveFrame();
+        }
+    }
+    CHECK(run(v, _SC(R"SQ(
+        if (stream.cursor!=4) throw "incorrect progress"
+        local oldSlice=methods.slice, oldStrip=methods.strip, calls=0
+        methods.slice=function(a,b) { ++calls; return a+b }
+        methods.strip=function(chars) { ++calls; return chars }
+        if (stream.readToken()!=9 || stream.cursor!=6 || trim("a")!="_" || calls!=2) throw "replacement"
+        stream.cursor=0
+        methods.slice=oldSlice
+        methods.strip=methods.lstrip
+        if (stream.readToken()!="a" || trim("_x_")!="x_") throw "alias"
+        methods.strip=oldStrip
+        if (trim("_y_")!="y" || calls!=2) throw "restore"
+    )SQ")), "method replacement, alias and restoration use the current delegate");
+    sq_close(v);
+}
+
+static void check_table_lookup(int &rc)
+{
+    SQVM *v = sq_open(64);
+    if(!v) { CHECK(false, "open lookup VM"); return; }
+    auto &ctx = sqjit_context(v->_sharedstate);
+    ctx.enabled = true;
+    ctx.threshold = 1;
+    ctx.trace = ctx.collect_stats = false;
+    CHECK(run(v, _SC(R"SQ(
+        local source = null
+        function retrieve(k) {
+            if(source == null) source = { item = [42] }
+            if(k in source) return clone source[k]
+            throw k
+        }
+        if(retrieve("item")[0] != 42) throw "warm"
+    )SQ")), "warm captured lookup");
+    auto *p = proto(v, _SC("retrieve"));
+    auto *entry = p && p->_jit ? p->_jit->_entry : nullptr;
+    CHECK(entry && entry->_native_kind == SQ_JIT_NATIVE_TABLE_LOOKUP && entry->DirectOnly(),
+        "cache hits use direct calls and misses resume in the ordinary VM");
+    if(entry && entry->_native_kind == SQ_JIT_NATIVE_TABLE_LOOKUP) {
+        // Recheck the recognizer with short input and with nearby variations
+        // of the same branch. Never execute the altered bytecode.
+        auto *code = p->_instructions;
+        auto matches = [&]() {
+            SQJitNative artifact;
+            return sqjit_compile_specialized_proto(p, nullptr, &artifact) &&
+                artifact._native_kind == SQ_JIT_NATIVE_TABLE_LOOKUP;
+        };
+        SQInteger count = p->_ninstructions;
+        const SQInteger test = 4 + code[3]._arg1;
+        for(SQInteger end = 1; end <= test+7; ++end) {
+            p->_ninstructions = end;
+            CHECK(!matches(), "decline incomplete initializer, hit or miss path");
+        }
+        p->_ninstructions = count;
+        const auto jump = code[3]._arg1;
+        code[3]._arg1 = std::numeric_limits<SQInt32>::max();
+        CHECK(!matches(), "decline out-of-range initializer jump");
+        code[3]._arg1 = jump;
+        code[test+4]._arg2 = 0;
+        CHECK(!matches(), "decline a different lookup key");
+        code[test+4]._arg2 = 1;
+        CHECK(matches(), "recognize the restored captured lookup");
+    }
+    {
+        SQObjectPtr fn, out(SQInteger(17));
+        if(!entry || !_table(v->_roottable)->GetStr(_SC("retrieve"), 8, fn) ||
+           !v->EnterFrame(0, 4, false)) {
+            CHECK(false, "prepare direct table lookup");
+        } else {
+            v->ci->_closure = fn;
+            auto *s = v->Registers();
+            s[0] = v->_roottable;
+            s[1] = SQString::Create(v->_sharedstate, _SC("item"));
+            auto call = [&]() { return sqjit_try_execute_vm_call(v, _closure(fn), 0, 2, out); };
+            {
+                SQJitWriteLog pending(16, sq_vm_malloc, &ctx);
+                CHECK(!call() && _integer(out) == 17, "decline a speculative cache hit");
+            }
+            s[2] = SQTable::Create(v->_sharedstate, 0);
+            s[3] = v->temp_reg = s[2];
+            CHECK(!call() && _integer(out) == 17 && sq_type(s[2]) == OT_TABLE &&
+                sq_type(s[3]) == OT_TABLE && sq_type(v->temp_reg) == OT_TABLE,
+                "do not drop the last observable aliases of the old scratch value");
+            s[2].Null(); s[3] = SQInteger(9); v->temp_reg.Null();
+            CHECK(call() && sq_type(out) == OT_ARRAY && sq_type(s[2]) == OT_ARRAY &&
+                _array(s[2]) == _array(out) && sq_type(s[3]) == OT_NULL &&
+                sq_type(v->temp_reg) == OT_TABLE, "publish the scratch result and GET temporary");
+            SQObjectPtr first = out;
+            s[1] = SQString::Create(v->_sharedstate, _SC("absent"));
+            CHECK(!call() && sq_type(out) == OT_ARRAY && _array(out) == _array(first) &&
+                sq_type(s[2]) == OT_ARRAY && _array(s[2]) == _array(first),
+                "absent lookup leaves the result and live slots alone");
+            s[1] = SQString::Create(v->_sharedstate, _SC("item"));
+            sq_settop(v, 2);
+            CHECK(call() && sq_type(out) == OT_ARRAY && _array(out) != _array(first) &&
+                sq_type(s[2]) == OT_NULL && sq_type(s[3]) == OT_NULL,
+                "frameless calls must not publish copies beyond the caller's top");
+            v->LeaveFrame();
+        }
+    }
+    sq_close(v);
+}
+
+static void check_append_literal(int &rc)
+{
+    SQVM *v = sq_open(64);
+    if(!v) { CHECK(false, "open append VM"); return; }
+    auto &ctx = sqjit_context(v->_sharedstate);
+    ctx.enabled = true;
+    ctx.threshold = 1;
+    ctx.trace = ctx.collect_stats = false;
+    CHECK(run(v, _SC(R"SQ(
+        rows <- []
+        function putRow(x,y) { rows.append([y,x]); return this }
+        putRow(1,2)
+        if (rows.len()!=1 || rows[0][0]!=2) throw "first row"
+    )SQ")), "warm the row method");
+    auto *p = proto(v, _SC("putRow"));
+    auto *jit = p ? p->_jit : NULL;
+    if(!jit || !jit->_entry || jit->_entry->_native_kind != SQ_JIT_NATIVE_APPEND_LITERAL ||
+       !jit->_entry->HasUnloggedStores()) {
+        CHECK(false, "the fluent method needs a non-replayable append entry");
+        sq_close(v);
+        return;
+    }
+
+#if SQJIT_HAS_X64_NATIVE || SQJIT_HAS_EXTERNAL_NATIVE
+    // The script root consumes one tick. A skipped direct call and its
+    // interpreted frame consume one each. The next direct call may retry.
+    ctx.threshold = 1000;
+    const auto tick = ctx.proto_tick, hot = jit->_hot_count;
+    jit->_guard_backoff_until = tick + 5;
+    CHECK(run(v, _SC("putRow(3,4)")), "interpreted append during backoff");
+    CHECK(ctx.proto_tick == tick + 3 && jit->_hot_count == hot + 1 && jit->_guard_backoff_until == tick + 5,
+        "skipped entry still heats once and preserves the retry deadline");
+    CHECK(run(v, _SC("putRow(5,6)")), "append on the retry tick");
+    CHECK(ctx.proto_tick == tick + 5 && !jit->_guard_backoff_until && jit->_hot_count == hot + 1,
+        "the first eligible direct call succeeds without entering a frame");
+#endif
+
+    {
+        SQObjectPtr fn, rows;
+        auto *root = _table(v->_roottable);
+        if(!root->GetStr(_SC("putRow"), 6, fn) || !root->GetStr(_SC("rows"), 4, rows) ||
+           !v->EnterFrame(0, 3, false)) {
+            CHECK(false, "prepare direct append call");
+        } else {
+            v->ci->_closure = fn;
+            auto *s = v->_stack._vals;
+            s[0] = v->_roottable; s[1] = SQInteger(81); s[2] = SQInteger(82);
+            SQObjectPtr out(SQInteger(9));
+            auto call = [&]() { return sqjit_try_execute_vm_call(v, _closure(fn), 0, 3, out); };
+            const auto n = _array(rows)->Size();
+            {
+                SQJitWriteLog pending(16, sq_vm_malloc, &ctx);
+                CHECK(!call() && _array(rows)->Size() == n, "no append inside speculative execution");
+            }
+            v->temp_reg = SQTable::Create(v->_sharedstate, 0);
+            s[4] = s[5] = v->temp_reg;
+            CHECK(!call() && _array(rows)->Size() == n && sq_type(v->temp_reg) == OT_TABLE &&
+                sq_type(s[4]) == OT_TABLE && sq_type(s[5]) == OT_TABLE && _integer(out) == 9,
+                "guard all three aliases before their last owner can be released");
+            v->temp_reg.Null(); s[4].Null(); s[5].Null();
+            s[3] = SQInteger(77);
+            CHECK(call() && sq_type(out) == OT_TABLE && _table(out) == root &&
+                _array(rows)->Size() == n+1 && sq_type(v->temp_reg) == OT_INTEGER &&
+                _integer(v->temp_reg) == 77 && sq_type(s[3]) == OT_NULL &&
+                sq_type(s[4]) == OT_NULL && sq_type(s[5]) == OT_NULL,
+                "commit once, preserve GETK temporary, and publish no hidden owners");
+            v->LeaveFrame();
+        }
+    }
+    sq_pushroottable(v);
+    sq_pushstring(v, _SC("methods"), -1);
+    sq_getdefaultdelegate(v, OT_ARRAY);
+    CHECK(SQ_SUCCEEDED(sq_newslot(v, -3, SQFalse)), "expose array delegate");
+    sq_pop(v, 1);
+    CHECK(run(v, _SC(R"SQ(
+        local n=rows.len(), saved=methods.append
+        methods.append=function(pair) { this.push(pair[0]+1) }
+        putRow(10,20)
+        methods.append=saved
+        putRow(30,40)
+        if (rows.len()!=n+2 || rows[n]!=21 || rows[n+1][0]!=40) throw "wrong append"
+    )SQ")), "replacing and restoring append uses the live delegate exactly once");
+    sq_getdefaultdelegate(v, OT_ARRAY);
+    CHECK(SQ_SUCCEEDED(sq_clear(v, -1)) &&
+        sq_type(v->_sharedstate->_array_len_closure) == OT_NULL &&
+        sq_type(v->_sharedstate->_array_append_closure) == OT_NULL &&
+        sq_type(v->_sharedstate->_array_push_closure) == OT_NULL,
+        "clearing the array delegate invalidates all cached methods");
+    sq_pop(v, 1);
+    sq_close(v);
+}
+
 int main()
 {
     int rc = 0;
+    check_string_methods(rc);
+    check_append_literal(rc);
+    check_table_lookup(rc);
 #if SQJIT_HAS_X64_NATIVE || SQJIT_HAS_EXTERNAL_NATIVE
     check_handwritten_dispatch(rc);
 #endif
@@ -2194,6 +2482,13 @@ int main()
         for(SQInteger ip = 0; ip < 2048; ip += 3) sqjit_loop_reject_header(&rejected, ip);
         for(SQInteger ip = 0; ip < 2048; ++ip)
             CHECK(rejected.RejectedLoop(ip) == (ip % 3 == 0), "branch-heavy rejection map never evicts or rejects neighboring IPs");
+        // Test signed sentinels with a populated map whose first bit is set.
+        // A signed division before casting would alias -1 through -7 with 0.
+        for(SQInteger ip = -1; ip >= -9; --ip)
+            CHECK(!rejected.RejectedLoop(ip), "negative loop header cannot alias a valid header");
+        CHECK(!rejected.RejectedLoop(std::numeric_limits<SQInteger>::min()) &&
+            !rejected.RejectedLoop(std::numeric_limits<SQInteger>::max()),
+            "extreme signed header values are outside the rejection map");
         const size_t bytes = rejected._loop_rejected.size();
         sqjit_loop_reject_header(&rejected, -1);
         sqjit_loop_reject_header(&rejected, 0);

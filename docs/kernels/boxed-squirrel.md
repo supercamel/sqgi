@@ -1,6 +1,6 @@
 # Explicit LLVM compilation of Squirrel functions
 
-An experimental `sqgi.llvm` API is available when SQGI is built with LLVM typed
+The deprecated `sqgi.llvm` API is available when SQGI is built with LLVM typed
 kernels enabled and the ordinary bytecode JIT disabled (`SQ_ENABLE_JIT=OFF`).
 It is separate from the automatic JIT used by default SQGI builds.
 

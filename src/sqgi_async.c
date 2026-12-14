@@ -3,6 +3,8 @@
  * Public Squirrel surface (under root.sqgi):
  *
  *   sqgi.Task()                  — new pending Task.
+ *   sqgi.wait(task)              — wait on the caller's async stack.
+ *   sqgi.inline_async(fn)        — allow direct awaits to share the caller's stack.
  *   sqgi.sleep(ms)               — Task that resolves with elapsed ms.
  *   sqgi.timeout_add(ms, fn)     — low-level GLib timeout. Returns source id.
  *   sqgi.source_remove(id)       — cancel a timeout source.
@@ -29,72 +31,77 @@
 
 #include "sqgi_async.h"
 #include "sqgi_vm.h"
+#include "sqgi_vm_tables.h"
+#include "sqgi_gi.h"
+#include "sqgi_gi_object.h"
+#include "sqgi_gerror.h"
 #include <string.h>
 #include <stdio.h>
 #include <gio/gio.h>
 
 /* ── Forward decls ───────────────────────────────────────────────────────── */
 
-static void    sqgi_task_init     (HSQUIRRELVM v, SQInteger idx);
-static SQBool  sqgi_idx_is_task   (HSQUIRRELVM v, SQInteger idx);
 static void    sqgi_task_settle   (HSQUIRRELVM v, SQInteger task_idx, SQInteger value_idx, SQBool is_error);
 static void    sqgi_async_check_complete(HSQUIRRELVM thread_v);
 static void    sqgi_async_finish_wakeup(HSQUIRRELVM thread_v);
 
 /* Registry entries belong to the shared state, never to the process. */
-#define ASYNC_STATE_KEY "sqgi_async_state"
 #define TASK_DELEGATE_KEY "sqgi_task_delegate"
+/* Each scheduled job starts with its own list link. The list is needed
+ * for VM shutdown, including GIO operations with no public GSource. */
+typedef struct SqgiAsyncSource SqgiAsyncSource;
+struct SqgiAsyncSource {
+    SqgiAsyncSource **prev_link;
+    SqgiAsyncSource *next;
+    GSource *source;
+    GDestroyNotify destroy;
+};
+
 typedef struct {
     GHashTable *bindings;
-    GHashTable *sources;
+    SqgiAsyncSource *sources;
+    /* An async body has no binding until its first suspension. */
+    HSQUIRRELVM starting;
+    char *read_buffer;
 } SqgiAsyncState;
 
 static SqgiAsyncState *sqgi_async_state(HSQUIRRELVM v)
 {
-    SQInteger top = sq_gettop(v);
-    SQUserPointer state = NULL;
-    sq_pushregistrytable(v);
-    sq_pushstring(v, ASYNC_STATE_KEY, -1);
-    if (SQ_SUCCEEDED(sq_rawget(v, -2))) sq_getuserpointer(v, -1, &state);
-    sq_settop(v, top);
-    return state;
+    return sqgi_vm_async_state(v);
 }
 
-typedef struct {
-    SqgiAsyncState *state;
-    GSource *source;
-    GSourceFunc callback;
-    gpointer data;
-    GDestroyNotify destroy;
-} SqgiAsyncSource;
-
-static gboolean sqgi_async_source_dispatch(gpointer data)
+static void sqgi_async_unlink(SqgiAsyncSource *job)
 {
-    SqgiAsyncSource *source = data;
-    return source->callback(source->data);
+    /* Unlink before releasing references, which can cancel other jobs. */
+    *job->prev_link = job->next;
+    if (job->next) job->next->prev_link = job->prev_link;
 }
 
 static void sqgi_async_source_destroy(gpointer data)
 {
-    SqgiAsyncSource *source = data;
-    g_hash_table_remove(source->state->sources, source->source);
-    if (source->destroy) source->destroy(source->data);
-    g_free(source);
+    SqgiAsyncSource *job = data;
+    sqgi_async_unlink(job);
+    job->destroy(job);
+}
+
+static void sqgi_async_track(HSQUIRRELVM v, GSource *source, SqgiAsyncSource *job,
+                             GDestroyNotify destroy)
+{
+    SqgiAsyncState *state = sqgi_async_state(v);
+    job->source = source;
+    job->destroy = destroy;
+    job->prev_link = &state->sources;
+    job->next = state->sources;
+    if (job->next) job->next->prev_link = &job->next;
+    state->sources = job;
 }
 
 static guint sqgi_async_source_add(HSQUIRRELVM v, GSource *source,
-                                  GSourceFunc callback, gpointer data,
+                                  GSourceFunc callback, SqgiAsyncSource *job,
                                   GDestroyNotify destroy)
 {
-    SqgiAsyncSource *owned = g_new0(SqgiAsyncSource, 1);
-    owned->state = sqgi_async_state(v);
-    owned->source = source;
-    owned->callback = callback;
-    owned->data = data;
-    owned->destroy = destroy;
-    g_hash_table_add(owned->state->sources, source);
-    g_source_set_callback(source, sqgi_async_source_dispatch, owned,
-                          sqgi_async_source_destroy);
+    sqgi_async_track(v, source, job, destroy);
+    g_source_set_callback(source, callback, job, sqgi_async_source_destroy);
     /* Preserve the public source_remove(id) contract on the default context. */
     guint id = g_source_attach(source, NULL);
     g_source_unref(source);
@@ -128,6 +135,12 @@ static SqgiAsyncBinding* sqgi_async_binding_get(HSQUIRRELVM child_v)
     return state ? g_hash_table_lookup(state->bindings, child_v) : NULL;
 }
 
+static gboolean sqgi_async_managed(HSQUIRRELVM v)
+{
+    SqgiAsyncState *state = sqgi_async_state(v);
+    return state && (state->starting == v || g_hash_table_contains(state->bindings, v));
+}
+
 static void sqgi_async_binding_free(SqgiAsyncBinding *b)
 {
     if (!b) return;
@@ -142,97 +155,34 @@ void sqgi_async_shutdown(HSQUIRRELVM v)
     SqgiAsyncState *state = sqgi_async_state(v);
     if (!state) return;
     GHashTableIter iter;
-    gpointer source, binding;
-    while (g_hash_table_size(state->sources)) {
-        g_hash_table_iter_init(&iter, state->sources);
-        g_hash_table_iter_next(&iter, &source, NULL);
-        g_source_destroy(source);
+    gpointer binding;
+    while (state->sources) {
+        SqgiAsyncSource *job = state->sources;
+        if (job->source) g_source_destroy(job->source);
+        else sqgi_async_source_destroy(job);
     }
     while (g_hash_table_size(state->bindings)) {
         g_hash_table_iter_init(&iter, state->bindings);
         g_hash_table_iter_next(&iter, NULL, &binding);
         sqgi_async_binding_free(binding);
     }
-    g_hash_table_destroy(state->sources);
     g_hash_table_destroy(state->bindings);
+    g_free(state->read_buffer);
+    sqgi_vm_set_async_state(v, NULL);
     g_free(state);
-    sq_pushregistrytable(v);
-    sq_pushstring(v, ASYNC_STATE_KEY, -1);
-    sq_rawdeleteslot(v, -2, SQFalse);
-    sq_pop(v, 1);
 }
 
 /* ── Task helpers ────────────────────────────────────────────────────────── */
 
-static SQBool sqgi_idx_is_task(HSQUIRRELVM v, SQInteger idx)
+void sqgi_task_push_new(HSQUIRRELVM v)
 {
-    if (sq_gettype(v, idx) != OT_TABLE) return SQFalse;
-    SQInteger top = sq_gettop(v);
-    sq_push(v, idx);
-    sq_pushstring(v, "__sqgi_task", -1);
-    if (SQ_FAILED(sq_rawget(v, -2))) { sq_settop(v, top); return SQFalse; }
-    SQBool b = SQFalse;
-    if (sq_gettype(v, -1) == OT_BOOL) sq_getbool(v, -1, &b);
-    sq_settop(v, top);
-    return b;
-}
-
-static SQBool sqgi_task_get_bool(HSQUIRRELVM v, SQInteger task_idx, const char *key, SQBool *out)
-{
-    SQInteger top = sq_gettop(v);
-    sq_push(v, task_idx);
-    sq_pushstring(v, key, -1);
-    if (SQ_FAILED(sq_rawget(v, -2))) { sq_settop(v, top); return SQFalse; }
-    SQBool ok = SQ_SUCCEEDED(sq_getbool(v, -1, out));
-    sq_settop(v, top);
-    return ok;
-}
-
-static SQBool sqgi_task_get_obj(HSQUIRRELVM v, SQInteger task_idx, const char *key, HSQOBJECT *out)
-{
-    SQInteger top = sq_gettop(v);
-    sq_push(v, task_idx);
-    sq_pushstring(v, key, -1);
-    if (SQ_FAILED(sq_rawget(v, -2))) { sq_settop(v, top); return SQFalse; }
-    sq_resetobject(out);
-    sq_getstackobj(v, -1, out);
-    sq_settop(v, top);
-    return SQTrue;
-}
-
-static void sqgi_task_init(HSQUIRRELVM v, SQInteger idx)
-{
-    SQInteger top = sq_gettop(v);
-    if (idx < 0) idx = top + idx + 1;
-
-    sq_push(v, idx);
-    sq_pushstring(v, "__sqgi_task", -1);  sq_pushbool(v, SQTrue);  sq_rawset(v, -3);
-    sq_pushstring(v, "__done", -1);       sq_pushbool(v, SQFalse); sq_rawset(v, -3);
-    sq_pushstring(v, "__has_error", -1);  sq_pushbool(v, SQFalse); sq_rawset(v, -3);
-    sq_pushstring(v, "__result", -1);     sq_pushnull(v);          sq_rawset(v, -3);
-    sq_pushstring(v, "__error", -1);      sq_pushnull(v);          sq_rawset(v, -3);
-    sq_pushstring(v, "__waiters", -1);    sq_newarray(v, 0);       sq_rawset(v, -3);
-    sq_pushstring(v, "__rejection_handled", -1); sq_pushbool(v, SQFalse); sq_rawset(v, -3);
-
-    sq_pushregistrytable(v);
-    sq_pushstring(v, TASK_DELEGATE_KEY, -1);
-    sq_rawget(v, -2);
-    sq_remove(v, -2);
-    sq_setdelegate(v, -2);
-    sq_settop(v, top);
+    sqgi_task_create(v, 8);
 }
 
 static SQInteger sq_fn_task_new(HSQUIRRELVM v)
 {
-    sq_newtable(v);
-    sqgi_task_init(v, -1);
+    sqgi_task_push_new(v);
     return 1;
-}
-
-void sqgi_task_push_new(HSQUIRRELVM v)
-{
-    sq_newtable(v);
-    sqgi_task_init(v, -1);
 }
 
 void sqgi_task_settle_external(HSQUIRRELVM v, SQInteger task_idx, SQInteger value_idx, SQBool is_error)
@@ -243,6 +193,7 @@ void sqgi_task_settle_external(HSQUIRRELVM v, SQInteger task_idx, SQInteger valu
 /* ── Wake jobs (deferred to GLib idle) ───────────────────────────────────── */
 
 typedef struct {
+    SqgiAsyncSource job;
     HSQUIRRELVM parent_v;
     HSQOBJECT   thread_ref;   /* HSQOBJECT of thread to wake */
     HSQOBJECT   value;        /* result or error to push */
@@ -310,12 +261,13 @@ static void sqgi_wake_schedule(HSQUIRRELVM v, HSQOBJECT *thread_ref, HSQOBJECT *
     j->is_error   = is_error;
     sq_addref(rv, &j->thread_ref);
     sq_addref(rv, &j->value);
-    sqgi_async_source_add(rv, g_idle_source_new(), sqgi_wake_idle_cb, j,
+    sqgi_async_source_add(rv, g_idle_source_new(), sqgi_wake_idle_cb, &j->job,
                           sqgi_wake_destroy);
 }
 
 /* Continuation job for t.then / t.catch. */
 typedef struct {
+    SqgiAsyncSource job;
     HSQUIRRELVM parent_v;
     HSQOBJECT   handler_succ;  /* may be null → propagate */
     HSQOBJECT   handler_rej;   /* may be null → propagate */
@@ -385,6 +337,7 @@ static gboolean sqgi_then_idle_cb(gpointer user_data)
 /* ── Unhandled rejection reporting ───────────────────────────────────────── */
 
 typedef struct {
+    SqgiAsyncSource job;
     HSQUIRRELVM parent_v;
     HSQOBJECT   task_ref;
 } SqgiUnhandledJob;
@@ -402,12 +355,9 @@ static gboolean sqgi_unhandled_idle_cb(gpointer ud)
     HSQUIRRELVM v = j->parent_v;
     SQInteger top = sq_gettop(v);
     sq_pushobject(v, j->task_ref);
-    SQBool handled = SQFalse;
-    sqgi_task_get_bool(v, -1, "__rejection_handled", &handled);
-    if (!handled) {
-        HSQOBJECT err; sq_resetobject(&err);
-        sqgi_task_get_obj(v, -1, "__error", &err);
-        sq_pushobject(v, err);
+    if (!sqgi_task_handled(v, -1)) {
+        sq_pushstring(v, "__error", -1);
+        if (SQ_FAILED(sq_rawget(v, -2))) sq_pushnull(v);
         sq_tostring(v, -1);
         const SQChar *msg = NULL;
         sq_getstring(v, -1, &msg);
@@ -420,17 +370,6 @@ static gboolean sqgi_unhandled_idle_cb(gpointer ud)
     return G_SOURCE_REMOVE;
 }
 
-static void sqgi_task_mark_rejection_handled(HSQUIRRELVM v, SQInteger task_idx)
-{
-    SQInteger top = sq_gettop(v);
-    if (task_idx < 0) task_idx = top + task_idx + 1;
-    sq_push(v, task_idx);
-    sq_pushstring(v, "__rejection_handled", -1);
-    sq_pushbool(v, SQTrue);
-    sq_rawset(v, -3);
-    sq_settop(v, top);
-}
-
 /* ── Settle a Task: set state + dispatch waiters ────────────────────────── */
 
 static void sqgi_task_settle(HSQUIRRELVM v, SQInteger task_idx, SQInteger value_idx, SQBool is_error)
@@ -439,28 +378,21 @@ static void sqgi_task_settle(HSQUIRRELVM v, SQInteger task_idx, SQInteger value_
     if (task_idx  < 0) task_idx  = top + task_idx  + 1;
     if (value_idx < 0) value_idx = top + value_idx + 1;
 
-    SQBool already = SQFalse;
-    sqgi_task_get_bool(v, task_idx, "__done", &already);
-    if (already) return;
-
-    sq_push(v, task_idx);
-    sq_pushstring(v, "__done", -1);      sq_pushbool(v, SQTrue);    sq_rawset(v, -3);
-    sq_pushstring(v, "__has_error", -1); sq_pushbool(v, is_error);  sq_rawset(v, -3);
-    sq_pushstring(v, is_error ? "__error" : "__result", -1);
-    sq_push(v, value_idx); sq_rawset(v, -3);
-    sq_pop(v, 1); /* pop task */
+    if (!sqgi_task_try_settle(v, task_idx, value_idx, is_error)) return;
 
     /* Capture value as HSQOBJECT for waiter dispatch. */
     HSQOBJECT value_obj; sq_resetobject(&value_obj);
     sq_getstackobj(v, value_idx, &value_obj);
 
-    /* Walk waiters. */
-    sq_push(v, task_idx);
-    sq_pushstring(v, "__waiters", -1);
-    if (SQ_FAILED(sq_rawget(v, -2))) { sq_settop(v, top); return; }
-
+    /* Keep the array rooted while dispatching in insertion order. */
+    if (!sqgi_task_push_waiters(v, task_idx)) return;
     SQInteger nw = sq_getsize(v, -1);
     for (SQInteger i = 0; i < nw; i++) {
+        HSQOBJECT coro;
+        if (sqgi_task_waiting_thread(v, i, &coro)) {
+            sqgi_wake_schedule(v, &coro, &value_obj, is_error);
+            continue;
+        }
         sq_pushinteger(v, i);
         if (SQ_FAILED(sq_get(v, -2))) continue;
 
@@ -472,11 +404,13 @@ static void sqgi_task_settle(HSQUIRRELVM v, SQInteger task_idx, SQInteger value_
         if (kind && strcmp(kind, "await") == 0) {
             sq_pop(v, 1); /* kind */
             sq_pushstring(v, "coro", -1);
-            sq_get(v, -2);
-            HSQOBJECT coro; sq_resetobject(&coro);
-            sq_getstackobj(v, -1, &coro);
-            sq_pop(v, 1);
-            sqgi_wake_schedule(v, &coro, &value_obj, is_error);
+            if (SQ_SUCCEEDED(sq_get(v, -2))) {
+                if (sq_gettype(v, -1) == OT_THREAD) {
+                    sq_getstackobj(v, -1, &coro);
+                    sqgi_wake_schedule(v, &coro, &value_obj, is_error);
+                }
+                sq_pop(v, 1);
+            }
         } else if (kind && strcmp(kind, "then") == 0) {
             sq_pop(v, 1); /* kind */
             HSQUIRRELVM rv = sqgi_root_vm(v);
@@ -508,7 +442,7 @@ static void sqgi_task_settle(HSQUIRRELVM v, SQInteger task_idx, SQInteger value_
             j->value = value_obj;
             sq_addref(rv, &j->value);
             sqgi_async_source_add(rv, g_idle_source_new(), sqgi_then_idle_cb,
-                                  j, sqgi_then_destroy);
+                                  &j->job, sqgi_then_destroy);
         } else {
             sq_pop(v, 1); /* unknown kind */
         }
@@ -517,20 +451,14 @@ static void sqgi_task_settle(HSQUIRRELVM v, SQInteger task_idx, SQInteger value_
 
     sq_settop(v, top);
 
-    /* Clear waiters list. */
-    sq_push(v, task_idx);
-    sq_pushstring(v, "__waiters", -1);
-    sq_newarray(v, 0);
-    sq_rawset(v, -3);
-    sq_pop(v, 1);
+    /* An immediately completed task already has an empty list. */
+    if (nw > 0) sqgi_task_clear_waiters(v, task_idx);
 
     /* If rejected and no rejection handler attached yet, schedule a deferred
      * unhandled-rejection check (matches Node.js semantics: gives synchronous
      * follow-up code one tick to attach a .catch). */
     if (is_error) {
-        SQBool handled = SQFalse;
-        sqgi_task_get_bool(v, task_idx, "__rejection_handled", &handled);
-        if (!handled) {
+        if (!sqgi_task_handled(v, task_idx)) {
             HSQUIRRELVM rv = sqgi_root_vm(v);
             SqgiUnhandledJob *uj = g_new0(SqgiUnhandledJob, 1);
             uj->parent_v = rv;
@@ -538,7 +466,7 @@ static void sqgi_task_settle(HSQUIRRELVM v, SQInteger task_idx, SQInteger value_
             sq_getstackobj(v, task_idx, &uj->task_ref);
             sq_addref(rv, &uj->task_ref);
             sqgi_async_source_add(rv, g_idle_source_new(), sqgi_unhandled_idle_cb,
-                                  uj, sqgi_unhandled_destroy);
+                                  &uj->job, sqgi_unhandled_destroy);
         }
     }
 }
@@ -574,17 +502,9 @@ static SQInteger sqgi_register_then(HSQUIRRELVM v, SQInteger task_idx,
     /* Either handler registration counts as "handled" for the upstream:
      * even .then(succ) without a rejection handler propagates rejection to
      * the downstream task, which is itself watched for unhandled errors. */
-    sqgi_task_mark_rejection_handled(v, task_idx);
-
-    SQBool done = SQFalse;
-    sqgi_task_get_bool(v, task_idx, "__done", &done);
-
-    if (done) {
-        SQBool err = SQFalse;
-        sqgi_task_get_bool(v, task_idx, "__has_error", &err);
-        HSQOBJECT value; sq_resetobject(&value);
-        sqgi_task_get_obj(v, task_idx, err ? "__error" : "__result", &value);
-
+    SQBool err;
+    HSQOBJECT value;
+    if (sqgi_task_observe(v, task_idx, &err, &value)) {
         HSQUIRRELVM rv = sqgi_root_vm(v);
         SqgiThenJob *j = g_new0(SqgiThenJob, 1);
         j->parent_v = rv;
@@ -603,14 +523,12 @@ static SQInteger sqgi_register_then(HSQUIRRELVM v, SQInteger task_idx,
         sq_getstackobj(v, down_idx, &j->downstream); sq_addref(rv, &j->downstream);
         j->value = value; sq_addref(rv, &j->value);
         sqgi_async_source_add(rv, g_idle_source_new(), sqgi_then_idle_cb,
-                              j, sqgi_then_destroy);
+                              &j->job, sqgi_then_destroy);
         return SQ_OK;
     }
 
-    sq_push(v, task_idx);
-    sq_pushstring(v, "__waiters", -1);
-    if (SQ_FAILED(sq_rawget(v, -2))) { sq_pop(v, 1); return SQ_ERROR; }
-    sq_newtable(v);
+    if (!sqgi_task_push_waiters(v, task_idx)) return SQ_ERROR;
+    sq_newtableex(v, 4);
     sq_pushstring(v, "kind", -1); sq_pushstring(v, "then", -1); sq_rawset(v, -3);
     if (succ_idx > 0) {
         sq_pushstring(v, "succ", -1); sq_push(v, succ_idx); sq_rawset(v, -3);
@@ -620,7 +538,7 @@ static SQInteger sqgi_register_then(HSQUIRRELVM v, SQInteger task_idx,
     }
     sq_pushstring(v, "down", -1); sq_push(v, down_idx); sq_rawset(v, -3);
     sq_arrayappend(v, -2);
-    sq_pop(v, 2);
+    sq_pop(v, 1);
     return SQ_OK;
 }
 
@@ -635,8 +553,7 @@ static SQInteger sq_fn_task_then_m(HSQUIRRELVM v)
                       (sq_gettype(v, 3) == OT_CLOSURE ||
                        sq_gettype(v, 3) == OT_NATIVECLOSURE));
 
-    sq_newtable(v);
-    sqgi_task_init(v, -1);
+    sqgi_task_push_new(v);
     SQInteger down = sq_gettop(v);
     sqgi_register_then(v, 1, 2, has_rej ? 3 : 0, down);
     sq_push(v, down);
@@ -648,8 +565,7 @@ static SQInteger sq_fn_task_catch_m(HSQUIRRELVM v)
     if (!sqgi_idx_is_task(v, 1)) return sq_throwerror(v, "catch: not a Task");
     if (sq_gettop(v) < 2) return sq_throwerror(v, "catch: expected handler");
 
-    sq_newtable(v);
-    sqgi_task_init(v, -1);
+    sqgi_task_push_new(v);
     SQInteger down = sq_gettop(v);
     sqgi_register_then(v, 1, 0, 2, down);
     sq_push(v, down);
@@ -662,9 +578,7 @@ static SQInteger sq_fn_task_cancel_m(HSQUIRRELVM v)
 {
     if (!sqgi_idx_is_task(v, 1)) return sq_throwerror(v, "cancel: not a Task");
 
-    SQBool done = SQFalse;
-    sqgi_task_get_bool(v, 1, "__done", &done);
-    if (done) { sq_push(v, 1); return 1; }
+    if (sqgi_task_done(v, 1)) { sq_push(v, 1); return 1; }
 
     /* If the task tracks a GLib source id, remove it. */
     SQInteger top = sq_gettop(v);
@@ -733,6 +647,7 @@ static void sqgi_task_delegate_init(HSQUIRRELVM v)
     sq_newclosure(v, sq_fn_task_cancel_m, 0);
     sq_setnativeclosurename(v, -1, "Task.cancel");
     sq_newslot(v, -3, SQFalse);
+    sqgi_task_init_fields(v);
 
     sq_rawset(v, -3);
     sq_pop(v, 1);
@@ -741,6 +656,7 @@ static void sqgi_task_delegate_init(HSQUIRRELVM v)
 /* ── timeout_add / source_remove ────────────────────────────────────────── */
 
 typedef struct {
+    SqgiAsyncSource job;
     HSQUIRRELVM v;
     HSQOBJECT   fn;
 } SqgiTimeoutData;
@@ -790,7 +706,7 @@ static SQInteger sq_fn_timeout_add(HSQUIRRELVM v)
     sq_addref(rv, &d->fn);
 
     guint id = sqgi_async_source_add(rv, g_timeout_source_new((guint)ms),
-                                     sqgi_timeout_cb, d, sqgi_timeout_destroy);
+                                     sqgi_timeout_cb, &d->job, sqgi_timeout_destroy);
     sq_pushinteger(v, (SQInteger)id);
     return 1;
 }
@@ -807,6 +723,7 @@ static SQInteger sq_fn_source_remove(HSQUIRRELVM v)
 /* ── sqgi.sleep(ms) → Task ────────────────────────────────────────────────── */
 
 typedef struct {
+    SqgiAsyncSource job;
     HSQUIRRELVM v;
     HSQOBJECT   task_ref;
     gint64      start_us;
@@ -836,8 +753,7 @@ static SQInteger sq_fn_sleep(HSQUIRRELVM v)
     SQInteger ms;
     if (SQ_FAILED(sq_getinteger(v, 2, &ms))) return sq_throwerror(v, "sleep: expected integer ms");
 
-    sq_newtable(v);
-    sqgi_task_init(v, -1);
+    sqgi_task_push_new(v);
 
     HSQUIRRELVM rv = sqgi_root_vm(v);
     SqgiSleepData *d = g_new0(SqgiSleepData, 1);
@@ -848,7 +764,7 @@ static SQInteger sq_fn_sleep(HSQUIRRELVM v)
     sq_addref(rv, &d->task_ref);
 
     guint sid = sqgi_async_source_add(rv, g_timeout_source_new((guint)ms),
-                                      sqgi_sleep_cb, d, sqgi_sleep_destroy);
+                                      sqgi_sleep_cb, &d->job, sqgi_sleep_destroy);
 
     /* Record source id so task.cancel() can remove it. */
     sq_pushstring(v, "__source_id", -1);
@@ -861,6 +777,7 @@ static SQInteger sq_fn_sleep(HSQUIRRELVM v)
 /* ── __await ─────────────────────────────────────────────────────────────── */
 
 typedef struct {
+    SqgiAsyncSource job;
     HSQUIRRELVM v;
     HSQOBJECT   thread_ref;
     gint64      start_us;
@@ -920,43 +837,40 @@ static SQInteger sqgi_suspend_for_timeout(HSQUIRRELVM v, SQInteger ms)
     sq_pop(v, 1);
 
     sqgi_async_source_add(rv, g_timeout_source_new((guint)ms),
-                          sqgi_await_timeout_cb, d, sqgi_await_timeout_destroy);
+                          sqgi_await_timeout_cb, &d->job, sqgi_await_timeout_destroy);
     return sq_suspendvm(v);
 }
 
 static SQInteger sqgi_suspend_for_task(HSQUIRRELVM v, SQInteger task_idx)
 {
+    /* SQVM::Suspend validates the stack. Only returning its flag from the
+     * native closure suspends execution. Check before observing the Task
+     * so an invalid call never handles a rejection or leaves a waiter. */
+    SQRESULT status = sq_suspendvm(v);
+    if (status == SQ_ERROR) return status;
+
     /* await rethrows on rejection, so an awaited task counts as handled. */
-    sqgi_task_mark_rejection_handled(v, task_idx);
-
-    SQBool done = SQFalse;
-    sqgi_task_get_bool(v, task_idx, "__done", &done);
-
-    if (done) {
-        SQBool err = SQFalse;
-        sqgi_task_get_bool(v, task_idx, "__has_error", &err);
-        if (err) {
-            HSQOBJECT e; sq_resetobject(&e);
-            sqgi_task_get_obj(v, task_idx, "__error", &e);
-            sq_pushobject(v, e);
-            return sq_throwobject(v);
-        }
-        HSQOBJECT r; sq_resetobject(&r);
-        sqgi_task_get_obj(v, task_idx, "__result", &r);
-        sq_pushobject(v, r);
-        return 1;
+    SQBool err;
+    HSQOBJECT result;
+    if (sqgi_task_observe(v, task_idx, &err, &result)) {
+        sq_pushobject(v, result);
+        return err ? sq_throwobject(v) : 1;
     }
 
-    sq_push(v, task_idx);
-    sq_pushstring(v, "__waiters", -1);
-    if (SQ_FAILED(sq_rawget(v, -2))) return sq_throwerror(v, "await: bad task");
-    sq_newtable(v);
-    sq_pushstring(v, "kind", -1); sq_pushstring(v, "await", -1); sq_rawset(v, -3);
-    sq_pushstring(v, "coro", -1); sq_pushthread(v, v);          sq_rawset(v, -3);
-    sq_arrayappend(v, -2);
-    sq_pop(v, 2);
+    if (!sqgi_task_append_await(v, task_idx))
+        return sq_throwerror(v, "await: bad task");
+    return status;
+}
 
-    return sq_suspendvm(v);
+/* A synchronous helper can borrow an async caller's stack. Never park the
+ * root VM or a user-managed newthread, even if called during a nested loop. */
+static SQInteger sq_fn_wait(HSQUIRRELVM v)
+{
+    if (sq_gettop(v) != 2 || !sqgi_idx_is_task(v, 2))
+        return sq_throwerror(v, "sqgi.wait: expected one Task");
+    if (!sqgi_async_managed(v))
+        return sq_throwerror(v, "sqgi.wait: requires an async caller");
+    return sqgi_suspend_for_task(v, 2);
 }
 
 static SQInteger sq_fn___await(HSQUIRRELVM v)
@@ -1026,26 +940,15 @@ static SQInteger sq_fn___async_run(HSQUIRRELVM v)
     sq_getstackobj(v, 1, &this_obj);
 
     /* Create Task. Leave it on the stack so it stays alive until we return. */
-    sq_newtable(v);
-    sqgi_task_init(v, -1);
+    sqgi_task_push_new(v);
     HSQOBJECT task_obj; sq_resetobject(&task_obj);
     sq_getstackobj(v, -1, &task_obj);
 
     /* Create thread (also leaves it on stack with a stack-held ref). */
-    HSQUIRRELVM child = sq_newthread(v, 1024);
+    HSQUIRRELVM child = sq_newthread(v, MAX(1024, nuser_args + 2));
     if (!child) return sq_throwerror(v, "__async_run: failed to create thread");
     HSQOBJECT thread_obj; sq_resetobject(&thread_obj);
     sq_getstackobj(v, -1, &thread_obj);
-
-    /* Install binding so wakers can finalize. Each ref is owned by the binding. */
-    HSQUIRRELVM rv = sqgi_root_vm(v);
-    SqgiAsyncBinding *b = g_new0(SqgiAsyncBinding, 1);
-    b->parent_v   = rv;
-    b->thread_ref = thread_obj;
-    b->task_ref   = task_obj;
-    sq_addref(rv, &b->thread_ref);
-    sq_addref(rv, &b->task_ref);
-    sqgi_async_binding_install(child, b);
 
     /* Push closure + this + user args on the child. */
     sq_pushobject(child, inner);
@@ -1056,29 +959,50 @@ static SQInteger sq_fn___async_run(HSQUIRRELVM v)
         sq_pushobject(child, a);
     }
 
+    SqgiAsyncState *state = sqgi_async_state(v);
+    HSQUIRRELVM previous = state->starting;
+    state->starting = child;
     SQRESULT cr = sq_call(child, 1 + nuser_args, SQTrue, SQFalse);
+    state->starting = previous;
 
-    if (SQ_FAILED(cr)) {
-        sq_getlasterror(child);
-        HSQOBJECT err; sq_resetobject(&err);
-        sq_getstackobj(child, -1, &err);
-        sq_pop(child, 1);
-
-        sq_pushobject(v, task_obj);
-        sq_pushobject(v, err);
-        sqgi_task_settle(v, -2, -1, SQTrue);
-        sq_pop(v, 2);
-
-        sqgi_async_binding_free(b);
-    } else if (sq_getvmstate(child) == SQ_VMSTATE_IDLE) {
-        sqgi_async_check_complete(child);
+    /* Until the first suspension the caller's stack roots both objects.
+     * Only a suspended thread needs a binding for later wakeups. */
+    if (SQ_SUCCEEDED(cr) && sq_getvmstate(child) == SQ_VMSTATE_SUSPENDED) {
+        HSQUIRRELVM rv = sqgi_root_vm(v);
+        SqgiAsyncBinding *b = g_new0(SqgiAsyncBinding, 1);
+        b->parent_v   = rv;
+        b->thread_ref = thread_obj;
+        b->task_ref   = task_obj;
+        sq_addref(rv, &b->thread_ref);
+        sq_addref(rv, &b->task_ref);
+        sqgi_async_binding_install(child, b);
+    } else {
+        HSQOBJECT result;
+        if (SQ_FAILED(cr)) sq_getlasterror(child);
+        sq_getstackobj(child, -1, &result);
+        sq_pushobject(v, result);
+        sqgi_task_settle(v, -3, -1, SQ_FAILED(cr));
+        sq_pop(v, 1);
     }
-    /* else SUSPENDED: binding lives on; wakers will finalize. */
 
-    /* Drop thread from parent stack (binding still holds a ref). */
-    sq_remove(v, -1);
+    /* A suspended thread is now retained by its binding. */
+    sq_pop(v, 1);
     /* Task is now at the top of stack — that's our return value. */
     return 1;
+}
+
+static SQInteger sq_fn_shared_async_run(HSQUIRRELVM v)
+{
+    if (sqgi_async_managed(v)) {
+        SQInteger result = sqgi_try_inline_async(v, sq_fn___await);
+        if (result != SQ_OK) return result;
+    }
+    return sq_fn___async_run(v);
+}
+
+static SQInteger sq_fn_inline_async(HSQUIRRELVM v)
+{
+    return sqgi_copy_async_wrapper(v, sq_fn___async_run, sq_fn_shared_async_run);
 }
 
 static SQInteger sq_fn___make_async(HSQUIRRELVM v)
@@ -1089,6 +1013,210 @@ static SQInteger sq_fn___make_async(HSQUIRRELVM v)
     sq_push(v, 2);                              /* push inner_fn to capture */
     sq_newclosure(v, sq_fn___async_run, 1);     /* capture as free var 0 */
     sq_setnativeclosurename(v, -1, "<async>");
+    return 1;
+}
+
+/* GAsyncReadyCallback supplies (source, result). Capture the receiver, finish
+ * method name and task in a single closure. Look up finish at completion,
+ * including after cancellation, just as the general wrapper does. */
+SQInteger sqgi_task_ready(HSQUIRRELVM v)
+{
+    /* [this, source, result, receiver, finish name, task] */
+    sq_push(v, 5);
+    SQRESULT status = sq_get(v, 4);
+    if (SQ_SUCCEEDED(status)) {
+        sq_push(v, 4);
+        sq_push(v, 3);
+        status = sq_call(v, 2, SQTrue, SQFalse);
+    }
+    if (SQ_FAILED(status)) sq_getlasterror(v);
+    sqgi_task_settle(v, 6, -1, SQ_FAILED(status));
+    return 0;
+}
+
+/* Push a task and its cancellable wrapper. The wrapper owns the reference. */
+static GCancellable *sqgi_push_cancellable_task(HSQUIRRELVM v)
+{
+    /* Seven standard task fields and two cancellable fields. */
+    sqgi_task_create(v, 16);
+    SQInteger task = sq_gettop(v);
+    GCancellable *cancel = g_cancellable_new();
+    sqgi_gi_object_push_instance(v, G_OBJECT(cancel));
+    if (sq_gettype(v, -1) != OT_INSTANCE) {
+        g_object_unref(cancel);
+        sq_settop(v, task - 1);
+        return NULL;
+    }
+    sqgi_task_attach_cancellable(v, task, task + 1, cancel);
+    return cancel;
+}
+
+/* [this, receiver, raw name, finish name, vargv]. The regular GI trampoline
+ * still checks and marshals every input and owns the one-shot callback.
+ * A null result requests the general wrapper before starting any operation. */
+static SQInteger sqgi_try_task(HSQUIRRELVM v)
+{
+    if (sq_gettop(v) != 5 || sq_gettype(v, 2) != OT_INSTANCE ||
+        sq_gettype(v, 3) != OT_STRING || sq_gettype(v, 4) != OT_STRING ||
+        sq_gettype(v, 5) != OT_ARRAY) return 0;
+    SQInteger n = sq_getsize(v, 5);
+    sq_push(v, 3);
+    if (SQ_FAILED(sq_rawget(v, 2)) || !sqgi_gi_is_task_method(v, -1, n))
+        return 0;
+    /* Keep the task, wrapper, arguments and captures within the VM's
+     * 15 spare stack slots. Larger signatures use the general wrapper. */
+    if (n > 6) return 0;
+    if (!sqgi_push_cancellable_task(v)) return 0;
+    SQInteger task = sq_gettop(v) - 1;
+    sq_push(v, task - 1); /* raw GI method */
+    sq_push(v, 2);
+    sqgi_push_task_args(v, 5);
+    sq_push(v, task + 1);
+    sq_push(v, task);
+    sq_push(v, 4);
+    sq_push(v, 2);
+    sq_newclosure(v, sqgi_task_ready, 3);
+    if (SQ_FAILED(sq_call(v, n + 3, SQFalse, SQFalse))) return SQ_ERROR;
+    sq_settop(v, task);
+    return 1;
+}
+
+/* Pollable streams need storage only during the readiness callback.
+ * Large reads and GIO async operations keep their own buffer. GIO can
+ * still be writing to it after cancellation or VM teardown. */
+#define SQGI_READ_BUFFER_SIZE (64 * 1024)
+typedef struct {
+    SqgiAsyncSource job;
+    HSQUIRRELVM root;
+    HSQOBJECT task;
+    GCancellable *cancel;
+    GInputStream *pending;
+    gsize count;
+    char bytes[];
+} SqgiRead;
+
+static void read_free(gpointer data)
+{
+    SqgiRead *r = data;
+    if (r->pending) {
+        g_input_stream_clear_pending(r->pending);
+        g_object_unref(r->pending);
+    }
+    if (r->root) sq_release(r->root, &r->task);
+    g_object_unref(r->cancel);
+    g_free(r);
+}
+
+static void read_settle(SqgiRead *r, const char *bytes, gssize n, GError *error)
+{
+    HSQUIRRELVM v = r->root;
+    SQInteger top = sq_gettop(v);
+    sq_pushobject(v, r->task);
+    gboolean invalid = n < 0 || (gsize)n > r->count;
+    if (error) sqgi_gerror_push(v, error);
+    else if (invalid) sq_pushstring(v, "read_string_async: invalid read count", -1);
+    else sq_pushstring(v, bytes, n);
+    sqgi_task_settle(v, -2, -1, error != NULL || invalid);
+    sq_settop(v, top);
+}
+
+static gboolean read_ready(GObject *stream, gpointer data)
+{
+    SqgiRead *r = data;
+    GError *error = NULL;
+    SqgiAsyncState *state = sqgi_async_state(r->root);
+    char *bytes = r->bytes;
+    if (r->count <= SQGI_READ_BUFFER_SIZE) {
+        /* A nested main loop can dispatch a second read. Lend the buffer
+         * exclusively until sq_pushstring has copied the result. */
+        bytes = g_steal_pointer(&state->read_buffer);
+        if (!bytes) bytes = g_try_malloc(SQGI_READ_BUFFER_SIZE);
+        if (!bytes) {
+            error = g_error_new_literal(G_IO_ERROR, G_IO_ERROR_NO_SPACE,
+                                        "read_string_async: cannot allocate buffer");
+            read_settle(r, NULL, -1, error);
+            g_error_free(error);
+            return G_SOURCE_REMOVE;
+        }
+    }
+    gssize n = g_pollable_input_stream_read_nonblocking(G_POLLABLE_INPUT_STREAM(stream),
+                                                       bytes, r->count, r->cancel, &error);
+    gboolean retry = g_error_matches(error, G_IO_ERROR, G_IO_ERROR_WOULD_BLOCK);
+    if (!retry) read_settle(r, bytes, n, error);
+    g_clear_error(&error);
+    if (r->count <= SQGI_READ_BUFFER_SIZE) {
+        if (state->read_buffer) g_free(bytes);
+        else state->read_buffer = bytes;
+    }
+    return retry ? G_SOURCE_CONTINUE : G_SOURCE_REMOVE;
+}
+
+/* The GIO callback must still call finish and free the buffer after the
+ * owning VM has gone away. Detach the VM before requesting cancellation. */
+static void read_detach(gpointer data)
+{
+    SqgiRead *r = data;
+    HSQUIRRELVM v = r->root;
+    HSQOBJECT task = r->task;
+    GCancellable *cancel = g_object_ref(r->cancel);
+    r->root = NULL;
+    sq_release(v, &task);
+    g_cancellable_cancel(cancel);
+    g_object_unref(cancel);
+}
+
+static void read_finished(GObject *stream, GAsyncResult *result, gpointer data)
+{
+    SqgiRead *r = data;
+    GError *error = NULL;
+    gssize n = g_input_stream_read_finish(G_INPUT_STREAM(stream), result, &error);
+    if (r->root) {
+        sqgi_async_unlink(&r->job);
+        read_settle(r, r->bytes, n, error);
+    }
+    g_clear_error(&error);
+    read_free(r);
+}
+
+SQInteger sqgi_async_read_string(HSQUIRRELVM v, GInputStream *stream, gsize count, gint priority)
+{
+    if (count > G_MAXSSIZE - sizeof(SqgiRead))
+        return sq_throwerror(v, "read_string_async: buffer too large");
+    /* Memory streams already complete without polling. Let GIO handle
+     * private contexts and report closed or busy streams as usual. */
+    gboolean use_source = !g_main_context_get_thread_default() && !G_IS_MEMORY_INPUT_STREAM(stream) &&
+        G_IS_POLLABLE_INPUT_STREAM(stream) &&
+        g_pollable_input_stream_can_poll(G_POLLABLE_INPUT_STREAM(stream)) &&
+        g_input_stream_set_pending(stream, NULL);
+    gsize extra = use_source && count <= SQGI_READ_BUFFER_SIZE ? 0 : count;
+    SqgiRead *r = g_try_malloc(sizeof(*r) + extra);
+    if (!r) {
+        if (use_source) g_input_stream_clear_pending(stream);
+        return sq_throwerror(v, "read_string_async: cannot allocate buffer");
+    }
+    r->count = count;
+    r->root = sqgi_root_vm(v);
+    r->cancel = sqgi_push_cancellable_task(v);
+    if (!r->cancel) {
+        if (use_source) g_input_stream_clear_pending(stream);
+        g_free(r);
+        return sq_throwerror(v, "read_string_async: cannot wrap cancellable");
+    }
+    r->pending = use_source ? g_object_ref(stream) : NULL;
+    g_object_ref(r->cancel);
+    sq_poptop(v);
+    sq_getstackobj(v, -1, &r->task);
+    sq_addref(r->root, &r->task);
+
+    if (use_source) {
+        GSource *source = g_pollable_input_stream_create_source(G_POLLABLE_INPUT_STREAM(stream),
+                                                               r->cancel);
+        g_source_set_priority(source, priority);
+        sqgi_async_source_add(v, source, G_SOURCE_FUNC(read_ready), &r->job, read_free);
+    } else {
+        sqgi_async_track(v, NULL, &r->job, read_detach);
+        g_input_stream_read_async(stream, r->bytes, count, priority, r->cancel, read_finished, r);
+    }
     return 1;
 }
 
@@ -1122,15 +1250,7 @@ static SQInteger sq_fn___task_attach_cancellable(HSQUIRRELVM v)
         return sq_throwerror(v, "__task_attach_cancellable: arg 2 is not a Gio.Cancellable");
     }
 
-    sq_push(v, 2); /* task */
-    sq_pushstring(v, "__cancellable_ptr", -1);
-    sq_pushuserpointer(v, up);
-    sq_rawset(v, -3);
-
-    sq_pushstring(v, "__cancellable", -1);
-    sq_push(v, 3);
-    sq_rawset(v, -3);
-    sq_poptop(v); /* task */
+    sqgi_task_attach_cancellable(v, 2, 3, up);
     return 0;
 }
 
@@ -1202,12 +1322,7 @@ void sqgi_async_register(HSQUIRRELVM v)
 {
     SqgiAsyncState *state = g_new0(SqgiAsyncState, 1);
     state->bindings = g_hash_table_new(g_direct_hash, g_direct_equal);
-    state->sources = g_hash_table_new(g_direct_hash, g_direct_equal);
-    sq_pushregistrytable(v);
-    sq_pushstring(v, ASYNC_STATE_KEY, -1);
-    sq_pushuserpointer(v, state);
-    sq_rawset(v, -3);
-    sq_pop(v, 1);
+    sqgi_vm_set_async_state(v, state);
     sqgi_task_delegate_init(v);
 
     sq_pushroottable(v);
@@ -1218,8 +1333,12 @@ void sqgi_async_register(HSQUIRRELVM v)
     reg_fn(v, "source_remove",  sq_fn_source_remove);
     reg_fn(v, "sleep",          sq_fn_sleep);
     reg_fn(v, "Task",           sq_fn_task_new);
+    reg_fn(v, "wait",           sq_fn_wait);
+    reg_fn(v, "inline_async",   sq_fn_inline_async);
     reg_fn(v, "__await",        sq_fn___await);
     reg_fn(v, "__make_async",   sq_fn___make_async);
+    reg_fn(v, "__plain_task_args", sqgi_plain_task_args);
+    reg_fn(v, "__try_task",      sqgi_try_task);
     reg_fn(v, "__task_attach_cancellable", sq_fn___task_attach_cancellable);
     reg_fn(v, "bytes_to_array",   sq_fn_bytes_to_array);
     reg_fn(v, "bytes_from_array", sq_fn_bytes_from_array);
@@ -1329,6 +1448,10 @@ void sqgi_async_register(HSQUIRRELVM v)
          * `sqgi` or `foreach` literal would trigger `gobject_get` and throw
          * "property not found" before we get a chance to do anything. All
          * globals therefore use the explicit `::` root prefix. */
+        "local plainTaskArgs = delete sqgi.__plain_task_args\n"
+        "local tryTask = delete sqgi.__try_task\n"
+        "local standardGioAsync = sqgi.gio_async\n"
+        "local standardTask = sqgi.Task\n"
         "sqgi.__make_async_wrapper <- function(bn, no_cancellable = false) {\n"
         "  local raw = bn + \"_async_raw\"\n"
         "  local fn  = bn + \"_finish\"\n"
@@ -1342,16 +1465,15 @@ void sqgi_async_register(HSQUIRRELVM v)
          * Without this, code inside signal handlers (where you can't `await`)
          * has no way to use the native API, and existing GI scripts break
          * the moment the wrapper is installed. */
-        "    local n = args.len()\n"
-        "    if (n >= 1 && typeof(args[n-1]) == \"function\") {\n"
-        "      local call_args = [self]\n"
-        "      foreach (a in args) call_args.append(a)\n"
-        "      return self[raw].acall(call_args)\n"
-        "    }\n"
-        "    if (n >= 2 && typeof(args[n-2]) == \"function\") {\n"
-        "      local call_args = [self]\n"
-        "      foreach (a in args) call_args.append(a)\n"
-        "      return self[raw].acall(call_args)\n"
+        "    local plain = plainTaskArgs(args)\n"
+        "    if (!plain) {\n"
+        "      local n = args.len()\n"
+        "      if ((n >= 1 && typeof(args[n-1]) == \"function\") ||\n"
+        "          (n >= 2 && typeof(args[n-2]) == \"function\")) {\n"
+        "        local call_args = [self]\n"
+        "        foreach (a in args) call_args.append(a)\n"
+        "        return self[raw].acall(call_args)\n"
+        "      }\n"
         "    }\n"
         /* If the caller passed an explicit trailing cancellable (the natural
          * GI shape: `foo_async(..., cancellable)`), strip it and let
@@ -1362,7 +1484,8 @@ void sqgi_async_register(HSQUIRRELVM v)
         "    local root = ::getroottable()\n"
         "    if (!(\"Gio\" in root)) ::import(\"Gio\")\n"
         "    local Gio = root[\"Gio\"]\n"
-        "    if (n >= 1) {\n"
+        "    if (!plain) {\n"
+        "      local n = args.len()\n"
         "      local tail = args[n-1]\n"
         "      if (tail == null || (typeof(tail) == \"instance\" &&\n"
         "                           tail instanceof Gio.Cancellable)) {\n"
@@ -1370,6 +1493,10 @@ void sqgi_async_register(HSQUIRRELVM v)
         "        for (local i = 0; i < n - 1; i++) trimmed.append(args[i])\n"
         "        args = trimmed\n"
         "      }\n"
+        "    }\n"
+        "    if (!no_cancellable && ::sqgi.gio_async == standardGioAsync && ::sqgi.Task == standardTask) {\n"
+        "      local task = tryTask(self, raw, fn, args)\n"
+        "      if (task != null) return task\n"
         "    }\n"
         "    return ::sqgi.gio_async(\n"
         "      function(c, cb) {\n"

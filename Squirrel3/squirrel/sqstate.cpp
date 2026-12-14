@@ -15,6 +15,19 @@
 #include "jit/sqjit_context.h"
 #endif
 
+SQSmallBlocks::~SQSmallBlocks()
+{
+    for(unsigned i = 0; i < Bins; ++i) {
+        Block *b = bins[i].head;
+        while(b) {
+            Block *next = b->next;
+            const unsigned size = i < SmallBins ? (i+1)*Step : Small + (i+1-SmallBins)*LargeStep;
+            sq_vm_free(b, size);
+            b = next;
+        }
+    }
+}
+
 SQSharedState::SQSharedState()
 {
 #ifdef SQ_ENABLE_JIT
@@ -90,6 +103,7 @@ SQTable *CreateDefaultDelegate(SQSharedState *ss,const SQRegFunction *funcz)
         nc->_name = SQString::Create(ss,funcz[i].name);
         if(funcz[i].typemask && !CompileTypemask(nc->_typecheck,funcz[i].typemask))
             return NULL;
+        nc->_builtin = sq_classify_delegate(*nc);
         t->NewSlot(SQString::Create(ss,funcz[i].name),nc);
         i++;
     }
@@ -626,7 +640,7 @@ SQString *SQStringTable::Add(const SQChar *news,SQInteger len)
             return s; //found
     }
 
-    SQString *t = (SQString *)SQ_MALLOC(sq_rsl(len)+sizeof(SQString));
+    SQString *t = (SQString *)_sharedstate->_blocks.Take(sq_rsl(len)+sizeof(SQString));
     new (t) SQString;
     t->_sharedstate = _sharedstate;
     memcpy(t->_val,news,sq_rsl(len));
@@ -704,8 +718,8 @@ SQString *SQStringTable::Append(SQString *bs, const SQChar *suffix, SQInteger le
     if(newlen > alloclen) {
         SQInteger newalloclen = newlen + (newlen >> 1) + 8;
         SQString *rs = (SQString *)SQ_REALLOC(bs,
-            sizeof(SQString) + sq_rsl(alloclen),
-            sizeof(SQString) + sq_rsl(newalloclen));
+            SQSmallBlocks::Capacity(sizeof(SQString) + sq_rsl(alloclen)),
+            SQSmallBlocks::Capacity(sizeof(SQString) + sq_rsl(newalloclen)));
         if(!rs) {
             if(!bs->_instringtable) {
                 SQHash h = bs->Hash()&(_numofslots - 1);
@@ -735,7 +749,7 @@ void SQStringTable::Remove(SQString *bs)
     if(!bs->_instringtable) {
         SQInteger slen = bs->_alloclen;
         bs->~SQString();
-        SQ_FREE(bs,sizeof(SQString) + sq_rsl(slen));
+        _sharedstate->_blocks.Put(bs, sizeof(SQString) + sq_rsl(slen));
         return;
     }
     SQString *s;
@@ -751,7 +765,7 @@ void SQStringTable::Remove(SQString *bs)
             _slotused--;
             SQInteger slen = s->_alloclen;
             s->~SQString();
-            SQ_FREE(s,sizeof(SQString) + sq_rsl(slen));
+            _sharedstate->_blocks.Put(s, sizeof(SQString) + sq_rsl(slen));
             return;
         }
         prev = s;

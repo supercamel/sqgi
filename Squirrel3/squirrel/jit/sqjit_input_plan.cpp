@@ -14,7 +14,6 @@
 #include <algorithm>
 #include <cstring>
 
-extern bool sq_nativeclosure_is_default_len(SQNativeClosure *);
 
 namespace {
 bool same(const SQObject &a,const SQObject &b) {
@@ -54,7 +53,7 @@ SQInteger SQJitInputBindings::Read(SQObjectPtr *entry,SQClosure *closure,SQInteg
     if(!entry || !closure || closure->_env || !values || nodes.size()>MAX_INPUTS) return 0;
     SQSharedState *ss=closure->_function->_sharedstate;
     if(array_length && (sq_type(ss->_array_len_closure)!=OT_NATIVECLOSURE ||
-       !sq_nativeclosure_is_default_len(_nativeclosure(ss->_array_len_closure)))) return 0;
+       !_nativeclosure(ss->_array_len_closure)->IsLengthFor(OT_ARRAY))) return 0;
     SQObject resolved[MAX_INPUTS];
     for(size_t n=0;n<nodes.size();++n) {
         const auto &b=nodes[n]; SQObject &v=resolved[n];
@@ -189,7 +188,7 @@ struct Builder {
         if(sq_type(key)!=OT_STRING) return false;
         if(type(base)==OT_ARRAY && scstrcmp(_stringval(key),_SC("len"))==0) {
             if(sq_type(ss->_array_len_closure)!=OT_NATIVECLOSURE ||
-               !sq_nativeclosure_is_default_len(_nativeclosure(ss->_array_len_closure))) return false;
+               !_nativeclosure(ss->_array_len_closure)->IsLengthFor(OT_ARRAY)) return false;
             bindings.array_length=true;out.kind=Value::LengthCall;return true;
         }
         if(base.kind!=Value::Input) return false;

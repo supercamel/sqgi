@@ -1591,7 +1591,7 @@ struct GraphLoop {
             const auto *fn = _nativeclosure(*slot);
             if(fn->_env || fn->_leaf || fn->_noutervalues || fn->_nparamscheck != 1 ||
                fn->_typecheck.size() != 1 || fn->_typecheck[0] != _RT_ARRAY ||
-               !sq_nativeclosure_is_default_len(_nativeclosure(*slot))) return false;
+               !_nativeclosure(*slot)->IsLengthFor(OT_ARRAY)) return false;
         }
         if(allocatedNeedEpoch && ss->_jit_class_epoch != allocatedClassEpoch) return false;
         for(const auto &skv : schemas) {

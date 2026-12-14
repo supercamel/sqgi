@@ -61,6 +61,7 @@ def main(backend, command):
     for script in callbacks:
         run(command, 0, 1, 0, 0, script)
     run(command, 1, 1, 0, 1, SCRIPT.with_name("test_async_stack_balance.nut"))
+    run(command, 1, 1, 0, 1, SCRIPT.with_name("test_inline_async.nut"))
     for ir in ((0, 1) if backend == "llvm" else (1,)):
         for script, names in callbacks.items():
             _, output = run(command, 1, 1, 1, ir, script)

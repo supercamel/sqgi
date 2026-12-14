@@ -5,7 +5,7 @@
 </p>
 
 <p align="center">
-  <strong>Native applications in Squirrel. Direct GI bindings. Modern async. LLVM acceleration. One-command packaging.</strong>
+  <strong>Native applications in Squirrel. Direct GI bindings. Modern async. Handwritten JIT and kernel compiler. One-command packaging.</strong>
 </p>
 
 SQGI is a compact native application runtime built around **Squirrel**, **GLib**, and
@@ -16,7 +16,7 @@ GTK 4, Gio, GStreamer, libsoup, GdkPixbuf, Cairo, and any other library that
 publishes GI metadata. There is no generated binding layer for every API.
 
 When ordinary scripting is not fast enough, SQGI provides a **bytecode JIT** for
-eligible Squirrel code and **typed LLVM kernels** for compute-heavy hot paths.
+eligible Squirrel code and **typed native kernels** for compute-heavy hot paths.
 When the application is ready to ship, `sqgipkg3` turns it into Linux
 AppImages, Windows installers, and Android APKs/App Bundles with the runtime and native dependencies
 bundled alongside it.
@@ -128,11 +128,9 @@ Introspection.
 
 ## Performance
 
-**Fast scripting, with hot paths that approach or match native C++.**
-
-Across the [50-case cross-runtime benchmark suite](benchmarks/README.md)
-(ordinary Squirrel compiled by SQGI's LLVM JIT, without typed kernels), SQGI
-delivers:
+The following historical results use the deprecated LLVM JIT on a
+[50-case suite](benchmarks/README.md). See the current benchmark suite for
+instructions to measure the handwritten JIT on your machine.
 
 - **1.77× faster** than **Node.js 26.14.0** (geometric mean; faster on 43/50 cases, within 10% on 48/50)
 - **2.15× faster** than **GJS 1.80.2** (geometric mean; faster on 41/50 cases)
@@ -144,8 +142,7 @@ SQGI has two complementary high-performance execution paths.
 ### Bytecode JIT for ordinary Squirrel
 
 SQGI uses its handwritten JIT by default on x86-64 (including Windows) and
-Linux ARM64. LLVM remains available on those platforms and is the default on
-other supported desktop targets. The compiler turns eligible hot functions and
+Linux ARM64. The compiler turns eligible hot functions and
 loops into native code. The JIT retains Squirrel's dynamic behavior with guards and interpreter fallback when an
 optimization does not apply.
 
@@ -164,13 +161,13 @@ SQGI also provides a small typed kernel language with:
 - fixed-size local arrays and runtime-sized array parameters
 - branches and loops
 - math intrinsics
-- LLVM code generation by default, with optional handwritten x86-64 and Linux ARM64 backends
+- native code generation on x86-64 and Linux ARM64
 
 Kernels are called from Squirrel through `sqgi.kernel` and work independently of
 the ordinary bytecode JIT. The [kernel build guide](docs/kernels/README.md#build-and-run)
-covers LLVM-free builds with both handwritten compilers.
+explains how to select each compiler independently.
 
-### Benchmark summary (50 cases)
+### Historical LLVM benchmark summary (50 cases)
 
 Five-round medians on an Intel i7-12700 running Linux x86-64, comparing ordinary
 Squirrel (SQGI LLVM JIT) against Node.js 26.14.0, GJS 1.80.2, Python 3.12.2, and
@@ -233,14 +230,10 @@ Raw data and reproduction material:
 
 </details>
 
-### Build with LLVM
+### Build with the handwritten compilers
 
-The default desktop build includes the bytecode JIT and LLVM typed kernels.
-JIT execution is enabled without environment settings. Applications can use
-ordinary Squirrel, typed kernels, or both.
-
-Install the normal build dependencies plus LLVM 18 development headers and the
-matching LLVM library, then build with:
+On x86-64 and Linux ARM64, the default desktop build enables both the bytecode
+JIT and the native kernel compiler. Install the normal build dependencies and run
 
 ```sh
 cmake -S . -B build
@@ -488,7 +481,7 @@ git clone https://github.com/supercamel/sqgi.git
 cd sqgi
 
 sudo apt install cmake build-essential pkg-config \
-  libglib2.0-dev libgirepository1.0-dev libffi-dev libcairo2-dev llvm-18-dev
+  libglib2.0-dev libgirepository1.0-dev libffi-dev libcairo2-dev
 
 cmake -S . -B build
 cmake --build build -j"$(nproc)"
@@ -505,14 +498,19 @@ build type. Use `-DCMAKE_BUILD_TYPE=Debug` for debugging or
 Explicit build types are preserved. With multi-configuration generators, select
 the configuration when building: `cmake --build build --config Release`.
 
-Fresh desktop builds select the handwritten bytecode JIT on x86-64 and Linux
-ARM64. Typed kernels still use LLVM 18. Install its development headers and
-matching library for the default build.
+**LLVM is deprecated** for both the bytecode JIT and typed kernels. CI tests
+the handwritten compilers. CMake preserves existing backend choices. To migrate
+an existing x86-64 or Linux ARM64 build, run
 
-CMake preserves an existing backend choice. To switch a build directory to
-the handwritten JIT on a supported target, run
-`cmake -S . -B build -DSQGI_BYTECODE_JIT_BACKEND=AUTO` and rebuild.
-Use `-DSQGI_BYTECODE_JIT_BACKEND=LLVM` to select the LLVM bytecode JIT.
+```sh
+cmake -S . -B build -DSQGI_BYTECODE_JIT_BACKEND=AUTO -DSQGI_KERNEL_BACKEND=NATIVE
+cmake --build build
+```
+
+On Linux x86-64, new GCC builds use threaded interpreter dispatch. Each
+instruction can jump directly to the next handler. To select the switch
+dispatcher, configure with `-DSQGI_THREADED_DISPATCH=OFF`.
+
 Set `SQGI_JIT=0` to interpret a single run or configure
 `-DSQ_ENABLE_JIT=OFF` to omit the bytecode JIT. Both leave typed kernels available.
 
@@ -566,7 +564,7 @@ Mont Blanc terrain, satellite imagery and touch controls.
 ### Build Windows from source with Ooblerg
 
 Use PowerShell, Git, and Python 3. The SDK helper downloads verified Ooblerg
-packages, including the native GCC toolchain and the LLVM 18 C API SDK.
+packages, including the native GCC toolchain.
 
 ```powershell
 $sdk = Join-Path $PWD 'build-ooblerg-sdk'
@@ -578,8 +576,6 @@ $env:PKG_CONFIG_LIBDIR = "$prefix/lib/pkgconfig;$prefix/share/pkgconfig"
 $env:GI_TYPELIB_PATH = "$prefix/lib/girepository-1.0"
 cmake -S . -B build-windows -G Ninja -DCMAKE_BUILD_TYPE=Release `
   "-DCMAKE_PREFIX_PATH=$prefix" `
-  "-DSQGI_LLVM_INCLUDE_DIR=$prefix/include" `
-  "-DSQGI_LLVM_LIBRARY=$prefix/lib/LLVM-C.lib" `
   -DCMAKE_INSTALL_PREFIX=C:/sqgi
 cmake --build build-windows
 cmake --install build-windows
@@ -677,7 +673,7 @@ libraries are equally valid building blocks.
 | Follow library-specific recipes | [docs/recipes/](docs/recipes/) |
 | Browse runnable examples | [demo/](demo/) |
 | Set up highlighting and formatting | [editors/README.md](editors/README.md) |
-| Learn typed kernels and LLVM support | [docs/kernels/README.md](docs/kernels/README.md) |
+| Learn typed kernels and compiler options | [docs/kernels/README.md](docs/kernels/README.md) |
 | Run cross-runtime benchmarks | [benchmarks/README.md](benchmarks/README.md) |
 | Inspect kernel benchmarks | [demo/benchmarks/kernels/README.md](demo/benchmarks/kernels/README.md) |
 | Package apps with `sqgipkg3` (Schema v3) | [docs/packaging/sqgipkg3.md](docs/packaging/sqgipkg3.md) |
@@ -686,7 +682,7 @@ libraries are equally valid building blocks.
 | Learn `sqgicheck` | [docs/sqgicheck.md](docs/sqgicheck.md) |
 
 The demos cover GLib, Gio, GTK 4, GStreamer, libsoup, GdkPixbuf, Cairo,
-packaging, native executable entrypoints, native GI extension projects, and LLVM
+packaging, native executable entrypoints, native GI extension projects, and typed
 kernels.
 
 ---
@@ -714,7 +710,7 @@ src/
 GObject Introspection metadata and libffi closures provide broad access to native
 libraries without a generated binding layer for each API.
 
-The bytecode JIT accelerates eligible Squirrel code. LLVM compiles typed kernels. The
+The bytecode JIT accelerates eligible Squirrel code. A separate compiler handles typed kernels. The
 interpreter handles the remaining dynamic Squirrel code.
 
 ---
@@ -763,7 +759,7 @@ properties, subclassing, `GVariant` / `GValue`, JSON, Cairo, packaging, static
 analysis, and real native-library demos.
 
 The project is still young. Unusual GI metadata shapes, platform-specific native
-libraries, and the experimental LLVM paths may expose bugs.
+libraries, and the deprecated LLVM paths may expose bugs.
 
 Small reproducible bug reports, focused test cases, benchmark contributions, and
 real-world examples are welcome.

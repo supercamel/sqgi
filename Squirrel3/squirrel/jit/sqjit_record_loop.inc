@@ -801,7 +801,7 @@ struct RecordLoop {
             if(sq_type(delegate) != OT_TABLE) return false;
             const auto *slot = _table(delegate)->GetRawSlot(ss->_array_len_key);
             if(!slot || sq_type(*slot) != OT_NATIVECLOSURE ||
-               !sq_nativeclosure_is_default_len(_nativeclosure(*slot))) return false;
+               !_nativeclosure(*slot)->IsLengthFor(OT_STRING)) return false;
         }
         if(integerString) {
             auto &delegate = root->_sharedstate->_number_default_delegate;

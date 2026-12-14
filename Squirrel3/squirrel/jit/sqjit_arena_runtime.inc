@@ -361,13 +361,13 @@ static SQInteger arena_tbl_del(SQJitObjArena *a, SQInteger tbl_idx, SQInteger ke
     }
 }
 
-static inline bool arena_length_matches(const SQObjectPtr &delegate, SQInteger kind) {
+static inline bool arena_length_matches(const SQObjectPtr &delegate, SQObjectType type) {
     SQObjectPtr target;
     if(sq_type(delegate) != OT_TABLE || !_table(delegate)->GetStr(_SC("len"), 3, target) ||
        sq_type(target) != OT_NATIVECLOSURE) return false;
     auto *fn = _nativeclosure(target);
-    return !fn->_env && sq_nativeclosure_is_default_len(fn) && fn->_nparamscheck == 1 &&
-        fn->_typecheck.size() == 1 && fn->_typecheck[0] == kind;
+    return !fn->_env && fn->IsLengthFor(type) && fn->_nparamscheck == 1 &&
+        fn->_typecheck.size() == 1 && fn->_typecheck[0] == _RAW_TYPE(type);
 }
 
 // Match sqbaselib's heap order, including ties and inconsistent comparators.
@@ -413,9 +413,10 @@ static SQInteger arena_delegates_match(SQSharedState *ss, SQInteger flags) {
     if((flags & 1) && (!check_arr_del(_SC("append"), sq_nativeclosure_is_array_append) ||
                        sq_type(ss->_array_append_closure) != OT_NATIVECLOSURE ||
                        !sq_nativeclosure_is_array_append(_nativeclosure(ss->_array_append_closure)))) return 0;
-    if((flags & 2) && (!check_arr_del(_SC("len"), sq_nativeclosure_is_default_len) ||
+    if((flags & 2) && (!check_arr_del(_SC("len"), [](SQNativeClosure *c) { return c->IsLengthFor(OT_ARRAY); }) ||
                        sq_type(ss->_array_len_closure) != OT_NATIVECLOSURE ||
-                       !sq_nativeclosure_is_default_len(_nativeclosure(ss->_array_len_closure)))) return 0;
+                       !_nativeclosure(ss->_array_len_closure)->IsLengthFor(OT_ARRAY))) return 0;
+    if((flags & 16) && !check_arr_del(_SC("clear"), sq_nativeclosure_is_array_clear)) return 0;
     if((flags & 4) && !check_arr_del(_SC("sort"), sq_nativeclosure_is_array_sort)) return 0;
     return 1;
 }

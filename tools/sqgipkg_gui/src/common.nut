@@ -462,7 +462,7 @@ class Common {
                     local_source ? local_value : revision_value, local_source ? "folder" : null, e.base_dir)
                 input = control.input; details.append(control.body)
                 e.widgets["common.runtime.value"] <- input
-                details.append(W.label(android_selected ? "Android compiles SQGI with the pinned NDK and GNOME SDK, with JIT and typed kernels disabled. Desktop builds retain their compiler-feature defaults. An explicit JIT request must be disabled for Android source builds." : "New runtime recipes enable the bytecode JIT and LLVM typed kernels. Building requires the selected target's development dependencies and compiler."))
+                details.append(W.label(android_selected ? "Android compiles SQGI with the pinned NDK and GNOME SDK, with JIT and typed kernels disabled. Desktop builds retain their compiler-feature defaults. An explicit JIT request must be disabled for Android source builds." : "New runtime recipes enable the handwritten bytecode JIT and typed kernel compiler. Building requires the selected target's development dependencies and compiler."))
             }
         }
         redraw(); mode.connect("notify::selected", function(_, ...) { redraw() }); e.content.append(details)

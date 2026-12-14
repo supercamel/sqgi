@@ -92,7 +92,6 @@ static bool sqjit_a64_precise_arith(SQVM *vm, unsigned op, const SQObjectPtr &a,
     return vm->ARITH_OP(op, result, a, b);
 }
 
-extern bool sq_nativeclosure_is_default_len(SQNativeClosure *closure);
 
 static bool sqjit_a64_precise_len_key(SQFunctionProto *proto, SQInteger literal)
 {
@@ -233,7 +232,7 @@ static SQInteger sqjit_a64_precise_step(SQJitContext *context, SQObjectPtr *stac
     case _OP_CALL: {
         const SQObjectPtr &callee=stack[i._arg1], &receiver=stack[i._arg2];
         if(i._arg3!=1 || sq_type(callee)!=OT_NATIVECLOSURE ||
-            !sq_nativeclosure_is_default_len(_nativeclosure(callee))) return 0;
+            !_nativeclosure(callee)->IsLengthFor(sq_type(receiver))) return 0;
         // This is the VM's existing default-length shortcut: no native frame,
         // argument clearing, environment replacement or user callback occurs.
         switch(sq_type(receiver)) {

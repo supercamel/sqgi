@@ -1,5 +1,9 @@
 #include "sqgi_gi_object.h"
+#include "sqgi_async.h"
 #include "sqgi_gi.h"
+#include "sqgi_gerror.h"
+#include <gio/gio.h>
+#include "sqgi_vm_tables.h"
 #include "sqgi_marshal.h"
 #include "sqgi_signal.h"
 #include "sqgi_stack.h"
@@ -43,7 +47,9 @@ void sqgi_gi_object_register_class(HSQUIRRELVM v, const char *gtype_name,
     sq_pushstring(v, gtype_name, -1);
     sq_push(v, class_idx);
     sq_rawset(v, -3);       /* sqgi_classes[gtype_name] = class */
-    sq_pop(v, 2);           /* pop sqgi_classes + registry */
+    sq_pop(v, 2);
+    /* Invalidate parent and interface fallbacks after later imports. */
+    sqgi_clear_resolved_types(v);
     SQGI_STACK_CHECK_END(v, 0);
 }
 
@@ -76,20 +82,17 @@ static SQInteger gobject_release_hook(SQUserPointer p, SQInteger size)
     return 0;
 }
 
-/* ── Boxed/refcounted record ownership tracking ──────────────────────────
- *
- * GVariant / GBytes / GIB-defined boxed records returned from constructors
- * arrive with a transferred ref but Squirrel only knows the raw pointer —
- * there's no way to learn the GType from the release hook. We maintain a
- * process-wide map (raw pointer → GType) populated when we register
- * ownership, consulted by the release hook to dispatch the correct
- * teardown.
- *
- * Same-pointer collisions are statistically rare (GVariant/GBytes
- * constructors return fresh allocations), and the worst case is that
- * the second register replaces the first → first wrapper's release
- * becomes a no-op (leak), not a double free. */
+/* A transferred GBytes reference belongs to the wrapper, even when a
+ * second wrapper owns another reference to the very same buffer. */
+static SQInteger bytes_release_hook(SQUserPointer p, SQInteger size)
+{
+    (void)size;
+    if (p) g_bytes_unref(p);
+    return 0;
+}
 
+/* Other boxed records share a release hook. Remember the concrete type so
+ * that the hook can select the right destructor. */
 static GMutex sqgi_boxed_owners_mu;
 static GHashTable *sqgi_boxed_owners = NULL; /* gpointer → GSIZE(GType) */
 
@@ -111,8 +114,6 @@ static SQInteger boxed_release_hook(SQUserPointer p, SQInteger size)
 
     if (gtype == G_TYPE_VARIANT) {
         g_variant_unref((GVariant *)p);
-    } else if (gtype == G_TYPE_BYTES) {
-        g_bytes_unref((GBytes *)p);
     } else if (g_type_is_a(gtype, G_TYPE_BOXED)) {
         g_boxed_free(gtype, p);
     }
@@ -125,8 +126,12 @@ void sqgi_boxed_track_ownership(HSQUIRRELVM v, SQInteger instance_idx,
                                 gpointer ptr, GType gtype)
 {
     if (!ptr || gtype == G_TYPE_INVALID || gtype == G_TYPE_NONE) return;
+    if (gtype == G_TYPE_BYTES) {
+        sq_setreleasehook(v, instance_idx, bytes_release_hook);
+        return;
+    }
     /* Only types we know how to free. */
-    if (gtype != G_TYPE_VARIANT && gtype != G_TYPE_BYTES &&
+    if (gtype != G_TYPE_VARIANT &&
         !g_type_is_a(gtype, G_TYPE_BOXED)) {
         return;
     }
@@ -422,19 +427,9 @@ static void sqgi_note_async_method_shape(HSQUIRRELVM v, SQInteger klass_idx,
     g_free(base);
 }
 
-/* Scan the class on top of the stack for `<bn>_async` / `<bn>_finish`
- * pairs and install a bare-name `<bn>` method that returns an awaitable
- * Task. The wrapper closure is built by the Squirrel-side helper
- * sqgi.__make_async_wrapper (in sqgi_async.c); we install it from C
- * because sq_newslot overrides existing class slots, whereas Squirrel
- * `<-` and `=` do not (the latter raises "trying to set 'class'").
- *
- * Policy: the bare-name slot is *always* installed and SHADOWS any
- * synchronous sibling (e.g. Gio.File.read). To preserve access to the
- * sync variant, the original method is also copied to `<bn>_sync`
- * before the wrapper is installed — so callers can write
- * `f.read_sync(null)` for blocking I/O. The raw `<bn>_async` and
- * `<bn>_finish` slots remain untouched. Failures are silently ignored. */
+/* Replace each paired <bn>_async with an awaitable wrapper, preserving
+ * <bn>_async_raw, <bn>_finish and any synchronous <bn> sibling. Install
+ * from C since Squirrel cannot overwrite existing class slots. */
 static void sqgi_install_async_wrappers(HSQUIRRELVM v)
 {
     SQInteger klass_idx = sq_gettop(v);
@@ -549,6 +544,86 @@ static void sqgi_install_async_wrappers(HSQUIRRELVM v)
     sq_settop(v, klass_idx);
 }
 
+static SQInteger input_read_string_async(HSQUIRRELVM v)
+{
+    SQInteger top = sq_gettop(v), count, priority = G_PRIORITY_DEFAULT;
+    if (top < 2 || top > 3 || sq_gettype(v, 2) != OT_INTEGER ||
+        (top == 3 && sq_gettype(v, 3) != OT_INTEGER))
+        return sq_throwerror(v, "read_string_async: expected count and optional priority");
+    sq_getinteger(v, 2, &count);
+    if (top == 3) sq_getinteger(v, 3, &priority);
+    if (count <= 0 || (guint64)count > G_MAXSSIZE || priority < G_MININT || priority > G_MAXINT)
+        return sq_throwerror(v, "read_string_async: count or priority out of range");
+    GObject *obj = sq_getreleasehook(v, 1) == gobject_release_hook
+        ? sqgi_get_gobject(v, 1) : NULL;
+    if (!G_IS_INPUT_STREAM(obj))
+        return sq_throwerror(v, "read_string_async: expected a GInputStream");
+    return sqgi_async_read_string(v, G_INPUT_STREAM(obj), (gsize)count, (gint)priority);
+}
+
+/* Private GSocketOutputStream implementations can appear in Squirrel as
+ * Gio.OutputStream. Check the concrete interface before doing any I/O.
+ * Returning zero lets the caller use its usual async path without spinning. */
+static SQInteger output_try_write(HSQUIRRELVM v)
+{
+    SQInteger argc = sq_gettop(v);
+    SQInteger len;
+    const SQChar *text;
+    SQUserPointer buffer;
+    gconstpointer bytes;
+    gsize size;
+    if (argc < 2 || argc > 3)
+        return sq_throwerror(v, "try_write: expected data and optional cancellable");
+    if (sq_gettype(v, 2) == OT_STRING) {
+        sq_getstringandsize(v, 2, &text, &len);
+        bytes = text;
+        size = (gsize)len;
+    } else if (sq_getreleasehook(v, 2) == bytes_release_hook &&
+               SQ_SUCCEEDED(sq_getinstanceup(v, 2, &buffer, NULL, SQFalse)) && buffer) {
+        bytes = g_bytes_get_data(buffer, &size);
+    } else {
+        return sq_throwerror(v, "try_write: expected a string or owned GLib.Bytes");
+    }
+    if (sq_getreleasehook(v, 1) != gobject_release_hook)
+        return sq_throwerror(v, "try_write: expected a GOutputStream");
+    GObject *obj = sqgi_get_gobject(v, 1);
+    if (!G_IS_OUTPUT_STREAM(obj))
+        return sq_throwerror(v, "try_write: expected a GOutputStream");
+
+    GCancellable *cancel = NULL;
+    if (argc == 3 && sq_gettype(v, 3) != OT_NULL) {
+        GObject *token = sq_getreleasehook(v, 3) == gobject_release_hook
+            ? sqgi_get_gobject(v, 3) : NULL;
+        if (!G_IS_CANCELLABLE(token))
+            return sq_throwerror(v, "try_write: expected a GCancellable or null");
+        cancel = G_CANCELLABLE(token);
+    }
+    GError *error = NULL;
+    if (cancel && g_cancellable_set_error_if_cancelled(cancel, &error))
+        return sqgi_gerror_throw(v, error, NULL);
+    if (!size || !G_IS_POLLABLE_OUTPUT_STREAM(obj) ||
+        !g_pollable_output_stream_can_poll(G_POLLABLE_OUTPUT_STREAM(obj))) {
+        sq_pushinteger(v, 0);
+        return 1;
+    }
+
+    /* The pollable interface bypasses GOutputStream's pending check. */
+    GOutputStream *out = G_OUTPUT_STREAM(obj);
+    if (!g_output_stream_set_pending(out, &error))
+        return sqgi_gerror_throw(v, error, NULL);
+    gssize n = g_pollable_output_stream_write_nonblocking(
+        G_POLLABLE_OUTPUT_STREAM(obj), bytes, size, cancel, &error);
+    g_output_stream_clear_pending(out);
+    if (n < 0) {
+        if (!g_error_matches(error, G_IO_ERROR, G_IO_ERROR_WOULD_BLOCK))
+            return sqgi_gerror_throw(v, error, "try_write failed");
+        g_clear_error(&error);
+        n = 0;
+    }
+    sq_pushinteger(v, n);
+    return 1;
+}
+
 /* ── Build GObject class ─────────────────────────────────────────────────── */
 
 void sqgi_gi_object_build_class(HSQUIRRELVM v, GIObjectInfo *info)
@@ -655,6 +730,10 @@ void sqgi_gi_object_build_class(HSQUIRRELVM v, GIObjectInfo *info)
         sq_newslot(v, -3, SQTrue);
     }
 
+    if (!strcmp(ns, "Gio") && !strcmp(name, "InputStream"))
+        add_method(v, "read_string_async", input_read_string_async);
+    if (!strcmp(ns, "Gio") && !strcmp(name, "OutputStream"))
+        add_method(v, "try_write", output_try_write);
     sqgi_install_async_wrappers(v);
 
     /* class remains on stack */
@@ -915,6 +994,8 @@ void sqgi_gi_object_push_instance(HSQUIRRELVM v, GObject *obj)
     if (!obj) { sq_pushnull(v); return; }
 
     GType gtype = G_OBJECT_TYPE(obj);
+    if (sqgi_push_resolved_type(v, gtype)) goto create_inst;
+
     /* Walk up the type hierarchy until we find a registered class */
     GType t = gtype;
     while (t != G_TYPE_INVALID && t != G_TYPE_OBJECT) {
@@ -922,7 +1003,7 @@ void sqgi_gi_object_push_instance(HSQUIRRELVM v, GObject *obj)
         /* Build lookup key; GType names are plain (e.g. "GtkButton"),
          * but registry uses "Namespace.Name".  Try both. */
         if (SQ_SUCCEEDED(sqgi_gi_object_lookup_class(v, tname))) {
-            goto create_inst;
+            goto remember;
         }
         t = g_type_parent(t);
     }
@@ -939,7 +1020,7 @@ void sqgi_gi_object_push_instance(HSQUIRRELVM v, GObject *obj)
             const char *iname = g_type_name(ifaces[ii]);
             if (iname && SQ_SUCCEEDED(sqgi_gi_object_lookup_class(v, iname))) {
                 g_free(ifaces);
-                goto create_inst;
+                goto remember;
             }
         }
         g_free(ifaces);
@@ -950,6 +1031,8 @@ void sqgi_gi_object_push_instance(HSQUIRRELVM v, GObject *obj)
     sq_pushuserpointer(v, obj);
     return;
 
+remember:
+    sqgi_remember_type(v, gtype);
 create_inst:
     /* class is on top; create instance */
     sq_createinstance(v, -1);

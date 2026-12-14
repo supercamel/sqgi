@@ -15,7 +15,7 @@ static SQInteger sqjit_a64_publish_array_len_preparation(SQInteger *log_slot,
         _table(ss->_array_default_delegate)->GetRawSlot(*key);
     const SQObject *method=raw && sq_type(*raw)==OT_WEAKREF ? &_weakref(*raw)->_obj : raw;
     if(!method || sq_type(*method)!=OT_NATIVECLOSURE ||
-        !sq_nativeclosure_is_default_len(_nativeclosure(*method))) return SQ_JIT_NATIVE_GUARD_FAILED;
+        !_nativeclosure(*method)->IsLengthFor(OT_ARRAY)) return SQ_JIT_NATIVE_GUARD_FAILED;
     if(cached) {
         if(!log->PublishStackWrite(&stack[inst->_arg3],receiver,false) ||
             !log->PublishStackWrite(&stack[inst->_arg0],*method,false)) return SQ_JIT_NATIVE_GUARD_FAILED;
@@ -2358,8 +2358,8 @@ static bool sqjit_a64_compile_integer_proto_impl(SQFunctionProto *proto, SQObjec
         SQJitNative *callee_native = callee_proto->_jit->_entry;
         return callee_native &&
             callee_native->_ninstructions == callee_proto->_ninstructions &&
-            callee_native->_code.Entry() && !callee_native->_requires_vm_frame && !callee_native->_method_trace &&
-            callee_native->_native_kind != SQ_JIT_NATIVE_SETTER;
+            callee_native->_code.Entry() && !callee_native->_requires_vm_frame && !callee_native->DirectOnly() &&
+            !callee_native->HasUnloggedStores();
     };
 
     auto observed_slot_type = [&](SQInteger slot, SQObjectType *type_out) -> bool {
@@ -2560,8 +2560,8 @@ static bool sqjit_a64_compile_integer_proto_impl(SQFunctionProto *proto, SQObjec
         SQJitNative *callee_native = callee_proto->_jit->_entry;
         if(!callee_native ||
             callee_native->_ninstructions != callee_proto->_ninstructions ||
-            !callee_native->_code.Entry() || callee_native->_requires_vm_frame || callee_native->_method_trace ||
-            callee_native->_native_kind == SQ_JIT_NATIVE_SETTER) {
+            !callee_native->_code.Entry() || callee_native->_requires_vm_frame || callee_native->DirectOnly() ||
+            callee_native->HasUnloggedStores()) {
             return false;
         }
         if(!emit_closure_lifetime_guard(callee,OT_CLOSURE)) return false;

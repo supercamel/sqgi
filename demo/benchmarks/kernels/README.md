@@ -6,6 +6,9 @@ histograms, heat diffusion, A*, dynamic buffers, spatial queries, grid costs
 and signal processing.
 No additional benchmark library or Python package is required.
 
+The handwritten kernel compiler is the default on x86-64 and Linux ARM64.
+LLVM is deprecated. Historical LLVM results below identify the compiler used.
+
 ## Run
 
 From the repository root, using an existing kernel-enabled build:

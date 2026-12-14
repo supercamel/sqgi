@@ -7,11 +7,14 @@
 #include "sqgi_cairo.h"
 #include "sqgi_signal.h"
 #include "sqgi_vm.h"
+#include "sqgi_async.h"
+#include "sqgi_vm_tables.h"
 
 #include <string.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <ffi.h>
+#include <gio/gio.h>
 
 
 static gboolean sqgi_trace_gi_import_enabled(void)
@@ -66,6 +69,7 @@ static char *sqgi_gi_namespace_error_message(const char *namespace_name,
 typedef struct {
     HSQUIRRELVM v;
     HSQOBJECT fn;
+    GHashTable *owner; /* borrowed until VM shutdown */
     /* True when the trampoline is responsible for releasing this struct
      * after invocation (one-shot callback with no GI-declared destroy notify,
      * typically GI_SCOPE_TYPE_ASYNC). */
@@ -87,24 +91,32 @@ typedef struct {
     SqgiCallbackData *cb_data;
 } SqgiCallbackBinding;
 
-#define CALLBACKS_KEY "sqgi_native_callbacks"
+/* Outstanding callbacks belong to the shared VM, including callbacks
+ * created from coroutines. Clear their back-pointers before finalizers run. */
+static char callbacks_key;
 static GHashTable *sqgi_callback_table(HSQUIRRELVM v, gboolean create)
 {
     SQInteger top = sq_gettop(v);
     SQUserPointer table = NULL;
     sq_pushregistrytable(v);
-    sq_pushstring(v, CALLBACKS_KEY, -1);
+    sq_pushuserpointer(v, &callbacks_key);
     if (SQ_SUCCEEDED(sq_rawget(v, -2))) sq_getuserpointer(v, -1, &table);
     sq_settop(v, top);
     if (!table && create) {
         table = g_hash_table_new(g_direct_hash, g_direct_equal);
         sq_pushregistrytable(v);
-        sq_pushstring(v, CALLBACKS_KEY, -1);
+        sq_pushuserpointer(v, &callbacks_key);
         sq_pushuserpointer(v, table);
         sq_rawset(v, -3);
         sq_pop(v, 1);
     }
     return table;
+}
+
+static void sqgi_callback_register(SqgiCallbackData *cb)
+{
+    cb->owner = sqgi_callback_table(cb->v, TRUE);
+    g_hash_table_add(cb->owner, cb);
 }
 
 void sqgi_gi_shutdown_callbacks(HSQUIRRELVM v)
@@ -117,13 +129,14 @@ void sqgi_gi_shutdown_callbacks(HSQUIRRELVM v)
     g_hash_table_iter_init(&iter, callbacks);
     while (g_hash_table_iter_next(&iter, &key, NULL)) {
         SqgiCallbackData *d = key;
+        d->owner = NULL;
         d->v = NULL;
         g_array_append_val(handlers, d->fn);
         sq_resetobject(&d->fn);
     }
     g_hash_table_destroy(callbacks);
     sq_pushregistrytable(v);
-    sq_pushstring(v, CALLBACKS_KEY, -1);
+    sq_pushuserpointer(v, &callbacks_key);
     sq_rawdeleteslot(v, -2, SQFalse);
     sq_pop(v, 1);
     /* Releasing a handler may destroy native objects and their callbacks. */
@@ -173,10 +186,7 @@ static void sqgi_callback_destroy_notify(gpointer user_data)
      * reftable. Releasing into a partially-destroyed VM would trip the
      * RefTable::Release assertion. Skip the release in that case — the VM
      * is about to free the reftable wholesale anyway. */
-    if (d->v) {
-        GHashTable *callbacks = sqgi_callback_table(d->v, FALSE);
-        if (callbacks) g_hash_table_remove(callbacks, d);
-    }
+    if (d->owner) g_hash_table_remove(d->owner, d);
     if (d->v && !sqgi_signal_vm_is_closing(d->v) &&
         sq_getrefcount(d->v, &d->fn) > 0) {
         sq_release(d->v, &d->fn);
@@ -263,7 +273,38 @@ void sqgi_ffi_arg_to_gi(GIArgument *out, GITypeInfo *ti, void *slot)
     }
 }
 
-/* libffi handler: invoked for every callback the script registered. Unmarshal
+/* GAsyncReadyCallback has a stable ABI and delivers its own context.
+ * Avoid an executable libffi closure and GI signature walk per operation.
+ * Keep the same borrowed-object ownership, root VM and shutdown handling. */
+static void sqgi_async_ready(GObject *source, GAsyncResult *result, gpointer data)
+{
+    SqgiCallbackData *d = data;
+    HSQUIRRELVM v = d->v;
+    if (v) {
+        SQInteger top = sq_gettop(v);
+        sq_pushobject(v, d->fn);
+        sq_pushnull(v);
+        /* Our private task closure already holds the receiver and ignores
+         * the source. Preserve ownership of floating references and always
+         * supply both objects to script callbacks. */
+        if (source && !g_object_is_floating(source) &&
+            sqgi_is_native_function(&d->fn, sqgi_task_ready))
+            source = NULL;
+        GObject *args[] = { source, G_OBJECT(result) };
+        for (guint i = 0; i < G_N_ELEMENTS(args); ++i) {
+            GObject *obj = args[i];
+            if (obj && g_object_is_floating(obj))
+                sqgi_gi_object_push_instance(v, g_object_ref_sink(obj));
+            else
+                sqgi_push_gobject(v, obj);
+        }
+        sq_call(v, 3, SQTrue, SQTrue);
+        sq_settop(v, top);
+    }
+    sqgi_callback_destroy_notify(d);
+}
+
+/* libffi handler for callbacks with other signatures. Unmarshal
  * each declared argument, push Squirrel closure + N values, call it, then
  * write the return value into `ret`. */
 static void sqgi_ffi_callback_handler(ffi_cif *cif, void *ret, void **args,
@@ -507,7 +548,6 @@ typedef struct {
 
 /* Fixed per-invocation storage keeps recursive callbacks independent. Larger
  * signatures retain the heap path, including all existing error cleanup. */
-enum { SQGI_CALL_INLINE_ARGS = 8 };
 static void sqgi_call_buffer_free(void *buffer, const void *local)
 {
     if(buffer != local) g_free(buffer);
@@ -520,6 +560,24 @@ static SQInteger sqgi_func_data_release(SQUserPointer p, SQInteger size)
     sqgi_call_plan_free(d->plan);
     if (d->info) g_base_info_unref((GIBaseInfo *)d->info);
     return 0;
+}
+
+/* Script replacements, different arities and nonstandard async signatures
+ * continue through the general wrapper. Keep the closure on the stack while
+ * borrowing its GI metadata. */
+gboolean sqgi_gi_is_task_method(HSQUIRRELVM v, SQInteger index, SQInteger nargs)
+{
+    if (sq_gettype(v, index) != OT_NATIVECLOSURE ||
+        !sq_getfreevariable(v, index, 0)) return FALSE;
+    SQUserPointer data = NULL;
+    if (sq_getreleasehook(v, -1) == sqgi_func_data_release)
+        sq_getuserdata(v, -1, &data, NULL);
+    sq_poptop(v);
+    if (!data) return FALSE;
+    SqgiFuncData *fn = data;
+    if (!fn->plan) fn->plan = sqgi_call_plan_new(fn->info);
+    const SqgiCallPlan *p = fn->plan;
+    return p->task_method && nargs == p->n_visible - 2;
 }
 
 /* ── Function call trampoline ────────────────────────────────────────────── */
@@ -555,19 +613,19 @@ static GITransfer sqgi_gi_input_transfer(GICallableInfo *callable, GIArgInfo *ar
 /* Free any in-arg side allocations that sqgi_get_gi_argument made (e.g. the
  * char** strv we built for UTF-8/FILENAME C-arrays sourced from a Squirrel
  * array/table). Safe to call on both error and success paths. */
-static void sqgi_gi_free_in_arg_allocs(GICallableInfo *callable, GIArgument *in_args,
+static void sqgi_gi_free_in_arg_allocs(GICallableInfo *callable, const SqgiCallPlan *plan,
+                                      GIArgument *in_args,
                                       const gint *arg_to_in, gint n_args,
                                       gboolean invoked)
 {
     for (gint i = 0; i < n_args; i++) {
         if (arg_to_in[i] < 0) continue;
-        GIArgInfo  *ai = g_callable_info_get_arg(callable, i);
-        GITypeInfo *ti = g_arg_info_get_type(ai);
+        const SqgiCallArg *arg = &plan->args[i];
+        if (arg->tag != GI_TYPE_TAG_GHASH && arg->tag != GI_TYPE_TAG_ARRAY) continue;
+        GITypeInfo *ti = arg->type;
         /* Once invoked, the callee owns transferred arrays and may already
          * have reallocated or freed their storage (e.g. environ_setenv). */
-        if (invoked && sqgi_gi_input_transfer(callable, ai) != GI_TRANSFER_NOTHING) {
-            g_base_info_unref(ti);
-            g_base_info_unref(ai);
+        if (invoked && sqgi_gi_input_transfer(callable, arg->info) != GI_TRANSFER_NOTHING) {
             continue;
         }
         if (g_type_info_get_tag(ti) == GI_TYPE_TAG_GHASH && in_args[arg_to_in[i]].v_pointer) {
@@ -598,12 +656,10 @@ static void sqgi_gi_free_in_arg_allocs(GICallableInfo *callable, GIArgument *in_
             }
             g_base_info_unref(param);
         }
-        g_base_info_unref(ti);
-        g_base_info_unref(ai);
     }
 }
 
-static void sqgi_gi_ref_transfer_full_object_inputs(GICallableInfo *callable,
+static void sqgi_gi_ref_transfer_full_object_inputs(const SqgiCallPlan *plan,
                                                     GIArgument *in_args,
                                                     const gint *arg_to_in,
                                                     gint n_args)
@@ -611,16 +667,11 @@ static void sqgi_gi_ref_transfer_full_object_inputs(GICallableInfo *callable,
     for (gint i = 0; i < n_args; i++) {
         if (arg_to_in[i] < 0) continue;
 
-        GIArgInfo  *ai = g_callable_info_get_arg(callable, i);
-        GIDirection dir = g_arg_info_get_direction(ai);
-        GITransfer transfer = g_arg_info_get_ownership_transfer(ai);
-        GITypeInfo *ti = g_arg_info_get_type(ai);
-
-        if ((dir == GI_DIRECTION_IN || dir == GI_DIRECTION_INOUT) &&
-            transfer == GI_TRANSFER_EVERYTHING &&
-            g_type_info_get_tag(ti) == GI_TYPE_TAG_INTERFACE &&
+        const SqgiCallArg *arg = &plan->args[i];
+        if (arg->transfer == GI_TRANSFER_EVERYTHING &&
+            arg->tag == GI_TYPE_TAG_INTERFACE &&
             in_args[arg_to_in[i]].v_pointer) {
-            GIBaseInfo *iface = g_type_info_get_interface(ti);
+            GIBaseInfo *iface = arg->iface;
             GIInfoType itype = g_base_info_get_type(iface);
             if ((itype == GI_INFO_TYPE_OBJECT || itype == GI_INFO_TYPE_INTERFACE) &&
                 G_IS_OBJECT(in_args[arg_to_in[i]].v_pointer)) {
@@ -629,11 +680,7 @@ static void sqgi_gi_ref_transfer_full_object_inputs(GICallableInfo *callable,
                  * transfer-full constructors remain valid for the callee. */
                 g_object_ref(in_args[arg_to_in[i]].v_pointer);
             }
-            g_base_info_unref(iface);
         }
-
-        g_base_info_unref(ti);
-        g_base_info_unref(ai);
     }
 }
 
@@ -644,7 +691,7 @@ static void sqgi_gi_ref_transfer_full_object_inputs(GICallableInfo *callable,
  * stay consistent (otherwise e.g. g_file_load_contents_finish returns a raw
  * int array for `contents` only when combined with another visible out-arg
  * like `etag`). */
-static void sqgi_push_out_arg(HSQUIRRELVM v, GICallableInfo *callable,
+static void sqgi_push_out_arg(HSQUIRRELVM v, const SqgiCallPlan *plan,
                               gint i, GITypeInfo *ati, GITransfer atransfer,
                               GIArgument *out_storage, const gint *arg_to_out,
                               gint n_args, const GType *owned_out_gtypes)
@@ -658,11 +705,8 @@ static void sqgi_push_out_arg(HSQUIRRELVM v, GICallableInfo *callable,
             if (la >= 0 && la < n_args) {
                 gint lp = arg_to_out[la];
                 if (lp >= 0) {
-                    GIArgInfo  *lai = g_callable_info_get_arg(callable, la);
-                    GITypeInfo *lti = g_arg_info_get_type(lai);
+                    GITypeInfo *lti = plan->args[la].type;
                     blen = sqgi_gi_argument_to_length(&out_storage[lp], lti);
-                    g_base_info_unref(lti);
-                    g_base_info_unref(lai);
                 }
             }
             if (blen >= 0 && out_storage[arg_to_out[i]].v_pointer) {
@@ -693,11 +737,8 @@ static void sqgi_push_out_arg(HSQUIRRELVM v, GICallableInfo *callable,
         g_base_info_unref(elem);
         gint la = g_type_info_get_array_length(ati);
         if (la >= 0 && la < n_args && arg_to_out[la] >= 0) {
-            GIArgInfo *lai = g_callable_info_get_arg(callable, la);
-            GITypeInfo *lti = g_arg_info_get_type(lai);
+            GITypeInfo *lti = plan->args[la].type;
             gssize len = sqgi_gi_argument_to_length(&out_storage[arg_to_out[la]], lti);
-            g_base_info_unref(lti);
-            g_base_info_unref(lai);
             sqgi_push_gi_argument_with_length(v, &out_storage[arg_to_out[i]],
                                              ati, atransfer, len);
             return;
@@ -708,14 +749,14 @@ static void sqgi_push_out_arg(HSQUIRRELVM v, GICallableInfo *callable,
         if (owned_gtype != G_TYPE_INVALID && owned_gtype != G_TYPE_NONE &&
             g_type_info_get_tag(ati) == GI_TYPE_TAG_INTERFACE &&
             out_storage[arg_to_out[i]].v_pointer) {
-            GIBaseInfo *iface = g_type_info_get_interface(ati);
+            GIBaseInfo *iface = plan->args[i].iface;
             sqgi_push_owned_registered_instance(v, iface,
                                                 out_storage[arg_to_out[i]].v_pointer);
-            g_base_info_unref(iface);
             return;
         }
     }
-    sqgi_push_gi_argument(v, &out_storage[arg_to_out[i]], ati, atransfer);
+    sqgi_push_gi_value(v, &out_storage[arg_to_out[i]], ati, plan->args[i].tag,
+                       plan->args[i].iface, atransfer, -1);
 }
 
 static gsize sqgi_caller_allocated_size(GIBaseInfo *info)
@@ -739,6 +780,87 @@ static void sqgi_free_caller_allocated_out(gpointer *caller_allocated_out, gint 
     }
 }
 
+/* Both call paths enforce the same nullability and conversion rules.
+ * Byte arrays accept null as an empty buffer. */
+static SQRESULT sqgi_read_input(HSQUIRRELVM v, SQInteger slot, const SqgiCallArg *arg,
+                                gboolean visible, GIArgument *out)
+{
+    if (visible && !arg->nullable && arg->tag != GI_TYPE_TAG_ARRAY &&
+        sq_gettype(v, slot) == OT_NULL) {
+        char msg[256];
+        g_snprintf(msg, sizeof(msg), "sqgi: argument '%s' is not nullable",
+                   g_base_info_get_name((GIBaseInfo *)arg->info));
+        return sq_throwerror(v, msg);
+    }
+    if (arg->tag == GI_TYPE_TAG_GHASH &&
+        (arg->direction != GI_DIRECTION_IN || arg->transfer == GI_TRANSFER_CONTAINER))
+        return sq_throwerror(v, "sqgi: hash-table inputs require direction in and transfer none/full");
+    return sqgi_get_gi_value(v, slot, out, arg->type, arg->tag, arg->iface);
+}
+
+static SqgiCallbackData *sqgi_callback_new(HSQUIRRELVM v, SQInteger slot)
+{
+    SqgiCallbackData *cb = g_new0(SqgiCallbackData, 1);
+    cb->v = sqgi_root_vm(v);
+    sq_getstackobj(v, slot, &cb->fn);
+    sq_addref(cb->v, &cb->fn);
+    return cb;
+}
+
+/* Prepared calls need no index maps or binding list. The only direct
+ * OUT parameter is a byte getter's hidden length. */
+static SQInteger sqgi_invoke_direct(HSQUIRRELVM v, const SqgiFuncData *fn)
+{
+    const SqgiCallPlan *p = fn->plan;
+    GIArgument inputs[SQGI_CALL_INLINE_ARGS], result = {0};
+    gint n = 0;
+    if (p->flags & GI_FUNCTION_IS_METHOD) {
+        SQUserPointer receiver = NULL;
+        if (SQ_FAILED(sq_getinstanceup(v, 1, &receiver, NULL, SQFalse)) || !receiver)
+            return sq_throwerror(v, "sqgi: method called on non-instance");
+        inputs[n++].v_pointer = receiver;
+    }
+    if (p->byte_getter) {
+        /* Copy borrowed bytes while the receiver is still on the stack.
+         * A null data pointer and a non-null empty string remain distinct. */
+        GIArgument length = {0}, out = {.v_pointer = &length};
+        if (!sqgi_call_plan_invoke(p, fn->info, inputs, n, &out, &result, NULL))
+            return sq_throwerror(v, "sqgi: failed to read byte array");
+        guint64 size = p->args[0].tag == GI_TYPE_TAG_UINT64 ? length.v_uint64 : length.v_uint32;
+        if (size > G_MAXSSIZE || (SQInteger)size < 0 || (guint64)(SQInteger)size != size)
+            return sq_throwerror(v, "sqgi: byte array too large");
+        sq_pushstring(v, (const SQChar *)result.v_pointer, (SQInteger)size);
+        return 1;
+    }
+    for (gint i = 0; i < p->direct_inputs; ++i) {
+        if (SQ_FAILED(sqgi_read_input(v, i + 2, &p->args[i], TRUE, &inputs[n++])))
+            return SQ_ERROR;
+    }
+    if (p->n_out) {
+        GIArgument value = {0}, output = {.v_pointer = &value};
+        GError *error = NULL;
+        if (!sqgi_call_plan_invoke(p, fn->info, inputs, n, &output, &result, &error))
+            return sqgi_gerror_throw(v, error, "unknown GI invocation error");
+        const SqgiCallArg *arg = &p->args[p->n_in];
+        sqgi_push_gi_value(v, &value, arg->type, arg->tag, NULL, arg->transfer, -1);
+        return 1;
+    }
+    if (p->direct_inputs != p->n_args) {
+        /* No failures after registration. Only non-throwing, prepared calls
+         * with a closure in the final visible slot take this route. */
+        SqgiCallbackData *cb = sqgi_callback_new(v, p->direct_inputs + 2);
+        sqgi_callback_register(cb);
+        inputs[n++].v_pointer = (gpointer)sqgi_async_ready;
+        inputs[n++].v_pointer = cb;
+    }
+    GError *error = NULL;
+    if (!sqgi_call_plan_invoke(p, fn->info, inputs, n, NULL, &result, &error))
+        return sqgi_gerror_throw(v, error, "unknown GI invocation error");
+    sqgi_push_gi_value(v, &result, p->return_type, p->return_tag, p->return_iface,
+                       p->return_transfer, -1);
+    return 1;
+}
+
 static SQInteger gi_function_call(HSQUIRRELVM v)
 {
     SQUserPointer p;
@@ -749,6 +871,8 @@ static SQInteger gi_function_call(HSQUIRRELVM v)
     GICallableInfo *callable = (GICallableInfo *)info;
 
     if(!fdata->plan) fdata->plan = sqgi_call_plan_new(info);
+    /* The executing closure roots fdata, even through reentrant callbacks.
+     * Borrow its immutable metadata. Only invocation buffers are per call. */
     const SqgiCallPlan *plan = fdata->plan;
     const gint n_args = plan->n_args, n_in_args = plan->n_in, n_out_args = plan->n_out;
     const gint required_user_args = plan->n_visible;
@@ -771,6 +895,15 @@ static SQInteger gi_function_call(HSQUIRRELVM v)
                  (int)required_user_args, (int)n_in_args);
 
         return sq_throwerror(v, msg);
+    }
+
+    if (plan->byte_getter) return sqgi_invoke_direct(v, fdata);
+    if (plan->direct_inputs >= 0 && user_args_passed == required_user_args) {
+        if (plan->direct_inputs == n_args - n_out_args) return sqgi_invoke_direct(v, fdata);
+        SQObjectType callback = sq_gettype(v, plan->direct_inputs + 2);
+        if (callback == OT_CLOSURE || callback == OT_NATIVECLOSURE)
+            return sqgi_invoke_direct(v, fdata);
+        /* Preserve general callback diagnostics and nullable callbacks. */
     }
 
     /* Map each GI arg index → Squirrel stack slot the user supplied for it
@@ -836,17 +969,15 @@ static SQInteger gi_function_call(HSQUIRRELVM v)
 
     /* Marshal input arguments from Squirrel stack */
     for (gint i = 0; i < n_args; i++) {
-        GIArgInfo *arg_info = (GIArgInfo *)g_base_info_ref(plan->args[i].info);
-        GIDirection dir = g_arg_info_get_direction(arg_info);
-        GITypeInfo *type_info = (GITypeInfo *)g_base_info_ref(plan->args[i].type);
-
+        GIArgInfo *arg_info = plan->args[i].info;
+        GIDirection dir = plan->args[i].direction;
         if (dir == GI_DIRECTION_OUT || dir == GI_DIRECTION_INOUT) {
             /* Provide caller-allocated storage and pass its address. For
              * caller-allocated records (GtkTextIter, etc.), the destination
              * must be large enough for the full struct, not just GIArgument. */
             gboolean allocated_record = FALSE;
-            if (g_type_info_get_tag(type_info) == GI_TYPE_TAG_INTERFACE) {
-                GIBaseInfo *iface = g_type_info_get_interface(type_info);
+            if (plan->args[i].tag == GI_TYPE_TAG_INTERFACE) {
+                GIBaseInfo *iface = plan->args[i].iface;
                 GIInfoType itype = g_base_info_get_type(iface);
                 if (g_arg_info_is_caller_allocates(arg_info) &&
                     (itype == GI_INFO_TYPE_STRUCT || itype == GI_INFO_TYPE_BOXED ||
@@ -859,7 +990,6 @@ static SQInteger gi_function_call(HSQUIRRELVM v)
                         allocated_record = TRUE;
                     }
                 }
-                g_base_info_unref(iface);
             }
             if (!allocated_record) {
                 out_args[out_idx].v_pointer = &out_storage[out_idx];
@@ -875,25 +1005,19 @@ static SQInteger gi_function_call(HSQUIRRELVM v)
             arg_to_in[i] = in_idx;
 
             gboolean handled = FALSE;
-            GITypeTag ttag = g_type_info_get_tag(type_info);
+            GITypeTag ttag = plan->args[i].tag;
             if (ttag == GI_TYPE_TAG_INTERFACE && sq_idx <= sq_nargs) {
-                GIBaseInfo *iface = g_type_info_get_interface(type_info);
+                GIBaseInfo *iface = plan->args[i].iface;
                 if (g_base_info_get_type(iface) == GI_INFO_TYPE_CALLBACK) {
                     SQObjectType st = sq_gettype(v, sq_idx);
                     if (st == OT_CLOSURE || st == OT_NATIVECLOSURE) {
-                        SqgiCallbackData *cb = g_new0(SqgiCallbackData, 1);
-                        cb->v = sqgi_root_vm(v);
-                        sq_resetobject(&cb->fn);
-                        sq_getstackobj(v, sq_idx, &cb->fn);
-                        sq_addref(v, &cb->fn);
-
-                        if (!sqgi_prepare_ffi_callback(cb, (GICallbackInfo *)iface)) {
+                        SqgiCallbackData *cb = sqgi_callback_new(v, sq_idx);
+                        if (plan->args[i].async_ready) {
+                            cb->ffi_executable = (gpointer)sqgi_async_ready;
+                        } else if (!sqgi_prepare_ffi_callback(cb, (GICallbackInfo *)iface)) {
                             sq_release(v, &cb->fn);
                             g_free(cb);
-                            g_base_info_unref(iface);
-                            g_base_info_unref(type_info);
-                            g_base_info_unref(arg_info);
-                            sqgi_gi_free_in_arg_allocs(callable, in_args, arg_to_in, n_args, FALSE);
+                            sqgi_gi_free_in_arg_allocs(callable, plan, in_args, arg_to_in, n_args, FALSE);
                             sqgi_call_buffer_free(in_args, in_args_local);
                             sqgi_call_buffer_free(out_args, out_args_local);
                             sqgi_free_caller_allocated_out(caller_allocated_out, n_out_args);
@@ -915,7 +1039,7 @@ static SQInteger gi_function_call(HSQUIRRELVM v)
                         }
 
                         in_args[in_idx].v_pointer = cb->ffi_executable;
-                        g_hash_table_add(sqgi_callback_table(cb->v, TRUE), cb);
+                        sqgi_callback_register(cb);
 
                         SqgiCallbackBinding *binding = g_new0(SqgiCallbackBinding, 1);
                         binding->arg_index = i;
@@ -935,7 +1059,7 @@ static SQInteger gi_function_call(HSQUIRRELVM v)
                         if(!callback_bindings) callback_bindings = g_ptr_array_new();
                         g_ptr_array_add(callback_bindings, binding);
                         handled = TRUE;
-                    } else if (st == OT_NULL && g_arg_info_may_be_null(arg_info)) {
+                    } else if (st == OT_NULL && plan->args[i].nullable) {
                         /* Nullable callback slot: leave NULL pointer. */
                         in_args[in_idx].v_pointer = NULL;
                         handled = TRUE;
@@ -963,10 +1087,7 @@ static SQInteger gi_function_call(HSQUIRRELVM v)
                             "(closure), got %s",
                             g_base_info_get_name((GIBaseInfo *)arg_info),
                             tname);
-                        g_base_info_unref(iface);
-                        g_base_info_unref(type_info);
-                        g_base_info_unref(arg_info);
-                        sqgi_gi_free_in_arg_allocs(callable, in_args, arg_to_in, n_args, FALSE);
+                        sqgi_gi_free_in_arg_allocs(callable, plan, in_args, arg_to_in, n_args, FALSE);
                         sqgi_call_buffer_free(in_args, in_args_local);
                         sqgi_call_buffer_free(out_args, out_args_local);
                         sqgi_free_caller_allocated_out(caller_allocated_out, n_out_args);
@@ -985,7 +1106,6 @@ static SQInteger gi_function_call(HSQUIRRELVM v)
                         return sq_throwerror(v, msg);
                     }
                 }
-                g_base_info_unref(iface);
             }
 
             if (!handled) {
@@ -1003,53 +1123,9 @@ static SQInteger gi_function_call(HSQUIRRELVM v)
                         memset(&in_args[in_idx], 0, sizeof(GIArgument));
                     }
                 } else {
-                    /* Nullability: GI marks args that are nullable with
-                     * (allow-none)/(nullable). Passing Squirrel null to a
-                     * non-nullable slot would let NULL leak into GLib and
-                     * trip an assertion (e.g. g_markup_escape_text). Reject
-                     * loudly at the boundary instead. */
-                    if (sq_gettype(v, sq_idx) == OT_NULL &&
-                        !g_arg_info_may_be_null(arg_info) &&
-                        g_type_info_get_tag(type_info) != GI_TYPE_TAG_ARRAY &&
-                        user_visible[i])
-                    {
-                        /* Arrays are exempt: a NULL + length=0 is a
-                         * conventional "empty argv" pattern that the
-                         * marshaller handles below. */
-                        char msg[256];
-                        g_snprintf(msg, sizeof(msg),
-                            "sqgi: argument '%s' is not nullable",
-                            g_base_info_get_name((GIBaseInfo *)arg_info));
-                        g_base_info_unref(type_info);
-                        g_base_info_unref(arg_info);
-                        sqgi_gi_free_in_arg_allocs(callable, in_args, arg_to_in, n_args, FALSE);
-                        sqgi_call_buffer_free(in_args, in_args_local);
-                        sqgi_call_buffer_free(out_args, out_args_local);
-                        sqgi_free_caller_allocated_out(caller_allocated_out, n_out_args);
-                        sqgi_call_buffer_free(out_storage, out_storage_local);
-                        sqgi_call_buffer_free(caller_allocated_out, caller_allocated_out_local);
-                        sqgi_call_buffer_free(owned_out_gtypes, owned_out_gtypes_local);
-                        sqgi_call_buffer_free(arg_to_in, arg_to_in_local);
-                        sqgi_call_buffer_free(arg_to_out, arg_to_out_local);
-
-                        for (guint bi = 0; callback_bindings && bi < callback_bindings->len; bi++) {
-                            SqgiCallbackBinding *b = g_ptr_array_index(callback_bindings, bi);
-                            sqgi_callback_destroy_notify(b->cb_data);
-                            g_free(b);
-                        }
-                        if(callback_bindings) g_ptr_array_free(callback_bindings, TRUE);
-                        return sq_throwerror(v, msg);
-                    }
-                    /* Container-only ownership and inout hashes require separate
-                     * element/storage lifetimes; reject rather than guess. */
-                    gboolean unsupported_hash = g_type_info_get_tag(type_info) == GI_TYPE_TAG_GHASH &&
-                        (dir != GI_DIRECTION_IN || g_arg_info_get_ownership_transfer(arg_info) == GI_TRANSFER_CONTAINER);
-                    if (unsupported_hash)
-                        sq_throwerror(v, "sqgi: hash-table inputs require direction in and transfer none/full");
-                    if (unsupported_hash || SQ_FAILED(sqgi_get_gi_argument(v, sq_idx, &in_args[in_idx], type_info))) {
-                        g_base_info_unref(type_info);
-                        g_base_info_unref(arg_info);
-                        sqgi_gi_free_in_arg_allocs(callable, in_args, arg_to_in, n_args, FALSE);
+                    if (SQ_FAILED(sqgi_read_input(v, sq_idx, &plan->args[i],
+                                                  user_visible[i], &in_args[in_idx]))) {
+                        sqgi_gi_free_in_arg_allocs(callable, plan, in_args, arg_to_in, n_args, FALSE);
                         sqgi_call_buffer_free(in_args, in_args_local);
                         sqgi_call_buffer_free(out_args, out_args_local);
                         sqgi_free_caller_allocated_out(caller_allocated_out, n_out_args);
@@ -1072,8 +1148,6 @@ static SQInteger gi_function_call(HSQUIRRELVM v)
             in_idx++;
         }
 
-        g_base_info_unref(type_info);
-        g_base_info_unref(arg_info);
     }
 
     /* Auto-fill array length in-args from the actual array size when the
@@ -1082,9 +1156,8 @@ static SQInteger gi_function_call(HSQUIRRELVM v)
      *   stream.write_all("hello", null)
      * without manually computing the length. */
     for (gint i = 0; i < n_args; i++) {
-        GIArgInfo  *ai  = (GIArgInfo *)g_base_info_ref(plan->args[i].info);
-        GITypeInfo *ati = (GITypeInfo *)g_base_info_ref(plan->args[i].type);
-        if (g_type_info_get_tag(ati) == GI_TYPE_TAG_ARRAY &&
+        GITypeInfo *ati = plan->args[i].type;
+        if (plan->args[i].tag == GI_TYPE_TAG_ARRAY &&
             g_type_info_get_array_type(ati) == GI_ARRAY_TYPE_C) {
             gint len_arg_idx = g_type_info_get_array_length(ati);
             if (len_arg_idx >= 0 && len_arg_idx < n_args &&
@@ -1118,8 +1191,7 @@ static SQInteger gi_function_call(HSQUIRRELVM v)
                 }
                 if (slen >= 0) {
                     gint lp = arg_to_in[len_arg_idx];
-                    GIArgInfo  *lai = g_callable_info_get_arg(callable, len_arg_idx);
-                    GITypeInfo *lti = g_arg_info_get_type(lai);
+                    GITypeInfo *lti = plan->args[len_arg_idx].type;
                     GITypeTag ltag = g_type_info_get_tag(lti);
                     switch (ltag) {
                     case GI_TYPE_TAG_INT8:   in_args[lp].v_int8   = (gint8)slen;   break;
@@ -1132,13 +1204,9 @@ static SQInteger gi_function_call(HSQUIRRELVM v)
                     case GI_TYPE_TAG_UINT64: in_args[lp].v_uint64 = (guint64)slen; break;
                     default: break;
                     }
-                    g_base_info_unref(lti);
-                    g_base_info_unref(lai);
                 }
             }
         }
-        g_base_info_unref(ati);
-        g_base_info_unref(ai);
     }
 
     for (guint bi = 0; callback_bindings && bi < callback_bindings->len; bi++) {
@@ -1164,19 +1232,18 @@ static SQInteger gi_function_call(HSQUIRRELVM v)
         }
     }
 
-    sqgi_gi_ref_transfer_full_object_inputs(callable, in_args, arg_to_in, n_args);
+    sqgi_gi_ref_transfer_full_object_inputs(plan, in_args, arg_to_in, n_args);
 
     /* Invoke */
     GError *error = NULL;
-    gboolean ok = g_function_info_invoke(info, in_args, total_in,
-                                         out_args, n_out_args,
-                                         &return_arg, &error);
+    gboolean ok = sqgi_call_plan_invoke(plan, info, in_args, total_in,
+                                        out_args, &return_arg, &error);
 
     if (!ok) {
         /* A callee-reported GError still means native code ran and consumed
          * transfer-full arguments. Only GI invocation errors precede dispatch. */
         gboolean invoked = error && error->domain != G_INVOKE_ERROR;
-        sqgi_gi_free_in_arg_allocs(callable, in_args, arg_to_in, n_args, invoked);
+        sqgi_gi_free_in_arg_allocs(callable, plan, in_args, arg_to_in, n_args, invoked);
         for (guint bi = 0; callback_bindings && bi < callback_bindings->len; bi++) {
             SqgiCallbackBinding *b = g_ptr_array_index(callback_bindings, bi);
             sqgi_callback_destroy_notify(b->cb_data);
@@ -1200,10 +1267,9 @@ static SQInteger gi_function_call(HSQUIRRELVM v)
         gint out_pos = arg_to_out[i];
         if (out_pos < 0 || !caller_allocated_out[out_pos]) continue;
 
-        GIArgInfo *ai = (GIArgInfo *)g_base_info_ref(plan->args[i].info);
-        GITypeInfo *ti = (GITypeInfo *)g_base_info_ref(plan->args[i].type);
+        GITypeInfo *ti = plan->args[i].type;
         if (g_type_info_get_tag(ti) == GI_TYPE_TAG_INTERFACE) {
-            GIBaseInfo *iface = g_type_info_get_interface(ti);
+            GIBaseInfo *iface = plan->args[i].iface;
             GType gtype = g_registered_type_info_get_g_type((GIRegisteredTypeInfo *)iface);
             if (gtype != G_TYPE_INVALID && gtype != G_TYPE_NONE &&
                 g_type_is_a(gtype, G_TYPE_BOXED)) {
@@ -1217,18 +1283,15 @@ static SQInteger gi_function_call(HSQUIRRELVM v)
                  * Plain non-boxed records have no generic destroy hook. */
                 caller_allocated_out[out_pos] = NULL;
             }
-            g_base_info_unref(iface);
         }
-        g_base_info_unref(ti);
-        g_base_info_unref(ai);
     }
 
     /* Marshal return value */
-    GITypeInfo *ret_type = (GITypeInfo *)g_base_info_ref(plan->return_type);
+    GITypeInfo *ret_type = plan->return_type;
     GITransfer  ret_transfer = plan->return_transfer;
 
     gboolean pushed_return = FALSE;
-    GITypeTag ret_tag = g_type_info_get_tag(ret_type);
+    GITypeTag ret_tag = plan->return_tag;
 
     /* NULL byte-array return (e.g. read_line_finish at EOF) → Squirrel null,
      * not an empty array. The default ARRAY push path would call
@@ -1254,11 +1317,8 @@ static SQInteger gi_function_call(HSQUIRRELVM v)
         if (len_arg_idx >= 0 && len_arg_idx < n_args) {
             gint out_pos = arg_to_out[len_arg_idx];
             if (out_pos >= 0 && out_pos < n_out_args) {
-                GIArgInfo *len_arg_info = g_callable_info_get_arg(callable, len_arg_idx);
-                GITypeInfo *len_arg_type = g_arg_info_get_type(len_arg_info);
+                GITypeInfo *len_arg_type = plan->args[len_arg_idx].type;
                 len = sqgi_gi_argument_to_length(&out_storage[out_pos], len_arg_type);
-                g_base_info_unref(len_arg_type);
-                g_base_info_unref(len_arg_info);
             }
         }
 
@@ -1304,31 +1364,14 @@ static SQInteger gi_function_call(HSQUIRRELVM v)
     }
 
     if (!pushed_return) {
-        if (is_constructor && return_arg.v_pointer) {
-            GITypeTag rtag = g_type_info_get_tag(ret_type);
-            if (rtag == GI_TYPE_TAG_INTERFACE) {
-                GIBaseInfo *iface = g_type_info_get_interface(ret_type);
-                GIInfoType itype = g_base_info_get_type(iface);
-                if (itype == GI_INFO_TYPE_OBJECT || itype == GI_INFO_TYPE_INTERFACE) {
-                    /* Route through the shared marshaller so floating refs
-                     * are sunk and the transferred ref is consumed exactly
-                     * once. The previous bespoke path here ref-sank the
-                     * float but never released the constructor's own ref,
-                     * leaking 1 strong ref per construction. */
-                    sqgi_push_gi_argument(v, &return_arg, ret_type, ret_transfer);
-                } else {
-                    /* Boxed/struct/union constructor: install a release
-                     * hook based on the GType so refcounted records
-                     * (GVariant / GBytes / generic G_TYPE_BOXED) are
-                     * freed when their Squirrel wrapper is GC'd. */
-                    sqgi_push_constructor_record(v, iface, return_arg.v_pointer, ret_transfer);
-                }
-                g_base_info_unref(iface);
-            } else {
-                sqgi_push_gi_argument(v, &return_arg, ret_type, ret_transfer);
-            }
+        GIBaseInfo *iface = plan->return_iface;
+        if (is_constructor && return_arg.v_pointer && iface &&
+            g_base_info_get_type(iface) != GI_INFO_TYPE_OBJECT &&
+            g_base_info_get_type(iface) != GI_INFO_TYPE_INTERFACE) {
+            /* Boxed constructors keep the record wrapper and release hook. */
+            sqgi_push_constructor_record(v, iface, return_arg.v_pointer, ret_transfer);
         } else {
-            sqgi_push_gi_argument(v, &return_arg, ret_type, ret_transfer);
+            sqgi_push_gi_value(v, &return_arg, ret_type, ret_tag, iface, ret_transfer, -1);
         }
     }
 
@@ -1355,36 +1398,29 @@ static SQInteger gi_function_call(HSQUIRRELVM v)
         sq_poptop(v); /* discard return value we previously pushed */
         if (visible_out_args == 1) {
             for (gint i = 0; i < n_args; i++) {
-                GIArgInfo  *ai  = (GIArgInfo *)g_base_info_ref(plan->args[i].info);
-                GIDirection dir = g_arg_info_get_direction(ai);
+                GIDirection dir = plan->args[i].direction;
                 if ((dir == GI_DIRECTION_OUT || dir == GI_DIRECTION_INOUT) && !skip_as_length[i]) {
-                    GITypeInfo *ati = (GITypeInfo *)g_base_info_ref(plan->args[i].type);
-                    GITransfer  atransfer = g_arg_info_get_ownership_transfer(ai);
-                    sqgi_push_out_arg(v, callable, i, ati, atransfer,
+                    GITypeInfo *ati = plan->args[i].type;
+                    GITransfer  atransfer = plan->args[i].transfer;
+                    sqgi_push_out_arg(v, plan, i, ati, atransfer,
                                       out_storage, arg_to_out, n_args,
                                       owned_out_gtypes);
-                    g_base_info_unref(ati);
-                    g_base_info_unref(ai);
                     break;
                 }
-                g_base_info_unref(ai);
             }
             n_returned = 1;
         } else {
             sq_newarray(v, 0);
             for (gint i = 0; i < n_args; i++) {
-                GIArgInfo  *ai  = (GIArgInfo *)g_base_info_ref(plan->args[i].info);
-                GIDirection dir = g_arg_info_get_direction(ai);
+                GIDirection dir = plan->args[i].direction;
                 if ((dir == GI_DIRECTION_OUT || dir == GI_DIRECTION_INOUT) && !skip_as_length[i]) {
-                    GITypeInfo *ati = (GITypeInfo *)g_base_info_ref(plan->args[i].type);
-                    GITransfer  atransfer = g_arg_info_get_ownership_transfer(ai);
-                    sqgi_push_out_arg(v, callable, i, ati, atransfer,
+                    GITypeInfo *ati = plan->args[i].type;
+                    GITransfer  atransfer = plan->args[i].transfer;
+                    sqgi_push_out_arg(v, plan, i, ati, atransfer,
                                       out_storage, arg_to_out, n_args,
                                       owned_out_gtypes);
                     sq_arrayappend(v, -2);
-                    g_base_info_unref(ati);
                 }
-                g_base_info_unref(ai);
             }
             n_returned = 1;
         }
@@ -1396,18 +1432,15 @@ static SQInteger gi_function_call(HSQUIRRELVM v)
         sq_push(v, -2);       /* push the return value */
         sq_arrayappend(v, -2);
         for (gint i = 0; i < n_args; i++) {
-            GIArgInfo  *ai  = (GIArgInfo *)g_base_info_ref(plan->args[i].info);
-            GIDirection dir = g_arg_info_get_direction(ai);
+            GIDirection dir = plan->args[i].direction;
             if ((dir == GI_DIRECTION_OUT || dir == GI_DIRECTION_INOUT) && !skip_as_length[i]) {
-                GITypeInfo *ati = (GITypeInfo *)g_base_info_ref(plan->args[i].type);
-                GITransfer  atransfer = g_arg_info_get_ownership_transfer(ai);
-                sqgi_push_out_arg(v, callable, i, ati, atransfer,
+                GITypeInfo *ati = plan->args[i].type;
+                GITransfer  atransfer = plan->args[i].transfer;
+                sqgi_push_out_arg(v, plan, i, ati, atransfer,
                                   out_storage, arg_to_out, n_args,
                                   owned_out_gtypes);
                 sq_arrayappend(v, -2);
-                g_base_info_unref(ati);
             }
-            g_base_info_unref(ai);
         }
         sq_remove(v, -2); /* remove original return value */
         n_returned = 1;
@@ -1426,7 +1459,7 @@ static SQInteger gi_function_call(HSQUIRRELVM v)
     }
     if(callback_bindings) g_ptr_array_free(callback_bindings, TRUE);
 
-    sqgi_gi_free_in_arg_allocs(callable, in_args, arg_to_in, n_args, TRUE);
+    sqgi_gi_free_in_arg_allocs(callable, plan, in_args, arg_to_in, n_args, TRUE);
     sqgi_call_buffer_free(in_args, in_args_local);
     sqgi_call_buffer_free(out_args, out_args_local);
     sqgi_free_caller_allocated_out(caller_allocated_out, n_out_args);
@@ -1436,11 +1469,47 @@ static SQInteger gi_function_call(HSQUIRRELVM v)
     sqgi_call_buffer_free(arg_to_in, arg_to_in_local);
     sqgi_call_buffer_free(arg_to_out, arg_to_out_local);
 
-    g_base_info_unref(ret_type);
     return n_returned;
 }
 
 /* ── Public: wrap a GI function as a closure ─────────────────────────────── */
+
+/* Both paths read the clock afresh. The ordinary wrapper handles argument
+ * diagnostics and calls that need a visible native frame. */
+static SQInteger monotonic_us(void) { return (SQInteger)g_get_monotonic_time(); }
+static SQInteger real_us(void) { return (SQInteger)g_get_real_time(); }
+
+static SQInteger gi_monotonic_time(HSQUIRRELVM v)
+{
+    if (sq_gettop(v) != 2) return gi_function_call(v);
+    sq_pushinteger(v, monotonic_us());
+    return 1;
+}
+
+static SQInteger gi_real_time(HSQUIRRELVM v)
+{
+    if (sq_gettop(v) != 2) return gi_function_call(v);
+    sq_pushinteger(v, real_us());
+    return 1;
+}
+
+static SQFUNCTION gi_call_entry(SqgiFuncData *fn, const char *name)
+{
+    /* Names only filter candidates. Require the exact linked GLib function
+     * and signature before bypassing libffi. Other plans stay lazy. */
+    GIBaseInfo *info = (GIBaseInfo *)fn->info;
+    if (!name || (strcmp(name, "get_monotonic_time") && strcmp(name, "get_real_time")) ||
+        g_base_info_get_container(info) || g_strcmp0(g_base_info_get_namespace(info), "GLib"))
+        return gi_function_call;
+
+    const SqgiCallPlan *plan = fn->plan = sqgi_call_plan_new(fn->info);
+    if (plan->flags || plan->n_args || !plan->invoker ||
+        plan->return_tag != GI_TYPE_TAG_INT64 || g_type_info_is_pointer(plan->return_type))
+        return gi_function_call;
+    if (plan->invoker->native_address == (gpointer)g_get_monotonic_time) return gi_monotonic_time;
+    if (plan->invoker->native_address == (gpointer)g_get_real_time) return gi_real_time;
+    return gi_function_call;
+}
 
 void sqgi_gi_wrap_function(HSQUIRRELVM v, GIFunctionInfo *info)
 {
@@ -1451,9 +1520,12 @@ void sqgi_gi_wrap_function(HSQUIRRELVM v, GIFunctionInfo *info)
     sq_setreleasehook(v, -1, sqgi_func_data_release);
 
     /* Create closure capturing the userdata as its one free variable */
-    sq_newclosure(v, gi_function_call, 1);
-
     const char *sym = g_base_info_get_name((GIBaseInfo *)info);
+    SQFUNCTION entry = gi_call_entry(d, sym);
+    sq_newclosure(v, entry, 1);
+    static SqgiIntegerGetter monotonic = monotonic_us, real = real_us;
+    if (entry == gi_monotonic_time) sqgi_set_integer_getter(v, &monotonic);
+    if (entry == gi_real_time) sqgi_set_integer_getter(v, &real);
     if (sym) sq_setnativeclosurename(v, -1, sym);
 }
 

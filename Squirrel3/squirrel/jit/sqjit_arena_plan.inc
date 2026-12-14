@@ -28,7 +28,7 @@ struct SQJitArenaPlan {
         AK_FUNC_REF,   // ref_id = free_func_id
         AK_PREP_CTOR,  // ref_id = klass_id
         AK_PREP_METHOD,// mask = recv klass_mask, str_lit = method name
-        AK_PREP_ARR,   // ref_id: 0=append, 1=len, 2=sort, 3=pop
+        AK_PREP_ARR,   // ref_id: 0=append, 1=len, 2=sort, 3=pop, 4=clear
         AK_PREP_NUM,   // ref_id: 0=tofloat, 1=tointeger
         AK_PREP_FREE,  // ref_id = free_func_id
         AK_BASE,       // ref_id = unit containing the base lookup
@@ -37,10 +37,12 @@ struct SQJitArenaPlan {
         AK_PREP_STRING_LEN,
         AK_PREP_TEXT,
         AK_PREP_TABLE_LEN,
+        AK_PREP_SCAN,     // a local byte predicate, stored as its captured array
         AK_PREP_ARRAY_CTOR,
         AK_ITER,       // private foreach cursor, only consumed by FOREACH
         AK_MIXED,      // private numeric payload with a separate null/int/float tag
         AK_INPUT,      // only literal reads of scalar fields on a table parameter
+        AK_FIXED,      // private literal array with constant-index accesses
         AK_CONFLICT
     };
     enum TextMethod { TEXT_FIND, TEXT_SLICE, TEXT_LOWER, TEXT_UPPER, TEXT_INTEGER,
@@ -83,10 +85,108 @@ struct SQJitArenaPlan {
         AType ret_type;
         std::map<SQString *, SQInteger> base_methods;
         SQBytecodeAnalysis analysis;
+        // Private arrays can omit their descriptor if their shape never
+        // changes. Track up to eight scalar kinds, one nibble per element.
+        // No register may be read before its defining literal instruction.
+        std::map<int,int> offsets;
+        int fixedIndex(int ip, const AType &type) const {
+            int key = proto->_instructions[ip]._arg2;
+            for(int n = ip - 1; n >= 0 && !analysis.leaders[n+1]; --n) {
+                if(!analysis.facts[n].writes.test(key)) continue;
+                const auto &load = proto->_instructions[n];
+                if(load.op == _OP_LOADINT && load._arg0 == key &&
+                   load._arg1 >= 0 && load._arg1 < type.ref_id) return load._arg1;
+                break;
+            }
+            return -1;
+        }
+        AType fixedLiteral(int ip, bool copies) {
+            const auto &init = proto->_instructions[ip];
+            const int count = init._arg1;
+            AType t;
+            if(count < 1 || count > 8 || ip + count >= proto->_ninstructions) return t;
+            bool text = false, number = false;
+            int puts[8], at = ip;
+            for(int k = 0; k < count; ++k) {
+                do {
+                    if(++at >= proto->_ninstructions || analysis.leaders[at]) return AType();
+                    if(analysis.facts[at].writes.test(init._arg0)) return AType();
+                } while(!analysis.facts[at].reads.test(init._arg0));
+                const auto &put = proto->_instructions[at];
+                if(put.op != _OP_APPENDARRAY || put._arg0 != init._arg0) return AType();
+                AKind kind;
+                if(put._arg2 == AAT_INT) kind = AK_INT;
+                else if(put._arg2 == AAT_STACK && put._arg1 != init._arg0) {
+                    // In a homogeneous clone graph the value can be
+                    // computed between appends. Validate at the actual store.
+                    if(copies) kind = AK_INT;
+                    else if(at == ip+1+k && put._arg1 >= 0 && put._arg1 < init._arg0)
+                        kind = state[ip][put._arg1].kind;
+                    else return AType();
+                } else return AType();
+                if(kind == AK_STR_LIT) text = true;
+                else if(kind == AK_INT) number = true;
+                else return AType();
+                puts[k] = at;
+                t.mask |= (uint32_t)kind << (4*k);
+            }
+            if(!number || (!copies && !text)) return AType();
+            t.kind = AK_FIXED;
+            t.ref_id = count;
+            for(int k = 0; k < count; ++k) offsets[puts[k]] = k;
+            return t;
+        }
+        static int capture(SQFunctionProto *p, int child) {
+            return (int)_integer(_funcproto(p->_functions[child])->_outervalues[0]._src);
+        }
+        bool analyzeCode() {
+            // The general bytecode API treats every call in a capturing
+            // function as a read of all locals. A private predicate captures
+            // one stable array handle. All element mutations remain visible.
+            std::vector<SQInstruction> lowered;
+            for(int ip = 0; ip < proto->_ninstructions; ++ip) {
+                const auto &i = proto->_instructions[ip];
+                if(i.op != _OP_CLOSURE) continue;
+                if(!UnitCode::extended || kind != U_ROOT || i._arg2 != 255 ||
+                   i._arg1 < 0 || i._arg1 >= proto->_nfunctions ||
+                   sq_type(proto->_functions[i._arg1]) != OT_FUNCPROTO) return false;
+                auto *child = _funcproto(proto->_functions[i._arg1]);
+                const auto *scan = SQByteScan::Get(child);
+                if(!scan || scan->outer != 0 || scan->length_key >= 0 ||
+                   child->_noutervalues != 1 || child->_outervalues[0]._type != otLOCAL ||
+                   sq_type(child->_outervalues[0]._src) != OT_INTEGER) return false;
+                SQInteger slot = _integer(child->_outervalues[0]._src);
+                if(slot < 1 || slot >= i._arg0) return false;
+                if(lowered.empty()) lowered.assign(proto->_instructions, proto->_instructions + proto->_ninstructions);
+                lowered[ip] = SQInstruction(_OP_MOVE, i._arg0, slot);
+            }
+            if(lowered.empty()) return analysis.Build(proto->_instructions, proto->_ninstructions, proto->_stacksize);
+            if(!analysis.Build(lowered.data(), proto->_ninstructions, proto->_stacksize)) return false;
+            for(int ip = 0; ip < proto->_ninstructions; ++ip) {
+                if(proto->_instructions[ip].op != _OP_CLOSURE) continue;
+                for(int n = ip + 1; n < proto->_ninstructions; ++n) {
+                    const auto &f = analysis.facts[n];
+                    if(f.writes.test(lowered[ip]._arg1) || (f.target >= 0 && f.target <= ip)) return false;
+                }
+            }
+            return true;
+        }
         std::vector<std::vector<AType>> state;
         std::vector<SQInteger> arr_site_at; // per-ip arr site id or -1
         std::vector<SQInteger> tbl_site_at; // per-ip tbl site id or -1
     };
+
+    static bool hasLocalClone(SQFunctionProto *p) {
+        if(!p || p->_ninstructions > 512 || p->_nfunctions > 16) return false;
+        for(int n = 0; n < p->_nfunctions; ++n) {
+            if(sq_type(p->_functions[n]) != OT_FUNCPROTO) continue;
+            auto *child = _funcproto(p->_functions[n]);
+            if(child->_ninstructions > 128) continue;
+            for(int ip = 0; ip < child->_ninstructions; ++ip)
+                if(child->_instructions[ip].op == _OP_CLONE) return true;
+        }
+        return false;
+    }
 
     static bool handle(AKind k) { return k == AK_OBJ || k == AK_ARR || k == AK_TBL; }
 
@@ -237,10 +337,11 @@ struct SQJitArenaPlan {
     SQObjectPtr split_key;
     unsigned text_methods = 0;
     bool text_storage = false;
+    bool fixed_values = false;
     bool computed_keys = false;
     bool string_length = false, table_length = false;
     SQInteger max_fields = 0;
-    SQInteger arr_del_flags = 0; // 1=append, 2=len, 4=sort, 8=pop
+    SQInteger arr_del_flags = 0; // 1=append, 2=len, 4=sort, 8=pop, 16=clear
     AKind root_ret = AK_UNSET;
     bool uses_float = false;
     bool mixed_values = false;
@@ -377,10 +478,11 @@ bool SQJitArenaPlan<UnitCode>::Analyze(SQFunctionProto *p, SQObjectPtr *stack, S
     // Keep tagged values private to roots with ordinary indexed access
     // and checked array constructors. No calls can observe this layout.
     bool allow_mixed = UnitCode::extended;
-    bool saw_fill = false;
+    bool saw_fill = false, copies = false;
     bool saw_class_ref = false, saw_container = false, saw_text = false;
     for(SQInteger ip = 0; ip < p->_ninstructions; ++ip) {
         const auto &i = p->_instructions[ip];
+        if(i.op == _OP_CLONE) copies = true;
         if(i.op == _OP_NEWOBJ || i.op == _OP_APPENDARRAY || i.op == _OP_PREPCALL ||
            i.op == _OP_FOREACH || i.op == _OP_INC || i.op == _OP_PINC || i.op == _OP_COMPARITH ||
            i.op == _OP_TAILCALL || (i.op == _OP_GETK && i._arg2 == 0)) allow_mixed = false;
@@ -514,6 +616,12 @@ bool SQJitArenaPlan<UnitCode>::Analyze(SQFunctionProto *p, SQObjectPtr *stack, S
     // introduce a new tagged representation. A mixed return would need
     // another result register, so it is rejected after convergence.
     auto merge_member = [&](AType &dst, const AType &src) {
+        // Literal strings use nonzero pointers. Guard each field load
+        // before treating an initially null slot as a string.
+        if(UnitCode::extended && dst.kind == AK_NULL && src.kind == AK_STR_LIT) {
+            dst = src;
+            return true;
+        }
         if(allow_members && !dst.nullable && !src.nullable &&
            ((dst.kind == AK_INT && src.kind == AK_FLOAT) ||
             (dst.kind == AK_FLOAT && src.kind == AK_INT))) {
@@ -564,7 +672,7 @@ bool SQJitArenaPlan<UnitCode>::Analyze(SQFunctionProto *p, SQObjectPtr *stack, S
         u.owner_klass = owner_k;
         u.method_name = mname;
         u.param_types.resize(up->_nparameters);
-        if(!u.analysis.Build(up->_instructions, up->_ninstructions, up->_stacksize)) return -1;
+        if(!u.analyzeCode()) return -1;
         u.state.resize(up->_ninstructions);
         u.arr_site_at.assign(up->_ninstructions, -1);
         u.tbl_site_at.assign(up->_ninstructions, -1);
@@ -769,7 +877,7 @@ bool SQJitArenaPlan<UnitCode>::Analyze(SQFunctionProto *p, SQObjectPtr *stack, S
         // across allocations may store them here. Views still need scratch.
         if(value.kind != AK_INT && value.kind != AK_BOOL && value.kind != AK_NULL &&
            value.kind != AK_TBL && value.kind != AK_OBJ &&
-           !(extended_records && (value.kind == AK_ARR || value.kind == AK_STR_LIT)))
+           !(extended_records && (value.kind == AK_ARR || value.kind == AK_FIXED || value.kind == AK_STR_LIT)))
             records = false;
         if(!eachKey(key, [&](SQString *name) {
             if(!table_key(recv, key.kind == AK_VIEW ? AK_STR_LIT : key.kind, name)) return false;
@@ -844,6 +952,12 @@ bool SQJitArenaPlan<UnitCode>::Analyze(SQFunctionProto *p, SQObjectPtr *stack, S
                 };
 
                 switch(i.op) {
+                case _OP_THROW:
+                    // A private helper can replay its caller to construct
+                    // the exception. Keep explicit root error paths in
+                    // the VM so existing graph loops retain their entries.
+                    if(!UnitCode::extended || u.kind == U_ROOT) return false;
+                    break;
                 case _OP_LINE:
                 case _OP_JMP:
                     break;
@@ -877,6 +991,23 @@ bool SQJitArenaPlan<UnitCode>::Analyze(SQFunctionProto *p, SQObjectPtr *stack, S
                 case _OP_LOADBOOL:
                     out[i._arg0] = make_scalar(AK_BOOL);
                     break;
+                case _OP_CLONE: {
+                    const auto &array = u.state[ip][i._arg1];
+                    if(array.kind == AK_UNSET) break;
+                    if(array.kind != AK_FIXED) return false;
+                    out[i._arg0] = array;
+                    break;
+                }
+                case _OP_CLOSURE: {
+                    const auto &capture = u.state[ip][ArenaUnit::capture(up, i._arg1)];
+                    if(capture.kind == AK_UNSET) break;
+                    if(capture.kind != AK_ARR || capture.nullable) return false;
+                    for(size_t s = 0; s < arr_elem_types.size(); ++s)
+                        if((capture.mask & (1u << s)) && arr_elem_types[s].kind != AK_BOOL) return false;
+                    out[i._arg0] = make_scalar(AK_PREP_SCAN);
+                    out[i._arg0].ref_id = i._arg1;
+                    break;
+                }
                 case _OP_LOADNULLS:
                     for(SQInteger n = 0; n < i._arg1; ++n) out[i._arg0 + n] = make_scalar(AK_NULL);
                     if(ip+1 < up->_ninstructions && up->_instructions[ip+1].op == _OP_FOREACH)
@@ -994,6 +1125,12 @@ bool SQJitArenaPlan<UnitCode>::Analyze(SQFunctionProto *p, SQObjectPtr *stack, S
                     break;
                 case _OP_APPENDARRAY: {
                     auto recv = u.state[ip][i._arg0];
+                    if(recv.kind == AK_FIXED) {
+                        if(!u.offsets.count(ip)) return false;
+                        auto kind = i._arg2 == AAT_INT ? AK_INT : operand(i._arg1).kind;
+                        if(((recv.mask >> (4*u.offsets.at(ip))) & 15u) != kind) return false;
+                        break;
+                    }
                     if(!UnitCode::extended || recv.kind != AK_ARR || recv.nullable) { hard_fail = true; break; }
                     AType value;
                     switch(i._arg2) {
@@ -1010,7 +1147,12 @@ bool SQJitArenaPlan<UnitCode>::Analyze(SQFunctionProto *p, SQObjectPtr *stack, S
                 case _OP_NEWOBJ: {
                     if(i._arg3 == NOT_ARRAY) {
                         SQInteger sid = u.arr_site_at[ip];
-                        out[i._arg0] = make_arr(1u << sid, false);
+                        auto literal = UnitCode::extended ? u.fixedLiteral(ip, copies) : AType();
+                        if(literal.kind == AK_FIXED) {
+                            out[i._arg0] = literal;
+                            fixed_values = true;
+                            u.offsets[ip] = literal.ref_id;
+                        } else out[i._arg0] = make_arr(1u << sid, false);
                     } else if(i._arg3 == NOT_TABLE) {
                         SQInteger sid = u.tbl_site_at[ip];
                         out[i._arg0] = make_tbl(1u << sid, false);
@@ -1100,6 +1242,11 @@ bool SQJitArenaPlan<UnitCode>::Analyze(SQFunctionProto *p, SQObjectPtr *stack, S
                         out[i._arg0] = make_scalar(AK_INT);
                     } else if(recv.kind == AK_PARTS && idx.kind == AK_INT) {
                         out[i._arg0] = make_scalar(AK_VIEW);
+                    } else if(recv.kind == AK_FIXED && idx.kind == AK_INT) {
+                        int k = u.fixedIndex(ip, recv);
+                        if(k < 0) return false;
+                        u.offsets[ip] = k;
+                        out[i._arg0] = make_scalar((AKind)((recv.mask >> (4*k)) & 15u));
                     } else if(recv.kind == AK_ARR && idx.kind == AK_INT) {
                         AType et;
                         for(size_t s = 0; s < arr_elem_types.size(); ++s) {
@@ -1130,7 +1277,8 @@ bool SQJitArenaPlan<UnitCode>::Analyze(SQFunctionProto *p, SQObjectPtr *stack, S
                         out[i._arg0] = rhs;
                         break;
                     }
-                    if(!inc && array.kind == AK_OBJ && key.kind == AK_STR_LIT && key.str_lit) {
+                    if(array.kind == AK_OBJ && key.kind == AK_STR_LIT && key.str_lit) {
+                        if(inc && i._arg3 != 1 && i._arg3 != 255) return false;
                         // Every receiver must keep its numeric representation.
                         // A later conflicting store also rejects the whole plan.
                         for(size_t k = 0; k < classes.size(); ++k) {
@@ -1140,6 +1288,13 @@ bool SQJitArenaPlan<UnitCode>::Analyze(SQFunctionProto *p, SQObjectPtr *stack, S
                             if(it == ci.field_map.end() || ci.field_types[it->second].kind != rhs.kind ||
                                optional_number(ci.field_types[it->second])) return false;
                         }
+                        out[i._arg0] = rhs;
+                        break;
+                    }
+                    if(array.kind == AK_FIXED && key.kind == AK_INT && rhs.kind == AK_INT) {
+                        int k = u.fixedIndex(ip, array);
+                        if(k < 0 || ((array.mask >> (4*k)) & 15u) != AK_INT) return false;
+                        u.offsets[ip] = k;
                         out[i._arg0] = rhs;
                         break;
                     }
@@ -1329,6 +1484,7 @@ bool SQJitArenaPlan<UnitCode>::Analyze(SQFunctionProto *p, SQObjectPtr *stack, S
                         AType pt; pt.kind = AK_PREP_ARR;
                         if(ks->_len == 6 && !memcmp(ks->_val, _SC("append"), 6)) { pt.ref_id = 0; arr_del_flags |= 1; }
                         else if(ks->_len == 3 && !memcmp(ks->_val, _SC("len"), 3)) { pt.ref_id = 1; arr_del_flags |= 2; }
+                        else if(UnitCode::extended && ks->_len == 5 && !memcmp(ks->_val, _SC("clear"), 5)) { pt.ref_id = 4; arr_del_flags |= 16; }
                         else if(UnitCode::extended && ks->_len == 3 && !memcmp(ks->_val, _SC("pop"), 3)) { pt.ref_id = 3; arr_del_flags |= 8; }
                         else if(UnitCode::extended && ks->_len == 4 && !memcmp(ks->_val, _SC("join"), 4)) {
                             pt.kind = AK_PREP_TEXT;
@@ -1364,6 +1520,12 @@ bool SQJitArenaPlan<UnitCode>::Analyze(SQFunctionProto *p, SQObjectPtr *stack, S
                             if(kind != AK_UNSET && kind != AK_INT && kind != AK_FLOAT) return false;
                         }
                         res_t = make_scalar(AK_FLOAT);
+                    } else if(fn_t.kind == AK_PREP_SCAN) {
+                        if(i._arg3 != 2 || i.op != _OP_CALL) return false;
+                        const auto &arg = u.state[ip][i._arg2+1];
+                        if(arg.kind == AK_UNSET) break;
+                        if(!is_text(arg.kind) || arg.nullable) return false;
+                        res_t = make_scalar(AK_BOOL);
                     } else if(fn_t.kind == AK_PREP_TABLE_LEN) {
                         auto self = u.state[ip][i._arg2];
                         if(i._arg3 != 1 || self.kind != AK_TBL || self.nullable) return false;
@@ -1472,6 +1634,9 @@ bool SQJitArenaPlan<UnitCode>::Analyze(SQFunctionProto *p, SQObjectPtr *stack, S
                         } else if(fn_t.ref_id == 1) { // len()
                             if(i._arg3 != 1 || arr_t.kind != AK_ARR) { hard_fail = true; break; }
                             res_t = make_scalar(AK_INT);
+                        } else if(UnitCode::extended && fn_t.ref_id == 4) { // clear()
+                            if(i._arg3 != 1 || arr_t.kind != AK_ARR) return false;
+                            res_t = arr_t;
                         } else if(UnitCode::extended && fn_t.ref_id == 3) { // pop()
                             if(i._arg3 != 1 || arr_t.kind != AK_ARR) return false;
                             for(size_t site = 0; site < arr_elem_types.size(); ++site)
@@ -1559,6 +1724,8 @@ bool SQJitArenaPlan<UnitCode>::Analyze(SQFunctionProto *p, SQObjectPtr *stack, S
     if(root_ret != AK_INT && root_ret != AK_FLOAT && root_ret != AK_BOOL) return false;
     if(units[0].ret_type.nullable) return false;
     if(root_ret == AK_FLOAT) uses_float = true;
+    // The page allocator must not rewind while a row can be referenced.
+    if(fixed_values && text_storage) return false;
 
     for(const auto &ci : classes) {
         if((SQInteger)ci.binding.fields.size() > max_fields) max_fields = (SQInteger)ci.binding.fields.size();
@@ -1605,6 +1772,9 @@ bool SQJitArenaPlan<UnitCode>::Analyze(SQFunctionProto *p, SQObjectPtr *stack, S
                 if(u.analysis.facts[ip].reads.test(r)) {
                     auto rk = u.state[ip][r].kind;
                     if(rk == AK_CONFLICT || rk == AK_UNSET) return false;
+                    // No escaping, rebinding, or passing this handle as a value.
+                    if(rk == AK_PREP_SCAN && (i.op != _OP_CALL || r != i._arg1 ||
+                       (r >= i._arg2 && r < i._arg2 + i._arg3))) return false;
                     if(optional_number(u.state[ip][r])) {
                         // Optional payloads stay in locals and instance fields.
                         // A callee or container must never see an untagged null.
@@ -1649,7 +1819,7 @@ bool SQJitArenaPlan<UnitCode>::Analyze(SQFunctionProto *p, SQObjectPtr *stack, S
             }
             if(i.op == _OP_COMPARITH) {
                 auto kind = u.state[ip][(uint32_t)i._arg1 >> 16].kind;
-                if(kind != AK_ARR && !(UnitCode::extended && kind == AK_OBJ) &&
+                if(kind != AK_ARR && kind != AK_FIXED && !(UnitCode::extended && kind == AK_OBJ) &&
                    !(kind == AK_TBL && !record_fields.empty())) return false;
             }
             if((i.op == _OP_GETK || i.op == _OP_PREPCALL || i.op == _OP_PREPCALLK) && u.state[ip][i._arg2].kind == AK_NULL)

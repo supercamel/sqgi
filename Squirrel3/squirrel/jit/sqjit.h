@@ -54,6 +54,11 @@ struct SQJitLoopState {
     bool has_succeeded = false;
 };
 
+bool sqjit_compile_string_method(SQFunctionProto *proto, SQJitNative *native);
+bool sqjit_compile_byte_cursor(SQFunctionProto *proto, SQJitNative *native);
+bool sqjit_compile_byte_load(SQFunctionProto *proto, SQJitNative *native);
+bool sqjit_compile_byte_scan(SQFunctionProto *proto, SQJitNative *native);
+
 struct SQJitProto {
     SQJitProto();
     ~SQJitProto();
@@ -140,11 +145,16 @@ bool sqjit_try_execute_closure(SQVM *v, SQClosure *closure, SQObjectPtr *stack, 
 // larger capacity. For VM storage the dispatcher checks the physical stack.
 bool sqjit_try_execute_closure(SQVM *v, SQClosure *closure, SQObjectPtr *stack,
     SQInteger nargs, SQObjectPtr &outres, SQInteger raw_capacity);
-// CALL passes the absolute index of its receiver in the active VM stack.
+// Native callers supply an absolute stack index and an output object.
+// Bytecode CALL supplies frame-relative registers and can discard its result.
 bool sqjit_try_execute_vm_call(SQVM *v, SQClosure *closure, SQInteger first, SQInteger nargs, SQObjectPtr &out);
+bool sqjit_try_execute_vm_call(SQVM *v, SQClosure *closure, const SQInstruction &call);
 // A frameless call may borrow only live VM slots. Raw native callers retain
 // their existing caller-provided-storage contract and have no VM frame to pop.
 bool sqjit_native_call_fits_stack(SQVM *v, SQObjectPtr *stack, SQInteger slots, SQInteger live_slots = -1);
+bool sqjit_compile_byte_fold(SQFunctionProto *proto, const SQJitProto::LoopRegion &region, SQJitCode &code);
+bool sqjit_compile_byte_pack(SQFunctionProto *proto, const SQJitProto::LoopRegion &region, SQJitCode &code);
+bool sqjit_compile_byte_search(SQFunctionProto *proto, const SQJitProto::LoopRegion &region, SQJitCode &code);
 bool sqjit_try_execute_current_loop(SQVM *v, SQInteger header_ip, bool *error = NULL);
 SQJitExecResult sqjit_try_execute_current(SQVM *v, SQObjectPtr &outres);
 void sqjit_record_side_exit(SQFunctionProto *proto, bool inlined_callee_exit = false);

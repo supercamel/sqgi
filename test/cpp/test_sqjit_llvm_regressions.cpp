@@ -60,6 +60,136 @@ static bool ran_tier(SQVM *v, const SQChar *name, SQJitGeneralTier tier)
                  sqjit_observe_proto(p, obs) && obs.frame.successes + obs.direct.successes > 0, name);
 }
 
+// Statistics force the C++ call helper, so inspect the generated call
+// path with an entry probe instead. Each worker owns a separate VM.
+static thread_local SQJitDirectFn saved_entry;
+static thread_local unsigned direct_entries;
+static thread_local bool valid_frame;
+
+static SQInteger inspect_frame(SQVM *v, SQClosure *clo, SQInteger base, SQObjectPtr *result)
+{
+    ++direct_entries;
+    valid_frame &= base == v->_stackbase && v->Registers() == v->_stack._vals + base;
+    if(direct_entries == 1) {
+        // The caller must rebuild its register pointer after this move.
+        valid_frame &= SQ_SUCCEEDED(sq_reservestack(v, 8192));
+        valid_frame &= v->Registers() == v->_stack._vals + base;
+    }
+    return saved_entry(v, clo, base, result);
+}
+
+static bool nested_frames(SQVM *v, SQJitGeneralTier tier)
+{
+    auto &ctx = sqjit_context(v->_sharedstate);
+    sq_pushroottable(v);
+    sq_pushstring(v, _SC("frame_api"), -1);
+    sq_newtable(v);
+    sq_pushstring(v, _SC("text"), -1);
+    sq_newclosure(v, [](SQVM *vm) -> SQInteger {
+        sq_pushstring(vm, _SC("hello"), -1);
+        return 1;
+    }, 0);
+    if(SQ_FAILED(sq_newslot(v, -3, SQFalse)) || SQ_FAILED(sq_newslot(v, -3, SQFalse))) return false;
+    sq_pop(v, 1);
+    if(!run(v, _SC(R"SQ(
+        class Frame {
+            // The array literal keeps the callee out of the SSA inliner.
+            function child(a, n) {
+                local s = a.text("hello", -1)
+                local pair = [n, s.len()]
+                return pair[0] + pair[1]
+            }
+        }
+        frame <- Frame()
+        frame_child <- Frame.child
+        function frame_caller(f, a, n) {
+            local y = f.child(a, n)
+            return y + 7
+        }
+        for(local i=0; i<80; ++i) {
+            if(frame.child(frame_api, i) != i+5 || frame_caller(frame, frame_api, i) != i+12)
+                throw "bad nested result"
+        }
+    )SQ"))) return false;
+    auto *child = proto(v, _SC("frame_child"));
+    auto *caller = proto(v, _SC("frame_caller"));
+    if(!check(child && child->_jit && child->_jit->_entry && child->_jit->_entry->_direct_entry &&
+              caller && caller->_jit && caller->_jit->_entry && caller->_jit->_entry->_general_tier == tier,
+              "nested calls must compile")) return false;
+    auto *native = child->_jit->_entry;
+    saved_entry = (SQJitDirectFn)native->_direct_entry;
+    direct_entries = 0;
+    valid_frame = true;
+    native->_direct_entry = (void *)inspect_frame;
+    const bool stats = ctx.collect_stats;
+    ctx.collect_stats = false;
+    bool ok = run(v, _SC("for(local i=0; i<32; ++i) if(frame_caller(frame, frame_api, i) != i+12) throw \"bad frame\""));
+    ctx.collect_stats = stats;
+    native->_direct_entry = (void *)saved_entry;
+    return ok && check(direct_entries == 32 && valid_frame, "nested LLVM calls must update the active registers");
+}
+
+// Each call appends exactly once, including after an inlined side exit.
+static bool specialized_append(SQVM *v)
+{
+    if(!run(v, _SC(R"SQ(
+        class Buffer {
+            pairs = null
+            constructor() { pairs = [] }
+            function add(a, b) { pairs.append([a,b]); return this }
+        }
+        function insert_pair(b, i) {
+            b.add(i, i+1)
+            return i+2
+        }
+        append_pair <- Buffer.add
+        local b=Buffer()
+        for(local i=0; i<32; ++i) b.add(i, i+1)
+        for(local i=0; i<96; ++i) if(insert_pair(b, i)!=i+2) throw "bad result"
+        if(b.pairs.len()!=128) throw "replayed append"
+        for(local i=0; i<96; ++i)
+            if(b.pairs[i+32][0]!=i || b.pairs[i+32][1]!=i+1) throw "bad pair"
+    )SQ"))) return false;
+    auto *append = proto(v, _SC("append_pair"));
+    auto *caller = proto(v, _SC("insert_pair"));
+    SQJitObservation obs{};
+    return check(append && append->_jit && append->_jit->_entry &&
+                 append->_jit->_entry->_native_kind == SQ_JIT_NATIVE_APPEND_LITERAL &&
+                 caller && sqjit_observe_proto(caller, obs) && obs.compile_attempts == 1 &&
+                 obs.frame.successes + obs.frame.side_exits > 0,
+                 "avoid redundant compilation after an inlined append");
+}
+
+// Check that inlining respects a compiled byte scan, including changes
+// to the lookup table captured by the closure.
+static bool specialized_scan(SQVM *v)
+{
+    if(!run(v, _SC(R"SQ(
+        local allowed = array(127, true)
+        token <- function(s) {
+            foreach (c in s) if (c < 33 || c > 126 || !allowed[c]) return false
+            return true
+        }
+        function scan_caller(s) {
+            local accepted = token(s)
+            return accepted ? 1 : 0
+        }
+        for(local i=0; i<32; ++i) if(!token("book")) throw "warmup"
+        for(local i=0; i<96; ++i) {
+            allowed[98] = (i%2 == 0)
+            if(scan_caller("book") != 1-i%2) throw "stale byte scan"
+        }
+    )SQ"))) return false;
+    auto *scan = proto(v, _SC("token"));
+    auto *caller = proto(v, _SC("scan_caller"));
+    SQJitObservation obs{};
+    return check(scan && scan->_jit && scan->_jit->_entry &&
+                 scan->_jit->_entry->_native_kind == SQ_JIT_NATIVE_BYTE_SCAN &&
+                 caller && sqjit_observe_proto(caller, obs) && obs.compile_attempts == 1 &&
+                 obs.frame.successes + obs.frame.side_exits > 0,
+                 "avoid redundant compilation after an inlined scan");
+}
+
 static bool constructor_exit(SQVM *v, SQJitGeneralTier tier)
 {
     // Compile the caller on the second trip while the constructor still
@@ -353,6 +483,9 @@ int main(int argc, char **)
         ok = constructor_exit(v, tier) && ok;
         ok = loop_carried_objects(v, tier) && ok;
         ok = classes(v) && ok;
+        ok = nested_frames(v, tier) && ok;
+        ok = specialized_scan(v) && ok;
+        ok = specialized_append(v) && ok;
         ok = warmup(v) && ok;
         sq_close(v);
     };

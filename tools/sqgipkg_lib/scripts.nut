@@ -434,17 +434,13 @@ class SqgiPkgScripts extends Base.SqgiPkgManifest {
             if (!opts.runtime_jit) this.fail("The prebuilt SQGI runtime cannot honor runtime.jit=false; use the source runtime")
             this.append_unique(opts.windows.packages, "sqgi")
         }
-        if (opts.runtime_recipe && opts.windows.runtime != "package" && opts.entry_type == "sqgi") {
-            this.append_unique(opts.windows.build_packages, "llvm18")
-            this.append_unique(opts.windows.packages, "llvm18")
-        }
         if (this.host_windows() && (opts.runtime_recipe || opts.windows.native_projects.len() > 0))
             this.append_unique(opts.windows.build_packages, "native-sdk")
         if (this.windows_needs_default_vala(opts)) this.append_unique(opts.windows.build_packages, "vala")
         if (!opts.windows.auto_packages) return
-        // Installed/build-tree SQGI runtimes use LLVM too, even without a
-        // runtime source recipe. The default typed kernels require this DLL.
-        if (opts.entry_type == "sqgi") this.append_unique(opts.windows.packages, "llvm18")
+        // Existing binaries may still use the deprecated compiler DLL.
+        if (opts.entry_type == "sqgi" && !opts.runtime_recipe)
+            this.append_unique(opts.windows.packages, "llvm18")
         foreach (package in ["glib", "glib-introspection", "libgirepository-1.0", "libffi", "cairo"])
             this.append_unique(opts.windows.packages, package)
         this.append_unique(opts.windows.build_packages, "gobject-introspection")

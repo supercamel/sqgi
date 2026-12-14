@@ -18,15 +18,13 @@ sudo apt install cmake ninja-build pkg-config gcc-mingw-w64-x86-64 g++-mingw-w64
 python3 tools/prepare-windows-sdk.py --cross --root "$PWD/build-ooblerg-sdk" --cache "$PWD/build-ooblerg-cache"
 cmake -S . -B build-windows -G Ninja -DCMAKE_BUILD_TYPE=Release \
   -DCMAKE_TOOLCHAIN_FILE=tools/mingw/toolchain_mingw64.cmake \
-  -DSQGI_WINDOWS_SYSROOT="$PWD/build-ooblerg-sdk" \
-  -DSQGI_LLVM_INCLUDE_DIR="$PWD/build-ooblerg-sdk/mingw64/include" \
-  -DSQGI_LLVM_LIBRARY="$PWD/build-ooblerg-sdk/mingw64/lib/LLVM-C.lib"
+  -DSQGI_WINDOWS_SYSROOT="$PWD/build-ooblerg-sdk"
 cmake --build build-windows --parallel
 ```
 
 The helper verifies archive digests and prepares a private SDK. `--cross` omits
 Windows-native build tools because Ubuntu supplies the compiler. The default
-Windows build uses the handwritten x86-64 JIT and LLVM typed kernels. `sqgipkg` source runtime recipes
+Windows build uses the handwritten x86-64 JIT and kernel compiler. `sqgipkg` source runtime recipes
 prepare the equivalent SDK and generate CMake/Meson cross files automatically.
 Native Windows builds use the same helper without `--cross`; see the
 [Windows source-build instructions](https://github.com/supercamel/sqgi/blob/master/README.md#build-windows-from-source-with-ooblerg).

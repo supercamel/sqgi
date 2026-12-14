@@ -14,7 +14,7 @@ private:
 public:
     static SQClosure *Create(SQSharedState *ss,SQFunctionProto *func,SQWeakRef *root){
         SQInteger size = _CALC_CLOSURE_SIZE(func);
-        SQClosure *nc=(SQClosure*)SQ_MALLOC(size);
+        SQClosure *nc=(SQClosure*)SQ_CONTAINER_ALLOC(ss, size);
         new (nc) SQClosure(ss,func);
         nc->_outervalues = (SQObjectPtr *)(nc + 1);
         nc->_defaultparams = &nc->_outervalues[func->_noutervalues];
@@ -30,8 +30,9 @@ public:
         _DESTRUCT_VECTOR(SQObjectPtr,f->_noutervalues,_outervalues);
         _DESTRUCT_VECTOR(SQObjectPtr,f->_ndefaultparams,_defaultparams);
         __ObjRelease(_function);
+        auto ss = _opt_ss(this);
         this->~SQClosure();
-        sq_vm_free(this,size);
+        SQ_CONTAINER_FREE(ss, this, size);
     }
     void SetRoot(SQWeakRef *r)
     {
@@ -80,7 +81,7 @@ private:
 public:
     static SQOuter *Create(SQSharedState *ss, SQObjectPtr *outer)
     {
-        SQOuter *nc  = (SQOuter*)SQ_MALLOC(sizeof(SQOuter));
+        SQOuter *nc  = (SQOuter*)SQ_CONTAINER_ALLOC(ss, sizeof(SQOuter));
         new (nc) SQOuter(ss, outer);
         return nc;
     }
@@ -88,8 +89,9 @@ public:
 
     void Release()
     {
+        auto ss = _opt_ss(this);
         this->~SQOuter();
-        sq_vm_free(this,sizeof(SQOuter));
+        SQ_CONTAINER_FREE(ss, this, sizeof(SQOuter));
     }
 
 #ifndef NO_GARBAGE_COLLECTOR
@@ -144,6 +146,13 @@ public:
 
 #define _CALC_NATVIVECLOSURE_SIZE(noutervalues) (sizeof(SQNativeClosure) + (noutervalues*sizeof(SQObjectPtr)))
 
+// Only original, unmodified delegates and registered getters can use direct calls.
+// Clones (including bindenv) start generic. C API changes revoke the tag.
+enum class SQBuiltin : unsigned char {
+    Generic, ArrayLength, StringLength, TableLength, Append, Find, Slice, Lower, Upper, ToString, Strip, LeftStrip, RightStrip, IntegerGetter
+};
+SQBuiltin sq_classify_delegate(const SQNativeClosure &method);
+
 struct SQNativeClosure : public CHAINABLE_OBJ
 {
 private:
@@ -152,11 +161,10 @@ public:
     static SQNativeClosure *Create(SQSharedState *ss,SQFUNCTION func,SQInteger nouters)
     {
         SQInteger size = _CALC_NATVIVECLOSURE_SIZE(nouters);
-        SQNativeClosure *nc=(SQNativeClosure*)SQ_MALLOC(size);
+        SQNativeClosure *nc=(SQNativeClosure*)SQ_CONTAINER_ALLOC(ss, size);
         new (nc) SQNativeClosure(ss,func);
-        nc->_outervalues = (SQObjectPtr *)(nc + 1);
         nc->_noutervalues = nouters;
-        _CONSTRUCT_VECTOR(SQObjectPtr,nc->_noutervalues,nc->_outervalues);
+        _CONSTRUCT_VECTOR(SQObjectPtr,nc->_noutervalues,nc->OuterValues());
         return nc;
     }
     SQNativeClosure *Clone()
@@ -165,7 +173,7 @@ public:
         ret->_env = _env;
         if(ret->_env) __ObjAddRef(ret->_env);
         ret->_name = _name;
-        _COPY_VECTOR(ret->_outervalues,_outervalues,_noutervalues);
+        _COPY_VECTOR(ret->OuterValues(),OuterValues(),_noutervalues);
         ret->_typecheck.copy(_typecheck);
         ret->_nparamscheck = _nparamscheck;
         ret->_leaf = _leaf;
@@ -179,25 +187,53 @@ public:
     }
     void Release(){
         SQInteger size = _CALC_NATVIVECLOSURE_SIZE(_noutervalues);
-        _DESTRUCT_VECTOR(SQObjectPtr,_noutervalues,_outervalues);
+        _DESTRUCT_VECTOR(SQObjectPtr,_noutervalues,OuterValues());
+        auto ss = _opt_ss(this);
         this->~SQNativeClosure();
-        sq_free(this,size);
+        SQ_CONTAINER_FREE(ss, this, size);
     }
 
 #ifndef NO_GARBAGE_COLLECTOR
     void Mark(SQCollectable **chain);
-    void Finalize() { _NULL_SQOBJECT_VECTOR(_outervalues,_noutervalues); }
+    void Finalize() { _NULL_SQOBJECT_VECTOR(OuterValues(),_noutervalues); }
     SQObjectType GetType() {return OT_NATIVECLOSURE;}
 #endif
     SQInteger _nparamscheck;
     SQIntVec _typecheck;
-    SQObjectPtr *_outervalues;
+    SQBuiltin _builtin = SQBuiltin::Generic;
     SQUnsignedInteger _noutervalues;
     SQWeakRef *_env;
     SQFUNCTION _function;
     SQLEAFFUNCTION _leaf;
     SQUserPointer _leaf_context;
     SQObjectPtr _name;
+
+    // Create always allocates captured values immediately after the header.
+    // Derive their address so the dispatch tag needs no extra storage.
+    SQObjectPtr *OuterValues() { return reinterpret_cast<SQObjectPtr *>(this + 1); }
+
+    // One captured value, no arguments or VM access, no failure. The
+    // descriptor has static storage. The ordinary native entry remains
+    // available for debugging, binding, and argument diagnostics.
+    using IntegerGetter = SQInteger (*)(void);
+    void SetIntegerGetter(IntegerGetter *getter) {
+        assert(_noutervalues == 1 && !_env && !_leaf && !_nparamscheck && !_typecheck.size());
+        _leaf_context = getter;
+        _builtin = SQBuiltin::IntegerGetter;
+    }
+    SQInteger ReadInteger() const {
+        assert(_builtin == SQBuiltin::IntegerGetter);
+        return (*static_cast<IntegerGetter *>(_leaf_context))();
+    }
+
+    bool IsLengthFor(SQObjectType type) const {
+        switch(type) {
+        case OT_ARRAY: return _builtin == SQBuiltin::ArrayLength;
+        case OT_STRING: return _builtin == SQBuiltin::StringLength;
+        case OT_TABLE: return _builtin == SQBuiltin::TableLength;
+        default: return false;
+        }
+    }
 };
 
 

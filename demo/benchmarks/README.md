@@ -3,7 +3,7 @@
 Small cross-runtime benchmarks for SQGI, Python, Node.js, GJS, and optional C++.
 
 The [typed kernel benchmark suite](kernels/README.md) covers 135 cases with
-handwritten and LLVM backends, C++ models, Squirrel calls, Node.js and Python.
+handwritten and deprecated LLVM backends, C++ models, Squirrel calls, Node.js and Python.
 
 Run from the repository root:
 
@@ -49,7 +49,7 @@ For a warmed SQGI JIT versus Node.js comparison using the JIT regression kernels
 python3 tools/run_sqgi_node_benchmarks.py --sqgi build-jit-release/sqgi --runs 5 --cpu 0
 ```
 
-This runs [142 matching algorithms](../../benchmarks/README.md), gives each kernel five full warmups per process,
+This runs [148 matching algorithms](../../benchmarks/README.md), gives each kernel five full warmups per process,
 alternates runtime order, and checks integer results exactly and double results
 within a tight tolerance. It requires SQGI's int64/double configuration. Omit
 `--cpu` when Linux `taskset` is unavailable. `--output results.json` saves metadata,
@@ -140,7 +140,9 @@ checks. The JSON contains executable identities, versions, build settings,
 commands, samples and raw output. The runner requires all requested runtimes.
 Add `--jit 0` to measure the SQGI interpreter with native execution disabled.
 The [interpreter performance report](../../devdocs/docs/interpreter-performance.md)
-documents the optional threaded-dispatch experiment and its tradeoffs.
+documents the original threaded-dispatch experiment. New Linux x86-64 GCC
+builds now enable it by default. Check `SQGI_THREADED_DISPATCH` in the CMake
+cache before comparing builds.
 The [private-table compilation report](../../devdocs/docs/llvm-local-objects.md) describes
 the LLVM optimization for the unchanged dynamic-key workload, its correctness
 constraints, and before/after results against Node, GJS and Python.

@@ -1,7 +1,7 @@
 #pragma once
 
 #include <squirrel.h>
-#include <glib.h>
+#include <gio/gio.h>
 
 #ifdef __cplusplus
 extern "C" {
@@ -13,6 +13,8 @@ extern "C" {
  * Installs the JS-style async runtime into the VM's root table under `sqgi`:
  *
  *   sqgi.Task()                 — new pending Task.
+ *   sqgi.wait(task)             — suspend the current async caller from a helper.
+ *   sqgi.inline_async(fn)       — let direct awaits share the caller's stack.
  *   sqgi.sleep(ms)              — Task that resolves after `ms` with elapsed ms.
  *   sqgi.timeout_add(ms, fn)    — schedule `fn()` after `ms` ms. fn returns
  *                                true to repeat, false/null to stop. Returns
@@ -43,6 +45,10 @@ extern "C" {
 void sqgi_async_register(HSQUIRRELVM v);
 /* Cancel owned sources and release pending coroutine bindings before sq_close. */
 void sqgi_async_shutdown(HSQUIRRELVM v);
+/* Private GAsyncReadyCallback adapter. Ignores the callback source. */
+SQInteger sqgi_task_ready(HSQUIRRELVM v);
+/* Push a Task for one binary read. The result owns a copy of the bytes. */
+SQInteger sqgi_async_read_string(HSQUIRRELVM v, GInputStream *stream, gsize count, gint priority);
 /* Push a new pending sqgi.Task onto the stack (for native async integrations). */
 void sqgi_task_push_new(HSQUIRRELVM v);
 /* Settle a pending sqgi.Task from C/C++ (no-op if already settled/cancelled). */

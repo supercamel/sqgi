@@ -76,8 +76,9 @@ void SQString::Release()
     }
     else {
         SQInteger slen = _alloclen;
+        SQSharedState *ss = _sharedstate;
         this->~SQString();
-        SQ_FREE(this,sizeof(SQString) + sq_rsl(slen));
+        ss->_blocks.Put(this, sizeof(SQString) + sq_rsl(slen));
     }
 }
 
@@ -86,7 +87,7 @@ SQString *SQString::CreateUninterned(SQSharedState *ss, SQInteger len, SQInteger
     if(alloclen < len) {
         alloclen = len;
     }
-    SQString *t = (SQString *)SQ_MALLOC(sizeof(SQString) + sq_rsl(alloclen));
+    SQString *t = (SQString *)ss->_blocks.Take(sizeof(SQString) + sq_rsl(alloclen));
     new (t) SQString;
     t->_sharedstate = ss;
     t->_len = len;
@@ -97,6 +98,17 @@ SQString *SQString::CreateUninterned(SQSharedState *ss, SQInteger len, SQInteger
     t->_next = NULL;
     t->_val[len] = _SC('\0');
     return t;
+}
+
+SQString *SQString::Slice(SQInteger start, SQInteger length)
+{
+    if(!length) return _string(_sharedstate->GetEmptyString());
+    if(length == _len) return this;
+    if(length == 1 && (unsigned char)_val[start] < 128)
+        return _string(_sharedstate->GetAsciiCharString((unsigned char)_val[start]));
+    SQString *result = CreateUninterned(_sharedstate, length);
+    memcpy(result->_val, _val + start, sq_rsl(length));
+    return result;
 }
 
 SQInteger SQString::Next(const SQObjectPtr &refpos, SQObjectPtr &outkey, SQObjectPtr &outval)
@@ -280,14 +292,10 @@ void SQFunctionProto::InitMemberCaches()
     SQInteger sites = 0;
     for(SQInteger ip = 0; ip < _ninstructions; ++ip)
         if(_instructions[ip].op == _OP_GETK || _instructions[ip].op == _OP_PREPCALLK) ++sites;
-    // Keep dense storage when an index would cost more than it saves.
-    if((SQUnsignedInteger)sites * sizeof(SQMemberCache) + (SQUnsignedInteger)_ninstructions * sizeof(SQInt32) >=
-        (SQUnsignedInteger)_ninstructions * sizeof(SQMemberCache)) {
-        _membercache.resize(_ninstructions);
-        return;
-    }
-    _membercache_offsets.resize(_ninstructions, (SQInt32)-1);
+    // Use the same lookup for dense chains and sparse code. Instructions
+    // without a member access have no record, even in a long field chain.
     _membercache.resize(sites);
+    _membercache_offsets.resize(_ninstructions, (SQInt32)-1);
     SQInt32 next = 0;
     for(SQInteger ip = 0; ip < _ninstructions; ++ip)
         if(_instructions[ip].op == _OP_GETK || _instructions[ip].op == _OP_PREPCALLK) _membercache_offsets[ip] = next++;
@@ -712,6 +720,7 @@ bool SQFunctionProto::Load(SQVM *v,SQUserPointer up,SQREADFUNC read,SQObjectPtr 
     _CHECK_IO(SafeRead(v,read,up, &f->_bgenerator, sizeof(f->_bgenerator)));
     _CHECK_IO(SafeRead(v,read,up, &f->_varparams, sizeof(f->_varparams)));
 
+    SQByteLoad::Prepare(f);
     ret = f;
     return true;
 }
@@ -823,7 +832,7 @@ void SQClosure::Mark(SQCollectable **chain)
 void SQNativeClosure::Mark(SQCollectable **chain)
 {
     START_MARK()
-        for(SQUnsignedInteger i = 0; i < _noutervalues; i++) SQSharedState::MarkObject(_outervalues[i], chain);
+        for(SQUnsignedInteger i = 0; i < _noutervalues; i++) SQSharedState::MarkObject(OuterValues()[i], chain);
     END_MARK()
 }
 

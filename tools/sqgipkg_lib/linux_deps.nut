@@ -1772,7 +1772,7 @@ class SqgiPkgLinuxDeps extends Base.SqgiPkgStaging {
                 this.linux_append_install_package(out, this.linux_pkg_config_module_package(module, opts), this.linux_current_deb_arch(opts))
         }
 
-        if (opts.runtime_recipe && opts.linux.runtime != "package" && opts.entry_type == "sqgi")
+        if (opts.runtime_recipe && opts.linux.runtime != "package" && opts.entry_type == "sqgi" && !this.handwritten_runtime(opts))
             this.linux_append_install_package(out, "llvm-18-dev", this.linux_current_deb_arch(opts))
 
         return out

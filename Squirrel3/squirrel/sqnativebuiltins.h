@@ -17,6 +17,10 @@ struct SQNativeMathSpec {
 };
 const SQNativeMathSpec *sq_native_math_spec(SQFUNCTION function);
 const SQNativeMathSpec *sq_native_math_spec(SQNativeMathKind kind);
+struct SQNativeClosure;
+bool sq_nativeclosure_is_array_clear(SQNativeClosure *callee);
+bool sq_native_number_matches(SQNativeClosure *callee, SQFUNCTION expected);
+SQFUNCTION sq_native_number_tochar();
 SQFUNCTION sq_native_number_tofloat();
 SQFUNCTION sq_native_number_tointeger();
 #endif

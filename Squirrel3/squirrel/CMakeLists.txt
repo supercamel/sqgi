@@ -11,6 +11,7 @@ set(SQUIRREL_SRC sqapi.cpp
                  sqobject.cpp
                  sqstate.cpp
                  sqtable.cpp
+                 sqbytescan.cpp
                  sqvm.cpp)
 
 if(NOT DISABLE_DYNAMIC)

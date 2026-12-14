@@ -38,7 +38,7 @@ public:
     bool TableSet(SQInteger target, SQInteger base, SQInteger key, SQInteger value,
         SQInteger write_log_slot);
 private:
-    bool EmitInstanceInteger(SQInteger dst, SQInteger source, SQClass *klass, SQInteger offset, SQInteger &done);
+    bool EmitInstanceField(SQInteger dst, SQInteger source, SQClass *klass, SQInteger offset, SQObjectType type, SQInteger &done);
     bool StringGet(SQInteger dst, SQInteger base, SQInteger key, bool constant, SQInteger index);
     SQFunctionProto *_proto;
     SQObjectPtr *_entry;

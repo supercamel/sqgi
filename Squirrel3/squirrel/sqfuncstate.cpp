@@ -727,6 +727,7 @@ SQFunctionProto *SQFuncState::BuildProto()
 
     memcpy(f->_instructions,&_instructions[0],_instructions.size()*sizeof(SQInstruction));
 
+    SQByteLoad::Prepare(f);
     f->_varparams = _varparams;
 
     return f;

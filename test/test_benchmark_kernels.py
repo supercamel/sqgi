@@ -67,7 +67,11 @@ class BenchmarkKernels(unittest.TestCase):
         traces = self.selection('traces142')
         self.assertEqual(len(traces), 142)
         self.assertEqual(list(traces), list(maps) + list(self.selection('traces')))
-        self.assertEqual(list(all_cases), list(traces) + list(self.selection('columns')))
+        columns = self.selection('columns144')
+        self.assertEqual(len(columns), 144)
+        self.assertEqual(list(columns), list(traces) + list(self.selection('columns')))
+        self.assertEqual(len(all_cases), 148)
+        self.assertEqual(list(all_cases), list(columns) + list(self.selection('protocol')))
         methods = [c['trace_method'] for c in steps.values() if c['trace_method'] is not None]
         self.assertEqual(len(set(methods)), len(methods))
         self.assertEqual(list(self.selection('steps', 'brush_history')), ['brush_history'])
@@ -151,6 +155,13 @@ class BenchmarkKernels(unittest.TestCase):
     def test_traces(self):
         self.compare('traces')
 
+    def test_protocol(self):
+        self.compare('protocol')
+        # Exercise both sides of the first lookup table and cache changes.
+        for n in (1, 31, 32, 33, 65):
+            with self.subTest(iterations=n):
+                self.compare('protocol', n=n)
+
     def test_columns(self):
         self.compare('columns')
 
@@ -176,11 +187,9 @@ class BenchmarkKernels(unittest.TestCase):
             with self.subTest(name=name):
                 self.compare('core', name)
 
-    def compare(self, group, only=None):
+    def compare(self, group, only=None, n=4099):
         if not SQGI:
             self.skipTest('run through CTest or set SQGI_BIN to exercise the VM')
-        # Cross the JIT threshold, ring wraps, graph resets and a full pointer cycle.
-        n = 4099
         if group == 'persistent':
             cases = persistent_cases()
             floats = {k for k, c in cases.items() if c['is_float']}
@@ -205,8 +214,9 @@ class BenchmarkKernels(unittest.TestCase):
         if backend == 'x64' or (backend == 'aarch64' and group in (
                 'core', 'extended', 'steps', 'graphs', 'links', 'thresholds', 'scalar', 'ranges',
                 'updates', 'buffers', 'handoffs', 'temporaries', 'captures', 'filters', 'calls', 'maps', 'keys',
-                'persistent', 'traces', 'columns')):
-            modes.append(('1', '1'))
+                'persistent', 'traces', 'columns', 'protocol')):
+            if n >= 1000:
+                modes.append(('1', '1'))
         for jit, trace in modes:
             env = dict(os.environ, SQGI_JIT=jit, SQGI_JIT_THRESHOLD='1000', SQGI_JIT_TRACE=trace)
             result = subprocess.run(sqgi, cwd=ROOT, env=env, text=True, capture_output=True)
@@ -285,6 +295,13 @@ class BenchmarkKernels(unittest.TestCase):
                     if trace == '1' and group == 'cycles':
                         loop = cases[name]['native_loop']
                         self.assertIn(f"executed native loop in proto '{loop}'", output)
+                    if trace == '1' and group == 'protocol':
+                        self.assertIn(f"executed native proto '{name}_kernel'", output)
+                    if trace == '1' and name == 'wire_fields':
+                        for helper in ('readName', 'readNumber'):
+                            self.assertIn(f"executed native proto '{helper}'", output)
+                    if trace == '1' and name == 'response_pairs':
+                        self.assertIn("executed native proto 'addField'", output)
                     if trace == '1' and group == 'traces':
                         method = {'channel_mix': 'mixPair', 'rollup_tree': 'rollup'}[name]
                         self.assertIn(f'trace built {method}/', output)
