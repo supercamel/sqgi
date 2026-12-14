@@ -87,6 +87,8 @@ with a `.nut` name can contain bytecode.
 ## Where to go next
 
 - [Example apps](examples/README.md) includes complete source files and matching manifests.
+- [Images, translations, icons and themes](assets.md) shows how to ship app data,
+  look up localized strings and load CSS in a working GTK application.
 - [Manifest and CLI reference](sqgipkg3.md) covers imports, installed modules, assets and commands.
 - [Linux and Windows](desktop.md) covers dependencies, native code and installer options.
 - [Android](android.md) covers setup, deployment, signing and bundles.

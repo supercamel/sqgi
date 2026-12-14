@@ -87,7 +87,8 @@ and the [Ubuntu cross-compiler setup](08-targets-and-cross-builds.md#ubuntu-2404
 
 Set `features` to `["gtk4"]` for a GTK application. Top-level `gtk` accepts
 `theme`, `icon_theme`, `font`, `dark` and `backend`. Use `targets.windows.gtk`
-to override individual desktop preferences on Windows. Keep the system font
+for Windows-specific preferences. See [GTK themes and application CSS](assets.md#gtk-themes-and-application-css)
+for the dark preference, theme installation and scoped styling. Keep the system font
 unless a specific font is part of your app. Windows font entries take a
 `from` path and a `name` for the registry. A theme preference alone does
 not supply theme files. Verify icons, image loading, text rendering and

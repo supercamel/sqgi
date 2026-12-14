@@ -12,7 +12,9 @@ class SqgiPkgDevelopment extends Base.SqgiPkgBuild {
             return C.temporary(function(root) {
                 local staged = self.android_stage_application(opts, root)
                 local project_dir = opts.manifest_dir == "" ? this.abs_path(".") : opts.manifest_dir
-                local data = project_dir + "/.sqgipkg/preview/" + opts.app_id, env = {}
+                local data = project_dir + "/.sqgipkg/preview/" + opts.app_id
+                // Match Android's platform.c even when the CLI inherited its own share path.
+                local env = { SQGI_APP_SHARE = staged.source, SQGI_APP_RESOURCES = staged.source }
                 foreach (key, name in { XDG_DATA_HOME = "data", XDG_CONFIG_HOME = "config", XDG_CACHE_HOME = "cache" }) {
                     C.mkdir(data + "/" + name); env[key] <- data + "/" + name
                 }

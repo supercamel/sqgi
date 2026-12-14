@@ -43,6 +43,14 @@ The example produces
 The filename uses the **application ID**, ABI and variant. An application
 with a different `id` will have a different filename.
 
+## Images, icons and translations
+
+Use top-level `icon` for the launcher and `assets` for files your app reads.
+The [Postcard example](assets.md#run-the-postcard-example) uses one SVG in
+both places. Its `svg` feature enables loading the picture at runtime.
+See [runtime asset paths](assets.md#load-an-image-at-runtime) for the
+difference between APK archive paths and the deployed application directory.
+
 ## Setup locations and diagnostics
 
 `setup --check` checks the host without needing a project. `check -p android`

@@ -49,9 +49,7 @@ Windows and Linux on other hosts. Select each requested platform explicitly.
   `gstreamer`, `gdk-pixbuf` and `soup3`. GTK 4 includes desktop SVG
   support. Add `svg` for Android SVG loading. Keep GTK's default fonts
   unless the project specifies otherwise.
-- Use `assets` for data relative to the application root. An entry with
-  `from` and `to` can also specify `include`, `exclude` and `optional`.
-  Use literal script imports where possible. With SQGI 0.3.17 or later,
+- Use literal script imports where possible. With SQGI 0.3.17 or later,
   declare installed Squirrel libraries under `modules` by name without
   `.nut`. The build host must supply each `NAME/NAME.nut` under the SQGI
   module root. The packager compiles sibling scripts too.
@@ -68,6 +66,22 @@ Windows and Linux on other hosts. Select each requested platform explicitly.
   and defaults to true for Meson/CMake entry projects. Use
   `native[].packages.android` for a prebuilt project library and
   `targets.android.namespaces` for additional GI namespaces.
+
+## Application assets
+
+Read the [worked example](https://sqgi.readthedocs.io/en/latest/packaging/assets/)
+when shipping images, translations, icons or themes. Use `assets` for files the
+app reads under `import("system").paths.app_share`. A directory shorthand
+keeps its layout. For one file set `to` to the destination directory, as in
+`{"from":"art/logo.png","to":"images"}`. Filter directory contents with
+`include` and `exclude`. Reserve `optional` for files the app can do without.
+
+Use top-level `icon` for Linux and Android, and
+`targets.windows.installer.icon` for Windows ICO artwork. For an in-app
+picture, include the file as an asset too. Compile gettext catalogs before
+packaging and bind the app's domain to the shipped locale directory.
+GTK theme names select available themes. Load app-specific CSS explicitly.
+Check the staged paths and launch outside the source tree.
 
 ## Android setup and signing
 

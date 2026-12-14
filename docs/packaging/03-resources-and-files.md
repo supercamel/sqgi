@@ -2,7 +2,7 @@
 
 !!! note "Existing sqgipkg projects (schema v1 or v2)"
     These examples use the legacy CLI. For schema v3, see
-    [Schema v3 reference](sqgipkg3.md) or the [migration guide](migration.md).
+    [Images, translations, icons and themes](assets.md) or the [migration guide](migration.md).
 
 Most apps need data files: images, UI files, config defaults, CSS, test media, or
 other payloads. `sqgipkg` has two common ways to stage them.

@@ -1,0 +1,19 @@
+{
+  "schema_version": 3,
+  "name": "Postcard",
+  "id": "org.example.postcard",
+  "entry": "src/main.nut",
+  "features": ["gtk4", "svg"],
+  "icon": "images/sunrise.svg",
+  "assets": [
+    { "from": "images", "include": ["*.svg", "*.png"], "exclude": ["draft-*"] },
+    "i18n",
+    { "from": "styles/postcard.css", "to": "styles" }
+  ],
+  "gtk": { "icon_theme": "Adwaita" },
+  "targets": {
+    "linux": { "arches": ["x86_64", "aarch64"] },
+    "windows": { "format": "dir", "gtk": { "dark": true } },
+    "android": { "arches": ["arm64-v8a", "x86_64"], "format": "apk" }
+  }
+}

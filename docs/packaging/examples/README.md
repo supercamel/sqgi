@@ -1,9 +1,16 @@
 # Example apps for sqgipkg3
 
-Each example has its own `sqgipkg.json`. Download the two files for one app
-and keep the paths below. From a checkout you can also copy the `hello` or
-`window` directory out of `docs/packaging/examples/`. Run the commands from
-the directory containing that app's manifest.
+Each example has its own `sqgipkg.json`. Download the files for one app
+and keep the paths shown. From a checkout you can also copy the entire
+`hello`, `window` or `postcard` directory from `docs/packaging/examples/`.
+Run the commands from the directory containing that app's manifest.
+
+## Postcard with assets
+
+[Run Postcard](../assets.md#run-the-postcard-example) to try a GTK 4 app
+that loads SVG artwork, a JSON translation catalog and a CSS stylesheet.
+The [asset guide](../assets.md) includes all five files, a screenshot and
+the expected paths for Linux, Windows and Android.
 
 ## Console greeting
 

@@ -2,6 +2,7 @@
 import json
 import os
 import pathlib
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -92,6 +93,9 @@ class SqgiPkg3Tests(unittest.TestCase):
             ("window", "linux", "appimage", ["x86_64", "aarch64"]),
             ("window", "windows", "win-nsis", ["x86_64"]),
             ("window", "android", "android-apk", ["arm64-v8a", "x86_64"]),
+            ("postcard", "linux", "appimage", ["x86_64", "aarch64"]),
+            ("postcard", "windows", "win-dir", ["x86_64"]),
+            ("postcard", "android", "android-apk", ["arm64-v8a", "x86_64"]),
         ]:
             with self.subTest(app=app, platform=platform):
                 plan = json.loads(self.run3("explain", "-p", platform, "--json",
@@ -102,6 +106,31 @@ class SqgiPkg3Tests(unittest.TestCase):
                                       [(target, arch) for arch in arches])
                 for config in configs:
                     self.assertTrue(pathlib.Path(config["entry"]).is_file())
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "preview runs /proc/self/exe")
+    def test_preview_uses_staged_assets_and_overrides_packager_paths(self):
+        project = self.root / "postcard example"
+        shutil.copytree(ROOT / "docs" / "packaging" / "examples" / "postcard", project)
+        (project / "images" / "draft-banner.svg").write_text("excluded")
+        (project / "images" / "notes.txt").write_text("not included")
+        # Exercise the documented manifest without requiring a graphical display.
+        (project / "src" / "main.nut").write_text("""
+local GLib = import("GLib")
+local paths = import("system").paths
+assert(paths.app_share == GLib.get_current_dir())
+assert(paths.app_resources == paths.app_share)
+local labels = sqgi.json.parse(GLib.file_get_contents(paths.app_share + "/i18n/labels.json"))
+assert(labels.fr.greeting == "Bonjour !")
+foreach (name in ["images/sunrise.svg", "styles/postcard.css"])
+    assert(GLib.file_test(paths.app_share + "/" + name, GLib.FileTest.is_regular))
+foreach (name in ["images/draft-banner.svg", "images/notes.txt"])
+    assert(!GLib.file_test(paths.app_share + "/" + name, GLib.FileTest.exists))
+""")
+        # The installed CLI wrapper sets its own SQGI_APP_SHARE.
+        env = dict(os.environ, SQGI_APP_SHARE=str(self.root), SQGI_APP_RESOURCES=str(self.root))
+        proc = subprocess.run([SQGI, SQGIPKG3, "preview", "-p", "android"], cwd=project,
+                              env=env, capture_output=True, text=True, timeout=30)
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
 
     def test_schema_json_is_valid(self):
         doc = json.loads(SCHEMA.read_text())

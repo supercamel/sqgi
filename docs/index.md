@@ -22,6 +22,7 @@ Linux AppImages, Windows applications and Android packages.
 * [Recipes](recipes/glib.md): practical cookbooks for GLib, Gio, GTK 4,
   GStreamer, libsoup, and GdkPixbuf.
 * [Packaging with sqgipkg3](packaging/README.md) includes [example apps](packaging/examples/README.md),
+  a [guide to images, translations, icons and themes](packaging/assets.md),
   the [schema v3 reference](packaging/sqgipkg3.md), and a
   [migration guide for existing projects](packaging/migration.md).
 * [Android apps](packaging/android.md) covers host setup, APKs, App Bundles and device deployment.

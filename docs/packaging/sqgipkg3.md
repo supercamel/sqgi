@@ -56,7 +56,7 @@ This example assumes a script in `src/` and a directory named `assets/` beside
 | `version` | Defaults to `"0.1.0"`. Used for the Windows installer and Android version name. Set Android's numeric `version_code` separately. |
 | `entry` | Squirrel path or [native executable description](desktop.md#native-entry-apps-and-native-modules). |
 | `source_root` | Root for local script layout. Defaults to the directory containing the entry script. |
-| `icon` | Path to the app icon. SVG input requires an SVG loader on the build host. |
+| `icon` | Linux and Android launcher artwork. See [platform icon settings](assets.md#application-and-widget-icons) for Windows ICO files. |
 | `modules`, `assets` | Installed Squirrel libraries and app data, described below. |
 | `features`, `gtk` | Dependency shorthands and desktop settings. |
 | `runtime`, `native` | Optional [SQGI source recipe](desktop.md#runtime-selection) and native projects. |
@@ -69,6 +69,9 @@ with `src/main.nut` and `src/ui/view.nut`, use `import("ui/view.nut")` in
 the entry. Set `source_root` to a shared parent when imports span multiple
 directories. A computed path can escape static discovery. Check the packaged
 app with its sources unavailable.
+
+See [Images, translations, icons and themes](assets.md) for a complete
+project, a directory layout and examples of reading files from Squirrel.
 
 Use `assets` for data. A directory name keeps its relative layout. An object
 lets you choose the destination directory, include or exclude globs and allow

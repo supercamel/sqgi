@@ -7,6 +7,7 @@ commit when pinning a [runtime source recipe](../packaging/desktop.md#runtime-se
 
 | Version | Main changes |
 | --- | --- |
+| 0.3.22 (development) | [Postcard asset guide](../packaging/assets.md). Android preview now reads assets from the staged app. |
 | [v0.3.21-alpha](v0.3.21-alpha.md) | Changes since 0.3.2, including handwritten JIT defaults, ARM64 kernels, installed Squirrel modules, and updated sqgipkg3 guides. |
 | [v0.3.2-alpha](v0.3.2-alpha.md) | Captured locals in callbacks returning from LLVM-compiled code. |
 | [v0.3.1-alpha](v0.3.1-alpha.md) | Kernel object cache, JIT fixes, error messages and v3 asset staging. |
