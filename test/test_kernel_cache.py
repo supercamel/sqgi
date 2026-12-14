@@ -6,6 +6,9 @@ import sys
 import tempfile
 
 
+RESULT_PREFIX = "cache-result="
+
+
 def run_sqgi(cmd_prefix, script, env_extra):
     env = os.environ.copy()
     # Each child chooses its own cache mode, even in a no-inlining test run.
@@ -25,7 +28,13 @@ def run_sqgi(cmd_prefix, script, env_extra):
             f"stdout:\n{proc.stdout}\n"
             f"stderr:\n{proc.stderr}"
         )
-    return proc.stdout.strip()
+    # The Wine runner merges stderr into stdout, including LLVM's IR dump.
+    if "SQGI_KERNEL_DUMP_IR" in env_extra:
+        assert "; kernel function:" in proc.stderr + proc.stdout, "missing kernel IR dump"
+    results = [line[len(RESULT_PREFIX):] for line in proc.stdout.splitlines()
+               if line.startswith(RESULT_PREFIX)]
+    assert len(results) == 1, f"expected exactly one cache result, got {proc.stdout!r}"
+    return results[0]
 
 
 def main():
@@ -53,7 +62,7 @@ export function calc(x: f64): f64 {
 """
         script_src = f"""
 local m = import("{kernel_path.replace(os.sep, "/")}");
-print(m.calc(27.0) + "\\n");
+print("{RESULT_PREFIX}" + m.calc(27.0) + "\\n");
 """
         with open(kernel_path, "w", encoding="utf-8") as f:
             f.write(kernel_v1)
