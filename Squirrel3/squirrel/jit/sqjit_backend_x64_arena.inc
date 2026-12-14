@@ -1258,7 +1258,7 @@ void X64Arena::pin_slots(const ArenaUnit &u)
         if(i.op == _OP_FOREACH) excluded.set(i._arg2+1);
         for(SQInteger n=0; n<p->_stacksize; ++n) {
             if(u.state[ip][n].kind == AK_FLOAT || u.state[ip][n].kind == AK_MIXED) excluded.set(n);
-            if(level) scores[n] += (2*f.reads.test(n) + f.writes.test(n)) * (1 << std::min(level*3,12));
+            if(level) scores[n] += (2*f.reads.test(n) + f.writes.test(n)) * (SQInteger(1) << (std::min(level, 4) * 3));
         }
     }
     for(auto &slot : buf.pinned_slots) {
