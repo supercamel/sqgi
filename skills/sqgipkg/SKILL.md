@@ -1,100 +1,90 @@
 ---
 name: sqgipkg
-description: Package SQGI/Squirrel and native GTK applications with sqgipkg3 (schema v3) or legacy sqgipkg (schema v2) to create unattended AppImage, Windows installer, or Android APK builds. Use the installed CLI, manifests, and build reports for ordinary application packaging; packager implementation changes are a separate task.
+description: Build, check, migrate or troubleshoot SQGI application packages with sqgipkg3 (schema v3) or maintain an existing sqgipkg v1/v2 project. Covers Squirrel and native GTK apps, Linux AppImages, Windows directories and NSIS installers, Android APKs and App Bundles, dependency locks and unattended builds.
 ---
 
-# Package with sqgipkg / sqgipkg3
+# Package SQGI applications
 
-Deliver the requested packages and a repeatable command or small script. Start
-with the installed tool's public interface. Prefer `sqgipkg3` (schema v3) for
-new manifests when installed; keep legacy `sqgipkg` for existing v2 manifests
-unless the user asks to migrate (`sqgipkg3 migrate --write`). Ordinary packaging
-should not require reading `sqgipkg_lib`, the full schema, or the packager's
-build implementation.
+Deliver the requested artifacts and repeatable commands. Use the installed
+CLI and the project's manifest. Read the [platform recipe](references/platforms.md)
+when selecting a runtime, targeting another architecture or platform, adding
+native dependencies, signing, or migrating a project.
 
-## Configure
+## Select the CLI
 
-1. Read the application's existing manifest and entry script. Preserve existing
-   choices (`schema_version: 3` with `sqgipkg3`, or `schema_version: 2` with
-   `sqgipkg`) unless the user requests an upgrade.
-2. For a new GTK4 manifest, run `sqgipkg3 init gtk4` (or `sqgipkg init gtk4`
-   on legacy installs) in the application directory. This creates **only the
-   manifest**, not the application. Set `name`, `id` (v3) / `app_id` (v2), and
-   the entry path in JSON; `main.nut` is the default script. Keep an existing
-   manifest instead of reinitializing it.
-3. Declare only the features and targets the user requested (v3 supports
-   `features`: `gtk4`, `adwaita`, `svg`, `gee`, `gtksourceview5`, `gstreamer`,
-   `gdk-pixbuf`, `soup3`). `gtk4` automatically includes SVG pixbuf support on
-   Linux and Windows (plus `adwaita-icon-theme` on Windows); `adwaita` adds
-   `gsettings-desktop-schemas` on Windows; add `svg` when SVG rendering is also
-   needed on Android (`media-librsvg`). Let the packager select GTK
-   dependencies, typelibs, launchers, and package layouts. Keep GTK's default
-   fonts unless the application requires otherwise.
+1. Read `sqgipkg.json` and identify the real entry point and build scripts.
+   For `schema_version: 3` run `sqgipkg3`. For existing v1/v2 manifests or
+   unversioned legacy projects keep `sqgipkg` unless migration was requested.
+   Preserve the app ID, platform choices, version and signing identity.
+2. For new projects prefer `sqgipkg3`. Check `sqgipkg3 --help`. If running
+   from an uninstalled checkout, use `build/sqgi tools/sqgipkg3` from the
+   repository root and `-m /path/to/app/sqgipkg.json`. A v3 manifest needs
+   a v3 CLI.
+3. Only initialize when there is no manifest. `sqgipkg3 init minimal` expects
+   `main.nut`. `init gtk4` expects `src/main.nut`. `init multiplatform` also
+   declares `assets/` and three platforms. `init native` expects a Meson
+   project under `native/`. These commands create only the manifest.
+   Set `name`, reverse-DNS `id`, `entry` and any required targets. Remove
+   unused example settings and point the manifest at the existing sources.
 
-When authoring or changing Squirrel code, run `sqgicheck main.nut` (or the actual
-entry path) before packaging, when installed. SQGI enum members use names such
-as `Gtk.Orientation.vertical`. `sqgipkg check` checks packaging configuration;
-it does not replace static checking or runtime tests of the application.
+## Check the selected target
 
-For multiple architectures, Windows, or Android, read
-[the platform recipe](references/platforms.md). It covers the manifest matrix,
-runtime choice, prerequisites, and signing. A single Linux build can start with
-the generated manifest and the application's `main.nut`.
-
-## Check, then build
+For Squirrel code, run `sqgicheck` on the actual entry path when available.
+For native entries check the build project instead. Confirm the package
+configuration with the same platform, architecture, variant and manifest
+flags you will use for the build. For example, for a Linux x86-64 script app
+with `main.nut`, run the following from its project root.
 
 ```sh
-sqgipkg3 check --json          # or: sqgipkg check --json
+sqgicheck main.nut
+sqgipkg3 explain -p linux -a x86_64 --json
+sqgipkg3 check -p linux -a x86_64 --json
 ```
 
-Fix reported diagnostics. If the selected configuration is unclear, use
-`sqgipkg3 explain --json` (or `sqgipkg explain --json`) and inspect just the
-relevant target. These commands do not fetch or build; passing check is not a
-runtime test. In `sqgipkg3`, select a platform and architecture with
-`-p <linux|windows|android>` and `-a <arch>` (legacy `sqgipkg` uses
-`--target` and `--arch`).
+Inspect `configurations` for the target, architecture, runtime and output.
+Check the exit code, `ok` and `diagnostics`. A plan can resolve even when
+the host lacks a build dependency. Correct the specific project or host
+problem and retry that target.
 
-A minimal unattended entry point, saved as executable `build-all` beside the
-manifest, is:
+## Build and verify
+
+Run one platform per invocation. This POSIX example forwards the same
+arguments to both stages. Save it beside the manifest as `build.sh` and
+invoke it with `sh build.sh -p linux -a x86_64` or the requested selector.
 
 ```sh
 #!/bin/sh
 set -eu
-cd -- "$(dirname -- "$0")"
-mkdir -p logs
-run_dir=$(mktemp -d "$PWD/logs/build.XXXXXX")
-exec sqgipkg build --build-result "$run_dir/result.json" "$@"
+cd "$(dirname "$0")"
+sqgipkg3 check "$@" --json
+exec sqgipkg3 build "$@"
 ```
 
-For dependency locking, run `./build-all --write-lock` once, retain
-`sqgipkg.lock.json`, then use `./build-all --locked` for subsequent builds.
-Regenerate the lock deliberately after changing the manifest or dependencies.
-Locking is optional unless the task requires pinned dependency inputs; it does
-not pin the host toolchain or guarantee identical output bytes.
+For requested dependency locking, run a build with `--write-lock` for each
+target in sequence, retain `sqgipkg.lock.json` beside the manifest, and
+use `--locked` on later builds. Review changes before regenerating locks.
+Keep separate build destinations when running jobs concurrently.
 
-## Wait and assess
+Leave builds running through quiet periods. Prefer a completion notification
+or a blocking wait. If polling is necessary, follow the interval printed by
+the CLI. Use a bounded tail of the relevant log on failure and `-v` for
+additional detail when needed.
 
-Leave the build running. Prefer completion notifications or the execution
-environment's supported wait mechanism. When polling is necessary, follow
-`poll_after_seconds` in the result report or the CLI's suggested interval
-(currently 120 seconds). Silence alone is not a failure. Avoid rereading full
-logs on every poll; detailed dependency logs are retained and their path is
-printed. Use `--verbose` only when diagnosing those details.
+After a successful exit, inspect `sqgipkg-build.json` in **each** selected
+output directory. Read `artifact` and verify the path exists. Check
+`artifact_sha256` when supplied. A portable Windows artifact is a directory.
+Reject stale output from failed runs. Run an appropriate launch or device
+test when possible and report which artifacts were actually exercised.
+Keep publishing and device installation within the user's requested scope.
 
-Check the process exit code and final report. The report supplies `status` and
-`artifacts` with paths, architectures, and package kinds. Reuse it for automation.
-Add custom extraction, provenance collection, or runtime tests when required by
-the user's acceptance criteria or a concrete failure. Report package creation
-and runtime validation separately.
+## Existing sqgipkg projects
 
-## Resolve a failure without a source tour
+For v1/v2 use `sqgipkg check --json`, `sqgipkg explain --json` and
+`sqgipkg build` with the project's existing selectors. Legacy
+`--target all` and `--build-result FILE` belong to `sqgipkg`. Only the
+legacy result file uses `status` and `artifacts`. See the
+[migration checklist](references/platforms.md#migration) before upgrading.
 
-Read the error and a bounded tail of its log. Use `sqgipkg3 --help` (or
-`sqgipkg --help` / `sqgipkg --help-all`) for option discovery. For Android host
-problems, use `sqgipkg3 setup --check --json` (or `sqgipkg setup --platform android --check --json`).
-Consult the relevant packaging documentation section (`docs/packaging/sqgipkg3.md`
-or `docs/packaging/android.md`) if these leave a specific question unanswered.
-
-Change the manifest or environment indicated by the diagnostic, then retry the
-affected target. Inspect packager source only when evidence points to a tool bug
-or the user asks to change sqgipkg. Preserve a small reproducer for that case.
+For uncommon diagnostics consult the [packaging manual](https://sqgi.readthedocs.io/en/latest/packaging/)
+and the help for the installed version. Inspect implementation code if the
+task involves the packager itself or evidence suggests a tool bug.

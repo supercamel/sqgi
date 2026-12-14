@@ -59,10 +59,12 @@ Conventions in this document:
 import(name)
 import(name, version)
 import("path/to/script.nut")
+import("path/to/module.sqk")
 import("system")
 ```
 
-Load a GObject Introspection namespace, or execute another Squirrel script.
+Load a GObject Introspection namespace, execute a Squirrel script, or compile
+a [typed kernel module](../kernels/README.md).
 For relative `.nut` imports SQGI checks the working directory, the importing
 script's directory and the packaged app root. If a bare name like
 `import("squeeze.nut")` still has no match, SQGI looks for
@@ -74,13 +76,15 @@ See [bundling installed modules](../packaging/sqgipkg3.md#installed-squirrel-mod
 
 **Arguments**
 
-- `name` (string): GI namespace name (`"Gio"`, `"GLib"`, `"Gtk"`, ...) **or** a path ending in `.nut`.
-- `version` (string, optional): GI typelib version (`"2.0"`, `"4.0"`). Ignored when `name` ends in `.nut`.
+- `name` (string): GI namespace name (`"Gio"`, `"GLib"`, `"Gtk"`, ...),
+  the built-in `"system"` module, or a path ending in `.nut` or `.sqk`.
+- `version` (string, optional): GI typelib version (`"2.0"`, `"4.0"`). Omit it for a script or kernel path.
 
 **Returns**
 
 - For GI imports: a **namespace table** whose slots are the public symbols (functions, classes, enums, constants) of the library.
 - For `.nut` imports: the value returned by the script (executed in the root table).
+- A `.sqk` import returns the cached kernel exports for this VM.
 - For `import("system")`: a table with OS, CPU, runtime, path, package, and
   environment helpers.
 
@@ -124,11 +128,11 @@ system.cpu = {
 }
 
 system.runtime = {
-    sqgi_version = "0.1.0",
+    sqgi_version = "0.3.21", // example build
     squirrel_version = "Squirrel 3.2 stable",
     squirrel_version_number = 320,
-    jit = false,
-    kernels = false,
+    jit = true,
+    kernels = true,
     debug = false
 }
 
@@ -143,6 +147,7 @@ system.paths = {
     cache = "...",
     data = "...",
     current = "...",
+    modules = "...",         // installed module root or SQGI_APP_SHARE
     app_share = null,        // SQGI_APP_SHARE when packaged
     app_resources = null     // SQGI_APP_RESOURCES when packaged
 }
@@ -173,7 +178,9 @@ is the running device's API level (or null when unavailable), while
 `android.min_api_level` is the minimum API used to compile this SQGI runtime.
 `android.abi` and `cpu.arch` describe the running binary, including under native
 translation: an ARM64 binary reports `"arm64-v8a"` and `"aarch64"` on an x86-64
-emulator. JIT and typed kernels remain disabled in the Android runtime.
+emulator. The default Android runtime uses the interpreter. See
+[Android source builds](../packaging/android.md#selecting-sqgi-sources)
+for experimental compiler support.
 
 Examples:
 

@@ -1,112 +1,107 @@
-# Packaging With sqgipkg3 (Schema v3)
+# sqgipkg3 manifest and CLI reference
 
-`sqgipkg3` is the clean-break v3 CLI and manifest format for packaging SQGI
-Squirrel applications and native C/C++/Vala GTK applications for Linux
-(AppImage), Windows (directory or NSIS installer), and Android (APK or AAB).
+`sqgipkg3` reads strict JSON from `sqgipkg.json`. A project needs
+`schema_version`, `name`, `id` and `entry`. Unknown fields are errors.
+Use the [JSON Schema](https://github.com/supercamel/sqgi/blob/master/tools/sqgipkg3.schema.json)
+for editor completion and `sqgipkg3 check` for checks that depend on the
+project and host. For a complete walkthrough, see [First package](README.md).
 
-The legacy `sqgipkg` CLI (schema v1/v2) remains available alongside `sqgipkg3`
-for existing manifests. To upgrade an existing v1/v2 manifest, run:
+## Quick start
 
-```sh
-sqgipkg3 migrate            # preview v3 JSON on stdout
-sqgipkg3 migrate --write    # rewrite sqgipkg.json in place
-```
+Run `init` once in a new project. Choose a template that matches your layout.
+None of these commands creates application code, assets or native sources.
 
-## Quick Start
+| Command | Entry to supply | Other generated settings |
+| --- | --- | --- |
+| `sqgipkg3 init` or `init minimal` | `main.nut` | No targets declared |
+| `sqgipkg3 init gtk4` | `src/main.nut` | GTK 4 and a dark theme preference |
+| `sqgipkg3 init multiplatform` | `src/main.nut` | GTK 4, `assets/` and Linux, Windows and Android targets |
+| `sqgipkg3 init native` | Meson project in `native/` | Desktop executable named `app` and a Windows directory |
 
-Initialize a v3 manifest in your project directory:
+Edit `name`, `id` and the entry path. Remove the generated `assets` rule if
+your app has no assets. Keep your manifest when you add another platform.
+Use [migration](migration.md) for an existing v1 or v2 file.
 
-```sh
-sqgipkg3 init gtk4          # templates: minimal, gtk4, multiplatform, native
-sqgipkg3 check --json       # validate manifest and host prerequisites
-sqgipkg3 explain --json     # inspect resolved build configuration
-sqgipkg3 build              # build for the host or sole declared target
-```
+## Schema v3 manifest
 
-Target a specific platform or architecture:
-
-```sh
-sqgipkg3 build -p linux -a x86_64
-sqgipkg3 build -p windows
-sqgipkg3 build -p android -a arm64-v8a
-sqgipkg3 build -p android -a x86_64
-```
-
-## CLI Commands
-
-| Command | Purpose |
-| --- | --- |
-| `sqgipkg3 build` | Build package(s) (default command) |
-| `sqgipkg3 check` | Validate v3 manifest and host prerequisites (`--json` supported) |
-| `sqgipkg3 explain` | Show resolved build configuration (`--json` supported) |
-| `sqgipkg3 init [template]` | Create a v3 `sqgipkg.json` (`minimal`, `gtk4`, `multiplatform`, `native`) |
-| `sqgipkg3 migrate [file]` | Convert a v1/v2 `sqgipkg.json` to v3 (`--write` to save) |
-| `sqgipkg3 clean` | Remove project build and dist directories |
-| `sqgipkg3 packages` | List Ooblerg catalog packages as JSON |
-| `sqgipkg3 preview` | Run the app on desktop with isolated XDG data dirs |
-| `sqgipkg3 setup` | Check or install Android toolchain (`--check`, `--emulator`, `--accept-licenses`) |
-| `sqgipkg3 emulator` | Start/stop shared Android emulator (`--headless`, `--stop`) |
-| `sqgipkg3 deploy / watch / sync` | Build, install, and live-sync on Android |
-| `sqgipkg3 install / run / logs / reset` | Android device lifecycle commands |
-
-Common flags: `-m/--manifest`, `-p/--platform <linux|windows|android>`,
-`-a/--arch <arch>`, `-o/--output <dir>`, `--release`, `--serial`,
-`--offline`, `--refresh`, `--locked`, `--write-lock`, `--json`,
-`-v/--verbose`, `--keep-staging`.
-
-## Schema v3 Manifest
-
-Schema v3 is strict (unknown fields are rejected) and uses one canonical
-spelling per concept. The JSON Schema is shipped at
-`tools/sqgipkg3.schema.json`.
-
-### Multiplatform Squirrel App Example
+This example assumes a script in `src/` and a directory named `assets/` beside
+`src/`. All paths in the manifest are relative to its directory unless absolute.
 
 ```json
 {
   "schema_version": 3,
-  "name": "My App",
-  "id": "org.example.myapp",
+  "name": "Gallery",
+  "id": "org.example.gallery",
   "version": "1.0.0",
   "entry": "src/main.nut",
-  "icon": "assets/icon.svg",
-  "features": ["gtk4", "adwaita", "svg"],
+  "features": ["gtk4", "svg"],
   "assets": ["assets"],
-  "gtk": {
-    "dark": true
-  },
+  "gtk": { "dark": true },
   "targets": {
     "linux": {
       "arches": ["x86_64", "aarch64"],
       "baseline": "ubuntu-24.04",
-      "desktop": {
-        "categories": ["Utility"]
-      }
+      "desktop": { "categories": ["Graphics"] }
     },
-    "windows": {
-      "format": "installer",
-      "installer": {
-        "side_by_side": true
-      }
-    },
-    "android": {
-      "arches": ["arm64-v8a", "x86_64"],
-      "format": "apk",
-      "min_sdk": 31,
-      "version_code": 1,
-      "namespaces": ["GstApp-1.0"]
-    }
+    "windows": { "format": "installer", "installer": { "side_by_side": true } },
+    "android": { "arches": ["arm64-v8a", "x86_64"], "format": "apk" }
   }
 }
 ```
 
-### Installed Squirrel modules
+| Field | How it is used |
+| --- | --- |
+| `schema_version` | The number `3`. |
+| `name`, `id` | Display name and reverse-DNS application ID. Use letters, digits and underscores in Android ID components, starting each with a letter. |
+| `version` | Defaults to `"0.1.0"`. Used for the Windows installer and Android version name. Set Android's numeric `version_code` separately. |
+| `entry` | Squirrel path or [native executable description](desktop.md#native-entry-apps-and-native-modules). |
+| `source_root` | Root for local script layout. Defaults to the directory containing the entry script. |
+| `icon` | Path to the app icon. SVG input requires an SVG loader on the build host. |
+| `modules`, `assets` | Installed Squirrel libraries and app data, described below. |
+| `features`, `gtk` | Dependency shorthands and desktop settings. |
+| `runtime`, `native` | Optional [SQGI source recipe](desktop.md#runtime-selection) and native projects. |
+| `targets` | Per-platform settings under `linux`, `windows` and `android`. |
 
-With SQGI 0.3.17 or later, install a Squirrel module on the build machine and
-list its name in the top-level `modules` array. For example, a program using
-`local S = import("squeeze.nut")` can use this manifest.
+## Scripts and assets
 
-~~~json
+The packager follows literal local imports from the entry point. For a tree
+with `src/main.nut` and `src/ui/view.nut`, use `import("ui/view.nut")` in
+the entry. Set `source_root` to a shared parent when imports span multiple
+directories. A computed path can escape static discovery. Check the packaged
+app with its sources unavailable.
+
+Use `assets` for data. A directory name keeps its relative layout. An object
+lets you choose the destination directory, include or exclude globs and allow
+a missing optional input. The following fragment places the files below
+`art/` in `images/` under the app root, omitting drafts.
+
+```json
+{
+  "assets": [
+    { "from": "art", "to": "images", "include": ["**"], "exclude": ["drafts/**"] },
+    { "from": "extras", "optional": true }
+  ]
+}
+```
+
+A required rule must match at least one file. For a single file,
+`{"from": "data/logo.png", "to": "images"}` places it at `images/logo.png`.
+The packager adds the platform-specific root, such as `usr/share/sqgi/app`
+on Linux or `share/sqgi/app` on Windows. Keep those prefixes out of `to`.
+Use `import("system").paths.app_share` to locate the packaged app root.
+It can be null when running an unpackaged script. See [runtime paths](../api/README.md#importsystem)
+for the difference between development and packaged runs.
+
+## Installed Squirrel modules
+
+Since 0.3.17 a bare `import("squeeze.nut")` can resolve an installed library.
+If ordinary script lookup finds no file, SQGI looks for `squeeze/squeeze.nut`
+under `import("system").paths.modules`. Use `import("./squeeze.nut")` to request
+a local path explicitly.
+
+Install each library on the build machine and list its name without `.nut`.
+
+```json
 {
   "schema_version": 3,
   "name": "Counter",
@@ -114,88 +109,60 @@ list its name in the top-level `modules` array. For example, a program using
   "entry": "main.nut",
   "modules": ["squeeze"]
 }
-~~~
-
-The packager reads `share/sqgi/squeeze/squeeze.nut` and compiles the module's
-Squirrel sources, including dynamically imported siblings, into the app.
-Keep module directories dedicated to distributable scripts. Declare other
-Squirrel libraries separately. Native libraries, typelibs and data files
-use the existing platform package and asset settings. Check the resolved
-list with `sqgipkg3 explain --json`.
-
-### Features
-
-| Feature | Linux (Debian/AppImage) | Windows (Ooblerg) | Android (`noble-android-r10`) |
-| --- | --- | --- | --- |
-| `gtk4` | GTK 4 + `librsvg2-common` (SVG loader) | `gtk4` + `librsvg` + `adwaita-icon-theme` | `sqgi-android-runtime` (GTK 4) |
-| `adwaita` | `libadwaita-1-dev` (build-only) + `libadwaita-1-0` | `libadwaita` + `gsettings-desktop-schemas` | *(no Android package; omit or provide native recipe)* |
-| `svg` | `librsvg2-common` | `librsvg` | `media-librsvg` (`libpixbufloader-svg.so` + `svg.cache`) |
-| `gee` | `libgee-0.8-dev` (build-only) + `libgee-0.8-2` | `libgee` | `extras-libgee` (`Gee-0.8.typelib`) |
-| `gtksourceview5` | `libgtksourceview-5-dev` (build-only) + `libgtksourceview-5-0` + `-common` | `gtksourceview5` | `extras-gtksourceview5` (`GtkSource-5.typelib`) |
-| `gstreamer` | GStreamer 1.0 runtime & plugins | GStreamer 1.0 | GStreamer (`media-*`) |
-| `gdk-pixbuf` | `gdk-pixbuf` loaders | `gdk-pixbuf` loaders | `gdk-pixbuf-runtime` |
-| `soup3` | `libsoup-3.0` | `libsoup3` | `extras-libsoup3` |
-
-### Native Entry Apps and Native Modules
-
-`sqgipkg3` supports both Squirrel entry apps (`"entry": "src/main.nut"`) and
-native C/C++/Vala entry apps (`"entry": { "type": "native", "project": "...", "executable": "..." }`).
-
-```json
-{
-  "schema_version": 3,
-  "name": "My Native GTK4 App",
-  "id": "org.example.nativegtk",
-  "version": "1.0.0",
-  "entry": {
-    "type": "native",
-    "project": "myapp",
-    "executable": "src/myapp"
-  },
-  "icon": "data/icons/hicolor/scalable/apps/org.example.nativegtk.svg",
-  "features": ["gtk4", "adwaita"],
-  "native": [
-    {
-      "name": "myapp",
-      "dir": ".",
-      "build_system": "meson",
-      "host_tools": ["valac", "blueprint-compiler"],
-      "install_to_staging": true
-    }
-  ],
-  "targets": {
-    "linux": {
-      "arches": ["x86_64"],
-      "build_packages": ["libxml2-dev"],
-      "deb_packages": ["libxml2"]
-    },
-    "windows": {
-      "format": "dir"
-    }
-  }
-}
 ```
 
-Key `native[]` capabilities in v3:
+Check the resolved `modules` with `sqgipkg3 explain --json`. A missing module
+entry fails resolution. Names must start with a letter and contain only
+letters, digits, underscores and hyphens. Names differing only in case are
+duplicates.
 
-- `platforms`: restrict a native entry to specific platforms (for example,
-  `"platforms": ["android"]` for an Android-only GI package such as a background
-  worker service).
-- `host_tools`: host binaries checked during `sqgipkg3 check` and before
-  building (for example, `valac`, `blueprint-compiler`, `scdoc`).
-- `install_to_staging`: runs `meson install --destdir` or `cmake --install` and
-  merges `glib-2.0/schemas`, `icons`, `locale`, and app data into the staged
-  AppDir or Windows bundle (defaults to `true` for Meson/CMake native entry
-  projects).
-- `targets.linux.build_packages`: `-dev` packages installed into the private
-  build sysroot/SDK only and never staged into the runtime AppImage.
-- `targets.android.namespaces`: additional GI namespaces (such as
-  `"GstApp-1.0"`) included in the Android typelib closure alongside imported
-  namespaces.
-- SVG icons are automatically rasterized to 256×256 PNG via `GdkPixbuf` for
-  AppImage `.DirIcon` compatibility.
+The packager compiles the module's whole `.nut` tree so dynamically loaded
+siblings are available. Keep test scripts and unrelated files outside that
+tree. Module scripts must be regular files and cannot overlap staged app
+files. Declare additional libraries separately. Use `assets` for data and
+platform packages or native projects for shared libraries and GI metadata.
 
-## Android SDK Default
+## Features
 
-`sqgipkg3` defaults to **`noble-android-r10`** from `https://ooblerg.xyz`. Override
-it only when pinning an older release via `targets.android.sdk`.
+| Feature | Scope |
+| --- | --- |
+| `gtk4` | GTK 4. Adds desktop SVG loading and the Windows Adwaita icon theme. |
+| `adwaita` | Implies GTK 4. Adds libadwaita on Linux and Windows, including desktop schemas on Windows. No automatic Android libadwaita package. |
+| `svg` | GdkPixbuf and SVG support, including `media-librsvg` on Android. |
+| `gee` | Libgee, including `extras-libgee` on Android. |
+| `gtksourceview5` | GTK 4 and GtkSourceView 5, including `extras-gtksourceview5` on Android. |
+| `gstreamer` | GStreamer media dependencies. Verify the plugins needed for each pipeline. |
+| `gdk-pixbuf` | Image loading support. |
+| `soup3` | libsoup 3 networking support. |
+
+## CLI commands
+
+Place the command before its flags. Omitting the command runs `build`.
+Use `sqgipkg3 --help` for the installed CLI.
+
+| Command | Purpose |
+| --- | --- |
+| `init [template]` | Create one manifest. Use `-m FILE` for a different filename. |
+| `migrate [file]` | Print converted JSON. `--write` replaces the input file. |
+| `explain --json` | Inspect the selected configuration or configurations. |
+| `check --json` | Check the manifest, inputs and host requirements. Returns nonzero on errors. |
+| `build` | Produce the selected packages. See [automation](automation.md) for locks, logs and output handling. |
+| `packages -p PLATFORM` | Query the Ooblerg catalog as JSON. Use `-a` for the target architecture. |
+| `preview -p android` | Run an Android Squirrel project with desktop GTK and isolated XDG directories. |
+| `clean` | Remove project build and output directories, including conventional `build/` and `dist/` paths. Review their contents first. |
+| `setup`, `emulator` | Prepare the Android host or manage the shared emulator. |
+| `deploy`, `install`, `run`, `sync`, `watch`, `logs`, `reset` | [Android deployment and iteration](android.md#deploying-and-updating-an-app). |
+
+### Platform selection
+
+An explicit `-p` or `--platform` selects `linux`, `windows` or `android`.
+Android device commands default to Android. For ordinary manifest commands,
+a single declared target wins. With zero or multiple targets, the default
+is Windows on Windows and Linux on other hosts. A list of platforms does
+not trigger a build of all of them. Set `-p` explicitly in scripts.
+
+Use `-a` or `--arch` to select one Linux architecture or Android ABI. Windows
+builds use x86-64. Pass the same flags to `explain`, `check` and `build`.
+`-m` or `--manifest` selects another manifest. `-o` or `--output` overrides
+the output directory. See [Linux and Windows](desktop.md) and
+[Android](android.md) for defaults and formats.

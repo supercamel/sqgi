@@ -5,7 +5,7 @@ the checked program. It catches syntax errors, misspelled GI APIs, wrong
 argument counts, invalid properties and signals, and mistakes across local
 module imports before they become runtime failures.
 
-It is installed alongside `sqgi` and `sqgipkg`.
+It is installed alongside `sqgi` and [`sqgipkg3`](packaging/README.md).
 
 ## How It Works
 

@@ -1,4 +1,8 @@
-# 6. Package Vala Modules And Native Entry Apps
+# Legacy sqgipkg · 6. Package Vala Modules And Native Entry Apps
+
+!!! note "Existing sqgipkg projects (schema v1 or v2)"
+    These examples use the legacy CLI. For schema v3, see
+    [Linux and Windows with sqgipkg3](desktop.md) or the [migration guide](migration.md).
 
 Vala and native-entry apps use the same `sqgipkg` machinery as C GObject
 modules: build native artifacts, stage the runtime outputs, and include any

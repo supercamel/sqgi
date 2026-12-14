@@ -1,4 +1,8 @@
-# 2. Use A Manifest And Package More Scripts
+# Legacy sqgipkg · 2. Use A Manifest And Package More Scripts
+
+!!! note "Existing sqgipkg projects (schema v1 or v2)"
+    These examples use the legacy CLI. For schema v3, see
+    [Schema v3 reference](sqgipkg3.md) or the [migration guide](migration.md).
 
 A manifest gives the package a stable name and tells `sqgipkg` what extra script
 paths to include.

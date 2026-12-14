@@ -1,4 +1,8 @@
-# 5. Package A Native GObject Module
+# Legacy sqgipkg · 5. Package A Native GObject Module
+
+!!! note "Existing sqgipkg projects (schema v1 or v2)"
+    These examples use the legacy CLI. For schema v3, see
+    [Linux and Windows with sqgipkg3](desktop.md) or the [migration guide](migration.md).
 
 Native modules are how an SQGI app ships custom C or C++ code with a GObject
 Introspection API. The usual output is a shared library plus a `.typelib`.

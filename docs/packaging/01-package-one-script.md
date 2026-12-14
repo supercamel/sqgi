@@ -1,4 +1,8 @@
-# 1. Package One Script
+# Legacy sqgipkg · 1. Package One Script
+
+!!! note "Existing sqgipkg projects (schema v1 or v2)"
+    These examples use the legacy CLI. For schema v3, see
+    [First package with sqgipkg3](README.md) or the [migration guide](migration.md).
 
 This first package has one Squirrel script and no manifest. It is the smallest
 way to see what `sqgipkg` does.

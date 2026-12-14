@@ -1,4 +1,8 @@
-# 8. Build AppImages, Windows Installers, And Architecture Matrices
+# Legacy sqgipkg · 8. Build AppImages, Windows Installers, And Architecture Matrices
+
+!!! note "Existing sqgipkg projects (schema v1 or v2)"
+    These examples use the legacy CLI. For schema v3, see
+    [Linux and Windows with sqgipkg3](desktop.md) or the [migration guide](migration.md).
 
 `sqgipkg` can build a single host AppImage, prepare Linux sysroots, stage a
 Windows app directory, write an NSIS installer, or run a combined target that

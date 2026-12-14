@@ -1,4 +1,8 @@
-# 9. GitHub Actions Release Builds
+# Legacy sqgipkg · 9. GitHub Actions Release Builds
+
+!!! note "Existing sqgipkg projects (schema v1 or v2)"
+    These examples use the legacy CLI. For schema v3, see
+    [Build automation with sqgipkg3](automation.md) or the [migration guide](migration.md).
 
 `sqgipkg` can turn a native GI application into release artifacts from one
 Ubuntu GitHub Actions runner:

@@ -1,11 +1,13 @@
 # SQGI Documentation
 
-SQGI is a small Squirrel runtime for building native cross-platform
-applications. It connects Squirrel scripts to GLib/GObject libraries through
-GObject Introspection, adds async/await, and includes `sqgipkg` for shipping
-apps as AppImages, Windows directories, NSIS installers, and Android APKs/App Bundles. Built-in modules
-such as `system` provide a small stable surface for runtime and environment
-information.
+SQGI runs Squirrel scripts and connects them to GLib, GObject and native
+libraries through GObject Introspection. Use `async` and `await` for
+asynchronous work, typed kernels for computation, and `sqgipkg3` to ship
+Linux AppImages, Windows applications and Android packages.
+
+[What's new in v0.3.21-alpha](releases/v0.3.21-alpha.md) ·
+[Release history](releases/README.md) ·
+[Package your first app](packaging/README.md)
 
 ## Start Here
 
@@ -19,11 +21,11 @@ information.
   properties, signals, and local imports without executing the program.
 * [Recipes](recipes/glib.md): practical cookbooks for GLib, Gio, GTK 4,
   GStreamer, libsoup, and GdkPixbuf.
-* [Packaging tutorials](packaging/README.md): package scripts, resources,
-  native modules, GTK data, AppImages, Windows installers, and cross builds.
-* [Android apps](packaging/android.md): set up the toolchain and emulator,
-  build an app, and deploy source updates from your desktop.
-* [Typed kernels](kernels/README.md): call compiled numerical code from Squirrel.
+* [Packaging with sqgipkg3](packaging/README.md) includes [example apps](packaging/examples/README.md),
+  the [schema v3 reference](packaging/sqgipkg3.md), and a
+  [migration guide for existing projects](packaging/migration.md).
+* [Android apps](packaging/android.md) covers host setup, APKs, App Bundles and device deployment.
+* [Typed kernels](kernels/README.md) covers numerical code and parsing Squirrel strings.
 
 ## Quick Start On Windows
 
@@ -91,7 +93,10 @@ sudo apt install cmake build-essential pkg-config \
   libglib2.0-dev libgirepository1.0-dev libffi-dev libcairo2-dev llvm-18-dev
 ```
 
-Build SQGI:
+Fresh desktop builds use the handwritten bytecode JIT on x86-64 and
+Linux ARM64. Typed kernels use LLVM by default. The
+[compiler options](kernels/README.md#build-and-run) describe how to select
+each backend independently, including LLVM-free builds on supported hosts.
 
 ```sh
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
@@ -201,20 +206,23 @@ complete workflow and command reference.
 
 ## Package An App
 
-From a project directory containing `main.nut`, run:
+For a new project with `main.nut`, create a schema v3 manifest once.
 
 ```sh
-sqgipkg
+sqgipkg3 init minimal
 ```
 
-Useful packaging targets:
+Edit `name`, `id` and `entry` in `sqgipkg.json`. Choose the same target for
+each command. This example builds a Linux x86-64 AppImage.
 
 ```sh
-sqgipkg --target appimage
-sqgipkg --target win-dir
-sqgipkg --target win-nsis
-sqgipkg --target all
+sqgipkg3 explain -p linux -a x86_64 --json
+sqgipkg3 check -p linux -a x86_64
+sqgipkg3 build -p linux -a x86_64
 ```
 
-`sqgipkg --target all` builds the configured Linux and Windows outputs, such as
-AppImages, Windows app directories, and NSIS installers.
+For a Windows build use `-p windows` in place of `-p linux -a x86_64`.
+See [Linux and Windows](packaging/desktop.md) for portable directories
+and installers, or [Android](packaging/android.md) for APKs and App Bundles.
+For an existing v1 or v2 manifest, [preview the migration](packaging/migration.md)
+before changing the file.

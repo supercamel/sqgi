@@ -1,4 +1,8 @@
-# 4. Bundle Runtime Libraries And GI Data
+# Legacy sqgipkg · 4. Bundle Runtime Libraries And GI Data
+
+!!! note "Existing sqgipkg projects (schema v1 or v2)"
+    These examples use the legacy CLI. For schema v3, see
+    [Linux and Windows with sqgipkg3](desktop.md) or the [migration guide](migration.md).
 
 Scripts that import GLib, Gio, GTK, GStreamer, libsoup, or your own GI namespace
 need more than `.nut` files. The packaged app must be able to find shared

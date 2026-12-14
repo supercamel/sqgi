@@ -43,10 +43,22 @@ memory. The on-disk `.sqko` object cache is specific to LLVM.
 `sqgi.kernel.backend` reports `"llvm"` or `"native"`. Check
 `sqgi.kernel.available` to see whether kernels can run on the host.
 If SQGI was built with `SQGI_ENABLE_KERNELS=OFF`, the `sqgi.kernel` table is absent.
-The packaged Android runtime has kernels disabled.
+The prebuilt Android runtime has kernels disabled. An
+[Android source build](../packaging/android.md#selecting-sqgi-sources)
+can enable LLVM kernels.
 
 When distributing an LLVM-enabled application, include the LLVM runtime library
 and its dependencies. End users do not need compiler tools or development headers.
+
+### LLVM kernel object cache
+
+The LLVM backend can reuse compiled objects across runs. Set
+`SQGI_KERNEL_CACHE=0` to disable this disk cache for a process.
+`SQGI_KERNEL_CACHE_DIR` selects an explicit cache directory. Otherwise SQGI
+uses `$XDG_CACHE_HOME/sqgi/kernels` when available, then falls back to
+`~/.cache/sqgi/kernels` on Linux or `%LOCALAPPDATA%\sqgi\kernels` on
+Windows. Setting `SQGI_KERNEL_DUMP_IR` or `SQGI_KERNEL_NOINLINE` bypasses the
+disk cache. The per-VM cache of imported modules is separate.
 
 ## Example
 
@@ -92,11 +104,13 @@ each other's typed buffers and class instances.
 
 For in-memory source, use `sqgi.kernel.compile(source, optional_filename)`.
 `sqgi.kernel.load(path)` is also available for uncached CWD-relative loading.
-`sqgipkg` automatically bundles literal `import("path.sqk")` and
+`sqgipkg3` automatically bundles literal `import("path.sqk")` and
 `sqgi.kernel.load("path.sqk")` references (along with transitive `.sqk`
-`import "..."` dependencies); computed paths require an explicit `files`
-mapping. Only `export` functions become module functions; class names become
-constructors. Helper functions must be defined before callers. Closures and
+`import "..."` dependencies). For computed paths use a schema v3
+[asset rule](../packaging/sqgipkg3.md#scripts-and-assets) and check the
+resulting path inside the package. Only `export` functions become module
+functions. Class names become constructors. Helper functions must be defined
+before callers. Closures and
 typed buffers retain the compiled module independently of the module table's
 lifetime.
 

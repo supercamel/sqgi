@@ -27,6 +27,7 @@ The idea is simple:
 > fast, and treat deployment as part of the development workflow.**
 
 [Documentation](https://sqgi.readthedocs.io/en/latest/) ·
+[Release notes](docs/releases/README.md) ·
 [Discord](https://discord.gg/krVe8U9wGm)
 
 ---
@@ -387,17 +388,13 @@ The GTK 4 editor supports Schema v3 and legacy v2 manifests, one-click v2→v3
 migration, live validation, resolved build plan inspection, and package builds.
 See the [Manifest Studio guide](tools/sqgipkg_gui/README.md#run).
 
-From a directory containing `main.nut` and a `sqgipkg.json` manifest:
+In an existing schema v3 project run `sqgipkg3 build`. A sole declared
+platform is selected automatically. Otherwise choose the platform explicitly
+or use the host default (Windows on Windows, Linux elsewhere).
 
-```sh
-sqgipkg3
-```
-
-On Linux the default output is an AppImage. On Windows the default is an NSIS
-installer.
-
-Start a Schema v3 manifest when you need to configure features, icons, native
-extensions, or multiple targets:
+For a new project with `src/main.nut` and GTK 4, initialize the manifest
+once, then edit `name`, `id` and `entry` in `sqgipkg.json`. The templates
+create the manifest only.
 
 ```sh
 sqgipkg3 init gtk4            # minimal, gtk4, multiplatform, or native
@@ -420,11 +417,12 @@ A multiplatform manifest produces release artifacts along the lines of:
 dist-linux-x86_64/MyApp.AppImage
 dist-linux-aarch64/MyApp.AppImage
 dist-windows-x86_64/MyApp-Setup.exe
-dist-android-arm64-v8a/MyApp-debug.apk
+dist-android-arm64-v8a/org.example.myapp-arm64-v8a-debug.apk
 ```
 
-Existing v1/v2 manifests can be upgraded losslessly with `sqgipkg3 migrate --write`
-(the legacy `sqgipkg` CLI remains installed for older v2 workflows).
+Use `sqgipkg3 migrate` to preview a v1/v2 conversion. Follow the
+[migration checklist](docs/packaging/migration.md) before replacing the
+original. The legacy `sqgipkg` CLI remains available for existing projects.
 
 ### What gets bundled?
 
@@ -457,8 +455,8 @@ See:
 
 - [sqgipkg3 (Schema v3) guide](docs/packaging/sqgipkg3.md)
 - [Packaging tutorials](docs/packaging/)
-- [Simple manifest guide](docs/packaging/10-simple-manifests.md)
-- [Packaging reference](tools/README.md)
+- [Complete v3 examples](docs/packaging/examples/README.md)
+- [Legacy sqgipkg reference](tools/README.md)
 
 ---
 
@@ -539,13 +537,18 @@ your terminal resolves an older installation, run `hash -r` and check
 
 Android setup and packaging are included with SQGI. Linux x86_64 and ARM64 hosts
 can build APKs using Ooblerg's prebuilt libraries (`noble-android-r10`), without
-an NDK. With a full JDK 21 installed:
+an NDK. With a full JDK 21 installed, check the host and prepare any missing
+SDK tools. Run the license acceptance command only after reviewing and
+agreeing to the [Android SDK terms](https://developer.android.com/studio/terms).
+From a source checkout, build the included GTK example.
 
 ```sh
+sqgipkg3 setup --check
 sqgipkg3 setup --accept-licenses
-mkdir MyApp
-cd MyApp
-sqgipkg3 init multiplatform
+example=$(mktemp -d)
+cp -R docs/packaging/examples/window "$example/"
+cd "$example/window"
+sqgipkg3 check -p android -a arm64-v8a
 sqgipkg3 build -p android -a arm64-v8a
 ```
 
@@ -637,7 +640,7 @@ The public C entry point is
 [`src/sqgi_vm.h`](src/sqgi_vm.h). Installed headers live under
 `include/sqgi/`.
 
-`sqgipkg` can package native executable entrypoints too, so a C/C++/Vala
+`sqgipkg3` can package native executable entrypoints too, so a C/C++/Vala
 application can embed SQGI internally while still using the same packaging
 machinery for scripts, resources, typelibs, GTK data, and native dependencies.
 

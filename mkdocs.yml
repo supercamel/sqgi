@@ -3,6 +3,9 @@ site_description: Squirrel runtime and GObject Introspection bridge for native a
 repo_url: https://github.com/supercamel/sqgi
 repo_name: supercamel/sqgi
 docs_dir: docs
+# Publish the self-contained sample projects, excluding old app-specific manifests.
+exclude_docs: |
+  packaging/examples/*.sqgipkg.json
 hooks:
   - tools/mkdocs_repo_links.py
 use_directory_urls: true
@@ -57,22 +60,32 @@ nav:
       - GStreamer: recipes/gstreamer.md
       - Soup: recipes/soup.md
       - GdkPixbuf: recipes/gdkpixbuf.md
-  - Packaging:
-      - Overview: packaging/README.md
-      - sqgipkg3 (Schema v3): packaging/sqgipkg3.md
-      - Simple Manifests: packaging/10-simple-manifests.md
-      - Android Apps: packaging/android.md
-      - Package One Script: packaging/01-package-one-script.md
-      - Manifest And Scripts: packaging/02-manifest-and-scripts.md
-      - Resources And Files: packaging/03-resources-and-files.md
-      - Runtime Libraries And GI Data: packaging/04-runtime-libraries-and-gi-data.md
-      - Native GObject Modules: packaging/05-native-gobject-modules.md
-      - Vala And Native Entry Apps: packaging/06-vala-and-native-entry.md
-      - GTK Theming: packaging/07-gtk-theming.md
-      - Targets And Cross Builds: packaging/08-targets-and-cross-builds.md
-      - GitHub Actions Releases: packaging/09-github-actions-release.md
-      - Complete Examples: packaging/examples/README.md
+  - Packaging with sqgipkg3:
+      - First package: packaging/README.md
+      - Example apps: packaging/examples/README.md
+      - Manifest and CLI reference: packaging/sqgipkg3.md
+      - Linux and Windows: packaging/desktop.md
+      - Android: packaging/android.md
+      - Build automation and locks: packaging/automation.md
+      - Migrate from sqgipkg: packaging/migration.md
+  - Legacy sqgipkg (v1 and v2):
+      - Simple manifests: packaging/10-simple-manifests.md
+      - Package one script: packaging/01-package-one-script.md
+      - Manifest and scripts: packaging/02-manifest-and-scripts.md
+      - Resources and files: packaging/03-resources-and-files.md
+      - Runtime libraries and GI data: packaging/04-runtime-libraries-and-gi-data.md
+      - Native GObject modules: packaging/05-native-gobject-modules.md
+      - Vala and native entry apps: packaging/06-vala-and-native-entry.md
+      - GTK theming: packaging/07-gtk-theming.md
+      - Targets and cross builds: packaging/08-targets-and-cross-builds.md
+      - GitHub Actions releases: packaging/09-github-actions-release.md
+      - Android apps: packaging/legacy-android.md
   - Release Notes:
+      - Version history: releases/README.md
+      - v0.3.21-alpha: releases/v0.3.21-alpha.md
+      - v0.3.2-alpha: releases/v0.3.2-alpha.md
+      - v0.3.1-alpha: releases/v0.3.1-alpha.md
       - v0.3.0-alpha: releases/v0.3.0-alpha.md
+      - v0.2.1-alpha through v0.2.4-alpha: releases/v0.2-updates.md
       - v0.2.0-alpha: releases/v0.2.0-alpha.md
       - v0.1.7-alpha: releases/v0.1.7-alpha.md

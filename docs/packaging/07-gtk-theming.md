@@ -1,4 +1,8 @@
-# 7. Package GTK Themes And Application Settings
+# Legacy sqgipkg · 7. Package GTK Themes And Application Settings
+
+!!! note "Existing sqgipkg projects (schema v1 or v2)"
+    These examples use the legacy CLI. For schema v3, see
+    [Linux and Windows with sqgipkg3](desktop.md) or the [migration guide](migration.md).
 
 GTK apps often need more than libraries. A portable package may need theme data,
 icon themes, settings files, and launcher environment variables.

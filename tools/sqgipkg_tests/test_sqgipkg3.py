@@ -84,6 +84,25 @@ class SqgiPkg3Tests(unittest.TestCase):
             result = json.loads(self.run3("explain", "--json", ok=False))
             self.assertEqual(result["diagnostics"][0]["path"][0], "modules")
 
+    def test_documented_example_plans(self):
+        examples = ROOT / "docs" / "packaging" / "examples"
+        for app, platform, target, arches in [
+            ("hello", "linux", "appimage", ["x86_64", "aarch64"]),
+            ("hello", "windows", "win-dir", ["x86_64"]),
+            ("window", "linux", "appimage", ["x86_64", "aarch64"]),
+            ("window", "windows", "win-nsis", ["x86_64"]),
+            ("window", "android", "android-apk", ["arm64-v8a", "x86_64"]),
+        ]:
+            with self.subTest(app=app, platform=platform):
+                plan = json.loads(self.run3("explain", "-p", platform, "--json",
+                                            cwd=examples / app))
+                self.assertTrue(plan["ok"])
+                configs = plan["configurations"]
+                self.assertCountEqual([(c["target"], c["architecture"]) for c in configs],
+                                      [(target, arch) for arch in arches])
+                for config in configs:
+                    self.assertTrue(pathlib.Path(config["entry"]).is_file())
+
     def test_schema_json_is_valid(self):
         doc = json.loads(SCHEMA.read_text())
         self.assertEqual(doc["properties"]["schema_version"]["const"], 3)

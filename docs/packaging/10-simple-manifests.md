@@ -1,4 +1,8 @@
-# Simple manifests and native Windows packaging
+# Legacy sqgipkg · Simple manifests and native Windows packaging
+
+!!! note "Existing sqgipkg projects (schema v1 or v2)"
+    These examples use the legacy CLI. For schema v3, see
+    [Schema v3 reference](sqgipkg3.md) or the [migration guide](migration.md).
 
 Start with the task-oriented commands:
 
@@ -70,7 +74,7 @@ The tool configures the cross files, builds, and discovers shared libraries and
 typelibs. `options` passes build-system options and `targets` restricts the build.
 On Linux and Windows, use explicit `libraries`, `typelibs` and `files` for unusual layouts.
 Use unique native project names; `sqgi` is reserved for the runtime recipe.
-See [Android native recipes](android.md#native-recipes) for Android build tools
+See [Android native recipes](legacy-android.md#native-recipes) for Android build tools
 and GI metadata generation.
 
 To build SQGI itself, declare its revision:
@@ -223,13 +227,6 @@ The lock covers these dependency inputs, not the host compiler, local applicatio
 source, arbitrary build hooks, or the entire operating system. It is not a
 promise of bit-for-bit reproducibility. `sqgipkg-build.json` records the completed
 artifact and captured inputs. A file artifact also receives a SHA-256 digest.
-
-## Complete application examples
-
-The [examples directory](examples/README.md) contains complete manifests for
-RFDTool, FoamCutter, StlViewer and RouteTastic. They show native module recipes,
-runtime selection, resource mappings and installer settings. Adapt the paths
-and dependencies to your own application before building.
 
 ## Migrating old MSYS2 manifests
 
