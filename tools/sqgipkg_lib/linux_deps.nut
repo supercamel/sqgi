@@ -164,7 +164,9 @@ class SqgiPkgLinuxDeps extends Base.SqgiPkgStaging {
         if (sysroot == "") return ""
 
         local triplet = this.linux_current_triplet(opts)
-        local flags = this.shell_quote("--sysroot=" + sysroot) +
+        // CMake strips a pair of enclosing single quotes when re-reading
+        // its cache. Quote the path so a second build keeps separate flags.
+        local flags = "--sysroot=" + this.shell_quote(sysroot) +
             " " + this.shell_quote("-B" + GLib.build_filenamev([sysroot, "usr", "lib", triplet]) + "/") +
             " " + this.shell_quote("-B" + GLib.build_filenamev([sysroot, "lib", triplet]) + "/")
         // Debian alternatives live below the triplet directory before package

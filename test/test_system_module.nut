@@ -64,6 +64,18 @@ check(is_string_or_null(system.paths.cache), "system.paths.cache string/null")
 check(is_string_or_null(system.paths.data), "system.paths.data string/null")
 check(typeof(system.paths.current) == "string" && system.paths.current.len() > 0,
       "system.paths.current string")
+check(is_string_or_null(system.paths.script_dir), "system.paths.script_dir string/null")
+check(is_string_or_null(system.paths.executable), "system.paths.executable string/null")
+if (system.os.name == "linux" || system.os.name == "windows") {
+    check(GLib.path_is_absolute(system.paths.script_dir), "absolute entry directory")
+    check(GLib.path_is_absolute(system.paths.executable), "absolute interpreter")
+    local thread = newthread(function() { return import("system").paths })
+    local other = thread.call()
+    check(other.executable == system.paths.executable, "runner shared with coroutines")
+    check(other.script_dir == null, "no active file in a fresh coroutine")
+    other.executable = "changed"
+    check(import("system").paths.executable == system.paths.executable, "independent snapshots")
+}
 check(is_string_or_null(system.paths.app_share), "system.paths.app_share string/null")
 check(is_string_or_null(system.paths.app_resources), "system.paths.app_resources string/null")
 

@@ -14,6 +14,9 @@ extern "C" {
  */
 SQRESULT sqgi_system_push_module(HSQUIRRELVM v);
 
+/* Only the standalone CLI supplies a script runner. Shared by its coroutines. */
+void sqgi_system_set_executable(HSQUIRRELVM v, const char *path);
+
 #ifdef __cplusplus
 }
 #endif

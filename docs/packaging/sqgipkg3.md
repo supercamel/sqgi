@@ -125,6 +125,22 @@ tree. Module scripts must be regular files and cannot overlap staged app
 files. Declare additional libraries separately. Use `assets` for data and
 platform packages or native projects for shared libraries and GI metadata.
 
+### Packaging workers
+
+For a worker shipped with an installed module, declare the module once.
+The packager includes its sibling scripts even when the application never
+imports them. For workers in your own application, literal import discovery
+cannot infer a script passed to Gio. Include the worker and its dependencies
+explicitly, for example with an `assets` rule that preserves their directory.
+
+Use [the runtime paths](../api/README.md#launch-a-sibling-script) to launch
+the worker from any directory. These paths require **SQGI 0.3.23 or later
+inside the bundle**. The build CLI and the packaged interpreter can have
+different versions. If the prebuilt package is older, select a
+[source runtime](desktop.md#runtime-selection) and install the updated module
+in the build CLI's module directory. Rebuild and test from outside the project
+with the host interpreter absent from `PATH`.
+
 ## Features
 
 | Feature | Scope |

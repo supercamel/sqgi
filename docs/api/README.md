@@ -147,6 +147,8 @@ system.paths = {
     cache = "...",
     data = "...",
     current = "...",
+    script_dir = "...",      // active script's absolute directory, or null
+    executable = "...",      // absolute SQGI CLI path, or null
     modules = "...",         // installed module root or SQGI_APP_SHARE
     app_share = null,        // SQGI_APP_SHARE when packaged
     app_resources = null     // SQGI_APP_RESOURCES when packaged
@@ -171,6 +173,41 @@ system.env.all()      // table of current environment variables
 reflect changes made through GLib such as `GLib.setenv` and `GLib.unsetenv`.
 The snapshot tables such as `paths` and `package` are rebuilt each time
 `import("system")` is called.
+
+#### Launch a sibling script
+
+Since SQGI 0.3.23, a library can capture its own directory and the running
+interpreter while loading. A packaged module's `__FILE__` and stack traces
+can contain relative debug names. Use the runtime paths for file access.
+
+```squirrel
+local GLib = import("GLib")
+local Gio = import("Gio")
+local paths = import("system").paths
+if (paths.script_dir == null) throw "Load this module with import()"
+local worker = GLib.build_filenamev([paths.script_dir, "worker.nut"])
+
+return function() {
+    if (paths.executable == null) throw "No SQGI script runner available"
+    return Gio.Subprocess.new([paths.executable, worker], Gio.SubprocessFlags.stdout_pipe)
+}
+```
+
+`script_dir` reflects the innermost active file on this VM thread. SQGI
+records it at entry to a CLI script, `import()` of a script, or the embedding
+API's `sqgi_vm_dofile()`. On return or error, the previous directory is
+restored. With no active file, including at the top level of `-e` or the
+REPL, the value is `null`. Squirrel's own `dofile()`, `loadfile()` and
+`compilestring()` do not establish an SQGI import frame. **Capture the path
+at module scope.** A later callback may see its caller's directory or `null`.
+
+`executable` identifies the running Linux or Windows SQGI CLI, including
+the interpreter inside a bundle. Coroutines share this value. It is `null`
+in embedded hosts, on unsupported platforms and when discovery fails.
+Passing both paths as separate arguments leaves the working directory intact
+for user files. See [packaging workers](../packaging/sqgipkg3.md#packaging-workers).
+
+#### Platform details
 
 On Android, `os.name` and `os.id` are `"android"`, `os.family` is `"unix"`,
 and the OS version comes from Android's release property. `android.api_level`

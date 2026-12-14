@@ -57,6 +57,9 @@ class SqgiPkgWindowsOoblerg extends Base.SqgiPkgWindowsPackages {
     function stage_windows_package(opts, windir, name) {
         foreach (path in opts.windows.ooblerg_packages[name]) {
             local dest = this.windows_package_dest(path, "mingw64")
+            // The runtime copier owns the interpreter and library, even
+            // when another package depends on a prebuilt SQGI.
+            if (name == "sqgi" && opts.entry_type == "sqgi" && dest == "bin/libsqgi.dll") continue
             if (path.starts_with("mingw64/share/licenses/")) dest = path.slice(8)
             if (dest == null) continue
             this.copy_into_appdir(GLib.build_filenamev([opts.windows.sysroot, path]), windir, dest, "Ooblerg " + name)

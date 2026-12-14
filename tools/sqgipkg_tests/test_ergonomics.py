@@ -176,6 +176,45 @@ print(p.linux_native_sysroot_ldflags(opts))
         self.assertNotIn('(RPATH)', dynamic)
         self.assertNotIn('(RUNPATH)', dynamic)
 
+        # The runtime recipe reuses CMake's cache on a second build.
+        (self.root / 'CMakeLists.txt').write_text('''cmake_minimum_required(VERSION 3.16)
+project(link_flags NONE)
+set(link_flags "$ENV{LDFLAGS}" CACHE STRING "runtime flags")
+file(WRITE "${CMAKE_BINARY_DIR}/flags.txt" "${link_flags}")
+''')
+        for _ in range(2):
+            subprocess.run(['cmake', '-S', '.', '-B', 'build'], cwd=self.root,
+                           env=dict(os.environ, LDFLAGS=flags), check=True, capture_output=True)
+            self.assertEqual(shlex.split((self.root / 'build/flags.txt').read_text()), shlex.split(flags))
+
+    def test_module_dependency_preserves_source_runtime(self):
+        module = json.dumps((ROOT / 'tools/sqgipkg_lib/build.nut').as_posix())
+        for path in ('usr/bin/sqgi', 'usr/lib/libsqgi.so.1', 'mingw64/bin/libsqgi.dll',
+                     'usr/lib/example.so', 'mingw64/bin/example.dll'):
+            source = self.root / 'packages' / path
+            source.parent.mkdir(exist_ok=True, parents=True)
+            source.write_text('prebuilt')
+        for path in ('usr/bin/sqgi', 'usr/lib/libsqgi.so.1', 'bin/libsqgi.dll'):
+            target = self.root / 'app' / path
+            target.parent.mkdir(exist_ok=True, parents=True)
+            target.write_text('source')
+        self.run_script(f'''
+local B = import({module}), p = B.SqgiPkgBuild(), opts = p.new_options()
+opts.runtime_recipe = true
+opts.linux_ooblerg <- {{root="packages", runtime_packages=["sqgi", "example"], packages=[
+    {{metadata={{name="sqgi"}}, files=["usr/bin/sqgi", "usr/lib/libsqgi.so.1"]}},
+    {{metadata={{name="example"}}, files=["usr/lib/example.so"]}}
+]}}
+p.stage_linux_ooblerg(opts, "app")
+opts.windows.sysroot = "packages"
+opts.windows.ooblerg_packages <- {{sqgi=["mingw64/bin/libsqgi.dll"], example=["mingw64/bin/example.dll"]}}
+foreach (name in ["sqgi", "example"]) p.stage_windows_package(opts, "app", name)
+''')
+        for path in ('usr/bin/sqgi', 'usr/lib/libsqgi.so.1', 'bin/libsqgi.dll'):
+            self.assertEqual((self.root / 'app' / path).read_text(), 'source')
+        for path in ('usr/lib/example.so', 'bin/example.dll'):
+            self.assertEqual((self.root / 'app' / path).read_text(), 'prebuilt')
+
     def test_ooblerg_target_resolution_and_inspection(self):
         value = {'schema_version': 2, 'entry': 'main.nut', 'target': 'all',
                  'platforms': {'linux': {'architectures': ['x86_64', 'aarch64']}},

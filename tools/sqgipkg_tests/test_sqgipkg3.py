@@ -77,6 +77,121 @@ class SqgiPkg3Tests(unittest.TestCase):
         self.assertEqual(runtime(app / "main.cnut", root=app), "42")
         runtime(SQGIPKG3, "check", ok=False)
 
+    def test_entry_directory_survives_chdir(self):
+        app = self.root / "app"
+        app.mkdir()
+        (app / "entry.nut").write_text('''
+local GLib = import("GLib")
+local before = import("system").paths.current
+assert(GLib.chdir("other") == 0)
+local paths = import("system").paths
+assert(paths.current != before)
+assert(paths.script_dir == GLib.build_filenamev([before, "app"]))
+// Relative imports retain their existing working-directory precedence.
+assert(import("sibling.nut") == "from cwd")
+assert(import(GLib.build_filenamev([paths.script_dir, "sibling.nut"])) == "from app")
+''')
+        (app / "sibling.nut").write_text('return "from app"')
+        (self.root / "other").mkdir()
+        (self.root / "other/sibling.nut").write_text('return "from cwd"')
+        env = dict(os.environ, SQGI_APP_SHARE=str(app))
+        subprocess.run([SQGI, "app/entry.nut"], cwd=self.root, env=env, check=True, timeout=10)
+        subprocess.run([SQGI, "-e", 'assert(import("system").paths.script_dir == null)'],
+                       cwd=self.root, env=env, check=True, timeout=10)
+        # An explicit relative CLI filename must not fall back to the app share.
+        missing = subprocess.run([SQGI, "sibling.nut"], cwd=self.root, env=env,
+                                 capture_output=True, timeout=10)
+        self.assertNotEqual(missing.returncode, 0)
+        self.assertIn(b"failed to load script", missing.stderr)
+
+    @unittest.skipUnless(sys.platform.startswith("linux") or os.name == "nt", "desktop CLI")
+    def test_sibling_worker_after_import(self):
+        share = self.root / "installed modules"
+        nested = share / "fruit/private"
+        nested.mkdir(parents=True)
+        (share / "fruit/fruit.nut").write_text('''
+local dir = import("system").paths.script_dir
+local start = import("./private/parent.nut")
+assert(import("system").paths.script_dir == dir)
+return start
+''')
+        (nested / "parent.nut").write_text('''
+local paths = import("system").paths
+local GLib = import("GLib"), Gio = import("Gio")
+local worker = GLib.build_filenamev([paths.script_dir, "worker.nut"])
+local source = getstackinfos(1).src
+assert(source == __FILE__)
+return function() {
+    local active = import("system").paths
+    assert(active.script_dir == null && active.executable == paths.executable)
+    local child = Gio.Subprocess.new([paths.executable, worker, source],
+        Gio.SubprocessFlags.stdout_pipe)
+    local output = child.communicate_utf8(null, null)
+    assert(child.get_successful())
+    return output[0]
+}
+''')
+        (nested / "worker.nut").write_text('''
+local paths = import("system").paths
+assert(import("GLib").file_set_contents("relative file", "child"))
+print(sqgi.json.stringify([paths.executable, paths.script_dir, paths.current,
+    vargv[0], __FILE__]))
+''')
+        (self.root / "main.nut").write_text('''
+local paths = import("system").paths
+local start = import("fruit.nut")
+assert(import("system").paths.script_dir == paths.script_dir)
+assert(start == import("fruit.nut"))
+local thread = newthread(start)
+print(thread.call())
+assert(import("system").paths.current == paths.current)
+''')
+        (self.root / "sqgipkg.json").write_text(json.dumps(dict(
+            schema_version=3, name="Demo", id="org.example.demo",
+            entry="main.nut", modules=["fruit"])))
+        stage = self.root / "stage.nut"
+        stage.write_text(f'''
+local R = import({json.dumps((ROOT / "tools/sqgipkg3_lib/resolve.nut").as_posix())})
+local e = R.create_engine()
+local opts = R.resolve(e, R.load_manifest(e, "sqgipkg.json"),
+    {{flags={{platform=vargv[0]}}, command="build"}})
+e.stage_app_scripts(opts, vargv[0], {{}})
+''')
+        cwd = self.root / "launch here"
+        (cwd / "fruit/private").mkdir(parents=True)
+        for name in ("worker.nut", "fruit/private/worker.nut"):
+            (cwd / name).write_text('throw "wrong worker"')
+        env = dict(os.environ, SQGI_APP_SHARE=str(share))
+        layouts = {"windows": "share/sqgi/app"}
+        if sys.platform.startswith("linux"):
+            layouts["linux"] = "usr/share/sqgi/app"
+        for platform, prefix in layouts.items():
+            subprocess.run([SQGI, stage, platform], cwd=self.root, env=env, check=True, timeout=15)
+            (self.root / platform / prefix).rename(self.root / ("moved " + platform))
+        # Native Windows test builds may require DLLs from the original PATH.
+        if os.name != "nt":
+            env["PATH"] = str(cwd)
+        for mode in ("source", *layouts):
+            with self.subTest(mode=mode):
+                app = share if mode == "source" else self.root / ("moved " + mode)
+                main = self.root / "main.nut" if mode == "source" else app / "main.cnut"
+                if mode != "source":
+                    self.assertEqual((app / "fruit/private/worker.nut").read_bytes()[:2], b"\xfa\xfa")
+                result = subprocess.run([SQGI, os.path.relpath(main, cwd)], cwd=cwd,
+                    env=dict(env, SQGI_APP_SHARE=str(app), SQGI="wrong-runner"),
+                    text=True, capture_output=True, timeout=15)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                exe, folder, current, parent, worker = json.loads(result.stdout)
+                self.assertEqual(pathlib.Path(exe), SQGI)
+                self.assertEqual(pathlib.Path(folder), app / "fruit/private")
+                self.assertEqual(pathlib.Path(current), cwd)
+                self.assertEqual((cwd / "relative file").read_text(), "child")
+                (cwd / "relative file").unlink()
+                if mode == "source":
+                    share.rename(self.root / "removed")
+                else:
+                    self.assertEqual((parent, worker), ("fruit/private/parent.nut", "fruit/private/worker.nut"))
+
     def test_module_declarations(self):
         for modules in ("demo", ["../demo"], ["fruit.nut"], ["fruit", "Fruit"], [1]):
             manifest = dict(schema_version=3, name="Test", id="org.example.test",

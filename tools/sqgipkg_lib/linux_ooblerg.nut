@@ -78,9 +78,9 @@ class SqgiPkgLinuxOoblerg extends Base.SqgiPkgLinuxDeps {
         if (!("linux_ooblerg" in opts)) return
         foreach (entry in opts.linux_ooblerg.packages) {
             if (!opts.linux_ooblerg.runtime_packages.contains(entry.metadata.name)) continue
-            // The runtime copier stages only the interpreter and library,
-            // excluding the package's editor, packaging tools and headers.
-            if (entry.metadata.name == "sqgi" && opts.linux.runtime == "package") continue
+            // copy_sqgi_runtime already staged the selected interpreter.
+            // Modules such as sqsql can pull in a different SQGI transitively.
+            if (entry.metadata.name == "sqgi" && opts.entry_type == "sqgi") continue
             foreach (path in entry.files) {
                 if (this.linux_development_file(path)) continue
                 local dest_rel = this.linux_package_dest_for_file(opts, path)

@@ -377,6 +377,15 @@ static void sqgi_system_push_android(HSQUIRRELVM v)
 #endif
 }
 
+#define SQGI_EXECUTABLE "sqgi_executable"
+
+void sqgi_system_set_executable(HSQUIRRELVM v, const char *path)
+{
+    sq_pushregistrytable(v);
+    sqgi_push_k_string(v, SQGI_EXECUTABLE, path);
+    sq_pop(v, 1);
+}
+
 static void sqgi_system_push_paths(HSQUIRRELVM v)
 {
     char *cwd = g_get_current_dir();
@@ -388,6 +397,13 @@ static void sqgi_system_push_paths(HSQUIRRELVM v)
     sqgi_push_k_string(v, "cache", g_get_user_cache_dir());
     sqgi_push_k_string(v, "data", g_get_user_data_dir());
     sqgi_push_k_string(v, "current", cwd);
+    sqgi_push_k_string(v, "script_dir", sqgi_import_current_dir(v));
+    sq_pushstring(v, "executable", -1);
+    sq_pushregistrytable(v);
+    sq_pushstring(v, SQGI_EXECUTABLE, -1);
+    sq_rawget(v, -2);
+    sq_remove(v, -2);
+    sq_newslot(v, -3, SQFalse);
     char *modules = sqgi_module_directory();
     sqgi_push_k_string(v, "modules", modules);
     g_free(modules);

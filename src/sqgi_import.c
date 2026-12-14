@@ -44,6 +44,7 @@ static int sqgi_path_is_absolute(const char *path)
 typedef struct SqgiImportFrame {
     HSQUIRRELVM v;
     char *path;
+    char *dir;
     struct SqgiImportFrame *prev;
 } SqgiImportFrame;
 
@@ -124,6 +125,18 @@ int sqgi_import_push_file(HSQUIRRELVM v, const char *path)
         return 0;
     }
 
+    /* Snapshot the directory before the script can change CWD. Keep path
+     * unchanged for import lookup. A file symlink has siblings beside the
+     * link, so the module cache's resolved file key cannot be used here. */
+    if (path && *path) {
+        char *dir = g_path_get_dirname(path);
+#ifndef G_OS_WIN32
+        /* Resolve directory symlinks before "..", as the loader does. */
+        frame->dir = realpath(dir, NULL);
+#endif
+        if (!frame->dir) frame->dir = g_canonicalize_filename(dir, NULL);
+        g_free(dir);
+    }
     frame->v = v;
     frame->prev = sqgi_import_frames;
     sqgi_import_frames = frame;
@@ -138,6 +151,7 @@ void sqgi_import_pop_file(HSQUIRRELVM v)
         if (frame->v == v) {
             *link = frame->prev;
             free(frame->path);
+            g_free(frame->dir);
             free(frame);
             return;
         }
@@ -145,12 +159,18 @@ void sqgi_import_pop_file(HSQUIRRELVM v)
     }
 }
 
-static const char *sqgi_import_current_file(HSQUIRRELVM v)
+static const SqgiImportFrame *sqgi_import_current_frame(HSQUIRRELVM v)
 {
     for (SqgiImportFrame *frame = sqgi_import_frames; frame; frame = frame->prev) {
-        if (frame->v == v) return frame->path;
+        if (frame->v == v) return frame;
     }
     return NULL;
+}
+
+const char *sqgi_import_current_dir(HSQUIRRELVM v)
+{
+    const SqgiImportFrame *frame = sqgi_import_current_frame(v);
+    return frame ? frame->dir : NULL;
 }
 
 /* A bundled app resolves modules only within its own share directory.
@@ -201,9 +221,9 @@ static char *sqgi_resolve_nut_import_path(HSQUIRRELVM v, const char *name)
     if (sqgi_path_is_absolute(name) || sqgi_file_exists(name))
         return sqgi_strdup(name);
 
-    const char *current = sqgi_import_current_file(v);
-    if (current && current[0] != '\0') {
-        char *dir = sqgi_dirname_dup(current);
+    const SqgiImportFrame *current = sqgi_import_current_frame(v);
+    if (current && current->path[0] != '\0') {
+        char *dir = sqgi_dirname_dup(current->path);
         char *candidate = dir ? sqgi_join_path(dir, name) : NULL;
         free(dir);
         if (candidate && sqgi_file_exists(candidate))
@@ -416,6 +436,7 @@ static SQInteger sqgi_import(HSQUIRRELVM v)
 
 void sqgi_import_register(HSQUIRRELVM v)
 {
+    sqgi_system_set_executable(v, NULL);
     sq_pushregistrytable(v);
     sq_pushstring(v, SQGI_MODULE_CACHE, -1);
     sq_newtable(v);

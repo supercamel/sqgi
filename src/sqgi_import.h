@@ -23,6 +23,8 @@ char *sqgi_module_directory(void);
  */
 int sqgi_import_push_file(HSQUIRRELVM v, const char *path);
 void sqgi_import_pop_file(HSQUIRRELVM v);
+/* Borrowed absolute directory of the active file, or NULL without a frame. */
+const char *sqgi_import_current_dir(HSQUIRRELVM v);
 
 #ifdef __cplusplus
 }

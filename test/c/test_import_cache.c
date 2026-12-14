@@ -64,11 +64,20 @@ int main(void)
     write_module(b, "same.nut", "return {name=\"b\"};");
     write_module(a, "child.nut", "return import(\"same.nut\");");
     write_module(b, "child.nut", "return import(\"same.nut\");");
-    write_module(a, "entry.nut", "assert(import(\"same.nut\").name==\"a\");");
-    write_module(b, "entry.nut", "assert(import(\"same.nut\").name==\"b\");");
+    write_module(a, "entry.nut",
+        "local paths=import(\"system\").paths; local g=import(\"GLib\");"
+        "assert(paths.executable==null);"
+        "assert(paths.script_dir==g.build_filenamev([cacheDir,\"a\"]));"
+        "assert(import(\"same.nut\").name==\"a\");"
+        "assert(import(\"system\").paths.script_dir==paths.script_dir);");
+    write_module(b, "entry.nut",
+        "assert(import(\"system\").paths.script_dir==import(\"GLib\").build_filenamev([cacheDir,\"b\"]));"
+        "assert(import(\"same.nut\").name==\"b\");");
     write_module(a, "failure.nut", "import(\"same.nut\"); throw \"entry failed\";");
     write_module(dir, "token.nut", "local value=::cacheToken; delete ::cacheToken; return {token=value};");
     HSQUIRRELVM v = new_vm(dir);
+    run(v, "local paths=import(\"system\").paths;"
+           "assert(paths.executable==null && paths.script_dir==null);");
     /* The embedding API is called from an unrelated working directory.
      * Failure must restore both its stack and its import-directory context. */
     SQInteger entry_top = sq_gettop(v);
@@ -78,6 +87,7 @@ int main(void)
         SQRESULT result = sqgi_vm_dofile(v, entry);
         g_assert_true(i == 1 ? SQ_FAILED(result) : SQ_SUCCEEDED(result));
         g_assert_cmpint(sq_gettop(v), ==, entry_top);
+        run(v, "assert(import(\"system\").paths.script_dir==null);");
         g_free(entry);
     }
     run(v, "local caught=false; try { import(\"same.nut\"); } catch(e) { caught=true; } assert(caught);");
@@ -108,6 +118,15 @@ int main(void)
     g_assert_cmpint(symlink("value.nut", alias), ==, 0);
     run(v, "assert(import(cacheDir+\"/alias.nut\")==weakExport); assert(loads==1);");
     g_assert_cmpint(g_remove(alias), ==, 0);
+    /* The first spelling of a file determines which siblings it sees. */
+    write_module(a, "where.nut", "return import(\"system\").paths.script_dir;");
+    g_assert_cmpint(symlink("a/where.nut", alias), ==, 0);
+    run(v, "assert(import(cacheDir+\"/alias.nut\")==cacheDir);"
+           "assert(import(cacheDir+\"/a/where.nut\")==cacheDir);");
+    g_assert_cmpint(g_remove(alias), ==, 0);
+    char *where = g_build_filename(a, "where.nut", NULL);
+    g_assert_cmpint(g_remove(where), ==, 0);
+    g_free(where);
     g_free(alias);
 #endif
     run(v, "local w=import(cacheDir+\"/weak.nut\"); assert(typeof w==\"weakref\");"
@@ -123,6 +142,7 @@ int main(void)
            "caught=false; try { import(cacheDir+\"/cycle-a.nut\"); }"
            "catch(e) {caught=e.find(\"circular module import\")!=null;} assert(caught);");
     write_module(dir, "missing.nut", "return 17;");
+    run(v, "assert(import(\"system\").paths.script_dir==null);");
     write_module(dir, "syntax.nut", "return 23;");
     write_module(dir, "cycle-b.nut", "return 29;");
     run(v, "assert(import(cacheDir+\"/missing.nut\")==17);"

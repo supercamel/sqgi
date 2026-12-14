@@ -1,12 +1,13 @@
 #include "sqgi_import.h"
+#include "sqgi_system.h"
 #include "sqgi_vm.h"
 
+#include <glib.h>
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
 
 #ifdef _WIN32
-#include <glib.h>
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
@@ -98,16 +99,17 @@ static void sqgi_win_prepend_env(const char *name, const char *value)
     free(combined);
 }
 
-static void sqgi_win_configure_packaged_env(void)
+static char *sqgi_win_executable(void)
 {
     wchar_t wide_path[32768];
     DWORD len = GetModuleFileNameW(NULL, wide_path, G_N_ELEMENTS(wide_path));
-    if (len == 0 || len >= G_N_ELEMENTS(wide_path)) return;
-    char *module_path = g_utf16_to_utf8((gunichar2 *)wide_path, len, NULL, NULL, NULL);
-    if (!module_path) return;
+    if (len == 0 || len >= G_N_ELEMENTS(wide_path)) return NULL;
+    return g_utf16_to_utf8((gunichar2 *)wide_path, len, NULL, NULL, NULL);
+}
 
+static void sqgi_win_configure_packaged_env(const char *module_path)
+{
     char *exe_dir = sqgi_win_dirname_dup(module_path);
-    g_free(module_path);
     if (!exe_dir) return;
 
     char *appdir = NULL;
@@ -259,11 +261,19 @@ static void run_repl(HSQUIRRELVM v)
 
 static int sqgi_main(int argc, char *argv[])
 {
+    /* A library host's process image need not accept Squirrel scripts.
+     * Only the CLI identifies itself to the VM as a child interpreter. */
+    char *executable = NULL;
 #ifdef _WIN32
-    sqgi_win_configure_packaged_env();
+    executable = sqgi_win_executable();
+    if (executable) sqgi_win_configure_packaged_env(executable);
+#elif defined(__linux__)
+    executable = g_file_read_link("/proc/self/exe", NULL);
 #endif
 
     HSQUIRRELVM v = sqgi_vm_new();
+    if (v && executable) sqgi_system_set_executable(v, executable);
+    g_free(executable);
     if (!v) {
         fprintf(stderr, "sqgi: failed to create VM\n");
         return 1;
