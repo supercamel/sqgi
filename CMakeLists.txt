@@ -1542,6 +1542,12 @@ if(SQGI_NODE_EXECUTABLE)
         COMMAND ${SQGI_NODE_EXECUTABLE} --test ${CMAKE_SOURCE_DIR}/editors/vscode/test/formatter.test.js)
     set_tests_properties(sqgi_test_formatter PROPERTIES LABELS "editor" TIMEOUT 30
         ENVIRONMENT "SQGI_TEST_EXECUTABLE=$<TARGET_FILE:sqgi-bin>")
+    if(SQGI_ENABLE_KERNELS AND SQGI_KERNEL_BACKEND STREQUAL "LLVM" AND
+       NOT CMAKE_CROSSCOMPILING AND EXISTS "${CMAKE_SOURCE_DIR}/.git")
+        add_test(NAME sqgi_test_formatter_corpus
+            COMMAND ${SQGI_NODE_EXECUTABLE} ${CMAKE_SOURCE_DIR}/test/editor/check_corpus.js $<TARGET_FILE:sqgi-bin>)
+        set_tests_properties(sqgi_test_formatter_corpus PROPERTIES LABELS "editor" TIMEOUT 300)
+    endif()
 endif()
 
 # ── Install ───────────────────────────────────────────────────────────────────

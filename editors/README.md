@@ -91,8 +91,10 @@ CMake installs the same package under
 `share/vim/vimfiles/pack/sqgi/start/sqgi`. If your installation prefix is outside
 Vim's runtime search paths, add `<prefix>/share/vim/vimfiles` to `packpath` in your
 vimrc or use the user installation above. No Node.js or SQGI runtime is needed
-for highlighting. The standalone formatter below can also format Vim buffers:
-with `sqgifmt` on PATH, use `:%!sqgifmt` (Node.js required).
+for highlighting. With Node.js and `sqgifmt` on PATH, use `:SqgiFormat` to
+format the current buffer. The command checks the formatter's exit status and
+line count before applying an edit. A raw `:%!` filter can replace your text
+with an error message if the command fails.
 
 ## Standalone formatter
 
@@ -106,10 +108,17 @@ tools/sqgifmt --indent 2 < input.nut > output.nut
 ```
 
 Use `--tabs` for indentation with tabs, `--indent N` for a 1–16-column width, and
-`--` before filenames beginning with a dash. Errors exit 2. `--write` formats all
-inputs in memory before changing files, so a syntax/encoding error leaves the
-entire input batch untouched. Comments, strings, line endings, BOMs, and existing
-line breaks are preserved; formatting does not reflow or split statements.
+`--` before filenames beginning with a dash. Errors exit 2. The formatter
+preserves comments, strings, line endings, BOMs and existing line breaks.
+It checks UTF-8, delimiters, unterminated literals and token boundaries.
+Use the compiler or `sqgicheck` for full syntax validation.
+
+`--write` prepares all changed files beside their destinations before replacing
+any originals. A formatting, encoding or staging error leaves the inputs intact.
+The formatter rechecks the source contents before replacement. Each rename is
+atomic. If a later rename fails, earlier replacements remain in place.
+Symlinks are followed. Changed hard-linked files are refused because replacing
+one path would detach it from its other names.
 
 `cmake --install` installs `sqgifmt` plus its engine. On Windows, invoke
 `node <install-prefix>/bin/sqgifmt.js`; no MSYS2 shell is needed. Node is required
@@ -163,10 +172,12 @@ sqgi test/editor/test_source_adapter.nut
 ```
 
 The GtkSourceView engine test needs Python GObject Introspection and GtkSourceView
-5. The corpus test compiles formatted scripts without executing them and compiles
-kernel modules. It also checks token/line preservation and formatter idempotence.
-CMake registers the dependency-free formatter tests when Node is available and
-the actual Vim highlighting tests when Vim is available.
+5. The corpus test enumerates tracked scripts and kernels with Git. It expands
+the Android template, compares compiled Squirrel bytecode without executing the
+scripts, and compiles both versions of each kernel. It also checks token and
+line preservation and idempotence. Run `ctest --test-dir build -L editor` for
+the available Node and Vim tests. A native build with LLVM kernels in a Git
+checkout also registers the corpus check.
 
 For a real VS Code extension-host test, run the VS Code **executable** with
 `--extensionDevelopmentPath=<repo>/editors/vscode` and

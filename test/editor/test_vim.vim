@@ -85,6 +85,23 @@ setlocal filetype=squirrel
 doautocmd BufRead sqgi-editor-test.nut
 call assert_equal('sqgi_squirrel', &filetype)
 call assert_equal('sqgi_squirrel', b:current_syntax)
+if executable('node') && has('unix')
+  let $PATH = s:root . '/tools:' . $PATH
+  runtime plugin/sqgifmt.vim
+  new
+  call setline(1, ['local v=(', ''])
+  setlocal nomodified
+  SqgiFormat
+  call assert_equal(['local v=(', ''], getline(1, '$'))
+  call assert_false(&modified)
+  call setline(1, 'local v=1')
+  SqgiFormat
+  call assert_equal(['local v = 1', ''], getline(1, '$'))
+  setlocal nomodified
+  SqgiFormat
+  call assert_false(&modified)
+endif
+
 if !empty(v:errors)
   for error in v:errors
     echomsg error

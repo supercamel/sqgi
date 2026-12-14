@@ -20,7 +20,18 @@ async function checks() {
         throw "formatter error changed the buffer"
     b.set_text("local x = 1\n", -1)
     if (await Formatter.format_buffer(b, command)) throw "unchanged buffer reported an edit"
-    print("GtkSource formatter: stale results, errors, and no-op passed\n")
+    b.set_text("local first=1\nlocal second=2\nlocal third=3\n", -1)
+    b.place_cursor(b.get_iter_at_offset(29))
+    if (!(await Formatter.format_buffer(b, command))) throw "missing format edit"
+    local cursor = b.get_iter_at_mark(b.get_insert())
+    if (cursor.get_line() != 2 || cursor.get_line_offset() != 0) throw "cursor changed lines"
+    b.set_text("local x=\"café\"\n", -1)
+    b.select_range(b.get_iter_at_offset(13), b.get_iter_at_offset(9))
+    await Formatter.format_buffer(b, command)
+    local first = b.get_iter_at_mark(b.get_selection_bound())
+    local last = b.get_iter_at_mark(b.get_insert())
+    if (b.get_text(first, last, true) != "café") throw "selection moved during formatting"
+    print("GtkSource formatter: stale results, errors, no-op, cursor and selection passed\n")
 }
 checks().then(function(_) { loop.quit() }).catch(function(e) { print(e + "\n"); failed = true; loop.quit() })
 loop.run()
