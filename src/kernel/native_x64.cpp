@@ -236,6 +236,44 @@ struct Emitter {
             }
             write(i.dst,d);
         } else if(i.op==Op::Div || i.op==Op::Rem) {
+            // IDIV also leaves the remainder in DX. Plain slot copies use
+            // AX or the allocated homes, so a named quotient can still share
+            // the division. Stop at joins or writes to either operand.
+            if(i.op==Op::Rem && !p.constant(i.b)) {
+                size_t pc=&i-p.f.code.data();
+                while(pc && !p.target(pc)) {
+                    const auto &prev=p.f.code[--pc];
+                    if(p.skip[pc]) continue;
+                    if(prev.dst==i.a || prev.dst==i.b) break;
+                    if(prev.op==Op::Copy) continue;
+                    if(prev.op==Op::Div && prev.type==Type::I64 && prev.a==i.a && prev.b==i.b) {
+                        write(i.dst,DX);
+                        return;
+                    }
+                    break;
+                }
+            }
+            int shift=p.divisionShift(i.b);
+            if(shift>=0) {
+                int a=read(i.a);
+                if(!shift) {
+                    if(i.op==Op::Rem) imm(d,0);
+                    else mov(d,a);
+                } else {
+                    // Bias negatives by 2^shift-1 for truncation toward zero.
+                    mov(CX,a);
+                    if(shift>1) {rr(0xc1,7,CX);b(63);}
+                    rr(0xc1,5,CX);b(64-shift);
+                    rr(0x03,CX,a);
+                    rr(0xc1,7,CX);b(shift);
+                    if(i.op==Op::Rem) {
+                        rr(0xc1,4,CX);b(shift);
+                        mov(d,a);rr(0x2b,d,CX);
+                    } else mov(d,CX);
+                }
+                write(i.dst,d);
+                return;
+            }
             mov(AX,read(i.a));mov(CX,read(i.b,CX));
             rr(0x85,CX,CX);fail(Equal,ArithmeticError,i);
             immediate(7,CX,-1);
@@ -246,16 +284,19 @@ struct Emitter {
             patch(normal,bytes.size());b(0x48);b(0x99);rr(0xf7,7,CX);
             write(i.dst,i.op==Op::Rem?DX:AX);
         } else {
-            int a=read(i.a);
-            if(small(i.b)) {
-                int32_t k=(int32_t)p.loc[i.b].bits;
+            int lhs=i.a,rhs=i.b;
+            if(i.op==Op::Mul && small(lhs)) std::swap(lhs,rhs);
+            int a=read(lhs);
+            if(small(rhs)) {
+                int32_t k=(int32_t)p.loc[rhs].bits;
                 if(i.op==Op::Mul) {
-                    if(k==3 || k==5 || k==9)mem(0x8d,d,a,0,a,k==3?1:k==5?2:3);
+                    // A single LEA computes a + a * scale for either operand order.
+                    if(k==2 || k==3 || k==5 || k==9)mem(0x8d,d,a,0,a,k==2?0:k==3?1:k==5?2:3);
                     else {rr(0x69,d,a);word((uint32_t)k);}
                 } else if(d!=a && k!=INT32_MIN)mem(0x8d,d,a,i.op==Op::Add?k:-k);
                 else {mov(d,a);immediate(i.op==Op::Add?0:5,d,k);}
             } else {
-                int c=read(i.b,CX);
+                int c=read(rhs,CX);
                 if(i.op==Op::Add && d!=a)mem(0x8d,d,a,0,c,0);
                 else {
                     if(d==c && d!=a)d=AX;
@@ -388,6 +429,82 @@ struct Emitter {
         b(0xc4);b((d<8?128:0)|(index<8?64:0)|(breg<8?32:0)|map);
         b(((~a&15)<<3)|5);b(op);
         if(index<0)b(0xc0|((d&7)<<3)|(breg&7));
+    }
+    void transfer(const Plan::Transfer &t) {
+        std::vector<size_t> slow;
+        const bool copy=t.src.base>=0;
+        const int index=home(t.index);
+        // AX holds the unsigned trip count. A signed JLE on the subtract
+        // also handles signed overflow when the endpoints straddle zero.
+        mov(AX,read(t.limit));
+        rr(0x2b,AX,index);
+        slow.push_back(jump(14));
+        rr(0x3b,fuel,AX);
+        slow.push_back(jump(6)); // need one more tick for the final test
+        auto address=[&](const Plan::Span &s,int ptr) {
+            // end is computed modulo 2^64, just like the kernel. Requiring
+            // count <= end <= length proves that end-count cannot wrap.
+            mov(ptr,read(t.limit,ptr));
+            if(s.offset>=0) rr(0x03,ptr,home(s.offset));
+            if(s.offset>=0 || s.length!=t.limit) {
+                rr(0x3b,ptr,home(s.length));
+                slow.push_back(jump(Above));
+            }
+            rr(0x2b,ptr,AX);
+            slow.push_back(jump(Below));
+            mem(0x8d,ptr,home(s.base),0,ptr);
+        };
+        address(t.dst,CX);
+        if(copy) {
+            address(t.src,DX);
+            rr(0x2b,CX,DX);
+            immediate(7,CX,64);
+            slow.push_back(jump(Below));
+            rr(0x03,CX,DX);
+        } else {
+            if(p.floating(t.value)) fmov(0,fp(t.value));
+            else tofp(0,read(t.value,DX));
+            b(0x66);rr(0x0f14,0,0,false); // unpcklpd
+        }
+        rr(0x2b,fuel,AX);
+        immediate(5,fuel,1);
+        if(t.liveIndex) mov(index,read(t.limit,index));
+        // The low three bits of the count survive subtracting eight,
+        // including the final borrow. Use them for the exact 4/2/1 tail.
+        auto pair=[&](int off) {
+            if(copy) {
+                mem(0x0f10,0,DX,off,-1,3,false);
+                mem(0x0f10,1,DX,off+16,-1,3,false);
+            }
+            mem(0x0f11,0,CX,off,-1,3,false);
+            mem(0x0f11,copy?1:0,CX,off+16,-1,3,false);
+        };
+        auto advance=[&](int bytes) {
+            immediate(0,CX,bytes);
+            if(copy) immediate(0,DX,bytes);
+        };
+        immediate(5,AX,8);
+        size_t tail=jump(Below),start=offset();
+        pair(0);pair(32);advance(64);
+        immediate(5,AX,8);
+        patch(jump(Below^1),start);
+        patch(tail,offset());
+        for(int cells:{4,2,1}) {
+            b(0xa8);b(cells); // test al, imm8
+            auto skip=jump(Equal);
+            if(cells==4) pair(0);
+            else if(cells==2) {
+                if(copy) mem(0x0f10,0,DX,0,-1,3,false);
+                mem(0x0f11,0,CX,0,-1,3,false);
+            } else {
+                if(copy) fpMem(false,0,DX,0);
+                fpMem(true,0,CX,0);
+            }
+            if(cells>1) advance(cells*8);
+            patch(skip,offset());
+        }
+        branches.push_back({jump(),t.exit});
+        for(auto pos:slow) patch(pos,offset());
     }
     void vectorPrefix(const Plan::Loop &loop,const Plan::Stream &stream) {
         bool arithmetic=!stream.steps.empty();

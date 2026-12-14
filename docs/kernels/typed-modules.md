@@ -137,6 +137,9 @@ locals are not supported yet. LLVM permits up to 64 KiB of addressable local
 storage per function, separate from scalar temporaries, and 256 KiB along a call
 chain. The handwritten backend supports up to 2,048 virtual slots and 8,192
 instructions per function after inlining and expansion of local initializers.
+For large straight-line arithmetic expressions, it can remove redundant
+copies and schedule intermediate results closer to their first use before
+applying the slot limit. This preserves the order of floating-point sums.
 It allocates up to 448 eight-byte stack cells per function for local storage,
 spilled values and outgoing calls. Register saves and ABI overhead use
 additional stack space. The compiler checks these limits before execution.

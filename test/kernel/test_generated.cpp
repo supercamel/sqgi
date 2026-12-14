@@ -204,6 +204,130 @@ static unsigned check_array_copies() {
     return cases;
 }
 
+// Borrowed views may overlap in either direction. Compute the expected
+// prefix in scalar order, including the order of ticks and bounds errors.
+static unsigned check_dynamic_transfers() {
+    auto m=compile(R"(
+        export i64 transfer(inout i64 dst[], in i64 src[], i64 first, i64 end,
+                            i64 to, i64 from, i64 value) {
+            i64 i=first;
+            for(i=first;i<end;i+=1) {
+                dst[to+i]=src[i+from];
+            }
+            return i;
+        }
+        export i64 prefix(inout i64 dst[], in i64 src[], i64 first, i64 end,
+                          i64 to, i64 from, i64 value) {
+            for(i64 i=0;i<dst.len();i+=1) {dst[i]=src[i];}
+            return dst.len();
+        }
+        export i64 fill(inout f64 dst[], in f64 src[], i64 first, i64 end,
+                        i64 to, i64 from, f64 value) {
+            i64 i=first;
+            for(i=first;i<end;i+=1) {dst[i+to]=value;}
+            return i;
+        }
+        export i64 clear_range(inout i64 dst[], in i64 src[], i64 first, i64 end,
+                               i64 to, i64 from, i64 value) {
+            for(i64 i=first;i<end;i+=1) {dst[i]=-1;}
+            return end;
+        }
+    )","dynamic-transfer.sqk");
+    unsigned cases=0;
+    for(size_t fn=0;fn<4;++fn) for(int delta:{-43,-1,0,1,2,3,4,7,8,43})
+    for(uint64_t n=0;n<=33;++n) for(int variant=0;variant<6;++variant) {
+        const uint64_t srcLen=variant==1 && n?n-1:40;
+        const uint64_t dstLen=fn==1?n:variant==2 && n?n-1:40;
+        const uint64_t first=fn==1?0:variant==3?UINT64_MAX:variant==4?uint64_t(INT64_MIN):3;
+        const uint64_t end=variant==5 && fn!=1?1:first+n;
+        const uint64_t to=variant==2 || variant==4?0-first:variant==3?1:0;
+        const uint64_t from=0-first;
+        const uint64_t value=n%2?0x7ff8000000001234ULL:0x8000000000000000ULL;
+        for(uint64_t budget:{uint64_t(0),n/2,n,n+1,UINT64_MAX}) {
+            std::vector<uint64_t> data(144);
+            for(size_t j=0;j<data.size();++j) data[j]=j*0x9e3779b97f4a7c15ULL;
+            auto ref=data,model=data;
+            uint64_t left=budget,i=first;
+            Status expected=Success;
+            for(;;++i) {
+                if(!left) {expected=BudgetError;break;}
+                --left;
+                if(integer(i)>=integer(end)) break;
+                uint64_t d=i+(fn==0 || fn==2?to:0),s=i+(fn==0?from:0);
+                if(d>=dstLen || (fn<2 && s>=srcLen)) {expected=BoundsError;break;}
+                model[48+delta+d]=fn<2?model[48+s]:fn==2?value:UINT64_MAX;
+            }
+            uint64_t args[]={(uintptr_t)(data.data()+48+delta),(uintptr_t)(data.data()+48),
+                             first,end,to,from,value,dstLen,srcLen};
+            uint64_t refs[]={(uintptr_t)(ref.data()+48+delta),(uintptr_t)(ref.data()+48),
+                             first,end,to,from,value,dstLen,srcLen};
+            Call a{args,123,budget,0},b{refs,123,budget,0};
+            auto status=execute(*m,fn,a),oracle=interpret(*m,fn,b);
+            if(status!=expected || status!=oracle || a.fuel!=left || a.fuel!=b.fuel ||
+               a.result!=b.result || a.result!=(expected==Success?(fn==3?end:i):123) ||
+               a.error_line!=b.error_line || a.error_function!=b.error_function ||
+               data!=model || data!=ref)
+                throw std::runtime_error("dynamic transfer "+m->functions[fn].name+
+                    " n="+std::to_string(n)+" variant="+std::to_string(variant)+
+                    " budget="+std::to_string(budget)+" offset="+std::to_string(delta));
+            ++cases;
+        }
+    }
+    return cases;
+}
+
+// The untaken add must leave even a negative zero or signaling NaN intact.
+// Also exercise a conditional update in a loop with a partial fuel budget.
+static unsigned check_conditional_add() {
+    using kernel_workloads::bits;
+    using kernel_workloads::real;
+    auto m=compile(R"(
+        export f64 update(f64 x, f64 delta, f64 gate) {
+            if(gate>0.0) {x+=delta;}
+            return x;
+        }
+        export f64 accumulate(f64 x, f64 delta, in i64 mask[16]) {
+            for(i64 i=0;i<16;i+=1) {
+                if(mask[i]!=0) {x+=delta;}
+                delta+=delta;
+            }
+            return x;
+        }
+    )","conditional-add.sqk");
+    unsigned cases=0;
+    const uint64_t snan=0x7ff0000000000123ULL;
+    for(uint64_t x:{bits(-0.),bits(1.5),snan}) for(uint64_t delta:{bits(0.),bits(-2.),snan})
+        for(uint64_t gate:{bits(-1.),bits(0.),bits(1.),bits(NAN)}) {
+            bool take=real(gate)>0;
+            if(take && (x==snan || delta==snan)) continue;
+            uint64_t args[]={x,delta,gate};
+            Call a{args,123,10,0},b=a;
+            uint64_t expected=take?bits(real(x)+real(delta)):x;
+            if(execute(*m,0,a)!=Success || interpret(*m,0,b)!=Success ||
+               a.result!=expected || b.result!=expected || a.fuel!=10 || a.fuel!=b.fuel)
+                throw std::runtime_error("conditional add mismatch");
+            ++cases;
+        }
+    for(unsigned pattern:{0u,65535u,0x5a83u,0xaaaau}) for(uint64_t budget=0;budget<=18;++budget) {
+        uint64_t mask[16];
+        double x=-0.,delta=-0.25;
+        uint64_t args[]={bits(x),bits(delta),(uintptr_t)mask};
+        for(int i=0;i<16;++i) {
+            mask[i]=(pattern>>i)&1;
+            if(mask[i]) x+=delta;
+            delta+=delta;
+        }
+        Call a{args,123,budget,0},b=a;
+        auto status=execute(*m,1,a),want=interpret(*m,1,b);
+        if(status!=want || status!=(budget>16?Success:BudgetError) || a.result!=b.result ||
+           a.result!=(budget>16?bits(x):123) || a.fuel!=b.fuel || a.fuel!=(budget>16?budget-17:0) ||
+           a.error_line!=b.error_line || a.error_function!=b.error_function)
+            throw std::runtime_error("conditional accumulation mismatch");
+        ++cases;
+    }
+    return cases;
+}
+
 // The same constants feed both copies and conditional stores. Preserve
 // full-width values, partial effects on failure and both branch directions.
 static unsigned check_loop_choices() {
@@ -756,10 +880,76 @@ static unsigned check_record_updates() {
     return cases;
 }
 
+// A remainder may reuse a division only if the division actually ran and
+// neither operand changed. The MIN / -1 trap does not apply to MIN % -1.
+static unsigned check_divmod() {
+    auto m=compile(R"(
+        export i64 both(i64 x,i64 d,i64 next) {
+            i64 q=x/d;
+            i64 r=x%d;
+            return q*5+r;
+        }
+        export i64 change(i64 x,i64 d,i64 next) {
+            i64 q=x/d;
+            d=next;
+            i64 r=x%d;
+            return q*5+r;
+        }
+        export i64 guarded(i64 x,i64 d,i64 next) {
+            i64 q=0;
+            if(next>0) {q=x/d;}
+            i64 r=x%d;
+            return q*5+r;
+        }
+    )","divmod.sqk");
+    unsigned cases=0;
+    const int64_t values[]={INT64_MIN,-31,-1,0,1,7,INT64_MAX};
+    for(int64_t x:values) for(int64_t d:values) for(int64_t next:values) for(size_t fn=0;fn<3;++fn) {
+        uint64_t args[]={uint64_t(x),uint64_t(d),uint64_t(next)};
+        Call a{args,123,5,0},b=a;
+        auto status=execute(*m,fn,a),oracle=interpret(*m,fn,b);
+        bool divide=fn!=2 || next>0;
+        int64_t mod=fn==1?next:d;
+        bool fail=(divide && (!d || (x==INT64_MIN && d==-1))) || !mod;
+        uint64_t want=123;
+        if(!fail) {
+            uint64_t q=divide?uint64_t(x/d):0;
+            want=5*q+(mod==-1?0:uint64_t(x%mod));
+        }
+        if(status!=oracle || status!=(fail?ArithmeticError:Success) || a.result!=want ||
+           a.result!=b.result || a.fuel!=5 || b.fuel!=5 || a.error_line!=b.error_line ||
+           a.error_function!=b.error_function)
+            throw std::runtime_error("division and remainder mismatch");
+        ++cases;
+    }
+    return cases;
+}
+
+static unsigned check_constant_products() {
+    unsigned cases=0;
+    for(int k:{2,3,5,9,-3,17,INT32_MIN}) {
+        std::string scale=std::to_string(k);
+        auto m=compile("export i64 left(i64 x){return "+scale+"*x;}"
+                       "export i64 right(i64 x){return x*("+scale+");}","scale.sqk");
+        for(uint64_t x:{uint64_t(0),uint64_t(1),uint64_t(INT64_MAX),uint64_t(1)<<63,UINT64_MAX}) {
+            for(size_t fn=0;fn<2;++fn) {
+                Call a{&x,0,5,0},b=a;
+                if(execute(*m,fn,a)!=Success || interpret(*m,fn,b)!=Success ||
+                   a.result!=x*uint64_t(k) || a.result!=b.result || a.fuel!=5)
+                    throw std::runtime_error("constant product mismatch");
+                ++cases;
+            }
+        }
+    }
+    return cases;
+}
+
 static unsigned check_constant_division() {
     unsigned cases=0;
     std::mt19937_64 random(0x7265636970ULL);
-    for(int64_t d:{1,2,3,4,5,7,11,16,31,97,257,65535,65536,1073741825,2147483647}) {
+    const int64_t divisors[]={1,2,3,4,5,7,11,16,31,97,257,65535,65536,1073741825,2147483647,
+                              int64_t(1)<<31,int64_t(1)<<32,int64_t(1)<<48,int64_t(1)<<62};
+    for(int64_t d:divisors) {
         std::string divisor=std::to_string(d);
         auto module=compile(
             "export i64 checked(inout i64 a[1],i64 x) {require(x>=0);"
@@ -770,7 +960,7 @@ static unsigned check_constant_division() {
             "for(i64 i=0;i<16;i+=1){sum+=i%"+divisor+";sum+=x*3;}"
             "a[0]=sum;return sum;}","constant-division.sqk");
         int64_t multiple=(INT64_MAX/d)*d;
-        std::vector<int64_t> inputs={INT64_MIN,-d,-1,0,1,d-1,d,d+1,multiple-1,multiple,INT64_MAX};
+        std::vector<int64_t> inputs={INT64_MIN,-d-1,-d,1-d,-1,0,1,d-1,d,d+1,multiple-1,multiple,INT64_MAX};
         for(int j=0;j<96;++j) inputs.push_back(integer(random()));
         for(int64_t x:inputs) for(size_t fn=0;fn<3;++fn) {
             uint64_t cell=123,other=123;
@@ -893,12 +1083,13 @@ int main() {
     try {
         std::mt19937_64 random(0x6b65726e656cULL);
         unsigned cases=check_control_flow()+check_comparisons()+check_fills()+check_array_copies()+
-                       check_loop_choices()+check_ranges_and_choices()+
+                       check_dynamic_transfers()+check_conditional_add()+check_loop_choices()+check_ranges_and_choices()+
                        check_branch_loops()+
                        check_record_scans()+check_record_updates()+check_record_streams()+check_field_updates()+
                        check_cyclic_arrays()+
                        check_local_cells()+
-                       check_constant_division()+check_fp_pressure()+check_memory_operands();
+                       check_divmod()+check_constant_products()+check_constant_division()+
+                       check_fp_pressure()+check_memory_operands();
         for(int program=0;program<24;++program) {
             const int locals=12+program%7;std::vector<uint64_t> coefficients;
             std::string source="export i64 generated(i64 x, i64 y, i64 count) {\n";

@@ -100,6 +100,39 @@ int main() {
                 if(dst[i]!=(i<count?0x3ff0000000000000ULL:0))
                     throw std::runtime_error("guarded map mismatch");
         }
-        std::cout<<"135 protected-page fixed/dynamic read/write cases passed\n";
+        // A dynamic range can end exactly on an inaccessible page. Keep
+        // both ends protected in turn, including a completely empty view.
+        auto ranges=compile(R"(
+            export void transfer(in i64 src[], inout i64 dst[], i64 first) {
+                for(i64 i=0;i<src.len();i+=1) {dst[first+i]=src[i];}
+            }
+            export void fill(inout i64 dst[], i64 first, i64 end) {
+                for(i64 i=first;i<end;i+=1) {dst[i]=-1;}
+            }
+        )","guarded-ranges.sqk");
+        unsigned cases=135;
+        for(bool right:{false,true}) for(size_t count=0;count<=35;++count) {
+            auto *src=memory.data()+(right?n-count:0);
+            auto *dst=target.data()+(right?n-count:0);
+            for(size_t i=0;i<count;++i) {src[i]=i+1;dst[i]=0;}
+            uint64_t args[]={(uintptr_t)src,(uintptr_t)dst,0,count,count};
+            Call move{args,0,count+1,0};
+            if(execute(*ranges,0,move)!=Success || move.fuel)
+                throw std::runtime_error("guarded range copy");
+            for(size_t i=0;i<count;++i)
+                if(dst[i]!=i+1 || src[i]!=i+1) throw std::runtime_error("range copy data");
+            for(size_t extra:{0,1}) {
+                uint64_t fillArgs[]={(uintptr_t)dst,0,count+extra,count};
+                Call fill{fillArgs,0,count+1,0};
+                if(execute(*ranges,1,fill)!=(extra?BoundsError:Success) || fill.fuel)
+                    throw std::runtime_error("guarded range fill");
+                for(size_t i=0;i<count;++i) {
+                    if(dst[i]!=UINT64_MAX) throw std::runtime_error("range fill data");
+                    dst[i]=0;
+                }
+            }
+            cases+=3;
+        }
+        std::cout<<cases<<" protected-page fixed/dynamic read/write cases passed\n";
     }catch(const std::exception &e){std::cerr<<e.what()<<"\n";return 1;}
 }

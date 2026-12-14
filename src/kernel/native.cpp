@@ -772,6 +772,69 @@ void Plan::cacheFields(const Loop &loop,unsigned volatileFP,const std::vector<Sl
     }
 }
 
+// Recognize checked contiguous transfers after invariant arithmetic has
+// been hoisted. Keep the scalar loop intact for partial writes and errors.
+bool Plan::transferLoop(size_t head,size_t branch,size_t end,int index,int limit,
+                        const std::vector<Slots> &live,const std::vector<int> &defs) {
+    const auto &code=f.code;
+    auto invariant=[&](int s) {
+        return s>=0 && s!=index && (constant(s) || (live[head][s] && loc[s].reg>=0));
+    };
+    if(end<branch+5 || loc[index].reg<0 || !invariant(limit)) return false;
+    const auto &step=code[end-2],&update=code[end-1];
+    if(step.op!=Op::Add || step.a!=index || !constant(step.b) || loc[step.b].bits!=1 ||
+       update.op!=Op::Copy || update.a!=step.dst || update.dst!=index || !singleUse[step.dst])
+        return false;
+    // Only the counter may be live out. In particular a load assigned to
+    // a variable returned after the loop must not disappear on the fast path.
+    for(size_t pc=branch+1;pc<end-1;++pc) {
+        if(target(pc)) return false;
+        const int s=output(code[pc]);
+        if(!skip[pc] && s>=0 && (defs[s]!=1 || s==index || live[head][s] || live[end+1][s]))
+            return false;
+    }
+    size_t pc=branch;
+    auto advance=[&] {while(++pc<end-2 && skip[pc]) {}};
+    advance();
+    auto range=[&](Span &span) {
+        int subscript=index;
+        if(pc<end-2 && code[pc].op==Op::Add) {
+            const auto &add=code[pc];
+            if(add.a!=index && add.b!=index) return -1;
+            span.offset=add.a==index?add.b:add.a;
+            if(!invariant(span.offset) || constant(span.offset)) return -1;
+            subscript=add.dst;
+            advance();
+        }
+        if(pc>=end-2 || code[pc].op!=Op::Bounds || code[pc].a!=subscript ||
+           !invariant(code[pc].b) || loc[code[pc].b].reg<0) return -1;
+        span.length=code[pc].b;
+        advance();
+        return subscript;
+    };
+    Transfer t{{-1,-1,-1},{-1,-1,-1},index,limit,-1,end+1,live[end+1][index]};
+    int dst=range(t.dst);
+    if(dst<0 || pc>=end-2) return false;
+    int loaded=-1;
+    if(code[pc].op!=Op::Store) {
+        int src=range(t.src);
+        if(src<0 || pc>=end-2 || code[pc].op!=Op::Load || code[pc].b!=src ||
+           displacement[pc] || !invariant(code[pc].a) || !singleUse[code[pc].dst]) return false;
+        t.src.base=code[pc].a;
+        loaded=code[pc].dst;
+        advance();
+    }
+    if(pc>=end-2 || code[pc].op!=Op::Store || code[pc].b!=dst || displacement[pc] ||
+       !invariant(code[pc].a)) return false;
+    t.dst.base=code[pc].a;
+    t.value=code[pc].dst;
+    if(loaded>=0 ? loaded!=t.value : !invariant(t.value)) return false;
+    advance();
+    if(pc!=end-2) return false;
+    transfers.emplace(head,t);
+    return true;
+}
+
 // A zero-based unit-stride loop with one exit and a non-trapping body can
 // run min(limit, fuel) iterations. Charge the completed iterations plus the
 // final condition test on exit. Keep the ordinary per-test tick for all
@@ -791,6 +854,7 @@ void Plan::countedLoops(const std::vector<Slots> &live,const std::vector<int> &d
         if(branch>=end || !fused[cmp] || code[cmp].op!=Op::Lt || code[cmp].type!=Type::I64 ||
            code[branch].op!=Op::JumpFalse || code[branch].immediate!=end+1) continue;
         int index=code[cmp].a,limit=code[cmp].b;
+        if(transferLoop(head,branch,end,index,limit,live,defs)) continue;
         size_t initPc=head-1;
         while(initPc && !target(initPc) && (code[initPc].op==Op::Mul || code[initPc].op==Op::Add ||
               code[initPc].op==Op::Sub) && output(code[initPc])!=index) --initPc;
@@ -1147,6 +1211,63 @@ void Plan::allocate(unsigned gp,unsigned fp,unsigned volatileGP,unsigned volatil
             cacheFields(loops[pc],volatileFP,live,defs,*writebacks);
     }
 }
+
+// A large straight-line expression can exhaust the virtual slot budget
+// just naming copies of its inputs. Build a value graph for pure arithmetic
+// and schedule producers immediately before their first use. This keeps
+// independent terms out of the spill frame without reassociating any sums.
+static bool compactExpression(Function &f) {
+    if(!f.calls.empty() || !f.local_storage.empty() || f.code.empty() ||
+       f.code.back().op!=Op::Return || f.code.back().a<0) return false;
+    const int args=(int)f.argument_slots();
+    std::vector<int> value(f.slots,-1);
+    std::iota(value.begin(),value.begin()+args,0);
+    std::vector<Instruction> nodes;
+    for(size_t pc=0;pc+1<f.code.size();++pc) {
+        auto i=f.code[pc];
+        if(i.op==Op::Copy) {value[i.dst]=value[i.a];continue;}
+        if(i.op!=Op::Constant && i.op!=Op::Add && i.op!=Op::Sub &&
+           i.op!=Op::Mul && i.op!=Op::Neg) return false;
+        if(i.a>=0) i.a=value[i.a];
+        if(i.b>=0) i.b=value[i.b];
+        value[i.dst]=args+(int)nodes.size();
+        nodes.push_back(i);
+    }
+    auto ret=f.code.back();
+    const int root=value[ret.a];
+    std::vector<int> slot(args+nodes.size(),-1),pending{root};
+    std::iota(slot.begin(),slot.begin()+args,0);
+    f.slot_types.resize(args);
+    f.code.clear();
+    // Use an explicit stack even for deeply nested expressions.
+    while(!pending.empty()) {
+        int id=pending.back();
+        if(slot[id]<0) {
+            auto i=nodes[id-args];
+            if(i.a>=0 && slot[i.a]<0) {pending.push_back(i.a);continue;}
+            if(i.b>=0 && slot[i.b]<0) {pending.push_back(i.b);continue;}
+            if(i.a>=0) i.a=slot[i.a];
+            if(i.b>=0) i.b=slot[i.b];
+            slot[id]=i.dst=(int)f.slot_types.size();
+            f.slot_types.push_back(i.type);
+            f.code.push_back(i);
+        }
+        pending.pop_back();
+    }
+    ret.a=slot[root];
+    f.code.push_back(ret);
+    f.slots=(int)f.slot_types.size();
+    return f.slots<=MaxSlots;
+}
+
+static Function prepareFunction(const Module &m,size_t index,const std::vector<bool> &sites) {
+    const auto &fn=m.functions[index];
+    if(fn.slots>MaxSlots) {
+        Function reduced=fn;
+        if(compactExpression(reduced)) return reduced;
+    }
+    return flatten(m,index,MaxSlots,&sites);
+}
 }
 
 void lower(Module &m) {
@@ -1181,7 +1302,7 @@ void lower(Module &m) {
             sites.push_back(in);
             if(in) own=total;
         }
-        native::Plan plan(flatten(m,n,native::MaxSlots,&sites));
+        native::Plan plan(native::prepareFunction(m,n,sites));
         // The callee is already compiled. Forward only the fields it reads,
         // including fuel and cancellation needed by deeper descendants.
         bool cancel=plan.ticks && plan.f.needs_cancel;

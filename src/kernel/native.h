@@ -44,6 +44,16 @@ struct Plan {
         std::vector<Step> steps;
     };
     std::vector<Stream> streams;
+    // Each span starts at the current induction variable plus an optional
+    // invariant offset. A missing source denotes an invariant fill.
+    struct Span { int base,length,offset; };
+    struct Transfer {
+        Span dst,src;
+        int index,limit,value;
+        size_t exit;
+        bool liveIndex;
+    };
+    std::map<size_t,Transfer> transfers;
     struct Select {size_t yes,no;};
     std::vector<Select> selections;
     std::vector<int> displacement,scanOffset;
@@ -68,6 +78,14 @@ struct Plan {
                   Writebacks *writebacks=nullptr);
     bool floating(int slot) const { return f.slot_types[slot] == Type::F64; }
     bool constant(int slot) const { return slot >= 0 && loc[slot].constant; }
+    int divisionShift(int slot) const {
+        if(!constant(slot)) return -1;
+        uint64_t d=loc[slot].bits;
+        if(!d || d>INT64_MAX || (d&(d-1))) return -1;
+        int shift=0;
+        while(d>1) {d>>=1; ++shift;}
+        return shift;
+    }
     bool target(size_t pc) const { return targets[pc]; }
 private:
     Slots storage;
@@ -82,6 +100,8 @@ private:
     void cacheFields(const Loop &loop,unsigned volatileFP,const std::vector<Slots> &live,
                      const std::vector<int> &defs,Writebacks &writebacks);
     void countedLoops(const std::vector<Slots> &live,const std::vector<int> &defs);
+    bool transferLoop(size_t head,size_t branch,size_t end,int index,int limit,
+                      const std::vector<Slots> &live,const std::vector<int> &defs);
     bool foldAlternatives(const std::vector<Slots> &live);
     bool hoist(const std::vector<Slots> &live);
 };
@@ -132,6 +152,10 @@ template<class Emitter> void unrollBody(Emitter &e,Plan &p,const Plan::Loop &loo
 template<class Emitter> void emitInstruction(Emitter &e,Plan &p,size_t pc) {
     if(p.skip[pc]) return;
     const auto &i=p.f.code[pc];
+    if(i.op==Op::Tick && !p.transfers.empty()) {
+        auto it=p.transfers.find(pc);
+        if(it!=p.transfers.end()) e.transfer(it->second);
+    }
     auto loop=p.loops[pc];
     if(loop.body) {
         if(pc==loop.head) {

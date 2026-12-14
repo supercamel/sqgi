@@ -242,6 +242,7 @@ struct Emitter {
                 i.op==Op::Mul?0x1e600800:0x1e601800,d,a,b);
         } else {
             int a=read(i.a);
+            const int divisionShift=(i.op==Op::Div || i.op==Op::Rem)?p.divisionShift(i.b):-1;
             if(p.fastDivide[&i-p.f.code.data()]) {
                 unsigned divisor=(unsigned)p.loc[i.b].bits;
                 Reciprocal inv(divisor);
@@ -259,6 +260,17 @@ struct Emitter {
                         reg(0x9b008000|(a<<10),d,3,integerConstant(divisor,2)); // msub
                     }
                 } else reg(0xd340fc00|(inv.shift<<16),d,q);
+            } else if(divisionShift>=0) {
+                const unsigned shift=divisionShift;
+                if(!shift) mov(d,i.op==Op::Rem?31:a);
+                else {
+                    // Add the low shift bits of the sign mask before ASR.
+                    int sign=a;
+                    if(shift>1) {reg(0x937ffc00,3,a);sign=3;}
+                    reg(0x8b400000|((64-shift)<<10),3,a,sign);
+                    reg(0x9340fc00|(shift<<16),i.op==Op::Rem?3:d,3);
+                    if(i.op==Op::Rem) reg(0xcb000000|(shift<<10),d,a,3);
+                }
             } else if((i.op==Op::Add || i.op==Op::Sub) && p.constant(i.b) && p.loc[i.b].bits<4096) {
                 reg((i.op==Op::Add?0x91000000u:0xd1000000u)|(p.loc[i.b].bits<<10),d,a);
             } else if(i.op==Op::Mul && p.constant(i.b) && p.loc[i.b].bits &&
@@ -414,6 +426,69 @@ struct Emitter {
         reg(0xf100001f,0,fuel);
         fail(EQ,BudgetError,p.f.code[loop.head]);
     }
+    void transfer(const Plan::Transfer &t) {
+        std::vector<size_t> slow;
+        const bool copy=t.src.base>=0;
+        const int index=home(t.index);
+        // x1 = trip count, x2 = destination, x3 = optional source.
+        reg(0xeb000000,1,read(t.limit),index);
+        slow.push_back(jump(LE));
+        reg(0xeb00001f,0,fuel,1);
+        slow.push_back(jump(LS)); // includes the final condition tick
+        auto address=[&](const Plan::Span &s,int ptr) {
+            int end=read(t.limit,ptr);
+            if(s.offset>=0) {
+                reg(0x8b000000,ptr,end,home(s.offset));
+                end=ptr;
+            }
+            // count <= end <= length proves the whole span, including
+            // the first subscript after a possibly wrapping offset add.
+            if(s.offset>=0 || s.length!=t.limit) {
+                reg(0xeb00001f,0,end,home(s.length));
+                slow.push_back(jump(LS^1));
+            }
+            reg(0xeb000000,ptr,end,1);
+            slow.push_back(jump(LO));
+            reg(0x8b000c00,ptr,home(s.base),ptr);
+        };
+        address(t.dst,2);
+        if(copy) {
+            address(t.src,3);
+            reg(0xcb000000,16,2,3);
+            word(0xf100821f); // cmp x16, #32
+            slow.push_back(jump(LO));
+        } else if(p.floating(t.value)) reg(0x4e080400,0,fp(t.value));
+        else reg(0x4e080c00,0,read(t.value,3)); // dup v0.2d, Xn
+        reg(0xcb000000,fuel,fuel,1);
+        reg(0xd1000400,fuel,fuel);
+        if(t.liveIndex) mov(index,read(t.limit,16));
+        auto pair=[&] {
+            if(copy) word(0xacc10460); // ldp q0, q1, [x3], #32
+            word(copy?0xac810440:0xac810040); // stp q0, q1/q0, [x2], #32
+        };
+        word(0xf1002021); // subs x1, x1, #8
+        size_t tail=jump(LO),start=offset();
+        pair();pair();
+        word(0xf1002021);
+        patch(jump(HS),start);
+        patch(tail,offset());
+        // The final borrow leaves the low three count bits intact.
+        word(0xf27e003f); // tst x1, #4
+        auto skip=jump(EQ);
+        pair();
+        patch(skip,offset());
+        word(0xf27f003f); // tst x1, #2
+        skip=jump(EQ);
+        if(copy) word(0x3cc10460); // ldr q0, [x3], #16
+        word(0x3c810440); // str q0, [x2], #16
+        patch(skip,offset());
+        word(0xf240003f); // tst x1, #1
+        branches.push_back({jump(EQ),t.exit});
+        if(copy) memory(false,true,0,3,0);
+        memory(true,true,0,2,0);
+        branches.push_back({jump(),t.exit});
+        for(auto pos:slow) patch(pos,offset());
+    }
     void vectorPrefix(const Plan::Loop &loop,const Plan::Stream &stream) {
         if(!stream.steps.empty() && p.fpCount+loopFloats.size()+stream.steps.size()>22) return;
         int src=home(stream.src),dst=home(stream.dst),index=home(loop.index);
@@ -461,7 +536,44 @@ struct Emitter {
         reg(0xf1000400,fuel,fuel);
         fail(LO,BudgetError,p.f.code[loop.head]);
     }
+    // Lower "if (test) acc += value" only when both operands are already
+    // in registers. A speculative FADD preserves the comparison flags and
+    // FloatingState isolates its FP flags. FCSEL preserves all bits of acc
+    // on the false path, including the sign of zero and NaN payloads.
+    void selectUpdates(const Plan::Writebacks &writebacks) {
+        const auto &code=p.f.code;
+        for(size_t pc=0;pc<code.size();++pc) {
+            const auto &guard=code[pc];
+            if(guard.op!=Op::JumpFalse || p.skip[pc] || !p.fused[pc] || p.selections[pc].yes) continue;
+            size_t end=guard.immediate;
+            auto next=[&](size_t n) {
+                while(++n<end && p.skip[n] && !p.target(n)) {
+                    const auto &i=code[n];
+                    if(i.op!=Op::Copy && i.op!=Op::Constant &&
+                       !(i.op==Op::Jump && i.immediate==n+1)) break;
+                }
+                return n;
+            };
+            size_t op=next(pc),put=next(op);
+            if(put>=end || next(put)!=end || p.target(op) || p.target(put) ||
+               p.skip[op] || p.skip[put]) continue;
+            const auto &x=code[op],&save=code[put];
+            if(x.op!=Op::Add || x.type!=Type::F64 || !p.singleUse[x.dst] ||
+               save.op!=Op::Copy || save.a!=x.dst || save.dst!=x.a ||
+               p.loc[x.a].reg<0 || p.loc[x.b].reg<0) continue;
+            auto store=writebacks.upper_bound(pc);
+            if(store!=writebacks.end() && store->first<end) continue;
+            p.selections[pc]={op,put};
+            p.skip[op]=p.skip[put]=true;
+        }
+    }
     void select(const Instruction &yes,const Instruction &no) {
+        if(yes.op==Op::Add) {
+            int acc=home(yes.a);
+            reg(0x1e602800,0,acc,home(yes.b));
+            reg(0x1e600c00|(condition<<12),acc,0,acc); // fcsel
+            return;
+        }
         bool store=yes.op==Op::Store;
         auto value=[&](int s,int tmp){return p.constant(s) && !p.loc[s].bits?31:read(s,tmp);};
         int a=value(store?yes.dst:yes.a,1),b=value(store?no.dst:no.a,2);
@@ -604,6 +716,7 @@ std::vector<unsigned char> emit(Plan &p) {
     p.allocate(20,30,volatileGP,22,&writebacks);
     auto pending=writebacks.begin();
     Emitter e(p);
+    e.selectUpdates(writebacks);
     e.prologue();
     std::vector<size_t> labels;
     for(size_t pc=0;pc<p.f.code.size();++pc) {

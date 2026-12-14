@@ -63,6 +63,38 @@ static unsigned check_argument_transfers() {
     }
     return cases;
 }
+// Keep the original value of an argument across its reassignment. An
+// oversized expression must keep both the dependence graph and FP order.
+static unsigned check_wide_expression() {
+    std::string source="f64 reduce(f64 x){";
+    const int terms=520;
+    for(int i=0;i<terms;++i) {
+        if(i==terms/2) source+="x=-x;";
+        source+="f64 v"+std::to_string(i)+"=x-"+std::to_string(i)+".0;";
+    }
+    source+="return v0";
+    for(int i=1;i<terms;++i) source+="+v"+std::to_string(i);
+    source+="+v0;} export f64 run(f64 x){return reduce(x);}";
+    auto m=compile(source,"wide-reduction.sqk");
+    check(m->functions[0].slots>2048,"wide expression fixture too small");
+    unsigned cases=0;
+    for(double x:{-1.25,0.0,4.75,9007199254740992.0}) {
+        volatile double total=x;
+        for(int i=1;i<terms;++i) {
+            volatile double term=(i<terms/2?x:-x)-i;
+            total=total+term;
+        }
+        double want=total+x;
+        uint64_t bits,result;
+        std::memcpy(&bits,&x,8);
+        std::memcpy(&result,&want,8);
+        Call a{&bits,0,23,0},b=a;
+        check(execute(*m,1,a)==Success && interpret(*m,1,b)==Success &&
+              a.result==b.result && a.result==result && a.fuel==23,"wide reduction order");
+        ++cases;
+    }
+    return cases;
+}
 int main() {
     if(!supported()) return 77;
     try {
@@ -86,7 +118,7 @@ int main() {
         check(m->functions[run].calls.size()==1,"frontend still expands helpers");
         check(m->functions[run].slots<32,"callee slots copied into caller");
         check(prepare(*m,find(*m,"indirect")).floating,"transitive floating effect lost");
-        size_t cases=check_argument_transfers();
+        size_t cases=check_argument_transfers()+check_wide_expression();
         for(int64_t n: {-1,0,1,3,7}) for(int64_t divisor: {0,1,2}) for(uint64_t fuel: {0,1,2,4,32}) {
             uint64_t a[]={55},b[]={55};
             uint64_t args[]={(uint64_t)(uintptr_t)a,(uint64_t)n,(uint64_t)divisor,1};
