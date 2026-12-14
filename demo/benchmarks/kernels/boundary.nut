@@ -13,7 +13,14 @@ local specs={
     matrix={file="matrix",types=["f64","f64","f64"]},
     routing={file="routing",types=["Box","i64"],fields=["left","bottom","right","top"]},
     histogram={file="histogram",types=["i64","i64"]},
-    stencil={file="stencil",types=["f64","f64"]}
+    stencil={file="stencil",types=["f64","f64"]},
+    span_fill={file="spans",types=["i64"]},
+    span_copy={file="spans",types=["f64","f64"]},
+    bucket_walk={file="buckets",types=["i64","i64","i64","i64","i64"]},
+    polygon_probe={file="polygon",types=["f64","f64","f64"]},
+    grid_cost={file="cost_field",types=["i64","i64"]},
+    masked_sum={file="signal",types=["i64","f64"]},
+    wide_filter={file="signal",types=["f64","f64"]}
 };
 function fields_for(spec,type){return type=="i64"||type=="f64"?null:spec.fields;}
 function fill(buffers,spec,values) {
@@ -48,6 +55,13 @@ function make_call(name,m,b,n,pattern) {
         case "routing":return function(){return m.overlaps(b[0],b[1],n,4.0,4.0,8.0,8.0);};
         case "histogram":return function(){return m.histogram(b[0],b[1],n);};
         case "stencil":return function(){return m.diffuse(b[0],b[1],n);};
+        case "span_fill":return function(){return m.span_fill(b[0],3,n,-23);};
+        case "span_copy":return function(){return m.span_copy(b[0],b[1],2,5,n);};
+        case "bucket_walk":return function(){return m.bucket_walk(b[0],b[1],b[2],b[3],b[4],n);};
+        case "polygon_probe":return function(){return m.polygon_probe(b[0],b[1],b[2],n);};
+        case "grid_cost":return function(){return m.grid_cost(b[0],b[1],n);};
+        case "masked_sum":return function(){return m.masked_sum(b[0],b[1],n);};
+        case "wide_filter":return function(){return m.wide_filter(b[0],b[1],n);};
     }
     throw "unknown workload";
 }

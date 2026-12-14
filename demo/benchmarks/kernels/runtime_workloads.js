@@ -9,7 +9,8 @@ const output=isNode?s=>console.log(s):s=>print(s);
 const base=args[1];
 const integers32=args[2]==='int32';
 const source=read(base+'/node_workloads.js');
-const operations=Function(source.slice(source.indexOf('const operations ='),source.indexOf('let sink=0;'))+'return operations;')();
+const {operations,integerBuffers}=Function(source.slice(source.indexOf('const operations ='),source.indexOf('let sink=0;'))+'return {operations,integerBuffers};')();
+integerBuffers.astar=[0,1,2];
 const astar=read(base+'/node_astar.js');
 operations.astar=Function('const N=256;'+astar.slice(astar.indexOf('function distance'),astar.indexOf('function bfs'))+'return (b,n,pattern)=>search(b[0],b[1],b[2],0,pattern==="same"?0:255);')();
 let sink=0;
@@ -24,8 +25,8 @@ function measure(invoke,reset){
 }
 const cases=[];
 for(const test of JSON.parse(read(args[0])).cases){
-    if(integers32 && !['image','histogram','routing','astar'].includes(test.workload))continue;
-    const storage=i=>integers32 && (test.workload!=='routing'||i===1)?Int32Array:Float64Array;
+    if(integers32 && !integerBuffers[test.workload])continue;
+    const storage=i=>integers32&&integerBuffers[test.workload].includes(i)?Int32Array:Float64Array;
     const op=operations[test.workload];let buffers;
     const reset=()=>{buffers=test.initial.map((b,i)=>storage(i).from(b));};
     const invoke=()=>op(buffers,test.size,test.pattern);

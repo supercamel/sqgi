@@ -35,6 +35,13 @@ dedicated language/integration tests and a separate benchmark.
 | `stencil.nut` | Four-neighbour diffusion, fixed edges, ping-pong buffers | Up to 32×32 doubles, packed row stride **width** |
 | `astar.nut` | Branch-heavy search, structs, scratch storage, path reconstruction | Fixed 16×16 grid |
 
+The [benchmark suite](../benchmarks/kernels/README.md#buffer-spatial-and-signal-workloads)
+also drives five typed modules directly using deterministic fixtures.
+`spans.sqk` fills and copies dynamic arrays, `buckets.sqk` searches a spatial
+index, `polygon.sqk` measures signed squared distances, `cost_field.sqk`
+propagates grid costs and `signal.sqk` implements a masked sum and a
+32-channel filter.
+
 ## A* contract
 
 `search(grid, state, path, start, goal)` uses four-neighbour, unit-cost movement

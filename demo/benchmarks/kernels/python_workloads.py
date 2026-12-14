@@ -150,7 +150,101 @@ def op_astar(b, n, pattern):
                         state[nxt * 4:nxt * 4 + 4] = (candidate, candidate + distance(nxt), current, 1)
     return 0
 
-OPERATIONS={'geometry':op_geometry,'sum':op_sum,'dot':op_dot,'prefix':op_prefix,'particles':op_particles,'image':op_image,'matrix':op_matrix,'routing':op_routing,'histogram':op_histogram,'stencil':op_stencil,'astar':op_astar}
+def op_span_fill(b, n, pattern):
+    dst = b[0]
+    for i in range(3, 3 + n):
+        dst[i] = -23
+    return 0
+
+def op_span_copy(b, n, pattern):
+    src, dst = b
+    for i in range(n):
+        dst[i + 5] = src[i + 2]
+    return 0
+
+def op_bucket_walk(b, n, pattern):
+    head, links, samples, queries, hits = b
+    total = 0
+    for i in range(n):
+        y, x = divmod(queries[i], 128)
+        found = 0
+        for row in range(y // 8 - 1, y // 8 + 2):
+            for col in range(x // 8 - 1, x // 8 + 2):
+                if not (0 <= row < 16 and 0 <= col < 16):
+                    continue
+                j = head[16 * row + col]
+                while j >= 0:
+                    py, px = divmod(samples[j], 128)
+                    dx, dy = px - x, py - y
+                    if dx * dx + dy * dy <= 9:
+                        found += 1
+                    j = links[j]
+        hits[i] = found
+        total += found
+    return total
+
+def op_polygon_probe(b, n, pattern):
+    vertices, points, out = b
+    inside = 0
+    for i in range(n):
+        x, y = points[2 * i], points[2 * i + 1]
+        ax, ay = vertices[12], vertices[13]
+        best, odd = math.inf, False
+        for j in range(0, 14, 2):
+            bx, by = vertices[j], vertices[j + 1]
+            dx, dy = bx - ax, by - ay
+            if (ay > y) != (by > y) and x < ax + (y - ay) * dx / dy:
+                odd = not odd
+            length = dx * dx + dy * dy
+            t = ((x - ax) * dx + (y - ay) * dy) / length if length else 0.0
+            t = max(0.0, min(1.0, t))
+            ex, ey = x - (ax + t * dx), y - (ay + t * dy)
+            best = min(best, ex * ex + ey * ey)
+            ax, ay = bx, by
+        if odd or best == 0:
+            inside += 1
+        out[i] = -best if odd and best > 0 else best
+    return inside
+
+def op_grid_cost(b, n, pattern):
+    toll, cost = b
+    for y in range(n):
+        for x in range(n):
+            i = y * n + x
+            best = 0 if i == 0 else -1
+            if x > 0:
+                best = cost[i - 1]
+            if y > 0 and cost[i - n] >= 0 and (best < 0 or cost[i - n] < best):
+                best = cost[i - n]
+            cost[i] = best + toll[i] if best >= 0 and toll[i] > 0 else -1
+    return 0
+
+def op_masked_sum(b, n, pattern):
+    mask, values = b
+    total = 0.0
+    for i in range(n):
+        if mask[i]:
+            total += values[i]
+    return total
+
+def op_wide_filter(b, n, pattern):
+    samples, state = b
+    for frame in range(n):
+        for j in range(32):
+            state[j] = 0.5 * state[j] + samples[frame * 32 + j]
+    energy = 0.0
+    for value in state:
+        energy += value * value
+    return energy
+
+OPERATIONS = {
+    'geometry': op_geometry, 'sum': op_sum, 'dot': op_dot, 'prefix': op_prefix,
+    'particles': op_particles, 'image': op_image, 'matrix': op_matrix,
+    'routing': op_routing, 'histogram': op_histogram, 'stencil': op_stencil,
+    'astar': op_astar, 'span_fill': op_span_fill, 'span_copy': op_span_copy,
+    'bucket_walk': op_bucket_walk, 'polygon_probe': op_polygon_probe,
+    'grid_cost': op_grid_cost, 'masked_sum': op_masked_sum, 'wide_filter': op_wide_filter,
+}
 
 sink=None
 def measure(invoke,reset=lambda:None):
@@ -209,7 +303,8 @@ def main():
         for _ in range(test['repetitions']):invoke()
         assert buffers==test['repeated_expected'],(test['workload'],test['size'],test['pattern'],'repeated output')
         cases.append(dict(workload=test['workload'],size=test['size'],pattern=test['pattern'],**measure(invoke,reset)))
-    for fn in [arithmetic,float_arithmetic,float_recurrence,branches,kernel_calls]:
+    ordinary = [] if '--kernels-only' in sys.argv[2:] else [arithmetic,float_arithmetic,float_recurrence,branches,kernel_calls]
+    for fn in ordinary:
         n=1000000;expected=fn(n);timing=measure(lambda:fn(n));assert sink==expected
         timing['ns']/=n
         cases.append(dict(workload='ordinary/'+fn.__name__,size=n,pattern='',result=expected,**timing))

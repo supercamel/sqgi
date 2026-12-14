@@ -77,18 +77,42 @@ static void validate_path(const Fixture &f,uint64_t result) {
         if(i) {int previous=(int)path[i-1];check(std::abs(cell/16-previous/16)+std::abs(cell%16-previous%16)==1,"A* nonadjacent step");}
     }
 }
+// Check the index itself as well as the two implementations that walk it.
+static void validate_buckets(const Fixture &f,uint64_t total) {
+    uint64_t sum=0;
+    for(int i=0;i<f.count;++i) {
+        int q=int(f.data(3)[i]);
+        uint64_t hits=0;
+        for(int j=0;j<512;++j) {
+            int p=int(f.data(2)[j]);
+            int dx=(q%128)-(p%128),dy=(q/128)-(p/128);
+            hits+=dx*dx+dy*dy<=9;
+        }
+        check(f.data(4)[i]==hits,"indexed query differs from exhaustive search");
+        sum+=hits;
+    }
+    check(sum==total,"indexed query total");
+}
 static void compare(const Module &m,const Workload &w,Fixture fixture,Status expected=Success,uint64_t fuel=1000000) {
-    Fixture oracle=fixture,cpp=fixture;auto args=fixture.args(),oracle_args=oracle.args();
-    Call native{args.data(),0,fuel,0},reference{oracle_args.data(),0,fuel,0};size_t index=function_index(m,w);
+    size_t index=function_index(m,w);
+    const auto &fn=m.functions[index];
+    Fixture oracle=fixture,cpp=fixture;auto args=fixture.args(fn),oracle_args=oracle.args(fn);
+    Call native{args.data(),0,fuel,0},reference{oracle_args.data(),0,fuel,0};
     Status actual=execute(m,index,native),wanted=interpret(m,index,reference);
     std::string label=std::string(w.name)+" n="+std::to_string(fixture.count)+" "+fixture.pattern;
     check(actual==expected && actual==wanted,label+" status");
-    check(native.result==reference.result && native.fuel==reference.fuel && native.error_line==reference.error_line,label+" result/fuel/error line");
+    check(native.result==reference.result && native.fuel==reference.fuel && native.error_line==reference.error_line &&
+          native.error_function==reference.error_function,label+" result/fuel/error location");
     check(fixture.buffers==oracle.buffers,label+" interpreter memory mismatch");
     if(actual==Success) {
         uint64_t result=model(w,cpp);
         check(native.result==result && fixture.buffers==cpp.buffers,label+" independent C++ mismatch");
         if(std::string(w.name)=="astar")validate_path(fixture,native.result);
+        if(std::string(w.name)=="bucket_walk") validate_buckets(fixture,native.result);
+        if(std::string(w.name)=="polygon_probe" && fixture.pattern=="boundary") {
+            check(native.result==uint64_t(fixture.count),"polygon edge inclusion");
+            for(int i=0;i<fixture.count;++i) check(!fixture.data(2)[i],"polygon edge distance");
+        }
     }
     ++cases;
 }
@@ -100,8 +124,10 @@ int main(int argc,char **argv) {
         check_recurrence(root,"vector",vector_model);
         for(auto w:workloads()) {
             auto &m=modules[w.file];if(!m)m=compile(source(root,w),std::string(w.file)+".sqk");
+            // Every timed input also runs against the interpreter in CTest.
+            for(auto batch:batches(w,false)) compare(*m,w,make(w,batch.size,42,batch.pattern));
             if(std::string(w.name)=="astar") {
-                for(auto pattern:{"open","maze","unreachable","same","blocked-start","blocked-goal"})compare(*m,w,make(w,256,42,pattern));
+                for(auto pattern:{"blocked-start","blocked-goal"})compare(*m,w,make(w,256,42,pattern));
                 for(unsigned seed=0;seed<40;++seed)compare(*m,w,make(w,256,seed,"random"));
                 // Adjacent linear indices 15/16 are on different rows.
                 auto row=make(w,256,1,"open");row.arguments[3].value=15;row.arguments[4].value=16;compare(*m,w,row);
@@ -113,11 +139,28 @@ int main(int argc,char **argv) {
                 for(int n:{-1,w.capacity+1})compare(*m,w,make(w,n),RequirementError);
                 for(uint64_t fuel:{0,1,3})compare(*m,w,make(w,w.capacity),BudgetError,fuel);
                 std::string name=w.name;
-                if(name=="image"||name=="routing"||name=="histogram")for(auto pattern:{"low","high"})compare(*m,w,make(w,w.capacity,42,pattern));
+                if(name=="span_copy" || name=="span_fill") {
+                    // Move each span one cell past the end of its own view.
+                    auto dst=make(w,9);
+                    if(name=="span_copy") {
+                        auto src=dst;
+                        src.arguments[2].value=src.cells(0)-8;
+                        compare(*m,w,src,RequirementError);
+                        dst.arguments[3].value=dst.cells(1)-8;
+                    } else dst.arguments[1].value=dst.cells(0)-8;
+                    compare(*m,w,dst,RequirementError);
+                    for(uint64_t fuel:{7,8,9,10})
+                        compare(*m,w,make(w,9),fuel<10?BudgetError:Success,fuel);
+                }
+                if(name=="grid_cost") {
+                    auto blocked=make(w,32,42,"open");
+                    blocked.data(0)[0]=0;
+                    compare(*m,w,blocked);
+                }
                 if(name=="image"||name=="histogram")for(int index:{0,7,1023}) {
                     auto bad=make(w,w.capacity);bad.data(0)[index]=name=="image"?256:16;compare(*m,w,bad,RequirementError);
                 }
-                if(name=="particles"||name=="stencil") {
+                if(name=="particles"||name=="stencil"||name=="wide_filter") {
                     auto f=make(w,w.capacity);
                     for(int step=0;step<30;++step){compare(*m,w,f);model(w,f);if(name=="stencil")std::swap(f.buffers[0],f.buffers[1]);}
                 }

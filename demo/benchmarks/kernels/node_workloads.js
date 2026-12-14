@@ -48,18 +48,96 @@ const operations = {
         for(let i=0;i<n*n;++i)o[i]=a[i];
         for(let r=1;r<n-1;++r)for(let c=1;c<n-1;++c){const i=r*n+c;o[i]=(a[i-1]+a[i+1]+a[i-n]+a[i+n])*0.25;}
         return 0;
+    },
+    span_fill(b,n) {
+        const dst=b[0];
+        for(let i=3;i<3+n;++i)dst[i]=-23;
+        return 0;
+    },
+    span_copy(b,n) {
+        const src=b[0],dst=b[1];
+        for(let i=0;i<n;++i)dst[i+5]=src[i+2];
+        return 0;
+    },
+    bucket_walk(b,n) {
+        const [head,links,samples,queries,hits]=b;
+        let total=0;
+        for(let i=0;i<n;++i) {
+            const x=queries[i]%128,y=Math.trunc(queries[i]/128);
+            const row=Math.trunc(y/8),col=Math.trunc(x/8);
+            let found=0;
+            for(let r=row-1;r<=row+1;++r)for(let c=col-1;c<=col+1;++c) {
+                if(r<0||r>=16||c<0||c>=16)continue;
+                for(let j=head[16*r+c];j>=0;j=links[j]) {
+                    const dx=samples[j]%128-x,dy=Math.trunc(samples[j]/128)-y;
+                    if(dx*dx+dy*dy<=9)++found;
+                }
+            }
+            hits[i]=found;
+            total+=found;
+        }
+        return total;
+    },
+    polygon_probe(b,n) {
+        const [vertices,points,out]=b;
+        let inside=0;
+        for(let i=0;i<n;++i) {
+            const x=points[2*i],y=points[2*i+1];
+            let ax=vertices[12],ay=vertices[13],best=Infinity,odd=false;
+            for(let j=0;j<14;j+=2) {
+                const bx=vertices[j],by=vertices[j+1],dx=bx-ax,dy=by-ay;
+                if((ay>y)!==(by>y) && x<ax+(y-ay)*dx/dy)odd=!odd;
+                const length=dx*dx+dy*dy;
+                const t=length===0?0:Math.max(0,Math.min(1,((x-ax)*dx+(y-ay)*dy)/length));
+                const ex=x-(ax+t*dx),ey=y-(ay+t*dy);
+                best=Math.min(best,ex*ex+ey*ey);
+                ax=bx;ay=by;
+            }
+            if(odd||best===0)++inside;
+            out[i]=odd&&best>0?-best:best;
+        }
+        return inside;
+    },
+    grid_cost(b,n) {
+        const [toll,cost]=b;
+        for(let y=0;y<n;++y)for(let x=0;x<n;++x) {
+            const i=y*n+x;
+            let best=i===0?0:-1;
+            if(x>0)best=cost[i-1];
+            if(y>0 && cost[i-n]>=0 && (best<0||cost[i-n]<best))best=cost[i-n];
+            cost[i]=toll[i]>0&&best>=0?best+toll[i]:-1;
+        }
+        return 0;
+    },
+    masked_sum(b,n) {
+        const [mask,values]=b;
+        let sum=0;
+        for(let i=0;i<n;++i)if(mask[i]!==0)sum+=values[i];
+        return sum;
+    },
+    wide_filter(b,n) {
+        const [samples,state]=b;
+        for(let i=0;i<n;++i)for(let j=0;j<32;++j)
+            state[j]=state[j]*0.5+samples[i*32+j];
+        let energy=0;
+        for(let j=0;j<32;++j)energy+=state[j]*state[j];
+        return energy;
     }
 };
+// Only these buffers contain integer cells. Keep coordinates and filter
+// inputs in Float64Array even during the separate integer storage trial.
+const integerBuffers={image:[0,1],histogram:[0,1],routing:[1],span_fill:[0],
+    bucket_walk:[0,1,2,3,4],grid_cost:[0,1],masked_sum:[0]};
 let sink=0;
 const fixtures=JSON.parse(fs.readFileSync(process.argv[2],'utf8'));
 const cases=[];
 const integers32=process.argv[3]==='int32';
 for(const test of fixtures.cases) {
-    if(integers32&&!['image','histogram','routing'].includes(test.workload))continue;
+    if(integers32&&!integerBuffers[test.workload])continue;
     if(test.workload==='astar')continue; // Separate A* runner includes BFS.
     const operation=operations[test.workload];assert.ok(operation);
     let buffers;
-    const storage=index=>integers32&&(test.workload!=='routing'||index===1)?Int32Array:Float64Array;
+    const storage=index=>integers32&&integerBuffers[test.workload].includes(index)?Int32Array:Float64Array;
     const reset=()=>{buffers=test.initial.map((b,i)=>storage(i).from(b));};
     const check=expected=>{
         for(let b=0;b<buffers.length;++b)for(let i=0;i<buffers[b].length;++i)

@@ -1,0 +1,29 @@
+// Count neighbours within three pixels of each query in a 128 by 128 image.
+// Each eight-pixel square has a linked list of sample indices ending in -1.
+export function bucket_walk(head: i64[256], links: i64[512], samples: i64[512],
+                            queries: i64[128], inout hits: i64[128], count: i64): i64 {
+    require(count >= 0 && count <= 128)
+    local total = 0
+    for (local i = 0; i < count; i++) {
+        local x = queries[i] % 128
+        local y = queries[i] / 128
+        local found = 0
+        for (local row = y / 8 - 1; row <= y / 8 + 1; row++) {
+            for (local col = x / 8 - 1; col <= x / 8 + 1; col++) {
+                if (row >= 0 && row < 16 && col >= 0 && col < 16) {
+                    local j = head[16 * row + col]
+                    while (j >= 0) {
+                        local pixel = samples[j]
+                        local dx = pixel % 128 - x
+                        local dy = pixel / 128 - y
+                        if (dx * dx + dy * dy <= 9) { found++ }
+                        j = links[j]
+                    }
+                }
+            }
+        }
+        hits[i] = found
+        total += found
+    }
+    return total
+}

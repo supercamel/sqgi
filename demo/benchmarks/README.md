@@ -2,8 +2,8 @@
 
 Small cross-runtime benchmarks for SQGI, Python, Node.js, GJS, and optional C++.
 
-For typed runtime kernels, see the separate [kernel benchmark suite](kernels/README.md):
-85 workload cases, LLVM/NATIVE comparisons, C++ baselines and Squirrel A*.
+The [typed kernel benchmark suite](kernels/README.md) covers 135 cases with
+handwritten and LLVM backends, C++ models, Squirrel calls, Node.js and Python.
 
 Run from the repository root:
 

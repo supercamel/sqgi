@@ -1,0 +1,21 @@
+// Minimum accumulated toll from the top left, travelling right or down.
+// Zero marks a wall. Unreachable cells get -1, including a blocked origin.
+export function grid_cost(toll: i64[1024], inout cost: i64[1024], width: i64) {
+    require(width >= 0 && width <= 32)
+    for (local y = 0; y < width; y++) {
+        for (local x = 0; x < width; x++) {
+            local i = y * width + x
+            local best = -1
+            if (toll[i] > 0) {
+                if (i == 0) { best = 0 }
+                if (x > 0) { best = cost[i - 1] }
+                if (y > 0) {
+                    local above = cost[i - width]
+                    if (above >= 0 && (best < 0 || above < best)) { best = above }
+                }
+                if (best >= 0) { best += toll[i] }
+            }
+            cost[i] = best
+        }
+    }
+}

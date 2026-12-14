@@ -9,7 +9,7 @@ using Clock=std::chrono::steady_clock;
 static volatile uint64_t sink=0;
 static double elapsed(Clock::time_point start){return std::chrono::duration<double,std::nano>(Clock::now()-start).count();}
 static double measure(const Module &m,size_t index,const Workload &w,const Fixture &initial,bool native,size_t repetitions) {
-    Fixture f=initial;auto args=f.args();uint64_t result=0;auto start=Clock::now();
+    Fixture f=initial;auto args=f.args(m.functions[index]);uint64_t result=0;auto start=Clock::now();
     for(size_t i=0;i<repetitions;++i) {
         if(native){Call call{args.data(),0,1000000,0};if(execute(m,index,call)!=Success)throw std::runtime_error("benchmark kernel failed");result=call.result;}
         else result=model(w,f);
@@ -23,13 +23,13 @@ static double quantile(std::vector<double> values,double q){std::sort(values.beg
 // can exceed JS's exact range; active integer inputs/results are all small.
 static void print_buffers(const Module &m,const Function &fn,const Fixture &f) {
     std::cout<<"[";size_t buffer=0;
-    for(const auto &p:fn.parameters) if(p.extent) {
+    for(const auto &p:fn.parameters) if(p.borrowed()) {
         if(buffer)std::cout<<",";
         std::vector<Type> types;
         if(p.record.empty())types.push_back(p.type);
         else for(const auto &record:m.records)if(record.name==p.record)for(const auto &field:record.fields)types.push_back(field.type);
         std::cout<<"[";
-        for(size_t i=0;i<p.extent*p.stride;++i){if(i)std::cout<<",";
+        for(size_t i=0;i<f.cells(buffer);++i){if(i)std::cout<<",";
             if(types.at(i%p.stride)==Type::F64)std::cout<<real(f.data(buffer)[i]);
             else std::cout<<integer(f.data(buffer)[i]);
         }
@@ -54,12 +54,13 @@ int main(int argc,char **argv) {
         std::cout<<std::setprecision(10)<<"{\"schema\":1,\"backend\":\""<<backend_name()<<"\",\"samples\":"<<samples<<",\"seed\":42,\"cases\":[\n";bool first=true;
         for(auto w:workloads()) {
             auto &m=modules[w.file];if(!m){auto text=source(root,w);auto start=Clock::now();m=compile(text,std::string(w.file)+".sqk");compilation[w.file]=elapsed(start)/1e6;}
-            size_t index=function_index(*m,w);std::vector<int> sizes=quick?std::vector<int>{0,w.capacity}:std::vector<int>{0,1,7,w.capacity-1,w.capacity};
-            std::vector<std::string> patterns={"mixed"};std::string name=w.name;
-            if(name=="astar"){sizes={256};patterns={"open","maze","unreachable","same","random"};}
-            else if(!quick&&(name=="image"||name=="routing"||name=="histogram"))patterns={"mixed","low","high"};
-            for(int size:sizes)for(auto pattern:patterns) {
-                auto initial=make(w,size,42,pattern),native=initial,cpp=initial;auto args=native.args();Call call{args.data(),0,1000000,0};
+            size_t index=function_index(*m,w);
+            std::string name=w.name;
+            for(auto batch:batches(w,quick)) {
+                int size=batch.size;
+                auto pattern=batch.pattern;
+                auto initial=make(w,size,42,pattern),native=initial,cpp=initial;
+                auto args=native.args(m->functions[index]);Call call{args.data(),0,1000000,0};
                 if(execute(*m,index,call)!=Success)throw std::runtime_error(name+" validation status");
                 uint64_t expected=model(w,cpp);
                 if(call.result!=expected||native.buffers!=cpp.buffers)throw std::runtime_error(name+" validation mismatch");
@@ -74,7 +75,10 @@ int main(int argc,char **argv) {
                     for(int repeat=1;repeat<100;++repeat) {
                         call={args.data(),0,1000000,0};
                         if(execute(*m,index,call)!=Success)throw std::runtime_error("repeated fixture failure");
+                        expected=model(w,cpp);
                     }
+                    if(call.result!=expected || native.buffers!=cpp.buffers)
+                        throw std::runtime_error(name+" repeated fixture mismatch");
                     print_buffers(*m,m->functions[index],native);
                     std::cout<<"}";continue;
                 }

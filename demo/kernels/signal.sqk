@@ -1,0 +1,123 @@
+// Use the same additions for sparse, dense and unpredictable masks.
+export function masked_sum(mask: i64[1024], values: f64[1024], count: i64): f64 {
+    require(count >= 0 && count <= 1024)
+    local sum = 0.0
+    for (local i = 0; i < count; i++) {
+        local v = values[i]
+        if (mask[i] != 0) { sum += v }
+    }
+    return sum
+}
+
+// Filter interleaved samples. Keeping all 32 channels in scalar locals
+// makes the compiler manage more live values than fit in FP registers.
+export function wide_filter(samples: f64[2048], inout state: f64[32], frames: i64): f64 {
+    require(frames >= 0 && frames <= 64)
+    local s0 = state[0]
+    local s1 = state[1]
+    local s2 = state[2]
+    local s3 = state[3]
+    local s4 = state[4]
+    local s5 = state[5]
+    local s6 = state[6]
+    local s7 = state[7]
+    local s8 = state[8]
+    local s9 = state[9]
+    local s10 = state[10]
+    local s11 = state[11]
+    local s12 = state[12]
+    local s13 = state[13]
+    local s14 = state[14]
+    local s15 = state[15]
+    local s16 = state[16]
+    local s17 = state[17]
+    local s18 = state[18]
+    local s19 = state[19]
+    local s20 = state[20]
+    local s21 = state[21]
+    local s22 = state[22]
+    local s23 = state[23]
+    local s24 = state[24]
+    local s25 = state[25]
+    local s26 = state[26]
+    local s27 = state[27]
+    local s28 = state[28]
+    local s29 = state[29]
+    local s30 = state[30]
+    local s31 = state[31]
+    for (local f = 0; f < frames; f++) {
+        local base = 32 * f
+        s0 = s0 * 0.5 + samples[base + 0]
+        s1 = s1 * 0.5 + samples[base + 1]
+        s2 = s2 * 0.5 + samples[base + 2]
+        s3 = s3 * 0.5 + samples[base + 3]
+        s4 = s4 * 0.5 + samples[base + 4]
+        s5 = s5 * 0.5 + samples[base + 5]
+        s6 = s6 * 0.5 + samples[base + 6]
+        s7 = s7 * 0.5 + samples[base + 7]
+        s8 = s8 * 0.5 + samples[base + 8]
+        s9 = s9 * 0.5 + samples[base + 9]
+        s10 = s10 * 0.5 + samples[base + 10]
+        s11 = s11 * 0.5 + samples[base + 11]
+        s12 = s12 * 0.5 + samples[base + 12]
+        s13 = s13 * 0.5 + samples[base + 13]
+        s14 = s14 * 0.5 + samples[base + 14]
+        s15 = s15 * 0.5 + samples[base + 15]
+        s16 = s16 * 0.5 + samples[base + 16]
+        s17 = s17 * 0.5 + samples[base + 17]
+        s18 = s18 * 0.5 + samples[base + 18]
+        s19 = s19 * 0.5 + samples[base + 19]
+        s20 = s20 * 0.5 + samples[base + 20]
+        s21 = s21 * 0.5 + samples[base + 21]
+        s22 = s22 * 0.5 + samples[base + 22]
+        s23 = s23 * 0.5 + samples[base + 23]
+        s24 = s24 * 0.5 + samples[base + 24]
+        s25 = s25 * 0.5 + samples[base + 25]
+        s26 = s26 * 0.5 + samples[base + 26]
+        s27 = s27 * 0.5 + samples[base + 27]
+        s28 = s28 * 0.5 + samples[base + 28]
+        s29 = s29 * 0.5 + samples[base + 29]
+        s30 = s30 * 0.5 + samples[base + 30]
+        s31 = s31 * 0.5 + samples[base + 31]
+    }
+    state[0] = s0
+    state[1] = s1
+    state[2] = s2
+    state[3] = s3
+    state[4] = s4
+    state[5] = s5
+    state[6] = s6
+    state[7] = s7
+    state[8] = s8
+    state[9] = s9
+    state[10] = s10
+    state[11] = s11
+    state[12] = s12
+    state[13] = s13
+    state[14] = s14
+    state[15] = s15
+    state[16] = s16
+    state[17] = s17
+    state[18] = s18
+    state[19] = s19
+    state[20] = s20
+    state[21] = s21
+    state[22] = s22
+    state[23] = s23
+    state[24] = s24
+    state[25] = s25
+    state[26] = s26
+    state[27] = s27
+    state[28] = s28
+    state[29] = s29
+    state[30] = s30
+    state[31] = s31
+    return s0 * s0 + s1 * s1 + s2 * s2 + s3 * s3 +
+           s4 * s4 + s5 * s5 + s6 * s6 + s7 * s7 +
+           s8 * s8 + s9 * s9 + s10 * s10 + s11 * s11 +
+           s12 * s12 + s13 * s13 + s14 * s14 + s15 * s15 +
+           s16 * s16 + s17 * s17 + s18 * s18 + s19 * s19 +
+           s20 * s20 + s21 * s21 + s22 * s22 + s23 * s23 +
+           s24 * s24 + s25 * s25 + s26 * s26 + s27 * s27 +
+           s28 * s28 + s29 * s29 + s30 * s30 + s31 * s31
+}

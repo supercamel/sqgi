@@ -21,7 +21,33 @@ inline std::vector<Workload> workloads() {
         {"prefix","reductions","prefix",1024,false},{"particles","particles","step",128,false},
         {"image","image","threshold",1024,false},{"matrix","matrix","multiply",16,false},
         {"routing","routing","overlaps",256,false},{"histogram","histogram","histogram",1024,false},
-        {"stencil","stencil","diffuse",32,false},{"astar","astar","search",256,false}};
+        {"stencil","stencil","diffuse",32,false},{"astar","astar","search",256,false},
+        {"span_fill","spans","span_fill",4096,false},{"span_copy","spans","span_copy",4096,false},
+        {"bucket_walk","buckets","bucket_walk",128,false},{"polygon_probe","polygon","polygon_probe",256,false},
+        {"grid_cost","cost_field","grid_cost",32,false},{"masked_sum","signal","masked_sum",1024,true},
+        {"wide_filter","signal","wide_filter",64,true}};
+}
+struct Batch { int size; const char *pattern; };
+inline std::vector<Batch> batches(const Workload &w,bool quick) {
+    std::string name=w.name;
+    if(name=="astar")
+        return {{256,"open"},{256,"maze"},{256,"unreachable"},{256,"same"},{256,"random"}};
+    if(quick) return {{0,"mixed"},{w.capacity,"mixed"}};
+    std::vector<int> sizes={0,1,7,w.capacity-1,w.capacity};
+    if(name=="span_fill" || name=="span_copy")
+        sizes={0,1,7,8,9,255,256,257,w.capacity-1,w.capacity};
+    std::vector<Batch> result;
+    for(int n:sizes) {
+        result.push_back({n,"mixed"});
+        if(name=="image" || name=="routing" || name=="histogram" || (name=="masked_sum" && n==w.capacity)) {
+            result.push_back({n,"low"});
+            result.push_back({n,"high"});
+        }
+    }
+    if(name=="bucket_walk") result.push_back({w.capacity,"clustered"});
+    if(name=="polygon_probe") result.push_back({w.capacity,"boundary"});
+    if(name=="grid_cost") result.push_back({w.capacity,"open"});
+    return result;
 }
 inline std::string source(const std::string &root,const Workload &w) {
     std::string path=root+"/demo/kernels/"+w.file+".sqk";
@@ -48,9 +74,21 @@ struct Fixture {
     void scalar(uint64_t value) { arguments.push_back({-1,value}); }
     uint64_t *data(size_t i) {return buffers.at(i).data()+1;}
     const uint64_t *data(size_t i) const {return buffers.at(i).data()+1;}
-    std::vector<uint64_t> args() {
-        std::vector<uint64_t> result;
-        for(auto a:arguments) result.push_back(a.buffer<0?a.value:(uint64_t)(uintptr_t)data(a.buffer));
+    size_t cells(size_t i) const {return buffers.at(i).size()-2;}
+    std::vector<uint64_t> args(const sqkernel::Function &fn) const {
+        if(arguments.size()!=fn.parameters.size()) throw std::runtime_error("fixture argument count");
+        std::vector<uint64_t> result(fn.argument_slots());
+        for(size_t i=0;i<arguments.size();++i) {
+            const auto &a=arguments[i];
+            const auto &p=fn.parameters[i];
+            if(p.borrowed()!=(a.buffer>=0)) throw std::runtime_error("fixture argument type");
+            result[i]=a.buffer<0?a.value:(uint64_t)(uintptr_t)data(a.buffer);
+            if(a.buffer<0) continue;
+            size_t length=cells(a.buffer);
+            if(length%p.stride || (!p.dynamic && length!=p.extent*p.stride))
+                throw std::runtime_error("fixture extent mismatch");
+            if(p.dynamic) result.at(p.length_slot)=length/p.stride;
+        }
         return result;
     }
 };
@@ -102,6 +140,71 @@ inline Fixture make(const Workload &w,int count,uint64_t seed=42,const std::stri
         f.data(0)[0]=0;f.data(0)[255]=0;
         if(pattern=="blocked-start") f.data(0)[0]=1;
         if(pattern=="blocked-goal") f.data(0)[255]=1;
+    } else if(name=="span_fill" || name=="span_copy") {
+        // Invalid logical counts still get a valid, bounded backing store.
+        int n=std::max(0,std::min(count,w.capacity));
+        if(name=="span_fill") {
+            f.buffer(n+3);
+            std::fill_n(f.data(0),n+3,17);
+            f.scalar(3);f.scalar(count);f.scalar(-23);
+        } else {
+            f.buffer(n+2);f.buffer(n+6);
+            for(int i=0;i<n+2;++i) f.data(0)[i]=bits(number());
+            f.scalar(2);f.scalar(5);f.scalar(count);
+        }
+    } else if(name=="bucket_walk") {
+        f.buffer(256);f.buffer(512);f.buffer(512);f.buffer(128);f.buffer(128);f.scalar(count);
+        std::fill_n(f.data(0),256,UINT64_MAX);
+        std::fill_n(f.data(4),128,UINT64_MAX);
+        auto pixel=[&]() {
+            if(pattern!="clustered") return int(random()%16384);
+            int x=48+int(random()%32),y=48+int(random()%32);
+            return y*128+x;
+        };
+        for(int i=0;i<512;++i) {
+            int p=pixel(),bucket=(p/128/8)*16+(p%128)/8;
+            f.data(2)[i]=p;
+            f.data(1)[i]=f.data(0)[bucket];
+            f.data(0)[bucket]=i;
+        }
+        for(int i=0;i<128;++i) f.data(3)[i]=pixel();
+        if(pattern!="clustered") {
+            f.data(3)[0]=0;
+            f.data(3)[1]=16383;
+            f.data(3)[2]=8*128+8;
+        }
+    } else if(name=="polygon_probe") {
+        f.buffer(14);f.buffer(512);f.buffer(256);f.scalar(count);
+        // One concavity and a diagonal. Dyadic coordinates and squared edge
+        // lengths keep projected distances exactly representable.
+        const double vertices[]={-4,-4,4,-4,4,0,2,2,0,2,0,4,-4,4};
+        for(int j=0;j<14;++j) f.data(0)[j]=bits(vertices[j]);
+        for(int i=0;i<256;++i) for(int axis=0;axis<2;++axis) {
+            int j=2*(i%7)+axis;
+            double t=(i/7%8)*0.125;
+            double x=pattern=="boundary"?vertices[j]*(1-t)+vertices[(j+2)%14]*t:
+                (int(random()%49)-24)*0.25;
+            f.data(1)[2*i+axis]=bits(x);
+        }
+    } else if(name=="grid_cost") {
+        f.buffer(1024);f.buffer(1024);f.scalar(count);
+        for(int i=0;i<1024;++i) {
+            int cost=1+int(random()%9);
+            bool blocked=random()%5==0;
+            f.data(0)[i]=pattern!="open" && i>0 && blocked?0:cost;
+            f.data(1)[i]=UINT64_MAX-1;
+        }
+    } else if(name=="masked_sum") {
+        f.buffer(1024);f.buffer(1024);f.scalar(count);
+        for(int i=0;i<1024;++i) {
+            int roll=int(random()%16);
+            f.data(0)[i]=roll<(pattern=="low"?1:pattern=="high"?15:8);
+            f.data(1)[i]=bits(number());
+        }
+    } else if(name=="wide_filter") {
+        f.buffer(2048);f.buffer(32);f.scalar(count);
+        for(int i=0;i<2048;++i) f.data(0)[i]=bits(number());
+        for(int i=0;i<32;++i) f.data(1)[i]=bits(number());
     } else throw std::runtime_error("unknown workload");
     return f;
 }
@@ -161,7 +264,71 @@ KERNEL_NOINLINE inline uint64_t model(const Workload &w,Fixture &f) {
                 if(candidate<state[4*next]){state[4*next]=candidate;state[4*next+1]=candidate+distance(next);state[4*next+2]=current;state[4*next+3]=1;}
             }
         }
-    }
+    } else if(name=="span_fill") {
+        std::fill_n(f.data(0)+f.arguments[1].value,n,f.arguments[3].value);
+    } else if(name=="span_copy") {
+        std::copy_n(f.data(0)+f.arguments[2].value,n,f.data(1)+f.arguments[3].value);
+    } else if(name=="bucket_walk") {
+        auto head=f.data(0),links=f.data(1),samples=f.data(2);
+        uint64_t total=0;
+        for(int i=0;i<n;++i) {
+            int x=int(f.data(3)[i]%128),y=int(f.data(3)[i]/128);
+            uint64_t hits=0;
+            for(int r=std::max(0,y/8-1);r<=std::min(15,y/8+1);++r)
+                for(int c=std::max(0,x/8-1);c<=std::min(15,x/8+1);++c)
+                    for(uint64_t j=head[16*r+c];j!=UINT64_MAX;j=links[j]) {
+                        int dx=x-int(samples[j]%128),dy=y-int(samples[j]/128);
+                        hits+=dx*dx+dy*dy<=9;
+                    }
+            f.data(4)[i]=hits;
+            total+=hits;
+        }
+        return total;
+    } else if(name=="polygon_probe") {
+        // Use winding number and perpendicular area instead of ray parity
+        // and the explicitly projected nearest point in the kernel.
+        uint64_t inside=0;
+        for(int i=0;i<n;++i) {
+            double x=get(1,2*i),y=get(1,2*i+1),best=INFINITY;
+            int winding=0;
+            for(int j=0;j<14;j+=2) {
+                double ax=get(0,j),ay=get(0,j+1),bx=get(0,(j+2)%14),by=get(0,(j+3)%14);
+                double dx=bx-ax,dy=by-ay,u=x-ax,v=y-ay;
+                double cross=dx*v-dy*u,along=dx*u+dy*v,length=dx*dx+dy*dy;
+                if(ay<=y && by>y && cross>0) ++winding;
+                if(by<=y && ay>y && cross<0) --winding;
+                double d=along<=0?u*u+v*v:along>=length?(x-bx)*(x-bx)+(y-by)*(y-by):cross*cross/length;
+                best=std::min(best,d);
+            }
+            inside+=winding!=0 || best==0;
+            put(2,i,winding && best>0?-best:best);
+        }
+        return inside;
+    } else if(name=="grid_cost") {
+        auto toll=f.data(0),cost=f.data(1);
+        // An unsigned minimum orders the unreachable sentinel after all
+        // possible costs. The fixtures have small, positive tolls or walls.
+        for(int i=0;i<n*n;++i) {
+            uint64_t best=i?UINT64_MAX:0;
+            if(i>=n) best=std::min(best,cost[i-n]);
+            if(i%n) best=std::min(best,cost[i-1]);
+            cost[i]=toll[i] && best!=UINT64_MAX?best+toll[i]:UINT64_MAX;
+        }
+    } else if(name=="masked_sum") {
+        double sum=0;
+        for(int i=0;i<n;++i) if(f.data(0)[i]) sum+=get(1,i);
+        return bits(sum);
+    } else if(name=="wide_filter") {
+        double channels[32],energy=0;
+        for(int j=0;j<32;++j) channels[j]=get(1,j);
+        for(int frame=0;frame<n;++frame)
+            for(int j=0;j<32;++j) channels[j]=channels[j]*0.5+get(0,32*frame+j);
+        for(int j=0;j<32;++j) {
+            put(1,j,channels[j]);
+            energy+=channels[j]*channels[j];
+        }
+        return bits(energy);
+    } else throw std::runtime_error("missing workload model");
     return 0;
 }
 inline int bfs_distance(const Fixture &f) {

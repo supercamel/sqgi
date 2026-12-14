@@ -12,7 +12,7 @@ import tempfile
 
 
 def validate(result, quick):
-    expected = 25 if quick else 85
+    expected = 39 if quick else 135
     if result.get("schema") != 1 or len(result.get("cases", [])) != expected:
         raise ValueError("unexpected benchmark schema/case count")
     keys = set()
@@ -28,12 +28,19 @@ def validate(result, quick):
             raise ValueError(f"invalid repetitions/checksum: {key}")
 
 
+def check_coverage(result, expected, label):
+    keys = [(c["workload"], c["size"], c["pattern"]) for c in result["cases"]]
+    if len(keys) != len(expected) or set(keys) != expected:
+        raise ValueError(f"{label} workload cases differ from native suite")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("binaries", nargs="+", type=Path, help="sqgi_kernel_benchmark_suite binaries")
     parser.add_argument("--quick", action="store_true", help="short correctness/sampling smoke run")
     parser.add_argument("--sqgi", type=Path, help="also run the Squirrel boundary benchmark")
     parser.add_argument("--node", nargs="?", const="node", help="compare workloads with Node.js (optional executable)")
+    parser.add_argument("--python", action="store_true", help="compare workloads with the current Python interpreter")
     parser.add_argument("--output", type=Path, help="write combined JSON (otherwise stdout)")
     args = parser.parse_args()
     root = Path(__file__).resolve().parents[3]
@@ -70,27 +77,33 @@ def main():
                 if case["checksum"] != checksums[key]:
                     raise ValueError(f"Node/kernel checksum mismatch: {key}")
             report["node"].append(result)
+    if args.node or args.sqgi or args.python:
         # Export shared inputs and native expected output, rather than keeping
         # two independent pseudo-random fixture generators in sync.
         command = [str(args.binaries[0].resolve()), "--root", str(root), "--fixtures"] + (["--quick"] if args.quick else [])
         fixtures = json.loads(subprocess.run(command, cwd=root, check=True, text=True, capture_output=True).stdout)
         repetitions = {(c["workload"], c["size"], c["pattern"]): c["repetitions"] for c in report["runs"][0]["cases"]}
+        check_coverage(fixtures, set(repetitions), "fixture")
         for case in fixtures["cases"]:
             case["timing_repetitions"] = repetitions[(case["workload"], case["size"], case["pattern"])]
-        with tempfile.TemporaryDirectory(prefix="sqgi-node-workloads-") as directory:
+        with tempfile.TemporaryDirectory(prefix="sqgi-kernel-workloads-") as directory:
             path = Path(directory) / "fixtures.json"
             path.write_text(json.dumps(fixtures))
-            command = [args.node, str(root / "demo/benchmarks/kernels/node_workloads.js"), str(path)]
-            report["node_workloads"] = json.loads(subprocess.run(command, cwd=root, check=True, text=True, capture_output=True).stdout)
-            command = [args.node, str(root / "demo/benchmarks/kernels/node_workloads.js"), str(path), "int32"]
-            report["node_integer_workloads"] = json.loads(subprocess.run(command, cwd=root, check=True, text=True, capture_output=True).stdout)
+            if args.node:
+                command = [args.node, str(root / "demo/benchmarks/kernels/node_workloads.js"), str(path)]
+                report["node_workloads"] = json.loads(subprocess.run(command, cwd=root, check=True, text=True, capture_output=True).stdout)
+                report["node_integer_workloads"] = json.loads(subprocess.run(command + ["int32"], cwd=root, check=True, text=True, capture_output=True).stdout)
+                integers = {"image", "histogram", "routing", "span_fill", "bucket_walk", "grid_cost", "masked_sum"}
+                check_coverage(report["node_workloads"], {k for k in repetitions if k[0] != "astar"}, "Node")
+                check_coverage(report["node_integer_workloads"], {k for k in repetitions if k[0] in integers}, "Node Int32")
+            if args.python:
+                command = [sys.executable, "demo/benchmarks/kernels/python_workloads.py", str(path), "--kernels-only"]
+                report["python_workloads"] = json.loads(subprocess.run(command, cwd=root, check=True, text=True, capture_output=True).stdout)
+                check_coverage(report["python_workloads"], set(repetitions), "Python")
             if args.sqgi:
                 command = [str(args.sqgi.resolve()), "demo/benchmarks/kernels/boundary.nut", str(path)]
                 report["boundary_workloads"] = json.loads(subprocess.run(command, cwd=root, check=True, text=True, capture_output=True).stdout)
-        expected_cases = set(repetitions) - {key for key in repetitions if key[0] == "astar"}
-        actual_cases = {(c["workload"], c["size"], c["pattern"]) for c in report["node_workloads"]["cases"]}
-        if actual_cases != expected_cases:
-            raise ValueError("Node workload cases differ from native suite")
+                check_coverage(report["boundary_workloads"], set(repetitions), "Squirrel")
     if args.sqgi:
         command = [str(args.sqgi.resolve()), "demo/benchmarks/kernels/suite.nut"]
         report["squirrel"] = subprocess.run(command, cwd=root, check=True, text=True, capture_output=True).stdout

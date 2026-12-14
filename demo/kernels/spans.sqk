@@ -1,0 +1,18 @@
+// The logical length and both offsets are runtime inputs. Check by
+// subtraction so the validation itself cannot overflow on a large count.
+export function span_fill(inout dst: i64[], first: i64, count: i64, value: i64) {
+    require(first >= 0 && first <= dst.len())
+    require(count >= 0 && count <= dst.len() - first)
+    local end = first + count
+    for (local i = first; i < end; i++) {
+        dst[i] = value
+    }
+}
+
+export function span_copy(src: f64[], inout dst: f64[], start: i64, first: i64, count: i64) {
+    require(start >= 0 && start <= src.len() && first >= 0 && first <= dst.len())
+    require(count >= 0 && count <= src.len() - start && count <= dst.len() - first)
+    for (local i = 0; i < count; i++) {
+        dst[first + i] = src[start + i]
+    }
+}

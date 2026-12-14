@@ -1,0 +1,41 @@
+// Locate each point relative to a simple seven-sided polygon. A horizontal
+// ray counts each vertex at most once. Boundary points count as inside.
+export function polygon_probe(vertices: f64[14], points: f64[512],
+                              inout distance2: f64[256], count: i64): i64 {
+    require(count >= 0 && count <= 256)
+    local inside = 0
+    for (local i = 0; i < count; i++) {
+        local x = points[2 * i]
+        local y = points[2 * i + 1]
+        local ax = vertices[12]
+        local ay = vertices[13]
+        local nearest = -1.0
+        local odd = false
+        for (local j = 0; j < 14; j += 2) {
+            local bx = vertices[j]
+            local by = vertices[j + 1]
+            local dx = bx - ax
+            local dy = by - ay
+            if ((ay > y) != (by > y)) {
+                if (x < ax + (y - ay) * dx / dy) { odd = !odd }
+            }
+            local length2 = dx * dx + dy * dy
+            local t = 0.0
+            if (length2 > 0.0) {
+                t = ((x - ax) * dx + (y - ay) * dy) / length2
+                if (t < 0.0) { t = 0.0 }
+                if (t > 1.0) { t = 1.0 }
+            }
+            local ex = x - (ax + t * dx)
+            local ey = y - (ay + t * dy)
+            local d = ex * ex + ey * ey
+            if (nearest < 0.0 || d < nearest) { nearest = d }
+            ax = bx
+            ay = by
+        }
+        if (odd || nearest == 0.0) { inside++ }
+        if (odd && nearest > 0.0) { nearest = -nearest }
+        distance2[i] = nearest
+    }
+    return inside
+}

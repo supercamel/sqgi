@@ -1,8 +1,9 @@
 # Kernel benchmarks
 
 This suite loads the actual [demo kernels](../../kernels/README.md). It covers
-geometry, sum/dot/prefix reductions, particles, grayscale thresholding, matrix
-multiplication, rectangle queries, histograms, heat diffusion and A*.
+geometry, reductions, particles, image processing, matrix multiplication,
+histograms, heat diffusion, A*, dynamic buffers, spatial queries, grid costs
+and signal processing.
 No additional benchmark library or Python package is required.
 
 ## Run
@@ -22,13 +23,15 @@ validates results and the JSON schema:
 python3 demo/benchmarks/kernels/run.py build-kernels/sqgi_kernel_benchmark_suite --quick
 ```
 
-Build a second tree with `-DSQGI_KERNEL_BACKEND=NATIVE` to compare backends:
+Build a second tree with `-DSQGI_KERNEL_BACKEND=NATIVE` to compare backends.
+Add any combination of `--sqgi`, `--node` and `--python` for the same inputs
+through Squirrel, Node.js and the Python interpreter running the driver.
 
 ```sh
 python3 demo/benchmarks/kernels/run.py \
   build-kernels/sqgi_kernel_benchmark_suite \
   build-native/sqgi_kernel_benchmark_suite \
-  --sqgi build-kernels/sqgi --output /tmp/kernel-comparison.json
+  --sqgi build-native/sqgi --node --python --output /tmp/kernel-comparison.json
 ```
 
 On Windows these executables have `.exe` suffixes. `run.py` uses subprocess
@@ -37,8 +40,9 @@ builds for timing. Sanitizer and Debug runs are useful for correctness only.
 
 ## What is measured
 
-`suite.cpp` emits JSON for 85 cases (25 with `--quick`): empty, single-element,
-small, near-capacity and full batches, plus predictable and mixed branches.
+`suite.cpp` emits JSON for 135 cases (39 with `--quick`). These include empty,
+single-element, small, near-capacity and full batches, plus predictable and
+mixed branches.
 A* uses open, maze, unreachable, same-endpoint and seeded random maps. All inputs
 are deterministic (seed 42). Every case checks the complete output, unused
 buffer tails and guard cells against an independently written C++ model before
@@ -46,7 +50,8 @@ timing. `run.py` also checks that backend result checksums agree.
 
 - `module_compile_ms`: one compilation per source file, excluding file reading.
   Includes parsing, optimization and executable generation. Repeated values for
-  sum/dot/prefix refer to the **same** reductions module; do not add them up.
+  sum/dot/prefix refer to the **same** reductions module. The span workloads
+  share one module, as do the two signal workloads.
   These are single observations, not compilation medians or separate processes.
 - `kernel_ns`: median warm native entry time per whole batch, including call
   setup, status checking and the kernel's bounds/requirement/fuel checks.
@@ -59,7 +64,7 @@ timing. `run.py` also checks that backend result checksums agree.
 Seven samples alternate which implementation runs first. A pilot calibrates
 repetitions to roughly 5 ms for the slower implementation (cap 100,000 calls).
 Use `--samples N --target-ms N` on the binary to change this. Each sample copies
-its starting fixture **outside** the timed region. Particle state evolves during
+its starting fixture **outside** the timed region. Particle and filter state evolve during
 repetitions identically on both paths. Each call consumes an observable output;
 full-buffer hashing happens outside timing. Compilation, allocation, input
 conversion and Squirrel wrappers are excluded from this C++ measurement.
@@ -78,6 +83,34 @@ boundary as its return value; its copy-out field is only a trivial assignment.
 The script benchmark should be run with the general Squirrel JIT disabled for an
 interpreted baseline. It does not time a complete application or claim to cover
 every workload's host overhead.
+
+## Buffer, spatial and signal workloads
+
+The first 85 cases retain their original order and inputs. The following 50
+cases use generated data. Each workload includes an empty and a full batch
+in the quick run. The full run also covers sizes 1, 7 and one below capacity.
+
+| Workload | Cases | What a call measures |
+| --- | ---: | --- |
+| [span_fill](../../kernels/spans.sqk) | 10 | Fill a runtime-sized integer buffer from offset 3. |
+| [span_copy](../../kernels/spans.sqk) | 10 | Copy doubles between separate runtime-sized buffers from offset 2 to offset 5. |
+| [bucket_walk](../../kernels/buckets.sqk) | 6 | Search neighbouring buckets for samples within three pixels of each query. The index is built before timing. Compare uniform and clustered samples at 128 queries. |
+| [polygon_probe](../../kernels/polygon.sqk) | 6 | Count points inside a concave polygon and write squared distances, negative inside and zero on the boundary. The 256-point boundary batch includes vertices and edge interiors. |
+| [grid_cost](../../kernels/cost_field.sqk) | 6 | Propagate minimum tolls right and down across a square grid. Size is the width. The two 32×32 grids use the same tolls with and without walls. |
+| [masked_sum](../../kernels/signal.sqk) | 7 | Accumulate doubles conditionally. At 1,024 elements the masks select roughly 1/16, 1/2 or 15/16 of the same values. |
+| [wide_filter](../../kernels/signal.sqk) | 5 | Update 32 independent channels over up to 64 frames and return the sum of their squared outputs. The typed kernel names each channel to exercise register allocation and spilling. |
+
+Both spans use lengths 0, 1, 7, 8, 9, 255, 256, 257, 4,095 and 4,096 to
+exercise short loops and partial vector batches. The fixture exporter checks
+the result and all buffers against C++ after one and 100 calls. The workload
+tests also check every timed input against the interpreter, compare indexed
+queries with an exhaustive search and check polygon distances against a
+separate winding number and cross product calculation.
+
+```sh
+cmake --build build-kernels --target sqgi_test_kernel_workloads
+ctest --test-dir build-kernels -R '^sqgi_test_kernel_workloads$' --output-on-failure
+```
 
 ## Example observations
 
@@ -147,11 +180,11 @@ adds `boundary.nut` to measure calls from Squirrel on those same fixtures. JSON
 results have `node_workloads`, `node_integer_workloads` and `boundary_workloads`
 sections. The native suite's `--fixtures` mode supplies inputs, expected outputs
 and expected state after 100 calls; both scripts verify every payload cell
-before timing. The Node suite covers 80 non-A* cases, with another 45 cases using
+before timing. The Node suite covers 130 non-A* cases, with another 74 cases using
 32-bit integer buffers. `--quick` selects fewer sizes and branch patterns.
 
 Both runtimes reset buffers outside each sample and use the same repetition
-count, so in-place particles follow the same trajectory. Node warms each case
+count, so particles and filter state follow the same trajectory. Node warms each case
 for at least 100 ms and collects nine samples. Squirrel collects seven CPU-time
 samples after correctness calls. Its measurement includes the script loop,
 closure call, kernel argument validation and native execution, but excludes
@@ -445,10 +478,15 @@ cost separately, and includes execution counters. See
 
 ## Node, GJS and Python comparison
 
-Run all 85 native fixtures, Squirrel call boundaries, five ordinary scalar loops,
-nine typed-class/workflow cases, and 50 alternative Int32Array cases sequentially:
+Run all 135 native fixtures, Squirrel call boundaries, five ordinary scalar loops,
+nine typed-class/workflow cases and 79 alternative Int32Array cases sequentially.
+This report also calls `sqgi.llvm.compile` for the ordinary loops. That API
+requires LLVM kernels and `SQ_ENABLE_JIT=OFF`. Use a separate build for it.
 
 ```sh
+cmake -S . -B /tmp/sqgi-kernel-llvm -DCMAKE_BUILD_TYPE=Release \
+  -DSQGI_ENABLE_KERNELS=ON -DSQGI_KERNEL_BACKEND=LLVM -DSQ_ENABLE_JIT=OFF
+cmake --build /tmp/sqgi-kernel-llvm --target sqgi-bin sqgi_kernel_benchmark_suite -j
 taskset -c 0 python3 demo/benchmarks/kernels/compare_runtimes.py \
   /tmp/sqgi-kernel-llvm --output /tmp/sqgi-runtime-comparison
 ```
