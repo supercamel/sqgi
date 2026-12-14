@@ -1081,6 +1081,10 @@ if(Python3_Interpreter_FOUND)
             ${CMAKE_CROSSCOMPILING_EMULATOR} $<TARGET_FILE:sqgi-bin>)
     set_tests_properties(sqgi_test_benchmark_kernels PROPERTIES
         LABELS "jit" TIMEOUT 60 ENVIRONMENT "${SQGI_TEST_ENV};SQGI_TEST_JIT_BACKEND=${SQGI_JIT_BACKEND}")
+    if(SQGI_ENABLE_ASAN)
+        # Each group launches separate instrumented interpreter and JIT processes.
+        set_tests_properties(sqgi_test_benchmark_kernels PROPERTIES TIMEOUT 180)
+    endif()
     add_test(NAME sqgi_test_file_lock
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/test/test_file_lock.py $<TARGET_FILE:sqgi-bin>)
     set_tests_properties(sqgi_test_file_lock PROPERTIES TIMEOUT 60 ENVIRONMENT "${SQGI_TEST_ENV}")
