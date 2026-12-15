@@ -61,6 +61,16 @@ jobs:
         env:
           UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1
         run: ctest --test-dir build -L '^jit$' --no-tests=error --output-on-failure --parallel 2
+      - name: Report failing JIT tests on the check
+        if: failure()
+        shell: bash
+        run: |
+          failed=build/Testing/Temporary/LastTestsFailed.log
+          if [[ -f "$failed" ]]; then
+            while IFS=: read -r _ test_name; do
+              echo "::error title=JIT test failed::$test_name"
+            done < "$failed"
+          fi
       - name: Measure coverage
         if: matrix.build == 'coverage'
         run: python3 tools/jit_coverage.py build --min-lines 87 --min-functions 91 --min-branches 56 | tee build/jit-coverage.txt

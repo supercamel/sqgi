@@ -1646,6 +1646,11 @@ if(SQ_ENABLE_JIT)
     set_tests_properties(sqgi_test_cpp_sqjit_objects PROPERTIES LABELS "jit")
     add_sqgi_c_test(sqgi_test_cpp_sqjit_object_plan test/cpp/test_sqjit_object_plan.cpp)
     set_tests_properties(sqgi_test_cpp_sqjit_object_plan PROPERTIES LABELS "jit")
+    if(SQGI_ENABLE_ASAN)
+        # The arena limit checks each execute over a million iterations.
+        # Instrumented runs can exceed 30 seconds on shared CI cores.
+        set_tests_properties(sqgi_test_cpp_sqjit_object_plan PROPERTIES TIMEOUT 90)
+    endif()
     if(SQGI_HAS_NATIVE_JIT)
         add_sqgi_c_test(sqgi_test_cpp_sqjit_method_trees test/cpp/test_sqjit_method_trees.cpp)
         set_tests_properties(sqgi_test_cpp_sqjit_method_trees PROPERTIES LABELS "jit")
