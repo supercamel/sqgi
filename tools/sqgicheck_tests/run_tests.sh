@@ -170,6 +170,24 @@ run_status 0 module-shallow "${SQGICHECK}" --no-recursive --summary \
   "${WORK_DIR}/module-bad.nut"
 assert_contains "${WORK_DIR}/module-shallow.err" "checked 1 file; 0 diagnostics;"
 
+# Installed modules expose their exports. A flat app file takes precedence,
+# and explicit relative paths never fall through to the installed layout.
+mkdir -p "$WORK_DIR/share/check-lib"
+echo 'return { read = function(key) { return key } }' > "$WORK_DIR/share/check-lib/check-lib.nut"
+echo 'local M = import("check-lib.nut"); M.read("key")' > "$WORK_DIR/use-installed.nut"
+(
+  cd "$WORK_DIR"
+  export SQGI_APP_SHARE=share
+  run_status 0 installed "$SQGICHECK" --summary use-installed.nut
+  assert_contains "$WORK_DIR/installed.err" "checked 2 files; 0 diagnostics;"
+  echo 'import("./check-lib.nut")' > explicit.nut
+  run_status 1 explicit "$SQGICHECK" explicit.nut
+  assert_contains "$WORK_DIR/explicit.out" SQGI110
+  echo 'return { read = function() {} }' > share/check-lib.nut
+  run_status 1 flat-first "$SQGICHECK" use-installed.nut
+  assert_contains "$WORK_DIR/flat-first.out" SQGI103
+)
+
 cat >"${WORK_DIR}/missing-local.nut" <<'EOF'
 import("does-not-exist.nut")
 EOF

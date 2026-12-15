@@ -405,8 +405,9 @@ target_include_directories(sqgi-core
         ${CMAKE_CURRENT_SOURCE_DIR}/Squirrel3/include
         ${CMAKE_CURRENT_SOURCE_DIR}/Squirrel3/squirrel
 )
+set(SQGI_MODULE_ROOT "${CMAKE_INSTALL_FULL_DATADIR}/sqgi")
 target_compile_definitions(sqgi-core PRIVATE
-    SQGI_MODULE_DIR="${CMAKE_INSTALL_FULL_DATADIR}/sqgi"
+    SQGI_MODULE_DIR="${SQGI_MODULE_ROOT}"
     SQGI_VERSION="${SQGI_VERSION}"
     SQGI_TARGET_ARCH="${CMAKE_SYSTEM_PROCESSOR}"
 )
@@ -495,6 +496,7 @@ target_include_directories(sqgicheck-core
         ${CMAKE_CURRENT_SOURCE_DIR}/Squirrel3/include
         ${CMAKE_CURRENT_SOURCE_DIR}/Squirrel3/squirrel
 )
+target_compile_definitions(sqgicheck-core PRIVATE SQGI_MODULE_DIR="${SQGI_MODULE_ROOT}")
 target_link_libraries(sqgicheck-core PUBLIC ${SQGI_DEPS})
 if(SQGICHECK_ENABLE_COVERAGE)
     target_compile_options(sqgicheck-core PRIVATE
@@ -518,6 +520,7 @@ if(SQGICHECK_ENABLE_MUTATION_TESTS)
         )
         target_link_libraries(sqgicheck-mutant-${mutant}-core PUBLIC ${SQGI_DEPS})
         target_compile_definitions(sqgicheck-mutant-${mutant}-core PRIVATE
+            SQGI_MODULE_DIR="${SQGI_MODULE_ROOT}"
             ${definition})
 
         add_executable(sqgicheck-mutant-${mutant}-test

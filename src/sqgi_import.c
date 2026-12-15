@@ -1,4 +1,5 @@
 #include "sqgi_import.h"
+#include "sqgi_module_path.h"
 #include "sqgi_gi.h"
 #include "sqgi_system.h"
 #ifdef SQGI_ENABLE_KERNELS
@@ -173,44 +174,17 @@ const char *sqgi_import_current_dir(HSQUIRRELVM v)
     return frame ? frame->dir : NULL;
 }
 
-/* A bundled app resolves modules only within its own share directory.
- * A plain interpreter uses its installation, independent of the CWD. */
 char *sqgi_module_directory(void)
 {
-    const char *share = g_getenv("SQGI_APP_SHARE");
-    if (share && *share) return g_canonicalize_filename(share, NULL);
-#ifdef G_OS_WIN32
-    char *prefix = g_win32_get_package_installation_directory_of_module(NULL);
-    if (!prefix) return NULL;
-    char *dir = g_build_filename(prefix, "share", "sqgi", NULL);
-    g_free(prefix);
-    return dir;
-#elif defined(SQGI_MODULE_DIR) && !defined(__ANDROID__)
-    return g_strdup(SQGI_MODULE_DIR);
-#else
-    return NULL;
-#endif
+    return sqgi_module_root();
 }
 
-/* Resolve bare "name.nut" as <modules>/name/name.nut after local imports.
- * Explicit paths and other extensions never trigger package lookup. */
 static char *sqgi_installed_script(const char *name)
 {
-    size_t len = strlen(name);
-    if (len <= 4 || strcmp(name + len - 4, ".nut") || !g_ascii_isalpha(name[0]))
-        return NULL;
-    for (size_t i = 1; i < len - 4; i++) {
-        if (!g_ascii_isalnum(name[i]) && name[i] != '_' && name[i] != '-')
-            return NULL;
-    }
-    char *root = sqgi_module_directory();
-    if (!root) return NULL;
-    char *stem = g_strndup(name, len - 4);
-    char *path = g_build_filename(root, stem, name, NULL);
+    char *path = sqgi_module_script_path(name);
+    if (!path) return NULL;
     char *found = g_file_test(path, G_FILE_TEST_IS_REGULAR) ? sqgi_strdup(path) : NULL;
     g_free(path);
-    g_free(stem);
-    g_free(root);
     return found;
 }
 

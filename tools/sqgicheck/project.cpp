@@ -1,4 +1,5 @@
 #include "sqgicheck.h"
+#include "../../src/sqgi_module_path.h"
 
 #include <glib.h>
 
@@ -176,21 +177,26 @@ CheckResult ProjectChecker::check(const std::vector<std::string> &paths,
                         if (!files_.exists(resolved)) {
                             const char *share = std::getenv("SQGI_APP_SHARE");
                             if (share && *share) {
-                                std::string from_share =
-                                    files_.canonicalize(reference.name, share);
-                                if (files_.exists(from_share)) resolved = from_share;
+                                const auto root = files_.canonicalize(share, "");
+                                resolved = files_.canonicalize(reference.name, root);
                             }
                         }
                     }
                 }
 
+                if (!reference.kernel && !files_.exists(resolved)) {
+                    if (char *module = sqgi_module_script_path(reference.name.c_str())) {
+                        resolved = files_.canonicalize(module, "");
+                        g_free(module);
+                    }
+                }
                 if (resolved.empty() || !files_.exists(resolved)) {
                     append_file_error(canonical, reference.line, reference.column,
                                       "SQGI110",
                                       "local import '" + reference.name +
                                           "' could not be resolved",
                                       "checked the working directory, importing file, "
-                                      "and SQGI_APP_SHARE");
+                                      "SQGI_APP_SHARE and installed modules");
                     continue;
                 }
                 // Kernel source has its own language and compiler.

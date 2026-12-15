@@ -125,11 +125,14 @@ local Helpers = import("lib/helpers.nut")
 
 The checker also resolves literal `.sqk` imports. A missing kernel produces `SQGI110`. The kernel compiler checks the contents of these files.
 
-Relative local imports use SQGI's resolution order:
+SQGI checks relative imports in this order.
 
-1. the current working directory;
-2. the directory containing the importing file; and
-3. `SQGI_APP_SHARE`, when that environment variable is set.
+1. The current working directory.
+2. The directory containing the importing file.
+3. `SQGI_APP_SHARE`, when set.
+4. For a bare `name.nut`, the installed module at `name/name.nut` under
+   `SQGI_APP_SHARE` or the interpreter's module directory. Explicit paths
+   such as `./name.nut` skip this step.
 
 Absolute imports are used directly. Paths are canonicalized, duplicate imports
 are checked once, and cycles are reported.
