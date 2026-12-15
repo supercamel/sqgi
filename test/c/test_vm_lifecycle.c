@@ -47,7 +47,17 @@ int main(int argc, char **argv)
                "client.set_timeout(3);"
                "::sender <- client.connect_to_host(\"127.0.0.1\", addr.get_port(), null);"
                "::peer <- listener.accept(null)[0]; listener.close();"
-               "peer.get_input_stream().read_string_async(8192);");
+               "peer.get_input_stream().read_string_async(8192);"
+               "::watch <- sqgi.socket_add_watch(peer.get_socket(), import(\"GLib\").IOCondition.in,"
+               "    function(socket, flags) { throw \"socket callback after close\"; });");
+        sq_pushroottable(v);
+        sq_pushstring(v, "watch", -1);
+        g_assert_cmpint(sq_get(v, -2), ==, SQ_OK);
+        SQInteger watch;
+        g_assert_cmpint(sq_getinteger(v, -1, &watch), ==, SQ_OK);
+        sq_pop(v, 2);
+        GMainContext *context = g_main_context_default();
+        g_assert_nonnull(g_main_context_find_source_by_id(context, (guint)watch));
         sq_pushroottable(v);
         sq_pushstring(v, "peer", -1);
         g_assert_cmpint(sq_get(v, -2), ==, SQ_OK);
@@ -59,6 +69,7 @@ int main(int argc, char **argv)
         g_assert_true(g_input_stream_has_pending(input));
         sqgi_vm_free(v);
         while (g_main_context_iteration(NULL, FALSE)) {}
+        g_assert_null(g_main_context_find_source_by_id(context, (guint)watch));
         g_assert_false(g_input_stream_has_pending(input));
         g_object_unref(peer);
     } else if (strcmp(argv[1], "subclass") == 0) {

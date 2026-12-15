@@ -46,6 +46,9 @@ void sqgi_gi_object_build_struct_class(HSQUIRRELVM v, GIStructInfo *info);
  */
 void sqgi_gi_object_push_instance(HSQUIRRELVM v, GObject *obj);
 
+/* Borrow a wrapped GObject, or NULL for other instances such as boxed types. */
+GObject *sqgi_gi_object_get_instance(HSQUIRRELVM v, SQInteger idx);
+
 /*
  * sqgi_gi_object_register_class
  *

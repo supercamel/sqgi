@@ -425,13 +425,13 @@ Attach a callback to a `Gio.Socket` condition (readable, writable, hangup).
 **Arguments**
 
 - `socket` (`Gio.Socket`): the socket to watch.
-- `condition` (`Gio.IOCondition` flags): conditions to watch for.
-- `fn(socket, condition)` (function): invoked when conditions are met. Return `true` to keep watching, `false` to remove.
+- `condition` (`GLib.IOCondition` flags): conditions to watch for.
+- `fn(socket, condition)` (function): receives the original socket and the flags that are ready. Check the flags with `&` when watching multiple conditions. Return `true` to keep watching or `false` to remove the watch.
 - `cancellable` (`Gio.Cancellable`, optional): if cancelled, the watch is removed.
 
 **Returns**
 
-The created `GSource`. Use its `destroy()` to remove the watch (or rely on the cancellable).
+The integer source ID. Call `sqgi.source_remove(id)` to remove an active watch. Cancelling the `Gio.Cancellable` removes the watch on the next dispatch without invoking the callback.
 
 ### `sqgi.bytes_to_array`
 

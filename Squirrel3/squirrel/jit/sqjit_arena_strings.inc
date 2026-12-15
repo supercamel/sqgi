@@ -5,6 +5,19 @@ struct ArenaString {
     SQInteger length;
 };
 
+static SQInteger arena_type_name(bool array)
+{
+    static const ArenaString names[] = {{_SC("string"), 6}, {_SC("array"), 5}};
+    return (SQInteger)(intptr_t)&names[array];
+}
+
+static SQInteger arena_predicate(void *, const SQByteScan *scan, const ArenaString *text)
+{
+    for(SQInteger i = 0; i < text->length; ++i)
+        if(!scan->accept[(unsigned char)text->bytes[i]]) return scan->failed;
+    return scan->passed;
+}
+
 // The array belongs to this invocation. A zero return requests interpreter
 // replay for an observable out-of-bounds access. Encode false/true as 1/2.
 static SQInteger arena_scan(void *, const SQJitArenaArr *set, const ArenaString *text,
@@ -24,12 +37,209 @@ static SQInteger arena_scan(void *, const SQJitArenaArr *set, const ArenaString 
 }
 
 struct ArenaParts {
-    ArenaString *items;
+    union {
+        ArenaString *items;
+        ArenaParts *rows;
+        SQTable *set;
+    };
     SQInteger length;
 };
+// Both emitters index rows and leaves using the same stride and length.
+static_assert(sizeof(ArenaParts) == sizeof(ArenaString) &&
+              offsetof(ArenaParts, length) == offsetof(ArenaString, length),
+              "projected array layout");
+
+// A native unit cannot call the VM or mutate these containers. Read the
+// live closure on entry and borrow string bytes only until the unit returns.
+// A different type, a weak reference or an oversized input requests replay.
+struct ArenaInputs {
+    // Small argument lists should not allocate twice on every call. The
+    // measurement pass sizes larger buffers once, so view addresses stay
+    // stable even when an input contains multiple levels of rows.
+    template<class T, size_t N>
+    struct Buffer {
+        T local[N];
+        std::unique_ptr<T[]> heap;
+        T *next, *end;
+        bool reserve(size_t size) {
+            if(size > N) {
+                heap.reset(new (std::nothrow) T[size]);
+                if(!heap) return false;
+            }
+            next = heap ? heap.get() : local;
+            end = next + size;
+            return true;
+        }
+        T *take(size_t n) {
+            assert(n <= (size_t)(end - next));
+            T *start = next;
+            next += n;
+            return start;
+        }
+    };
+    Buffer<ArenaString, 32> strings;
+    Buffer<ArenaParts, 20> arrays;
+
+    // Count every element, including empty and aliased rows. The depth
+    // limit bounds recursion even for self-referential inputs.
+    static bool measure(SQArray *array, unsigned depth, size_t &count, size_t &rows) {
+        const auto &values = array->_values;
+        if(values.size() > 4096 - count - rows) return false;
+        if(depth == 1) {
+            count += values.size();
+            return true;
+        }
+        rows += values.size();
+        for(SQUnsignedInteger i = 0; i < values.size(); ++i) {
+            const auto &v = values[i];
+            if(sq_type(v) != OT_ARRAY || !measure(_array(v), depth - 1, count, rows)) return false;
+        }
+        return true;
+    }
+
+    bool project(SQArray *array, unsigned depth, ArenaParts &out) {
+        const auto &values = array->_values;
+        out.length = values.size();
+        if(depth > 1) {
+            // Reserve all siblings together before visiting their children.
+            out.rows = arrays.take(values.size());
+            for(SQUnsignedInteger i = 0; i < values.size(); ++i)
+                if(!project(_array(values[i]), depth - 1, out.rows[i])) return false;
+        } else {
+            out.items = strings.take(values.size());
+            for(SQUnsignedInteger i = 0; i < values.size(); ++i) {
+                const auto &item = values[i];
+                if(sq_type(item) != OT_STRING) return false;
+                out.items[i] = {_stringval(item), _string(item)->_len};
+            }
+        }
+        return true;
+    }
+
+    bool projectRows(SQArray *array, const SQJitArenaInput &input, ArenaParts &out) {
+        const auto &values = array->_values;
+        out.length = values.size();
+        out.rows = arrays.take(values.size());
+        for(SQUnsignedInteger i = 0; i < values.size(); ++i) {
+            const auto &row = values[i];
+            if(sq_type(row) != OT_TABLE) return false;
+            auto *cells = arrays.take(input.columns.size());
+            out.rows[i].rows = cells;
+            for(const auto &column : input.columns) {
+                auto *v = _table(row)->GetRawSlot(column.name);
+                if(!v || sq_type(*v) != column.type) return false;
+                if(column.type == OT_TABLE) cells->set = _table(*v);
+                else if(column.type == OT_STRING) {
+                    cells->items = strings.take(1);
+                    *cells->items = {_stringval(*v), _string(*v)->_len};
+                } else return false;
+                ++cells;
+            }
+        }
+        return true;
+    }
+
+    template<class SetArgument>
+    bool bind(const std::vector<SQJitArenaInput> &plan, SQClosure *closure,
+              const SQObjectPtr *stack, SQInteger *slots, SetArgument setArgument) {
+        auto resolve = [&](const SQJitArenaInput &field) -> const SQObjectPtr * {
+            if(field.source == SQJitArenaInput::Argument) return &stack[field.parameter];
+            const auto &cell = closure->_outervalues[field.parameter];
+            return sq_type(cell) == OT_OUTER ? _outer(cell)->_valptr : nullptr;
+        };
+        size_t count = 0, rows = 0, arrays_used = 0;
+        for(const auto &field : plan) {
+            if(field.type == OT_STRING) {
+                if(++count + rows > 4096) return false;
+                continue;
+            }
+            if(field.type != OT_ARRAY) continue;
+            const auto *v = resolve(field);
+            if(!v || sq_type(*v) != OT_ARRAY) return false;
+            if(field.source == SQJitArenaInput::Rows) {
+                size_t n = _array(*v)->_values.size(), texts = 0;
+                for(const auto &column : field.columns) if(column.type == OT_STRING) ++texts;
+                // Account for every row, field and text view before multiplying.
+                if(n > (4096 - count - rows) / (1 + field.columns.size() + texts)) return false;
+                rows += n * (1 + field.columns.size());
+                count += n * texts;
+            } else if(!measure(_array(*v), field.depth, count, rows)) return false;
+            ++arrays_used;
+        }
+        if(!strings.reserve(count) || !arrays.reserve(arrays_used + rows)) return false;
+        for(const auto &field : plan) {
+            if(field.source == SQJitArenaInput::Member || field.source == SQJitArenaInput::CapturedMember) {
+                const auto *obj = field.source == SQJitArenaInput::Member ? &stack[field.parameter] : resolve(field);
+                if(!obj || sq_type(*obj) != OT_TABLE) return false;
+                auto *v = _table(*obj)->GetRawSlot(field.key);
+                if(!v || sq_type(*v) != field.type) return false;
+                std::memcpy(slots++, &v->_unVal, sizeof(SQInteger));
+                continue;
+            }
+            const auto *value = resolve(field);
+            if(!value || sq_type(*value) != field.type) return false;
+            const auto &v = *value;
+            if(field.type == OT_STRING) {
+                auto *text = strings.take(1);
+                *text = {_stringval(v), _string(v)->_len};
+                *slots++ = (SQInteger)(intptr_t)text;
+                continue;
+            }
+            if(field.source == SQJitArenaInput::Factory) {
+                if(_closure(v)->_env || _closure(v)->_function != _funcproto(field.key)) return false;
+                *slots++ = 0;
+                continue;
+            }
+            if(field.source == SQJitArenaInput::Predicate) {
+                const auto *scan = SQJitArenaInput::predicate(_closure(v));
+                if(!scan) return false;
+                *slots++ = (SQInteger)(intptr_t)scan;
+                continue;
+            }
+            if(field.type == OT_CLOSURE) {
+                auto *table = sqjit_optional_lookup_table(_closure(v));
+                if(!table) return false;
+                *slots++ = (SQInteger)(intptr_t)table;
+                continue;
+            }
+            if(field.type == OT_TABLE) {
+                *slots++ = (SQInteger)(intptr_t)_table(v);
+                continue;
+            }
+            auto *root = arrays.take(1);
+            if(field.source == SQJitArenaInput::Rows) {
+                if(!projectRows(_array(v), field, *root)) return false;
+            } else if(!project(_array(v), field.depth, *root)) return false;
+            *slots = (SQInteger)(intptr_t)root;
+            if(field.source == SQJitArenaInput::Argument) setArgument(field.parameter, *slots);
+            ++slots;
+        }
+        return true;
+    }
+};
+
+// Zero requests replay. Subtracting two in the emitter maps an absent
+// or null value to the same -1 sentinel used by string.find().
+static SQInteger arena_lookup(void *, SQTable *table, const ArenaString *key)
+{
+    SQObjectPtr value;
+    if(!table->GetStr(key->bytes, key->length, value) || sq_type(value) == OT_NULL) return 1;
+    if(sq_type(value) != OT_INTEGER || _integer(value) < 0 || _integer(value) > INT64_MAX - 2)
+        return 0;
+    return _integer(value) + 2;
+}
+
+static SQInteger arena_contains(void *, SQTable *table, const ArenaString *key)
+{
+    SQObjectPtr ignored;
+    return table->GetStr(key->bytes, key->length, ignored);
+}
 
 struct ArenaExecution {
     SQJitObjArena storage;
+    SQInteger *inputs = nullptr;
+    SQInteger reusable[16] = {};
+    bool borrow_keys = false;
     SQInteger failed;
     SQInteger next_compaction = 256;
     struct Page { Page *next; size_t size; };
@@ -51,6 +261,19 @@ struct ArenaExecution {
         const size_t bin = (key->length + 7u) / 8;
         if(bin < sizeof(free_keys) / sizeof(*free_keys))
             free_keys[bin] = new(key) FreeKey{free_keys[bin]};
+    }
+    // The only private table has died. Keep one page for the next group
+    // and retire all free-list links, including those into the retained page.
+    void reset_keys() {
+        if(!key_pages) return;
+        std::fill_n(free_keys, sizeof(free_keys) / sizeof(*free_keys), nullptr);
+        while(key_pages->next) {
+            auto *page = key_pages->next;
+            key_pages->next = page->next;
+            storage.available += sizeof(Page) + page->size;
+            std::free(page);
+        }
+        key_remaining = key_pages->size;
     }
     const ArenaString *save_key(const ArenaString *key) {
         if((SQUnsignedInteger)key->length > (64u << 20)) return nullptr;
@@ -192,9 +415,15 @@ static void arena_text_iteration(ArenaExecution *exec)
     exec->data = mark.data;
 }
 
+// Short token comparisons are called from the inner loop on both
+// backends. Keep the fast path aligned as the surrounding code changes.
+#if defined(__GNUC__) || defined(__clang__)
+__attribute__((aligned(64)))
+#endif
 static SQInteger arena_text_equal(ArenaExecution *, const ArenaString *a, const ArenaString *b)
 {
-    return a == b || (a->length == b->length && !std::memcmp(a->bytes, b->bytes, a->length));
+    return a == b || (a && b && a->length == b->length &&
+        (a->bytes == b->bytes || !std::memcmp(a->bytes, b->bytes, a->length)));
 }
 
 // find uses C-string semantics starting at the given offset, even if a
@@ -216,11 +445,14 @@ static SQInteger arena_text_find(ArenaExecution *, const ArenaString *s, const A
     }
     const auto *nul = static_cast<const char *>(std::memchr(needle->bytes, 0, needle->length));
     const auto length = nul ? nul - needle->bytes : needle->length;
+    // Check the prefix for NUL once per window. Include enough overlap
+    // for matches beginning at the last candidate in the window.
     while(end - p >= length) {
-        auto *hit = static_cast<const char *>(std::memchr(p, first, end - p - length + 1));
-        if(!hit || std::memchr(p, 0, hit - p)) break;
-        if(!std::memcmp(hit, needle->bytes, length)) return hit - s->bytes;
-        p = hit + 1;
+        const SQInteger starts = std::min<SQInteger>(1024, end - p - length + 1);
+        auto *hit = sq_find_substr(p, starts + length - 1, needle->bytes, length);
+        if(std::memchr(p, 0, hit ? hit - p : starts)) return -1;
+        if(hit) return hit - s->bytes;
+        p += starts;
     }
     return -1;
 }
@@ -249,21 +481,47 @@ static const ArenaString *arena_text_range(ArenaExecution *exec, const ArenaStri
     return result;
 }
 
-static const ArenaString *arena_text_integer(ArenaExecution *exec, SQInteger n)
+static ArenaString arena_decimal(SQInteger n, SQChar *end)
 {
     SQUnsignedInteger value = n < 0 ? 0 - (SQUnsignedInteger)n : (SQUnsignedInteger)n;
-    SQChar *end;
-    auto *result = exec->owned(20, end);
-    if(!result) return nullptr;
-    end += 20;
     auto *start = end;
-    do {
-        *--start = (SQChar)('0' + value % 10);
-        value /= 10;
-    } while(value);
+    static const SQChar digits[] =
+        _SC("0001020304050607080910111213141516171819")
+        _SC("2021222324252627282930313233343536373839")
+        _SC("4041424344454647484950515253545556575859")
+        _SC("6061626364656667686970717273747576777879")
+        _SC("8081828384858687888990919293949596979899");
+    // Extract pairs from the right. Only the leading digit can be unpaired.
+    while(value >= 10) {
+        start -= 2;
+        std::memcpy(start, digits + 2 * (value % 100), 2 * sizeof(SQChar));
+        value /= 100;
+    }
+    if(value || start == end) *--start = (SQChar)('0' + value);
     if(n < 0) *--start = '-';
-    result->bytes = start;
-    result->length = end - start;
+    return {start, end - start};
+}
+
+static const ArenaString *arena_text_integer(ArenaExecution *exec, SQInteger n)
+{
+    // Up to three decimal digits fit in a small process-wide lookup
+    // table. The views contain no VM references and survive scratch resets.
+    constexpr int count = 1000;
+    if((SQUnsignedInteger)n < count) {
+        struct Decimals {
+            SQChar bytes[count][3];
+            ArenaString values[count];
+            Decimals() {
+                for(int i = 0; i < count; ++i)
+                    values[i] = arena_decimal(i, bytes[i] + 3);
+            }
+        };
+        static const Decimals small;
+        return &small.values[n];
+    }
+    SQChar *bytes;
+    auto *result = exec->owned(20, bytes);
+    if(result) *result = arena_decimal(n, bytes + 20);
     return result;
 }
 
@@ -280,21 +538,49 @@ static const ArenaString *arena_text_concat(ArenaExecution *exec, const ArenaStr
     return result;
 }
 
+// The method takes a byte sequence and a token limit. Size the array
+// from the input, never solely from the caller's requested limit.
+static const ArenaParts *arena_string_split(ArenaExecution *exec, const ArenaString *s,
+                                           const ArenaString *sep, SQInteger limit)
+{
+    if(s->length > (1 << 20)) return nullptr;
+    SQInteger count = sep->length ? 1 + s->length / sep->length : s->length;
+    if(limit == 1 || (limit > 0 && limit < count)) count = limit;
+    auto *mem = static_cast<unsigned char *>(exec->reserve(sizeof(ArenaParts) + count * sizeof(ArenaString)));
+    if(!mem) return nullptr;
+    auto *items = new(mem + sizeof(ArenaParts)) ArenaString[count];
+    auto *parts = new(mem) ArenaParts{items, 0};
+    sq_split_fields(s->bytes, s->length, sep->bytes, sep->length, limit,
+        [&](SQInteger start, SQInteger length) {
+            assert(parts->length < count);
+            items[parts->length++] = {s->bytes + start, length};
+        });
+    return parts;
+}
+
 // The standard library's global split stops at the first NUL and omits
 // the trailing empty field, including when skipempty is false.
 static const ArenaParts *arena_text_split(ArenaExecution *exec, const ArenaString *s, const ArenaString *seps, SQInteger skip)
 {
     if(!seps->length || s->length > (1 << 20)) return nullptr;
-    auto *mem = exec->reserve(sizeof(ArenaParts));
-    auto *items = exec->reserve((s->length + 1) * sizeof(ArenaString));
-    if(!mem || !items) return nullptr;
-    auto *parts = new(mem) ArenaParts{new(items) ArenaString[s->length + 1], 0};
+    // At most one output per input byte. A terminal separator does
+    // not create another field. Keep the header and views on one page.
+    const SQInteger count = s->length;
+    auto *mem = static_cast<unsigned char *>(exec->reserve(sizeof(ArenaParts) + count * sizeof(ArenaString)));
+    if(!mem) return nullptr;
+    auto *items = new(mem + sizeof(ArenaParts)) ArenaString[count];
+    auto *parts = new(mem) ArenaParts{items, 0};
     const auto *first = s->bytes, *p = first;
     const auto *end = p + s->length;
-    for(; p != end && *p; ++p) {
-        if(seps->length == 1 ? *p != seps->bytes[0] : !std::memchr(seps->bytes, *p, seps->length)) continue;
+    auto emit = [&]() {
         if(!skip || first != p) parts->items[parts->length++] = {first, p - first};
         first = p + 1;
+    };
+    if(seps->length == 1) {
+        const auto sep = seps->bytes[0];
+        for(; p != end && *p; ++p) if(*p == sep) emit();
+    } else {
+        for(; p != end && *p; ++p) if(std::memchr(seps->bytes, *p, seps->length)) emit();
     }
     if(first != p) parts->items[parts->length++] = {first, p - first};
     return parts;
@@ -344,6 +630,23 @@ static const ArenaString *arena_array_join(ArenaExecution *exec, SQInteger id, c
     return arena_join(exec, array.len, separator, [&](SQInteger i) -> const ArenaString & {
         return *(const ArenaString *)(uintptr_t)array.data[i];
     });
+}
+
+template<bool saved_keys>
+static SQInteger arena_fresh_table(ArenaExecution *exec, SQInteger site)
+{
+    auto &id = exec->reusable[site];
+    if(!id) {
+        exec->borrow_keys = !saved_keys;
+        id = arena_alloc_tbl(&exec->storage);
+        return id;
+    }
+    if(saved_keys) exec->reset_keys();
+    auto &table = exec->storage.tbls[id];
+    std::memset(table.states, 0, table.cap);
+    table.used = table.count = 0;
+    exec->probe.key = nullptr;
+    return id;
 }
 
 // A table populated only with literals can keep its dense layout. A
@@ -431,7 +734,7 @@ static SQInteger arena_text_table(ArenaExecution *exec, SQInteger id, const Aren
     }
     if(t.states[slot] != 1) {
         if(op != _OP_NEWSLOT) return 0;
-        auto *saved = exec->save_key(key);
+        auto *saved = exec->borrow_keys ? key : exec->save_key(key);
         if(!saved) return 0;
         if(!t.states[slot]) ++t.used;
         t.keys[slot] = (SQInteger)(uintptr_t)saved;
@@ -442,7 +745,7 @@ static SQInteger arena_text_table(ArenaExecution *exec, SQInteger id, const Aren
     else if(op != _OP_EXISTS) {
         *(SQInteger *)(uintptr_t)arg = t.vals[slot];
         if(op == _OP_DELETE) {
-            exec->drop_key((ArenaString *)(uintptr_t)t.keys[slot]);
+            if(!exec->borrow_keys) exec->drop_key((ArenaString *)(uintptr_t)t.keys[slot]);
             t.keys[slot] = 0;
             t.states[slot] = 2;
             --t.count;
@@ -476,6 +779,8 @@ static bool arena_text_methods_match(SQSharedState *ss, const SQObjectPtr &root,
     SQObjectPtr obj;
     if((text_methods & (1u << Plan::TEXT_FIND)) &&
        !string_method(_SC("find"), -2, _RT_STRING, sq_nativeclosure_is_string_find)) return false;
+    if((text_methods & (1u << Plan::TEXT_STRING_SPLIT)) &&
+       !string_method(_SC("split"), -2, _RT_STRING, sq_nativeclosure_is_string_split)) return false;
     if((text_methods & (1u << Plan::TEXT_SLICE)) &&
        !string_method(_SC("slice"), -1, num, sq_nativeclosure_is_string_slice)) return false;
     if((text_methods & (1u << Plan::TEXT_LOWER)) &&

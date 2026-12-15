@@ -2154,6 +2154,37 @@ static void check_table_lookup(int &rc)
             v->LeaveFrame();
         }
     }
+    CHECK(run(v, _SC(R"SQ(
+        local values = { item = 19 }
+        function optional(k) { return k in values ? values[k] : null }
+        if(optional("absent") != null || optional("item") != 19) throw "warm"
+    )SQ")), "warm optional lookup");
+    auto *optional = proto(v, _SC("optional"));
+    {
+        SQObjectPtr fn, out;
+        if(!optional || !optional->_jit || !optional->_jit->_entry ||
+           optional->_jit->_entry->_native_kind != SQ_JIT_NATIVE_TABLE_LOOKUP ||
+           !_table(v->_roottable)->GetStr(_SC("optional"), 8, fn) ||
+           !v->EnterFrame(0, 4, false)) {
+            CHECK(false, "prepare compiled optional lookup");
+        } else {
+            v->ci->_closure = fn;
+            auto *s = v->Registers();
+            s[0] = v->_roottable;
+            s[1] = SQString::Create(v->_sharedstate, _SC("item"));
+            auto call = [&]() { return sqjit_try_execute_vm_call(v, _closure(fn), 0, 2, out); };
+            CHECK(call() && sq_type(out) == OT_INTEGER && _integer(out) == 19 &&
+                sq_type(s[2]) == OT_INTEGER && _integer(s[2]) == 19 && sq_type(s[3]) == OT_TABLE &&
+                sq_type(v->temp_reg) == OT_BOOL && _integer(v->temp_reg),
+                "optional lookup preserves the GET receiver and exchanged boolean");
+            s[1] = SQString::Create(v->_sharedstate, _SC("missing"));
+            v->temp_reg = SQInteger(11);
+            CHECK(call() && sq_type(out) == OT_NULL && sq_type(s[2]) == OT_NULL &&
+                sq_type(s[3]) == OT_NULL && sq_type(v->temp_reg) == OT_INTEGER && _integer(v->temp_reg) == 11,
+                "a native miss clears both result slots and preserves the previous temporary");
+            v->LeaveFrame();
+        }
+    }
     sq_close(v);
 }
 

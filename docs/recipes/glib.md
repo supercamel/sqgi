@@ -178,8 +178,10 @@ print("size: " + b2.get_size() + "\n")              // 5
 print(b.equal(GLib.Bytes.new("hello")) + "\n")      // true
 ```
 
-You'll see `GLib.Bytes.new(payload)` everywhere a GIO/libsoup async write
-needs raw bytes — see the [Gio](gio.md) and [Soup](soup.md) cookbooks.
+`GLib.Bytes.new(payload)` copies a binary Squirrel string, including any
+embedded NULs. The buffer owns the copy while a [Gio](gio.md) or
+[Soup](soup.md) write is pending. Use an empty string or `null` for a
+zero-length buffer. Arrays and other input types raise a Squirrel error.
 
 See [demo/glib/bytes_checksum.nut](https://github.com/supercamel/sqgi/blob/master/demo/glib/bytes_checksum.nut).
 

@@ -10,6 +10,7 @@ import re
 import statistics
 import subprocess
 import sys
+from benchmark_kernels import APPLICATION_COUNT
 from run_runtime_benchmarks import cache_settings
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -17,7 +18,7 @@ FLOATS = {'float_call', 'array_float', 'vector', 'matrix', 'math_intrinsic', 'ma
 # source, insertion point after definitions, port suffix, count, floating results, extra ports
 SUITES = {
     'kernels': ('test_jit_perf_correctness.nut', '\nrun_correctness()\n', 'jit_kernels', 15, FLOATS, True),
-    'applications': ('bench_application_workloads.nut', 'foreach (item in cases)', 'application_workloads', 8, {'filter_stream'}, True),
+    'applications': ('bench_application_workloads.nut', 'foreach (item in cases)', 'application_workloads', APPLICATION_COUNT, {'filter_stream'}, True),
     'roots': ('bench_root_workloads.nut', 'foreach(item in cases)', 'root_workloads', 4, set(), True),
     'execution': ('bench_execution.nut', 'if(iterations<=0', None, 4, {'temporary_arrays'}, False),
     'floats': ('bench_float_workloads.nut', 'foreach(item in cases)', 'float_workloads', 7, None, False),

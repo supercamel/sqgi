@@ -7,7 +7,8 @@
  *   sqgi.inline_async(fn)        — allow direct awaits to share the caller's stack.
  *   sqgi.sleep(ms)               — Task that resolves with elapsed ms.
  *   sqgi.timeout_add(ms, fn)     — low-level GLib timeout. Returns source id.
- *   sqgi.source_remove(id)       — cancel a timeout source.
+ *   sqgi.socket_add_watch(socket, condition, fn[, cancellable]) — watch socket readiness.
+ *   sqgi.source_remove(id)       — cancel a timeout or socket source.
  *
  *   On a Task t:
  *     t.resolve(v)   — fulfill with v; wakes waiters.
@@ -711,6 +712,80 @@ static SQInteger sq_fn_timeout_add(HSQUIRRELVM v)
     return 1;
 }
 
+/* A GSocketSourceFunc receives the actual readiness mask. A generic
+ * GSourceFunc trampoline only has a user data argument. */
+typedef struct {
+    SqgiAsyncSource job;
+    HSQUIRRELVM v;
+    HSQOBJECT fn;
+    HSQOBJECT socket;
+    GCancellable *cancel;
+} SqgiSocketWatch;
+
+static gboolean socket_watch_ready(GSocket *socket, GIOCondition condition, gpointer data)
+{
+    SqgiSocketWatch *watch = data;
+    if (g_cancellable_is_cancelled(watch->cancel) || g_socket_is_closed(socket))
+        return G_SOURCE_REMOVE;
+
+    HSQUIRRELVM v = watch->v;
+    SQInteger top = sq_gettop(v);
+    sq_pushobject(v, watch->fn);
+    sq_pushroottable(v);
+    sq_pushobject(v, watch->socket);
+    sq_pushinteger(v, condition);
+    SQBool keep = SQFalse;
+    if (SQ_SUCCEEDED(sq_call(v, 3, SQTrue, SQTrue)) && sq_gettype(v, -1) == OT_BOOL)
+        sq_getbool(v, -1, &keep);
+    sq_settop(v, top);
+    return keep && !g_socket_is_closed(socket) && !g_cancellable_is_cancelled(watch->cancel);
+}
+
+static void socket_watch_destroy(gpointer data)
+{
+    SqgiSocketWatch *watch = data;
+    sq_release(watch->v, &watch->fn);
+    sq_release(watch->v, &watch->socket);
+    g_clear_object(&watch->cancel);
+    g_free(watch);
+}
+
+static SQInteger sq_fn_socket_add_watch(HSQUIRRELVM v)
+{
+    SQInteger argc = sq_gettop(v), mask;
+    if (argc < 4 || argc > 5)
+        return sq_throwerror(v, "socket_add_watch: expected socket, condition, callback and optional cancellable");
+    GObject *obj = sqgi_gi_object_get_instance(v, 2);
+    if (!G_IS_SOCKET(obj) || g_socket_is_closed(G_SOCKET(obj)))
+        return sq_throwerror(v, "socket_add_watch: expected an open Gio.Socket");
+    if (sq_gettype(v, 3) != OT_INTEGER || SQ_FAILED(sq_getinteger(v, 3, &mask)) ||
+        mask <= 0 || (mask & ~(G_IO_IN | G_IO_OUT | G_IO_PRI | G_IO_ERR | G_IO_HUP | G_IO_NVAL)))
+        return sq_throwerror(v, "socket_add_watch: expected GLib.IOCondition flags");
+    if (sq_gettype(v, 4) != OT_CLOSURE && sq_gettype(v, 4) != OT_NATIVECLOSURE)
+        return sq_throwerror(v, "socket_add_watch: expected a function");
+
+    GCancellable *cancel = NULL;
+    if (argc == 5 && sq_gettype(v, 5) != OT_NULL) {
+        GObject *token = sqgi_gi_object_get_instance(v, 5);
+        if (!G_IS_CANCELLABLE(token))
+            return sq_throwerror(v, "socket_add_watch: expected a Gio.Cancellable or null");
+        cancel = G_CANCELLABLE(token);
+    }
+
+    SqgiSocketWatch *watch = g_new0(SqgiSocketWatch, 1);
+    watch->v = sqgi_root_vm(v);
+    sq_getstackobj(v, 2, &watch->socket);
+    sq_getstackobj(v, 4, &watch->fn);
+    sq_addref(watch->v, &watch->socket);
+    sq_addref(watch->v, &watch->fn);
+    if (cancel) watch->cancel = g_object_ref(cancel);
+    GSource *source = g_socket_create_source(G_SOCKET(obj), (GIOCondition)mask, cancel);
+    guint id = sqgi_async_source_add(watch->v, source, G_SOURCE_FUNC(socket_watch_ready),
+                                     &watch->job, socket_watch_destroy);
+    sq_pushinteger(v, id);
+    return 1;
+}
+
 static SQInteger sq_fn_source_remove(HSQUIRRELVM v)
 {
     SQInteger id;
@@ -1330,6 +1405,7 @@ void sqgi_async_register(HSQUIRRELVM v)
     sq_newtable(v);
 
     reg_fn(v, "timeout_add",    sq_fn_timeout_add);
+    reg_fn(v, "socket_add_watch", sq_fn_socket_add_watch);
     reg_fn(v, "source_remove",  sq_fn_source_remove);
     reg_fn(v, "sleep",          sq_fn_sleep);
     reg_fn(v, "Task",           sq_fn_task_new);
@@ -1519,29 +1595,6 @@ void sqgi_async_register(HSQUIRRELVM v)
         "      },\n"
         "      function(r) { return self[fn](r) })\n"
         "  }\n"
-        "}\n"
-        /* sqgi.socket_add_watch(socket, condition, fn[, cancellable])
-         *
-         * Convenience wrapper around g_socket_create_source(). Returns the
-         * GSource id (suitable for sqgi.source_remove). The user's `fn` is
-         * invoked as `fn(socket, condition)` whenever the source dispatches,
-         * and should return a bool: true to keep the watch, false to remove.
-         *
-         * Why this exists: GLib's `g_source_set_callback` is introspected as
-         * taking a plain `GSourceFunc(gpointer)`, so the FFI trampoline SQGI
-         * builds for `src.set_callback(fn)` is a 1-arg function. When GLib
-         * later dispatches a typed source like GSocketSource, it casts the
-         * stored callback to `GSocketSourceFunc(GSocket*, GIOCondition,
-         * gpointer)` and calls it with 3 args — only the first register is
-         * read by the trampoline (and that slot is consumed as user_data per
-         * the GSourceFunc closure annotation), so the script-visible callback
-         * receives ZERO arguments. This helper captures `socket` and the
-         * requested `condition` via Squirrel closure scope and delivers them
-         * to `fn` directly, which is what callers usually want. */
-        "sqgi.socket_add_watch <- function(socket, condition, fn, cancellable = null) {\n"
-        "  local src = socket.create_source(condition, cancellable)\n"
-        "  src.set_callback(function() { return fn(socket, condition) })\n"
-        "  return src.attach(null)\n"
         "}\n";
 
     if (SQ_SUCCEEDED(sq_compilebuffer(v, k_bootstrap,

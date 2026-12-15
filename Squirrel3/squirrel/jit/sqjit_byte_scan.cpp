@@ -189,6 +189,7 @@ namespace {
 //   if (count < 0 || count > end - pos) throw literal
 // followed by either pos += count or a byte fold starting at zero.
 enum class CursorOp { Advance, Big, Little };
+constexpr int widthGuardSize = 5;
 
 template<CursorOp op>
 SQInteger checked_cursor(SQObjectPtr *stack, SQObjectPtr *out, SQClosure *cl)
@@ -198,6 +199,7 @@ SQInteger checked_cursor(SQObjectPtr *stack, SQObjectPtr *out, SQClosure *cl)
     auto p = cl->_function;
     auto &ctx = sqjit_context(p->_sharedstate);
     auto c = p->_instructions;
+    if(c[0].op == _OP_TYPEOF) c += widthGuardSize;
     auto end = sq_member_raw_slot(stack[0], p->_literals[c[3]._arg1]);
     auto pos = sq_member_raw_slot(stack[0], p->_literals[c[4]._arg1]);
     if(!ctx.active_vm || ctx.active_logs || !pos || !end ||
@@ -232,16 +234,31 @@ SQInteger checked_cursor(SQObjectPtr *stack, SQObjectPtr *out, SQClosure *cl)
 
 bool sqjit_compile_byte_cursor(SQFunctionProto *p, SQJitNative *native)
 {
-    if(!p || !native || p->_nparameters != 2 || p->_varparams || p->_bgenerator) return false;
+    if(!p || !native || p->_nparameters != 2 || p->_varparams || p->_bgenerator ||
+       p->_ninstructions < 14) return false;
+    const auto *c = p->_instructions;
+    const int prefix = c[0].op == _OP_TYPEOF ? widthGuardSize : 0;
+    const SQInteger length = p->_ninstructions - prefix;
     // Every scratch slot is overwritten on the successful path. Reject
     // larger frames rather than clearing unrelated live values.
-    if(!((p->_ninstructions == 14 && p->_stacksize == 5) ||
-         (p->_ninstructions == 24 && p->_stacksize == 7) ||
-         (p->_ninstructions == 25 && p->_stacksize == 6))) return false;
-    const auto *c = p->_instructions;
+    if(!((length == 14 && p->_stacksize == 5) ||
+         (length == 24 && p->_stacksize == 7) ||
+         (length == 25 && p->_stacksize == 6))) return false;
     auto literal = [p](SQInteger k) {
         return k >= 0 && k < p->_nliterals && sq_type(p->_literals[k]) == OT_STRING;
     };
+    if(prefix) {
+        // The entry already requires an integer count. Match exactly
+        // if (typeof count != "integer") throw literal, including the
+        // interned type name used by SQVM::TypeOf. Other types run in the VM.
+        if(c[0]._arg0 != 2 || c[0]._arg1 != 1 ||
+           c[1].op != _OP_NE || c[1]._arg0 != 2 || c[1]._arg2 != 2 || !c[1]._arg3 ||
+           !literal(c[1]._arg1) || _string(p->_literals[c[1]._arg1]) != _string((*p->_sharedstate->_types)[0]) ||
+           c[2].op != _OP_JZ || c[2]._arg0 != 2 || c[2]._arg1 != 2 ||
+           c[3].op != _OP_LOAD || c[3]._arg0 != 2 || !literal(c[3]._arg1) ||
+           c[4].op != _OP_THROW || c[4]._arg0 != 2) return false;
+        c += prefix;
+    }
     if(c[0].op != _OP_LOADINT || c[0]._arg0 != 2 || c[0]._arg1 != 0 ||
        c[1].op != _OP_CMP || c[1]._arg0 != 2 || c[1]._arg1 != 2 || c[1]._arg2 != 1 || c[1]._arg3 != CMP_L ||
        c[2].op != _OP_OR || c[2]._arg0 != 2 || c[2]._arg1 != 5 || c[2]._arg2 != 2 ||
@@ -253,16 +270,16 @@ bool sqjit_compile_byte_cursor(SQFunctionProto *p, SQJitNative *native)
        c[8].op != _OP_JZ || c[8]._arg0 != 2 || c[8]._arg1 != 2 ||
        c[9].op != _OP_LOAD || c[9]._arg0 != 2 || !literal(c[9]._arg1) ||
        c[10].op != _OP_THROW || c[10]._arg0 != 2) return false;
-    if(p->_ninstructions == 14) {
+    if(length == 14) {
         if(c[11].op != _OP_LOAD || c[11]._arg0 != 2 || c[11]._arg1 != c[4]._arg1 ||
            c[12].op != _OP_COMPARITH || c[12]._arg0 != 2 || c[12]._arg1 != 1 ||
            c[12]._arg2 != 2 || c[12]._arg3 != '+' ||
            c[13].op != _OP_RETURN || c[13]._arg0 != 0xff) return false;
         native->_code.SetStub((void *)checked_cursor<CursorOp::Advance>);
     } else {
-        const bool little = p->_ninstructions == 25;
-        const SQInteger exit = p->_ninstructions-1;
-        const SQJitProto::LoopRegion r{13, 13, exit-1, exit};
+        const bool little = length == 25;
+        const SQInteger exit = length-1;
+        const SQJitProto::LoopRegion r{prefix+13, prefix+13, prefix+exit-1, prefix+exit};
         if(c[11].op != _OP_LOADINT || c[11]._arg0 != 2 || c[11]._arg1 != 0 ||
            c[12].op != _OP_LOADINT || c[12]._arg0 != 3 || c[12]._arg1 != 0 ||
            !matches_fold(p, r) || c[13]._arg0 != 1 || c[13]._arg2 != 3 ||

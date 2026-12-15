@@ -2,7 +2,7 @@
 // first, ensuring C++ destructors run before the computed goto dispatches.
 #if defined(SQGI_THREADED_DISPATCH) && !defined(SQGI_ENABLE_LLVM_SQUIRREL) && (defined(__GNUC__) || defined(__clang__))
 #define SQ_VM_THREADED 1
-#define SQ_VM_CASE(op) case op: sq_op_##op:
+#define SQ_VM_TARGET(op) case op: sq_op_##op:
 #define SQ_VM_NEXT(op) goto sq_next_##op
 #define SQ_VM_OPS(X) \
     X(_OP_LINE) \
@@ -67,6 +67,6 @@
     X(_OP_GETBASE) \
     X(_OP_CLOSE)
 #else
-#define SQ_VM_CASE(op) case op:
+#define SQ_VM_TARGET(op) case op:
 #define SQ_VM_NEXT(op) continue
 #endif

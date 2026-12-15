@@ -8,6 +8,7 @@
 #include "jit/sqjit.h"
 #include "jit/sqjit_backend.h"
 #include "jit/sqjit_context.h"
+#include "jit/sqjit_observe.h"
 #include "jit/sqjit_write_log.h"
 #include <cstdio>
 
@@ -238,8 +239,164 @@ static void test_cursor_ownership() {
     sq_close(v);
 }
 
+static void check_both_paths(SQFunctionProto *p) {
+    SQJitObservation obs = {};
+    CHECK(sqjit_observe_proto(p, obs));
+    CHECK(obs.direct.successes > 0);
+    CHECK(obs.direct.guard_failures + obs.frame.guard_failures > 0);
+}
+
+static void test_checked_widths() {
+    for(bool enabled : {false, true}) {
+        SQVM *v = sq_open(128);
+        auto &ctx = sqjit_context(v->_sharedstate);
+        ctx.enabled = enabled;
+        ctx.threshold = 1;
+        if(enabled) sqjit_observe_enable(v);
+        bool ok = run(v, R"(
+            class Packet {
+                bytes = "\xff\0AB"
+                index = 0
+                limit = 4
+                function advance(n) {
+                    if (typeof n != "integer") throw "width"
+                    if (n < 0 || n > limit - index) throw "bounds"
+                    index += n
+                }
+                function network(n) {
+                    if (typeof n != "integer") throw "width"
+                    if (n < 0 || n > limit - index) throw "bounds"
+                    local x = 0
+                    for (local i = 0; i < n; i++) x = (x << 8) | bytes[index++]
+                    return x
+                }
+                function reversed(n) {
+                    if (typeof n != "integer") throw "width"
+                    if (n < 0 || n > limit - index) throw "bounds"
+                    local x = 0
+                    for (local i = 0; i < n; i++) x = x | (bytes[index++] << (8 * i))
+                    return x
+                }
+                function different(n) {
+                    if (typeof n != "integer\0suffix") throw "mismatch"
+                    if (n < 0 || n > limit - index) throw "bounds"
+                    index += n
+                }
+            }
+            moveFn <- Packet.advance
+            bigFn <- Packet.network
+            littleFn <- Packet.reversed
+            local p = Packet()
+            for (local i = 0; i < 12; ++i) {
+                p.index = 0
+                p.advance(0)
+                if (p.network(2) != 65280 || p.reversed(2) != 16961 || p.index != 4) throw "decode"
+            }
+            p.index = 1
+            foreach (n in [1.5, 1.0, true, null, "1", -1, 4]) {
+                foreach (method in ["advance", "network", "reversed"]) {
+                    local caught = null
+                    try { p[method](n) } catch (e) { caught = e }
+                    if (caught != (typeof n == "integer" ? "bounds" : "width") || p.index != 1)
+                        throw "invalid count"
+                }
+            }
+            local caught = null
+            try { p.different(1) } catch (e) { caught = e }
+            if (caught != "mismatch" || p.index != 1) throw "type comparison"
+        )");
+        CHECK(ok);
+        if(ok && enabled) {
+            for(auto name : {"moveFn", "bigFn", "littleFn"}) {
+                auto *p = _closure(named(v, name))->_function;
+                auto *jit = p->_jit;
+                CHECK(jit && jit->_entry && jit->_entry->_native_kind == SQ_JIT_NATIVE_BYTE_CURSOR);
+                check_both_paths(p);
+            }
+        }
+        sq_close(v);
+    }
+}
+
+static void test_field_pair() {
+    SQVM *v = sq_open(128);
+    auto &ctx = sqjit_context(v->_sharedstate);
+    ctx.enabled = true;
+    ctx.threshold = 1;
+    sqjit_observe_enable(v);
+    bool ok = run(v, R"(
+        class Span {
+            high = 3
+            low = 3
+            function remaining() { return high - low }
+            function finish() { if (high != low) throw "trailing" }
+            function inverse() { if (high == low) throw "equal" }
+        }
+        span <- Span()
+        distanceFn <- Span.remaining
+        checkFn <- Span.finish
+        for (local i = 0; i < 12; ++i)
+            if (span.remaining() != 0 || span.finish() != null) throw "empty"
+        local caught = null
+        try { span.inverse() } catch (e) { caught = e }
+        if (caught != "equal") throw "wrong operator"
+        span.low = 5
+        caught = null
+        try { span.finish() } catch (e) { caught = e }
+        if (caught != "trailing" || span.remaining() != -2) throw "stale fields"
+        span.high = 0x7fffffffffffffff
+        span.low = -1
+        if (span.remaining() != (-9223372036854775807 - 1)) throw "wrap"
+        span.high = 2.5
+        span.low = 1
+        if (span.remaining() != 1.5) throw "float"
+        span.high = 1.0
+        span.finish()
+        span.high = 1
+    )");
+    CHECK(ok);
+    if(ok) {
+        for(auto name : {"distanceFn", "checkFn"}) {
+            SQObjectPtr method = named(v, name);
+            auto *cl = _closure(method);
+            auto *jit = cl->_function->_jit;
+            auto *native = jit ? jit->_entry : nullptr;
+            CHECK(native && native->_native_kind == SQ_JIT_NATIVE_FIELD_PAIR);
+            check_both_paths(cl->_function);
+            if(!native || native->_native_kind != SQ_JIT_NATIVE_FIELD_PAIR) continue;
+            SQObjectPtr args[3] = {named(v, "span")}, out(SQInteger(73));
+            CHECK(!sqjit_try_execute_closure(v, cl, args, 1, out, 2));
+            SQJitExecutionScope active(ctx, v);
+            auto call = (SQJitNativeObjectFn)native->_code.Entry();
+            {
+                SQJitWriteLog parent(16, sq_vm_malloc, &ctx);
+                CHECK(call(args, &out, cl) == SQ_JIT_NATIVE_GUARD_FAILED);
+            }
+            int previous = releases;
+            sq_newuserdata(v, 1);
+            sq_setreleasehook(v, -1, release_hook);
+            HSQOBJECT user;
+            sq_getstackobj(v, -1, &user);
+            args[1] = user;
+            v->temp_reg = user;
+            sq_pop(v, 1);
+            CHECK(call(args, &out, cl) == SQ_JIT_NATIVE_GUARD_FAILED);
+            CHECK(releases == previous && sq_type(args[1]) == OT_USERDATA);
+            CHECK(sq_type(out) == OT_INTEGER && _integer(out) == 73);
+            _Swap(args[1], args[2]);
+            CHECK(call(args, &out, cl) == SQ_JIT_NATIVE_RETURNED);
+            CHECK(releases == previous && sq_type(v->temp_reg) == OT_USERDATA);
+            v->temp_reg.Null();
+            CHECK(releases == previous + 1);
+        }
+    }
+    sq_close(v);
+}
+
 int main() {
     test_cursor_ownership();
+    test_checked_widths();
+    test_field_pair();
     for(bool enabled:{false,true}) {
         SQVM *v=sq_open(1024);
         sq_enabledebuginfo(v,SQTrue);

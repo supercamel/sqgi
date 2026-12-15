@@ -4,6 +4,7 @@ from pathlib import Path
 from statistics import geometric_mean, median
 
 
+APPLICATION_COUNT = 29
 MANIFEST = Path(__file__).resolve().parents[1] / 'benchmarks/manifest.json'
 PERSISTENT_MANIFEST = MANIFEST.parent / 'persistent/manifest.json'
 DATA = json.loads(MANIFEST.read_text(encoding='utf-8'))

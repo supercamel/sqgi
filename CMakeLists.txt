@@ -865,8 +865,17 @@ set_tests_properties(sqgi_test_exception_closures_runtime PROPERTIES
 add_sqgi_nut_test(sqgi_test_gerror                      test_gerror.nut)
 add_sqgi_nut_test(sqgi_test_gio_async                   test_gio_async.nut)
 add_sqgi_nut_test(sqgi_test_gio_task_methods            test_gio_task_methods.nut)
+add_sqgi_nut_test(sqgi_test_gio_method_chain            test_gio_method_chain.nut)
+set_tests_properties(sqgi_test_gio_method_chain PROPERTIES
+    ENVIRONMENT "${SQGI_TEST_ENV};SQGI_JIT=0;G_DEBUG=fatal-warnings")
+add_sqgi_nut_test(sqgi_test_gio_method_chain_runtime    test_gio_method_chain.nut)
+set_tests_properties(sqgi_test_gio_method_chain_runtime PROPERTIES
+    ENVIRONMENT "${SQGI_TEST_ENV};SQGI_JIT=1;SQGI_JIT_THRESHOLD=1;G_DEBUG=fatal-warnings")
 add_sqgi_nut_test(sqgi_test_gio_read_string             test_gio_read_string.nut)
 add_sqgi_nut_test(sqgi_test_gio_try_write               test_gio_try_write.nut)
+add_sqgi_nut_test(sqgi_test_socket_watch                test_socket_watch.nut)
+set_tests_properties(sqgi_test_socket_watch PROPERTIES
+    TIMEOUT 15 ENVIRONMENT "${SQGI_TEST_ENV};G_DEBUG=fatal-warnings")
 add_sqgi_nut_test(sqgi_test_subclass                    test_subclass.nut)
 add_sqgi_nut_test(sqgi_test_marshal_fuzz                test_marshal_fuzz.nut)
 set_tests_properties(sqgi_test_marshal_fuzz PROPERTIES TIMEOUT 300 LABELS "slow;fuzz")
@@ -1066,7 +1075,11 @@ if(SQGI_HAS_NATIVE_JIT)
         set_tests_properties(${name} PROPERTIES WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
     endfunction()
     if(SQGI_JIT_BACKEND MATCHES "^(x64|aarch64)$")
-        foreach(method IN ITEMS tokenScore packetValue keepOld)
+        foreach(method IN ITEMS tokenScore packetValue keepOld filterFields sumCodes
+                boundedBytes recordBytes updateCounters bindLength splitBatch splitCount
+                previousSplit walkParts walkCaptured pairBytes visibleBytes
+                sameRows validLines totalBytes frameEnd
+                missingFields rotateKeys liveHeaders otherHeaders budget splitScore)
             add_sqgi_jit_output_test(sqgi_test_private_protocol_${method} test_jit_private_protocol.nut
                 "executed native proto '${method}'")
             set_tests_properties(sqgi_test_private_protocol_${method} PROPERTIES LABELS "jit"
@@ -1098,7 +1111,7 @@ if(SQGI_HAS_NATIVE_JIT)
         set_tests_properties(sqgi_test_string_method_${method} PROPERTIES LABELS "jit"
             ENVIRONMENT "${SQGI_TEST_ENV};SQGI_JIT=1;SQGI_JIT_THRESHOLD=1;SQGI_JIT_TRACE=stats")
     endforeach()
-    foreach(method IN ITEMS readCached copyCached)
+    foreach(method IN ITEMS readCached copyCached optionalHeader)
         add_sqgi_jit_output_test(sqgi_test_table_lookup_${method} test_jit_table_lookup.nut
             "name=${method} [^\n]*direct_ok=[1-9][0-9]*")
         set_tests_properties(sqgi_test_table_lookup_${method} PROPERTIES LABELS "jit"

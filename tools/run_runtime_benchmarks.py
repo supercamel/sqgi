@@ -12,7 +12,8 @@ import shutil
 import statistics
 import subprocess
 import sys
-from benchmark_kernels import (FLOAT_KERNELS, MANIFEST, PERSISTENT_MANIFEST, add_kernel_set,
+from benchmark_kernels import (APPLICATION_COUNT, FLOAT_KERNELS, MANIFEST, PERSISTENT_MANIFEST,
+                               add_kernel_set,
                                persistent_cases, select_kernels, summarize_ratios)
 from run_sqgi_node_benchmarks import parse, positive
 
@@ -101,7 +102,7 @@ def main():
         float_kernels = {k for k, c in expected_cases.items() if c['is_float']}
     else:
         sq_name, port_name, expected_count, float_kernels = {
-            'applications': ('bench_application_workloads.nut', 'application_workloads', 8, {'filter_stream'}),
+            'applications': ('bench_application_workloads.nut', 'application_workloads', APPLICATION_COUNT, {'filter_stream'}),
             'roots': ('bench_root_workloads.nut', 'root_workloads', 4, set()),
         }[args.suite]
         sq_script = root / 'test' / sq_name

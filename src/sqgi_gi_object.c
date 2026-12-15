@@ -82,6 +82,13 @@ static SQInteger gobject_release_hook(SQUserPointer p, SQInteger size)
     return 0;
 }
 
+GObject *sqgi_gi_object_get_instance(HSQUIRRELVM v, SQInteger idx)
+{
+    if (sq_gettype(v, idx) != OT_INSTANCE || sq_getreleasehook(v, idx) != gobject_release_hook)
+        return NULL;
+    return sqgi_get_gobject(v, idx);
+}
+
 /* A transferred GBytes reference belongs to the wrapper, even when a
  * second wrapper owns another reference to the very same buffer. */
 static SQInteger bytes_release_hook(SQUserPointer p, SQInteger size)
@@ -554,8 +561,7 @@ static SQInteger input_read_string_async(HSQUIRRELVM v)
     if (top == 3) sq_getinteger(v, 3, &priority);
     if (count <= 0 || (guint64)count > G_MAXSSIZE || priority < G_MININT || priority > G_MAXINT)
         return sq_throwerror(v, "read_string_async: count or priority out of range");
-    GObject *obj = sq_getreleasehook(v, 1) == gobject_release_hook
-        ? sqgi_get_gobject(v, 1) : NULL;
+    GObject *obj = sqgi_gi_object_get_instance(v, 1);
     if (!G_IS_INPUT_STREAM(obj))
         return sq_throwerror(v, "read_string_async: expected a GInputStream");
     return sqgi_async_read_string(v, G_INPUT_STREAM(obj), (gsize)count, (gint)priority);
@@ -584,16 +590,13 @@ static SQInteger output_try_write(HSQUIRRELVM v)
     } else {
         return sq_throwerror(v, "try_write: expected a string or owned GLib.Bytes");
     }
-    if (sq_getreleasehook(v, 1) != gobject_release_hook)
-        return sq_throwerror(v, "try_write: expected a GOutputStream");
-    GObject *obj = sqgi_get_gobject(v, 1);
+    GObject *obj = sqgi_gi_object_get_instance(v, 1);
     if (!G_IS_OUTPUT_STREAM(obj))
         return sq_throwerror(v, "try_write: expected a GOutputStream");
 
     GCancellable *cancel = NULL;
     if (argc == 3 && sq_gettype(v, 3) != OT_NULL) {
-        GObject *token = sq_getreleasehook(v, 3) == gobject_release_hook
-            ? sqgi_get_gobject(v, 3) : NULL;
+        GObject *token = sqgi_gi_object_get_instance(v, 3);
         if (!G_IS_CANCELLABLE(token))
             return sq_throwerror(v, "try_write: expected a GCancellable or null");
         cancel = G_CANCELLABLE(token);

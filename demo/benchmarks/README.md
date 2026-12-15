@@ -116,6 +116,18 @@ The `execution` suite adds GI scalar calls, GI clock calls, parameter-array
 reads and nonescaping temporary numeric arrays. Both suites use five warmups,
 alternate process order, compare checksums, and save all samples and output.
 Results are microseconds per iteration, excluding startup and compilation.
+
+Use `--suite gio` for socket and byte buffer benchmarks. Each process opens one
+loopback TCP connection and leaves one byte unread at one end.
+`socket_lookup` retrieves the socket before each poll. `socket_retained`
+keeps the two socket objects. Both alternate endpoints and call
+`condition_check` on every iteration. After timing, the script moves
+the unread byte to the other end and checks both endpoints again after
+draining the connection. The third case, `bytes_snapshot`, alternates a
+four-byte binary fragment and a 60-byte HTTP response. It times
+`GLib.Bytes.new(data).get_size()` and checks the copied contents separately.
+These timings exclude setup and network writes.
+
 For changes shared with the interpreter, add `--jit 0` to
 `run_execution_benchmarks.py` to compare both builds with native execution
 disabled. The default remains `--jit 1`; the saved result records this setting.
@@ -188,7 +200,71 @@ and build settings. `--cpp` currently supports `--suite kernels` only.
 Run the binary with `--check` for the known-result checks or `--metadata` to
 inspect its build identity. Compilation is outside the measured intervals.
 
-The independent application-component suite adds eight workloads:
+The application-component suite has 29 workloads, including patterns
+from the Squeeze proxy. `header_lookup` reads optional metadata from a
+captured table. `header_filter` skips hop-by-hop names and suppresses
+duplicates with a fresh set every eight names. `header_bytes` models an
+eleven-field reply, looks up names and values in separate arrays and counts
+the wire bytes of retained fields. Repeated Set-Cookie fields are allowed.
+`header_bounds` checks short name and value limits before counting bytes.
+`header_lines` splits a CRLF block once per eleven fields and finds the
+first colon in each line, including a date with embedded colons.
+`header_record` builds a temporary record from the name, value and field
+index, skips the connection header and reads back the remaining fields.
+Those header workloads process one field per iteration. `header_end` scans from the cursor in the receive buffer.
+It alternates complete HTTP heads and reads ending one byte before the
+terminator. Only complete heads contribute their wire length to the sum.
+`header_block` processes
+one complete response head per iteration. It alternates short and long replies,
+finds the header terminator, slices the buffer and checks the field count
+and the lengths of the first and last lines. `header_walk` processes those
+same response heads with a foreach loop over the split lines. It skips the
+status line and weights each value length by its field position.
+`header_pairs` follows the proxy's two passes over parsed name and value
+pairs. It collects the single name in the Connection field, then checks
+for duplicates and counts the bytes retained. The short fixture places
+the excluded field before Connection. The long one repeats Set-Cookie.
+`header_templates` models a proxy response with eight prepared fields and
+three variable fields. It copies each matching pair and splits Server-Timing,
+Date and Content-Length at the first colon. Each iteration weights the combined
+name and value lengths by position, then clears the returned value. Sharing a
+mutable pair between responses would change the next cycle's checksum.
+`header_policy` models the response check in Squeeze's Security.apply.
+It lowercases names, tracks the Cache-Control pair and checks whether
+the response remains eligible for shared caching. The long reply includes
+cookies and the short reply uses mixed-case names. Each iteration counts
+the cache directive's length and adds one for an eligible reply.
+`header_defaults` calls a module helper with an array of header pairs and
+an expected six-field block. Two matches, one late edit and one truncated
+block exercise both the comparison and the cost of passing arrays per call.
+`request_fields` passes complete request lines to a helper with a captured
+byte validator. It sums the status codes for valid, malformed and oversized
+requests. The last line of the oversized request also contains a NUL so the
+order of the size and content checks affects the checksum.
+`header_presence` builds a fresh set of case-insensitive header names,
+then counts the bytes in the default values that still need to be added.
+The long reply repeats a cookie and already supplies one default.
+`cache_rewrite` copies upstream header pairs for each response. It keeps
+the public directive for an anonymous request, rewrites it for a private
+request, supplies a missing directive and rejects a duplicate. The checksum
+counts the bytes in the resulting directive or 502 for the rejected reply.
+`cache_eligibility` follows the request checks in Squeeze's Security.inspect.
+It rotates through eight requests. Anonymous GET and HEAD qualify, as does
+a GET with an Accept field. Even an empty Cookie or Authorization field
+rules out sharing. Proxy-Authorization, POST and OPTIONS also rule it out.
+Each eligible request contributes a distinct power of two to the checksum.
+`request_plan` returns a seven-field request policy record from a helper.
+The caller adds five fields to it and reads values from both sides of the
+call. Each cycle covers all four combinations of TLS and cache eligibility.
+`admission_limits` copies two fields from a captured configuration into
+the plan. It checks request sizes below, at and above the body limit,
+counting a timeout budget for allowed requests and 413 for oversized ones.
+`connection_counts` tracks a burst of opens and closes in a private table, including refused opens
+and closes when no connections remain. `parameter_bytes` counts the four-byte
+length and decimal text of each PostgreSQL Bind parameter. Its range includes
+negative values, zero and four-digit IDs. The seed rotates the input, and the last
+batch can be partial. These cases isolate operations from real traffic and
+exclude sockets, TLS and database work.
 
 ```sh
 python3 tools/run_runtime_benchmarks.py --suite applications \

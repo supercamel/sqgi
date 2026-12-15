@@ -166,6 +166,23 @@ check(arr_eq("a:b:c:d".split(":", 2), ["a", "b:c:d"]), "str.split max_tokens=2")
 check(arr_eq("a:b:c".split(":", 1), ["a:b:c"]), "str.split max_tokens=1")
 check(arr_eq("abc".split(""), ["a", "b", "c"]), "str.split empty sep")
 check(arr_eq("abcd".split("", 2), ["a", "bcd"]), "str.split empty sep max_tokens=2")
+check(arr_eq("".split(""), []) && arr_eq("".split("", 1), [""]), "empty split with and without limit")
+check(arr_eq("aaaaa".split("aa"), ["", "", "a"]), "split non-overlapping matches")
+check(arr_eq("abcab".split("abc"), ["", "ab"]), "incomplete separator at end")
+check(arr_eq("ab\r\r\ncd\r\n".split("\r\n", 2), ["ab\r", "cd\r\n"]), "bounded CRLF split")
+local binaryFields = "left\0\xffmiddle\0\xff"
+check(arr_eq(binaryFields.split("\0\xff"), ["left", "middle", ""]), "binary delimiter and final empty token")
+check(arr_eq(binaryFields.split("\0\xff", 2), ["left", "middle\0\xff"]), "binary remainder")
+check(arr_eq(binaryFields.split("\0\xff", -1), binaryFields.split("\0\xff", 9223372036854775807)),
+    "large token bound only limits actual matches")
+check(arr_eq("\xff\0x".split("", 2), ["\xff", "\0x"]), "empty separator preserves binary remainder")
+check(binaryFields.contains("\xffmiddle\0") && !binaryFields.contains("\0\xffx"), "binary contains at end")
+check(binaryFields.replace("\0\xff", "|") == "left|middle|", "binary replace shares bounded search")
+local repeated = array(256, "field").join("\0").split("\0")
+local byField = {}
+byField[repeated[0]] <- 42
+check(repeated.len() == 256 && byField.field == 42 && byField[repeated.top()] == 42,
+    "early and late split tokens are interchangeable table keys")
 
 // split_lines
 check(arr_eq("a\nb\r\nc\rd".split_lines(), ["a", "b", "c", "d"]), "str.split_lines mixed eol")
@@ -284,6 +301,75 @@ check(arr_eq(range(0, 10, 3), [0, 3, 6, 9]), "range(0, 10, 3)")
 check(arr_eq(range(5, 0, -2), [5, 3, 1]), "range negative step")
 check(arr_eq(range(5, 2), []), "range empty positive step")
 expect_throw(@() range(0, 5, 0), "range step 0")
+
+// Array iteration must fetch the next element from the current storage.
+function walk_changes() {
+    local rows = [10, 20], seen = []
+    foreach (i, value in rows) {
+        seen.append(i).append(value)
+        if (i == 0) {
+            rows[1] = 21
+            for (local j = 0; j < 64; ++j) rows.append(30 + j)
+            i = "replaced"
+            value = {}
+            continue
+        }
+        if (i == 2) rows.resize(0)
+    }
+    foreach (unused in rows) throw "empty array visited"
+    return seen
+}
+check(arr_eq(walk_changes(), [0, 10, 1, 21, 2, 30]), "foreach resize and reassignment")
+
+function expired_item() {
+    local item = {}
+    return item.weakref()
+}
+local live_item = {}, visited = []
+foreach (item in [live_item.weakref(), expired_item(), false])
+    visited.append(item)
+check(arr_eq(visited, [live_item, null, false]), "foreach resolves weak references")
+
+// The second field can fail independently of the first. Keep the prefix
+// visible and let non-array rows use their ordinary indexing behavior.
+function collect_fields(rows, out) {
+    foreach (row in rows) {
+        local key = row[0], value = row[1]
+        out.append(key).append(value)
+    }
+}
+local record = ["key", "value"], fields = []
+collect_fields([record, [live_item.weakref(), expired_item()], "AZ", {[0] = false, [1] = 0}], fields)
+check(arr_eq(fields, ["key", "value", live_item, null, 65, 90, false, 0]), "mixed row types")
+foreach (short in [[], [1]]) {
+    fields.clear()
+    expect_throw(@() collect_fields([record, short, record], fields), "short row")
+    check(arr_eq(fields, record), "stop on first missing field")
+}
+record[1] = "edited"
+fields.clear()
+collect_fields([record], fields)
+check(arr_eq(fields, ["key", "edited"]), "fresh row after failure")
+
+// Each intermediate result can be the last owner of the next slot.
+// Exercise the same lookup sites with different receivers and methods.
+function make_row(value, method) {
+    return { rows = [{ payload = value, read = method }] }
+}
+function read_row(value, index, method) {
+    return make_row(value, method).rows[index].read()
+}
+local get_payload = function() { return this.payload }
+local get_tag = function() { return this.payload.tag }
+for (local i = 0; i < 80; ++i) {
+    local item = { tag = i }
+    check(read_row(item.weakref(), 0, get_payload) == item, "live row and method")
+    check(read_row({ tag = i }, 0, get_tag) == i, "fresh receiver and method")
+}
+check(read_row(expired_item(), 0, get_payload) == null, "expired field in temporary row")
+expect_throw(@() read_row({}, 1, get_payload), "missing temporary row")
+expect_throw(@() read_row({}, 0, null), "replaced method")
+check(read_row(false, 0, get_payload) == false, "lookup after a failed call")
 
 local orig = { a = [1, { b = [2, 3] }], s = "hello" }
 local cp = deep_copy(orig)

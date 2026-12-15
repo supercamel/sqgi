@@ -206,8 +206,10 @@ bool SQTable::NewSlot(const SQObjectPtr &key,const SQObjectPtr &val)
     _HashNode *dest = sq_type(bucket->key) == OT_NULL ? bucket : _firstfree;
     dest->key = key;
     dest->val = val;
-    // Rehash counts the newly inserted pair as it transfers the nodes.
-    if(!FinishInsertion(bucket, dest)) Rehash(true);
+    // Filling a vacant main bucket leaves both the collision chain and
+    // the free cursor intact unless this was the cursor's own bucket.
+    if(dest != _firstfree) ++_usednodes;
+    else if(!FinishInsertion(bucket, dest)) Rehash(true);
     if(_jit_epoch_guard && _sharedstate) sqtable_on_epoch_guard_mutate(this, _sharedstate);
     return true;
 }

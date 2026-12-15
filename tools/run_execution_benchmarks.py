@@ -10,7 +10,7 @@ from pathlib import Path
 import statistics
 import subprocess
 
-from benchmark_kernels import add_kernel_set, select_kernels, summarize_ratios
+from benchmark_kernels import APPLICATION_COUNT, add_kernel_set, select_kernels, summarize_ratios
 
 
 def positive(value):
@@ -56,7 +56,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--baseline', type=Path, required=True)
     parser.add_argument('--candidate', type=Path, required=True)
-    parser.add_argument('--suite', choices=['kernels', 'execution', 'applications'], default='kernels')
+    parser.add_argument('--suite', choices=['kernels', 'execution', 'applications', 'gio'], default='kernels')
     parser.add_argument('--case', metavar='NAME', help='run a single kernel from benchmarks/manifest.json')
     parser.add_argument('--seed', type=positive, default=17, help='input seed for the applications suite')
     parser.add_argument('--jit', type=int, choices=[0, 1], default=1,
@@ -74,9 +74,10 @@ def main():
     binaries = dict(baseline=args.baseline.resolve(), candidate=args.candidate.resolve())
     script = root / {'kernels': 'test/test_jit_perf_correctness.nut',
                      'execution': 'test/bench_execution.nut',
+                     'gio': 'test/bench_gio.nut',
                      'applications': 'test/bench_application_workloads.nut'}[args.suite]
-    expected_count = len(cases) if cases else {'execution': 4, 'applications': 8}[args.suite]
-    flags = [] if args.suite == 'execution' else ['--bench', '--warmups=5', f'--seed={args.seed}']
+    expected_count = len(cases) if cases else {'execution': 4, 'gio': 3, 'applications': APPLICATION_COUNT}[args.suite]
+    flags = [] if args.suite in ('execution', 'gio') else ['--bench', '--warmups=5', f'--seed={args.seed}']
     if cases:
         flags.append(f'--kernel-set={args.kernel_set}')
     if args.case is not None:

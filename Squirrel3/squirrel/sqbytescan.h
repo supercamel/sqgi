@@ -38,6 +38,7 @@ struct SQByteScan {
     bool Run(SQClosure *closure, const SQString *s, bool &accepted,
              SQInteger &inspected, SQArray *&accessed) const;
     static bool TryIntegerFold(SQVM *vm, SQClosure *closure);
+    void TryEntry(SQVM *vm, SQClosure *closure) const;
     static bool TryLoop(SQVM *vm, SQClosure *closure, int &jump);
 };
 #endif

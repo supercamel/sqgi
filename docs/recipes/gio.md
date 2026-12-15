@@ -849,7 +849,7 @@ For DNS, the same trick fans out N lookups in parallel — see
 | `Gio.ConverterInputStream.new(...)` throws | It has no shortcut constructor — uses construct-only props | `sqgi.new_object(Gio.ConverterInputStream, {"base-stream"=…, "converter"=…})` |
 | TCP server's `incoming` callback fires but the handler never finishes | You're `await`-ing inside the signal callback | Kick off an async function and return immediately, don't block the signal |
 | TLS errors against a self-signed cert | Default cert verification rejects it | Set TLS validation flags on the connection (testing only — never in prod) |
-| `socket.send_to` raises "would block" | Socket is non-blocking and the kernel buffer is full | Watch for `Gio.IOCondition.out` with `socket_add_watch` and retry |
+| `socket.send_to` raises "would block" | Socket is non-blocking and the kernel buffer is full | Watch for `GLib.IOCondition.out` with `socket_add_watch` and retry |
 | `task.cancel()` doesn't seem to stop the work | The C call doesn't check the cancellable, or you cancelled a Task that wasn't created via auto-async | Use auto-async wrappers, or pass a shared `Gio.Cancellable` and call `c.cancel()` |
 | `Gio.Application.run` returns immediately | Forgot `app.hold()` while doing async work, or forgot to connect `activate` | Connect `activate` and either build a window or call `hold()` |
 | Argv parsing prints "Unknown option" but my flag was registered | You ran the app without `HANDLES_COMMAND_LINE` | Set `Gio.ApplicationFlags.handles_command_line` |

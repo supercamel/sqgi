@@ -5,6 +5,7 @@
 #include "sqnativebuiltins.h"
 #include "sqvm.h"
 #include "sqstring.h"
+#include "sqstringsplit.h"
 #include "sqtable.h"
 #include "sqarray.h"
 #include "sqfuncproto.h"
@@ -1539,19 +1540,6 @@ bool sq_nativeclosure_is_string_find(SQNativeClosure *nclosure) { return nclosur
 bool sq_nativeclosure_is_string_tolower(SQNativeClosure *nclosure) { return nclosure && nclosure->_builtin == SQBuiltin::Lower; }
 bool sq_nativeclosure_is_string_toupper(SQNativeClosure *nclosure) { return nclosure && nclosure->_builtin == SQBuiltin::Upper; }
 
-static const SQChar *sq_find_substr(const SQChar *hay, SQInteger hlen, const SQChar *needle, SQInteger nlen)
-{
-    if(nlen == 0) return hay;
-    if(nlen > hlen) return NULL;
-    SQInteger limit = hlen - nlen;
-    for(SQInteger i = 0; i <= limit; ++i) {
-        if(hay[i] == needle[0] && memcmp(hay + i, needle, (size_t)nlen * sizeof(SQChar)) == 0) {
-            return hay + i;
-        }
-    }
-    return NULL;
-}
-
 static bool sq_str_strip_match(SQChar ch, const SQChar *chars, SQInteger chars_len)
 {
     if(!chars) return scisspace(ch) != 0;
@@ -1713,46 +1701,41 @@ static SQInteger string_replace(HSQUIRRELVM v)
 static SQInteger string_split(HSQUIRRELVM v)
 {
     const SQChar *str, *sep;
-    SQInteger slen = 0, sep_len = 0;
-    sq_getstringandsize(v, 1, &str, &slen);
-    sq_getstringandsize(v, 2, &sep, &sep_len);
-    SQInteger max_tokens = 0; // <= 0 means unlimited (GLib g_strsplit semantics)
-    if(sq_gettop(v) > 2) {
-        sq_getinteger(v, 3, &max_tokens);
-    }
+    SQInteger slen, sep_len;
+    if(SQ_FAILED(sq_getstringandsize(v, 1, &str, &slen)) ||
+       SQ_FAILED(sq_getstringandsize(v, 2, &sep, &sep_len))) return SQ_ERROR;
+    SQInteger max_tokens = 0; // Nonpositive limits mean unlimited.
+    if(sq_gettop(v) > 2 && SQ_FAILED(sq_getinteger(v, 3, &max_tokens))) return SQ_ERROR;
+    auto *source = _string(stack_get(v, 1));
     SQObjectPtr ret = SQArray::Create(_ss(v), 0);
     SQArray *arr = _array(ret);
-    if(sep_len == 0) {
-        if(max_tokens == 1) {
-            arr->Append(SQObjectPtr(SQString::Create(_ss(v), str, slen)));
+    // Skip interning short-lived fields, but cap private copies at 2 KiB
+    // of text and object headers per split. Beyond that, repeated fields
+    // share storage in the string table as before.
+    SQInteger budget = 2048 / sizeof(SQChar);
+    auto append = [&](SQInteger start, SQInteger length) {
+        constexpr SQInteger overhead = sizeof(SQString) / sizeof(SQChar);
+        // After the first match, give a bounded multi-field split space
+        // for a small batch. A large limit must never size the allocation.
+        if(max_tokens > 4 && !arr->Size() && length < slen)
+            arr->Reserve(max_tokens < 8 ? max_tokens : 8);
+        if(length == slen && (sep_len || max_tokens == 1)) {
+            arr->Append(stack_get(v, 1));
+        } else if(length > 1 && length <= budget - overhead) {
+            budget -= overhead + length;
+            arr->Append(SQObjectPtr(source->Slice(start, length)));
         } else {
-            for(SQInteger i = 0; i < slen; ++i) {
-                if(max_tokens > 0 && arr->Size() == max_tokens - 1) {
-                    arr->Append(SQObjectPtr(SQString::Create(_ss(v), str + i, slen - i)));
-                    break;
-                }
-                arr->Append(SQObjectPtr(SQString::Create(_ss(v), str + i, 1)));
-            }
+            arr->Append(SQObjectPtr(SQString::Create(_ss(v), str + start, length)));
         }
-    } else {
-        SQInteger pos = 0;
-        while(true) {
-            if(max_tokens > 0 && arr->Size() == max_tokens - 1) {
-                arr->Append(SQObjectPtr(SQString::Create(_ss(v), str + pos, slen - pos)));
-                break;
-            }
-            const SQChar *found = sq_find_substr(str + pos, slen - pos, sep, sep_len);
-            if(!found) {
-                arr->Append(SQObjectPtr(SQString::Create(_ss(v), str + pos, slen - pos)));
-                break;
-            }
-            SQInteger idx = (SQInteger)(found - str);
-            arr->Append(SQObjectPtr(SQString::Create(_ss(v), str + pos, idx - pos)));
-            pos = idx + sep_len;
-        }
-    }
+    };
+    sq_split_fields(str, slen, sep, sep_len, max_tokens, append);
     v->Push(ret);
     return 1;
+}
+
+bool sq_nativeclosure_is_string_split(SQNativeClosure *fn)
+{
+    return fn && !fn->_leaf && !fn->_noutervalues && fn->_function == string_split;
 }
 
 static SQInteger string_split_lines(HSQUIRRELVM v)

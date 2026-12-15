@@ -91,4 +91,32 @@ for (local i=0; i<32; ++i) {
     other.x = 12
 }
 assert(side == 32)
+// Both sides of an optional lookup are hot. A miss must not trigger
+// delegated access, or consume a stale result from a previous table.
+local headers = {date = 0, host = false, line = [17], nil = null}
+function optionalHeader(k) { return k in headers ? headers[k] : null }
+local defaults = 0
+function computedDefault(k) { return k in headers ? headers[k] : ++defaults }
+function otherSource(k) { return k in headers ? other[k] : null }
+headers.setdelegate({inherited=42, _get = function(k) { throw k }})
+for (local i = 0; i < 64; ++i) {
+    assert(optionalHeader("host") == false && optionalHeader("date") == 0)
+    assert(optionalHeader("line") == headers.line && optionalHeader("nil") == null)
+    assert(optionalHeader("inherited") == null && optionalHeader(null) == null)
+    assert(computedDefault("absent") == i + 1 && computedDefault("date") == 0)
+}
+assert(defaults == 64)
+headers.setdelegate(null)
+headers["a\0b"] <- 23
+for (local i = 0; i < 256; ++i) headers[i] <- i
+assert(optionalHeader(100) == 100 && optionalHeader("a\0b") == 23)
+delete headers.date
+assert(optionalHeader("date") == null)
+headers = {x = 3}
+assert(optionalHeader("x") == 3 && optionalHeader("host") == null && otherSource("x") == 12)
+local ref = [3]
+headers.weak <- ref.weakref()
+assert(optionalHeader("weak") == ref)
+headers = [9]
+assert(optionalHeader(0) == 9 && optionalHeader(1) == null)
 print("test_jit_table_lookup.nut passed\n")

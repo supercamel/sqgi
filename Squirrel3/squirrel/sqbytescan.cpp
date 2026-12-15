@@ -7,6 +7,7 @@
 #include "sqclosure.h"
 #include "sqarray.h"
 #include "sqstring.h"
+#include "sqtable.h"
 #include <limits>
 #include <new>
 
@@ -144,6 +145,49 @@ bool SQByteScan::Run(SQClosure *cl, const SQString *str, bool &accepted,
     return true;
 }
 
+// GET and PREPCALLK both replace temp_reg. A final release could run a hook
+// that changes the predicate's array, or invalidate an observable weakref.
+static bool can_replace_temp(const SQObjectPtr &temp)
+{
+    return !ISREFCOUNTED(sq_type(temp)) || _refcounted(temp)->_uiRef > 1 ||
+        (sq_type(temp) == OT_STRING && !_refcounted(temp)->_weakref);
+}
+
+// The interpreter has already entered the frame. On a repeated call, use
+// the plan learned at FOREACH to skip the type and length checks as well.
+// Keep the original literal return and normal frame teardown.
+void SQByteScan::TryEntry(SQVM *vm, SQClosure *cl) const
+{
+    SQObjectPtr *stack = vm->Registers();
+    if(vm->_debughook || sq_type(stack[1]) != OT_STRING) return;
+    SQFunctionProto *p = cl->_function;
+    for(SQInteger i = 2; i < p->_stacksize; ++i)
+        if(ISREFCOUNTED(sq_type(stack[i]))) return;
+
+    if(length_key >= 0) {
+        // The delegate can change even after the scan has been cached.
+        auto *methods = _table(vm->_sharedstate->_string_default_delegate);
+        auto *slot = methods->GetRawSlot(p->_literals[length_key]);
+        if(!slot || sq_type(*slot) != OT_NATIVECLOSURE ||
+           !_nativeclosure(*slot)->IsLengthFor(OT_STRING)) return;
+    }
+
+    const SQString *str = _string(stack[1]);
+    SQInteger inspected = 0;
+    SQArray *accessed;
+    bool accepted;
+    if(!Run(cl, str, accepted, inspected, accessed)) return;
+    if(accessed || length_key >= 0) {
+        if(!can_replace_temp(vm->temp_reg)) return;
+        if(accessed) vm->temp_reg = accessed;
+        else vm->temp_reg = stack[3]; // previous method slot from PREPCALLK
+    }
+
+    const auto loop = p->_instructions + head;
+    if(!str->_len && length_key >= 0) vm->ci->_ip = loop - 3;
+    else vm->ci->_ip = loop + 1 + loop->_arg1 - (accepted ? 0 : 3);
+}
+
 // The prefix, including any overridden len(), has already executed. Only
 // skip the loop itself, then execute its original literal return bytecode.
 bool SQByteScan::TryLoop(SQVM *vm, SQClosure *cl, int &jump)
@@ -165,12 +209,8 @@ bool SQByteScan::TryLoop(SQVM *vm, SQClosure *cl, int &jump)
     const SQString *str = _string(stack[1]);
     if(inspected >= str->_len || !scan->Run(cl, str, accepted, inspected, accessed)) return false;
     if(accessed) {
-        // GET swaps the captured array into temp_reg. Never move an
-        // observable final release across a read of a mutable array.
-        SQObjectPtr &temp = vm->temp_reg;
-        if(ISREFCOUNTED(sq_type(temp)) && _refcounted(temp)->_uiRef <= 1 &&
-           (sq_type(temp) != OT_STRING || _refcounted(temp)->_weakref)) return false;
-        temp = accessed;
+        if(!can_replace_temp(vm->temp_reg)) return false;
+        vm->temp_reg = accessed;
     }
     jump = p->_instructions[scan->head]._arg1 - (accepted ? 0 : 3);
     return true;

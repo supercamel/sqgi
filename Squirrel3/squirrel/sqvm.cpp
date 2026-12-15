@@ -36,6 +36,7 @@
 #endif
 #include <iostream>
 #include <limits>
+#include "sqvm_fast.h"
 
 #define TOP() (_stack._vals[_top-1])
 #define TARGET STK(arg0)
@@ -964,7 +965,7 @@ bool SQVM::IsFalse(SQObjectPtr &o)
 {
     // A float needs a numeric comparison for signed zero and for builds
     // where SQFloat is wider than SQInteger. Other tags use the raw word.
-    return sq_type(o) == OT_FLOAT ? _float(o) == SQFloat(0) : _integer(o) == 0;
+    return SQFast::isFalse(o);
 }
 extern SQInstructionDesc g_InstrDesc[];
 #ifdef SQ_ENABLE_JIT
@@ -1046,7 +1047,7 @@ bool SQVM::Execute(SQObjectPtr &closure, SQInteger nargs, SQInteger stackbase,SQ
 #endif
 #endif
 #ifdef SQ_VM_THREADED
-    const SQInstruction *instruction = NULL;
+    SQInstruction *instruction = NULL;
 #define SQ_VM_LABEL(op) &&sq_op_##op,
     static void *const dispatch[] = { SQ_VM_OPS(SQ_VM_LABEL) };
     static_assert(sizeof(dispatch)/sizeof(dispatch[0]) == _OP_CLOSE + 1,
@@ -1108,11 +1109,31 @@ exception_restore:
             }
 #endif
 #ifdef SQ_VM_THREADED
-            instruction = ci->_ip++;
-#define _i_ (*instruction)
+            instruction = ci->_ip;
+#define SQ_VM_LOCAL_NEXT(op) goto sq_local_##op
 #else
-            const SQInstruction &_i_ = *ci->_ip++;
+            SQInstruction *instruction = ci->_ip;
+#define SQ_VM_LOCAL_NEXT(op) goto sq_local_dispatch
+sq_local_dispatch:
 #endif
+#define _i_ (*instruction)
+#if defined(SQGI_ENABLE_LLVM_SQUIRREL)
+#define SQ_VM_LOCAL(op) false
+#elif !defined(SQ_ENABLE_JIT)
+#define SQ_VM_LOCAL(op) SQFast::step<op>(this, instruction, next, false)
+#elif SQJIT_HAS_X64_NATIVE || SQJIT_HAS_EXTERNAL_NATIVE
+#define SQ_VM_LOCAL(op) SQFast::step<op>(this, instruction, next, jit_enabled)
+#else
+#define SQ_VM_LOCAL(op) (!jit_enabled && SQFast::step<op>(this, instruction, next, false))
+#endif
+// Only non-reentrant instructions can advance the local cursor. A miss
+// publishes the usual next PC before the generic handler can call out,
+// move the stack, observe a loop entry, or transfer control to another frame.
+#define SQ_VM_CASE(op) SQ_VM_TARGET(op) { \
+                SQInstruction *next = instruction + 1; \
+                if(SQ_VM_LOCAL(op)) { instruction = next; SQ_VM_LOCAL_NEXT(op); } \
+                ci->_ip = next; \
+            }
             //dumpstack(_stackbase);
             //scprintf("\n[%d] %s %d %d %d %d\n",ci->_ip-_closure(ci->_closure)->_function->_instructions,g_InstrDesc[_i_.op].name,arg0,arg1,arg2,arg3);
             switch(_i_.op)
@@ -1193,8 +1214,11 @@ exception_restore:
                                 case SQ_JIT_EXEC_NOT_EXECUTED:
                                     break;
                             }
-                        }
+                        } else
 #endif
+                        if(const auto *scan = _closure(clo)->_function->_byte_scan.get()) {
+                            scan->TryEntry(this, _closure(clo));
+                        }
                         SQ_VM_NEXT(_OP_CALL);
                     case OT_NATIVECLOSURE: {
                         const auto *native = _nativeclosure(clo);
@@ -1375,7 +1399,8 @@ exception_restore:
                     }
                 }
                   SQ_VM_NEXT(_OP_CALL);
-            SQ_VM_CASE(_OP_PREPCALL)
+            // Dynamic keys share the generic handler with literal calls.
+            SQ_VM_TARGET(_OP_PREPCALL)
             SQ_VM_CASE(_OP_PREPCALLK) {
                     SQObjectPtr &key = _i_.op == _OP_PREPCALLK?(ci->_literals)[arg1]:STK(arg1);
                     SQObjectPtr &o = STK(arg2);
@@ -1523,7 +1548,13 @@ exception_restore:
                 SQ_VM_NEXT(_OP_GETK);
             SQ_VM_CASE(_OP_MOVE) TARGET = STK(arg1); SQ_VM_NEXT(_OP_MOVE);
             SQ_VM_CASE(_OP_NEWSLOT)
-                _GUARD(NewSlot(STK(arg1), STK(arg2), STK(arg3),false));
+                // Plain tables need no _newslot lookup. SQTable still
+                // performs duplicate replacement and delegate epoch updates.
+                if(sq_type(STK(arg1)) == OT_TABLE && !_table(STK(arg1))->_delegate && sq_type(STK(arg2)) != OT_NULL) {
+                    _table(STK(arg1))->NewSlot(STK(arg2), STK(arg3));
+                } else {
+                    _GUARD(NewSlot(STK(arg1), STK(arg2), STK(arg3), false));
+                }
                 if(arg0 != 0xFF) TARGET = STK(arg3);
                 SQ_VM_NEXT(_OP_NEWSLOT);
             SQ_VM_CASE(_OP_DELETE) _GUARD(DeleteSlot(STK(arg1), STK(arg2), TARGET)); SQ_VM_NEXT(_OP_DELETE);
@@ -1883,7 +1914,19 @@ exception_restore:
                 }
                 _GUARD(CMP_OP((CmpOP)arg3, o1, o2, TARGET));
             } SQ_VM_NEXT(_OP_CMP);
-            SQ_VM_CASE(_OP_EXISTS) TARGET = Get(STK(arg1), STK(arg2), temp_reg, GET_FLAG_DO_NOT_RAISE_ERROR | GET_FLAG_RAW, DONT_FALL_BACK) ? true : false; SQ_VM_NEXT(_OP_EXISTS);
+            SQ_VM_CASE(_OP_EXISTS) {
+                // Membership is raw even on a delegated table. Preserve the
+                // scratch reference on hits and leave it unchanged on misses.
+                if(sq_type(STK(arg1)) == OT_TABLE) {
+                    const auto *slot = _table(STK(arg1))->GetRawSlot(STK(arg2));
+                    if(slot) temp_reg = _realval(*slot);
+                    TARGET = slot != NULL;
+                } else {
+                    TARGET = Get(STK(arg1), STK(arg2), temp_reg,
+                        GET_FLAG_DO_NOT_RAISE_ERROR | GET_FLAG_RAW, DONT_FALL_BACK);
+                }
+                SQ_VM_NEXT(_OP_EXISTS);
+            }
             SQ_VM_CASE(_OP_INSTANCEOF)
                 if(sq_type(STK(arg1)) != OT_CLASS)
                 {Raise_Error(_SC("cannot apply instanceof between a %s and a %s"),GetTypeName(STK(arg1)),GetTypeName(STK(arg2))); SQ_THROW();}
@@ -2008,6 +2051,7 @@ exception_restore:
             SQ_VM_CASE(_OP_CLOSE)
                 if(_openouters) CloseOuters(&(STK(arg1)));
                 SQ_VM_NEXT(_OP_CLOSE);
+            default: ci->_ip = instruction + 1;
             }
 
         }
@@ -2017,13 +2061,17 @@ exception_restore:
 // branch-predictor history without bypassing any instruction-local destructor.
 #define SQ_VM_DISPATCH_TAIL(opcode) \
     sq_next_##opcode: \
-        instruction = ci->_ip++; \
-        if(instruction->op > _OP_CLOSE) goto exception_restore; \
+        instruction = ci->_ip; \
+    sq_local_##opcode: \
+        if(instruction->op > _OP_CLOSE) { ci->_ip = instruction + 1; goto exception_restore; } \
         goto *dispatch[instruction->op];
     SQ_VM_OPS(SQ_VM_DISPATCH_TAIL)
 #undef SQ_VM_DISPATCH_TAIL
-#undef _i_
 #endif
+#undef _i_
+#undef SQ_VM_LOCAL_NEXT
+#undef SQ_VM_LOCAL
+#undef SQ_VM_CASE
 exception_trap:
     {
         SQObjectPtr currerror = _lasterror;

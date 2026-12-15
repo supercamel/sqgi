@@ -10,7 +10,8 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 SQGI = [os.environ['SQGI_BIN']] if os.environ.get('SQGI_BIN') else []
 sys.path.insert(0, str(ROOT / 'tools'))
-from benchmark_kernels import CASES, FLOAT_KERNELS, persistent_cases, select_kernels, summarize_ratios
+from benchmark_kernels import (APPLICATION_COUNT, CASES, FLOAT_KERNELS, persistent_cases,
+                               select_kernels, summarize_ratios)
 from run_sqgi_node_benchmarks import parse
 
 
@@ -154,6 +155,77 @@ class BenchmarkKernels(unittest.TestCase):
 
     def test_traces(self):
         self.compare('traces')
+
+    def test_gio_workloads(self):
+        if not SQGI:
+            self.skipTest('run through CTest or set SQGI_BIN to exercise GIO')
+        for jit, iterations in [('0', 4096), ('1', 4099)]:
+            output = subprocess.check_output(
+                [*SQGI, 'test/bench_gio.nut', f'--iterations={iterations}'], cwd=ROOT,
+                env=dict(os.environ, SQGI_JIT=jit, SQGI_JIT_THRESHOLD='1',
+                         G_DEBUG='fatal-warnings'), text=True, timeout=15)
+            rows = parse(output, 3, set())
+            self.assertEqual(set(rows), {'socket_lookup', 'socket_retained', 'bytes_snapshot'})
+            for name in ('socket_lookup', 'socket_retained'):
+                self.assertEqual(rows[name]['checksum'], iterations - iterations % 2)
+            expected = 4 * ((iterations + 1) // 2) + 60 * (iterations // 2)
+            self.assertEqual(rows['bytes_snapshot']['checksum'], expected)
+
+    def test_application_callbacks(self):
+        backend = os.environ.get('SQGI_TEST_JIT_BACKEND')
+        if not SQGI or backend not in ('x64', 'aarch64'):
+            self.skipTest('requires a handwritten JIT backend')
+        # The array dispatch supplies an unused receiver. Text callbacks
+        # should compile without displacing the specialized record loop.
+        cmd = [*SQGI, 'test/bench_application_workloads.nut', '--iterations=4099',
+               '--warmups=2', '--seed=83']
+        env = dict(os.environ, SQGI_JIT='1', SQGI_JIT_THRESHOLD='1', SQGI_JIT_TRACE='1')
+        run = subprocess.run(cmd, cwd=ROOT, env=env, text=True, capture_output=True)
+        log = run.stdout + run.stderr
+        self.assertEqual(run.returncode, 0, log[-2000:])
+        for name in ('header_lines', 'header_block', 'parameter_bytes', 'header_walk',
+                     'header_pairs', 'header_policy', 'matchRows', 'checkFields', 'header_end',
+                     'header_presence', 'request_plan', 'admission_limits', 'cache_eligibility',
+                     'decodeField'):
+            self.assertIn(f"executed native proto '{name}'", log)
+        if backend == 'x64':
+            self.assertIn('record loop record_updates ', log)
+        reference = subprocess.check_output(
+            [sys.executable, 'demo/benchmarks/python_application_workloads.py', '4099', '0', '83'],
+            cwd=ROOT, text=True)
+        expected = parse(reference, APPLICATION_COUNT, {'filter_stream'})
+        observed = parse(run.stdout, APPLICATION_COUNT, {'filter_stream'})
+        self.assertEqual(expected.keys(), observed.keys())
+        # Seed 83 starts with the short reply. Only Date survives there.
+        # The long reply retains both cookies and excludes Server.
+        self.assertEqual(observed['header_pairs']['checksum'], 2050 * 13 + 2049 * 218)
+        self.assertEqual(observed['header_policy']['checksum'], 2050 * 7 + 2049 * 8)
+        # The partial cycle starts on the oversized request, then a good
+        # request and a malformed one. Both complete response rows match.
+        self.assertEqual(observed['header_defaults']['checksum'], 2050)
+        self.assertEqual(observed['request_fields']['checksum'], 1025 * (431 + 400))
+        self.assertEqual(observed['header_end']['checksum'], 1025 * 278 + 1024 * 44)
+        # Only the long reply already has X-Content-Type-Options (7 bytes).
+        self.assertEqual(observed['header_presence']['checksum'], 2050 * 62 + 2049 * 55)
+        # A repeated field, public reply and private rewrite precede the
+        # missing field in this cycle. The last cycle omits only the latter.
+        self.assertEqual(observed['cache_rewrite']['checksum'], 1025 * (502 + 18 + 8) + 1024 * 8)
+        # Only GET, HEAD and GET with Accept qualify. Seed 83 leaves a
+        # partial cycle at indices 3, 4 and 5. Only the last one qualifies.
+        self.assertEqual(observed['cache_eligibility']['checksum'], 512 * (1 + 2 + 32) + 32)
+        # Seed 83 starts on field 6. After 372 cycles the remaining
+        # seven fields are 6..10, 0 and 1. A shared pair loses its value.
+        self.assertEqual(observed['header_templates']['checksum'], 372 * 1943 + 1404)
+        # Plans start at index 3. The partial cycle omits index 2.
+        self.assertEqual(observed['request_plan']['checksum'], 1025 * 6764 - 2048)
+        # Exactly 2048 bytes is allowed. Only index 3 exceeds the limit.
+        self.assertEqual(observed['admission_limits']['checksum'], 1025 * 413 + 3074 * 250)
+        for name, row in expected.items():
+            with self.subTest(case=name):
+                if name == 'filter_stream':
+                    self.assertTrue(math.isclose(row['checksum'], observed[name]['checksum'], rel_tol=1e-10))
+                else:
+                    self.assertEqual(row['checksum'], observed[name]['checksum'])
 
     def test_protocol(self):
         self.compare('protocol')

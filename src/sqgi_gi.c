@@ -1493,11 +1493,117 @@ static SQInteger gi_real_time(HSQUIRRELVM v)
     return 1;
 }
 
+/* A pool can keep the socket, but its state changes between every two
+ * calls. Use the same signed 32-bit flags conversion as the GI bridge. */
+static SQInteger gi_socket_condition_check(HSQUIRRELVM v)
+{
+    if (sq_gettop(v) != 3) return gi_function_call(v);
+    GObject *obj = sqgi_gi_object_get_instance(v, 1);
+    if (!G_IS_SOCKET(obj))
+        return sq_throwerror(v, "condition_check: expected a GSocket");
+    if (sq_gettype(v, 2) != OT_INTEGER) return gi_function_call(v);
+    SQInteger flags;
+    if (SQ_FAILED(sq_getinteger(v, 2, &flags))) return SQ_ERROR;
+    GIOCondition state = g_socket_condition_check(G_SOCKET(obj), (GIOCondition)(gint32)flags);
+    sq_pushinteger(v, (SQInteger)(gint32)state);
+    return 1;
+}
+
+static gboolean io_condition_type(GIBaseInfo *iface)
+{
+    return iface && g_base_info_get_type(iface) == GI_INFO_TYPE_FLAGS &&
+        g_registered_type_info_get_g_type((GIRegisteredTypeInfo *)iface) == G_TYPE_IO_CONDITION;
+}
+
+/* The string stays rooted until GLib has taken its own binary copy. A
+ * suspended write can keep that GBytes alive after the source is gone. */
+static SQInteger gi_bytes_new(HSQUIRRELVM v)
+{
+    SQInteger top = sq_gettop(v);
+    if (top != 3 && top != 4) return gi_function_call(v);
+    SQObjectType kind = sq_gettype(v, 2);
+    if (kind != OT_STRING && kind != OT_NULL)
+        return sq_throwerror(v, "Bytes.new: expected a binary string or null");
+    if (top == 4) {
+        /* Legacy calls use the actual string size in the GI bridge. Null
+         * has no such inferred length and is only valid with size zero. */
+        SQInteger size;
+        if (sq_gettype(v, 3) != OT_INTEGER || SQ_FAILED(sq_getinteger(v, 3, &size)) ||
+            (kind == OT_NULL && size != 0))
+            return sq_throwerror(v, "Bytes.new: invalid size");
+        return gi_function_call(v);
+    }
+    if (kind == OT_NULL) return gi_function_call(v);
+    const SQChar *data;
+    SQInteger length;
+    if (SQ_FAILED(sq_getstringandsize(v, 2, &data, &length)) ||
+        length < 0 || (SQInteger)(gsize)length != length)
+        return sq_throwerror(v, "Bytes.new: invalid byte string");
+    if (SQ_FAILED(sqgi_gi_object_lookup_class(v, "GLib.Bytes")))
+        return gi_function_call(v);
+    if (SQ_FAILED(sq_createinstance(v, -1)))
+        return sq_throwerror(v, "Bytes.new: cannot create wrapper");
+    sq_remove(v, -2);
+    GBytes *bytes = g_bytes_new(data, (gsize)length);
+    sq_setinstanceup(v, -1, bytes);
+    sqgi_boxed_track_ownership(v, -1, bytes, G_TYPE_BYTES);
+    return 1;
+}
+
+static gboolean bytes_constructor(const SqgiCallPlan *p, GIBaseInfo *owner)
+{
+    if (p->flags != GI_FUNCTION_IS_CONSTRUCTOR || p->n_args != 2 ||
+        !p->invoker || p->invoker->native_address != (gpointer)g_bytes_new ||
+        p->return_transfer != GI_TRANSFER_EVERYTHING || !p->return_iface ||
+        !g_type_info_is_pointer(p->return_type) || !g_base_info_equal(p->return_iface, owner))
+        return FALSE;
+    const SqgiCallArg *data = &p->args[0], *size = &p->args[1];
+    if (data->direction != GI_DIRECTION_IN || data->transfer != GI_TRANSFER_NOTHING ||
+        data->tag != GI_TYPE_TAG_ARRAY || !g_type_info_is_pointer(data->type) ||
+        g_type_info_get_array_type(data->type) != GI_ARRAY_TYPE_C ||
+        g_type_info_get_array_length(data->type) != 1 || g_type_info_is_zero_terminated(data->type) ||
+        size->direction != GI_DIRECTION_IN || size->transfer != GI_TRANSFER_NOTHING ||
+        size->tag != (sizeof(gsize) == 8 ? GI_TYPE_TAG_UINT64 : GI_TYPE_TAG_UINT32) ||
+        g_type_info_is_pointer(size->type))
+        return FALSE;
+    GITypeInfo *element = g_type_info_get_param_type(data->type, 0);
+    if (!element) return FALSE;
+    gboolean match = g_type_info_get_tag(element) == GI_TYPE_TAG_UINT8 &&
+        !g_type_info_is_pointer(element);
+    g_base_info_unref(element);
+    return match;
+}
+
 static SQFUNCTION gi_call_entry(SqgiFuncData *fn, const char *name)
 {
     /* Names only filter candidates. Require the exact linked GLib function
      * and signature before bypassing libffi. Other plans stay lazy. */
     GIBaseInfo *info = (GIBaseInfo *)fn->info;
+    if (name && !strcmp(name, "new") && !g_strcmp0(g_base_info_get_namespace(info), "GLib")) {
+        GIBaseInfo *owner = g_base_info_get_container(info);
+        if (owner && g_base_info_get_type(owner) == GI_INFO_TYPE_STRUCT &&
+            !g_strcmp0(g_base_info_get_name(owner), "Bytes") &&
+            g_registered_type_info_get_g_type((GIRegisteredTypeInfo *)owner) == G_TYPE_BYTES) {
+            fn->plan = sqgi_call_plan_new(fn->info);
+            if (bytes_constructor(fn->plan, owner)) return gi_bytes_new;
+        }
+        return gi_function_call;
+    }
+    if (name && !strcmp(name, "condition_check") &&
+        !g_strcmp0(g_base_info_get_namespace(info), "Gio")) {
+        GIBaseInfo *owner = g_base_info_get_container(info);
+        if (!owner || g_base_info_get_type(owner) != GI_INFO_TYPE_OBJECT ||
+            g_registered_type_info_get_g_type((GIRegisteredTypeInfo *)owner) != G_TYPE_SOCKET)
+            return gi_function_call;
+        const SqgiCallPlan *p = fn->plan = sqgi_call_plan_new(fn->info);
+        if (p->flags == GI_FUNCTION_IS_METHOD && p->n_args == 1 && p->direct_inputs == 1 &&
+            p->invoker && p->invoker->native_address == (gpointer)g_socket_condition_check &&
+            p->args[0].direction == GI_DIRECTION_IN && !p->args[0].nullable &&
+            !g_type_info_is_pointer(p->args[0].type) && io_condition_type(p->args[0].iface) &&
+            !g_type_info_is_pointer(p->return_type) && io_condition_type(p->return_iface))
+            return gi_socket_condition_check;
+        return gi_function_call;
+    }
     if (!name || (strcmp(name, "get_monotonic_time") && strcmp(name, "get_real_time")) ||
         g_base_info_get_container(info) || g_strcmp0(g_base_info_get_namespace(info), "GLib"))
         return gi_function_call;

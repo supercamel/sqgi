@@ -46,6 +46,27 @@ if(!contains(values,"xhost".slice(1)) || !contains(values,"flag") ||
 values[0] <- 3
 if(contains(values,false) || !contains(values,0)) throw "key type"
 
+// Fill main buckets out of order and displace colliding keys across
+// several rehashes. Each new-slot expression must still yield its value.
+local indexed = {}
+for (local pass = 0; pass < 4; ++pass) {
+    for (local i = 0; i < 96; ++i) {
+        local k = ((i * 37) % 96) * 64
+        local v = i + 100 * pass
+        if ((indexed[k] <- v) != v) throw "new-slot expression value"
+    }
+    if (indexed.len() != 96) throw "collision count"
+    for (local i = 0; i < 96; ++i) {
+        local k = ((i * 37) % 96) * 64
+        if (indexed[k] != i + 100 * pass) throw "collision contents"
+        if ((i + pass) % 3 == 0) delete indexed[k]
+    }
+    if (indexed.len() != 64) throw "collision removal"
+}
+err = null
+try { writeTable(indexed, null, 7) } catch(e) { err = e }
+if (!err || indexed.len() != 64) throw "new slot with a null key"
+
 local plain = {}
 err = null
 try { plain[null] = 3 } catch(e) { err=e }

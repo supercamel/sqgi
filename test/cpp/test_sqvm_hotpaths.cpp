@@ -2,11 +2,14 @@
 #include "sqvm.h"
 #include "sqfuncproto.h"
 #include "sqclosure.h"
+#include "sqtable.h"
+#include "sqarray.h"
+#include "sqstring.h"
+#include "sqmembercache.h"
 #ifdef SQ_ENABLE_JIT
 #include "jit/sqjit_context.h"
 #include "jit/sqjit_observe.h"
 #include "jit/sqjit_platform.h"
-#include "sqtable.h"
 #endif
 #include <stdio.h>
 
@@ -142,6 +145,41 @@ static bool check_case_delegate(SQVM *v)
     return ok;
 }
 
+static SQInteger replacement_split(HSQUIRRELVM v)
+{
+    sq_newarray(v, 7);
+    return 1;
+}
+
+static bool check_split_delegate(SQVM *v)
+{
+    const SQInteger top = sq_gettop(v);
+    const SQChar *source = _SC("local s=\"a:b\"; return function(n) { local total=0; "
+        "for(local i=0; i<n; ++i) total+=s.split(\":\", 2).len(); return total }");
+    if(SQ_FAILED(sq_compilebuffer(v, source, scstrlen(source), _SC("live-split"), SQTrue))) return false;
+    sq_pushroottable(v);
+    if(SQ_FAILED(sq_call(v, 1, SQTrue, SQTrue))) return false;
+    auto count = [v](SQInteger expected) {
+        sq_pushroottable(v);
+        sq_pushinteger(v, 8);
+        if(SQ_FAILED(sq_call(v, 2, SQTrue, SQTrue))) return false;
+        SQInteger n;
+        bool ok = SQ_SUCCEEDED(sq_getinteger(v, -1, &n)) && n == expected;
+        sq_pop(v, 1);
+        return ok;
+    };
+    for(int i = 0; i < 32; ++i) if(!count(16)) return false;
+    sq_getdefaultdelegate(v, OT_STRING);
+    sq_pushstring(v, _SC("split"), -1);
+    sq_newclosure(v, replacement_split, 0);
+    // Keep arity and parameter masks identical to the original method.
+    if(SQ_FAILED(sq_setparamscheck(v, -2, _SC("ssn"))) || SQ_FAILED(sq_rawset(v, -3))) return false;
+    sq_pop(v, 1);
+    bool ok = count(56) && count(56);
+    sq_settop(v, top);
+    return ok;
+}
+
 static bool check_live_string_delegate(SQVM *v)
 {
     const SQChar *source = _SC("return function(s) { local n=s.len(); return n+1 }");
@@ -176,6 +214,207 @@ static SQInteger count_release(SQUserPointer, SQInteger)
 {
     ++releases;
     return 0;
+}
+
+// Hand-built functions can have no source records. With records, the
+// function's starting line and the current frame's line can differ.
+static bool check_debug_lines(SQVM *v, bool mapped)
+{
+    SQObjectPtr owner(SQFunctionProto::Create(_ss(v), 2, 0, 0, 0, 0, mapped ? 2 : 0, 0, 0));
+    auto *p = _funcproto(owner);
+    p->_stacksize = 1;
+    p->_varparams = 0;
+    p->_bgenerator = false;
+    p->_instructions[0] = SQInstruction(_OP_LOADINT, 0, 1);
+    p->_instructions[1] = SQInstruction(_OP_RETURN, 1, 0);
+    if(mapped) {
+        p->_lineinfos[0] = {12, 0};
+        p->_lineinfos[1] = {19, 1};
+    }
+    SQObjectPtr closure(SQClosure::Create(_ss(v), p, _table(v->_roottable)->GetWeakRef(OT_TABLE)));
+    if(!v->StartCall(_closure(closure), -1, 0, v->_top, false)) return false;
+    v->ci->_ip = p->_instructions + 2; // The VM advances the cursor before executing RETURN.
+    SQFunctionInfo function = {};
+    SQStackInfos frame = {};
+    const bool ok = SQ_SUCCEEDED(sq_getfunctioninfo(v, 0, &function)) && function.line == (mapped ? 12 : -1) &&
+        SQ_SUCCEEDED(sq_stackinfos(v, 0, &frame)) && frame.line == (mapped ? 19 : -1);
+    v->LeaveFrame();
+    return ok;
+}
+
+// LeaveFrame clears from the top down. When the upper hook grows the
+// stack, cleanup must resume at the next slot on the relocated stack.
+static bool check_frame_cleanup()
+{
+    SQVM *v = sq_open(64);
+    sq_pushinteger(v, 42);
+    const SQInteger start = v->_top;
+    struct Trace {
+        SQVM *vm;
+        SQInteger top;
+        int order;
+        bool ok;
+    } trace = {v, start, 0, true};
+    struct Entry { Trace *trace; int id; };
+    auto push = [&](int id) {
+        auto *e = static_cast<Entry *>(sq_newuserdata(v, sizeof(Entry)));
+        e->trace = &trace;
+        e->id = id;
+        sq_setreleasehook(v, -1, [](SQUserPointer data, SQInteger) -> SQInteger {
+            auto *entry = static_cast<Entry *>(data);
+            auto &t = *entry->trace;
+            t.order = t.order * 10 + entry->id;
+            if(t.vm->_top != t.top || t.vm->ci != nullptr) t.ok = false;
+            if(entry->id == 2 && SQ_FAILED(sq_reservestack(t.vm, 8192))) t.ok = false;
+            return 0;
+        });
+    };
+    if(!v->EnterFrame(start, start, false)) { sq_close(v); return false; }
+    push(1);
+    sq_pushinteger(v, 7);
+    push(2);
+    sq_push(v, -1); // A shared owner, then the final release.
+    sq_pushbool(v, SQTrue);
+    sq_pushnull(v);
+    const SQInteger end = v->_top;
+    v->LeaveFrame();
+    bool ok = trace.ok && trace.order == 21 && v->_top == start &&
+        v->_stack.size() >= 8192 && v->Registers() == v->_stack._vals &&
+        sq_type(v->Top()) == OT_INTEGER && _integer(v->Top()) == 42;
+    for(SQInteger i = start; i <= end; ++i)
+        if(sq_type(v->_stack[i]) != OT_NULL || _rawval(v->_stack[i]) != 0) ok = false;
+    sq_close(v);
+    return ok;
+}
+
+struct ReleaseWitness {
+    SQVM *vm;
+    int calls;
+    SQInstruction *next;
+
+    void push() {
+        *static_cast<ReleaseWitness **>(sq_newuserdata(vm, sizeof(ReleaseWitness *))) = this;
+        sq_setreleasehook(vm, -1, [](SQUserPointer data, SQInteger) -> SQInteger {
+            auto *w = *static_cast<ReleaseWitness **>(data);
+            ++w->calls;
+            w->next = w->vm->ci ? w->vm->ci->_ip : nullptr;
+            return 0;
+        });
+    }
+};
+
+// Use exact bytecode so the compiler cannot move the last reference drop.
+// The hook must see the instruction after the write, even on a taken jump.
+static bool check_final_release(SQVM *v, SQInstruction first, SQInstruction second,
+    SQInteger input, const SQObjectPtr &expected)
+{
+    const SQInteger top = sq_gettop(v);
+    SQObjectPtr owner(SQFunctionProto::Create(_ss(v), 4, 2, 5, 0, 0, 0, 0, 0));
+    auto *p = _funcproto(owner);
+    p->_stacksize = 5;
+    p->_varparams = 0;
+    p->_bgenerator = false;
+    const bool prepare = second.op == _OP_PREPCALLK;
+    p->_literals[0] = SQInteger(prepare ? 0 : 5);
+    p->_literals[1] = SQInteger(7);
+    p->_instructions[0] = first;
+    p->_instructions[1] = second;
+    p->_instructions[2] = second.op == _OP_FOREACH ?
+        SQInstruction(_OP_POSTFOREACH, 0, 1, 1) : SQInstruction(_OP_RETURN, 1, prepare ? 4 : 2);
+    p->_instructions[3] = SQInstruction(_OP_RETURN, 1, 3);
+    v->Push(SQClosure::Create(_ss(v), p, _table(v->_roottable)->GetWeakRef(OT_TABLE)));
+    if(second.op == _OP_FOREACH) sq_newarray(v, 1);
+    else sq_newtable(v); // r0[0] = 3
+    sq_pushinteger(v, 0);
+    sq_pushinteger(v, 3);
+    if(SQ_FAILED(sq_rawset(v, -3))) { sq_settop(v, top); return false; }
+
+    if(prepare) {
+        // Prime the slot so the fast path sees the two shared owners.
+        SQObjectPtr value;
+        auto *cache = p->MemberCacheAt(1);
+        if(!cache || !sq_member_cache_fill(cache, v->Top(), p->_literals[0], value)) {
+            sq_settop(v, top);
+            return false;
+        }
+    }
+
+    ReleaseWitness witness = {v, 0, nullptr};
+    witness.push(); // r1
+    if(second.op == _OP_JCMP) sq_pushinteger(v, input);
+    else sq_push(v, -1); // r1 and r2 now share the last two references.
+    sq_pushinteger(v, 0); // r3
+    sq_pushinteger(v, 11); // r4
+    const bool ok = SQ_SUCCEEDED(sq_call(v, 5, SQTrue, SQTrue)) &&
+        sq_type(v->Top()) == sq_type(expected) && _rawval(v->Top()) == _rawval(expected) &&
+        witness.calls == 1 && witness.next == p->_instructions + 2;
+    sq_settop(v, top);
+    return ok;
+}
+
+static bool check_release_order(SQVM *v)
+{
+    // GET moves the old r1 into temp_reg. JCMP replaces it before branching,
+    // while EXISTS and PREPCALLK replace both temp_reg and the owner in r2.
+    const SQInstruction get(_OP_GET, 1, 0, 3), less(_OP_JCMP, 1, 1, 2, CMP_L);
+    if(!check_final_release(v, get, less, 1, SQInteger(1)) ||
+       !check_final_release(v, get, less, 3, SQInteger(0)) ||
+       !check_final_release(v, get, SQInstruction(_OP_EXISTS, 2, 0, 3), 0, true) ||
+       !check_final_release(v, get, SQInstruction(_OP_PREPCALLK, 4, 0, 0, 2), 0, SQInteger(3))) return false;
+
+    // An array iteration can drop the last reference in the index, the
+    // element, or both together. Each hook must see the sequential PC.
+    const SQInstruction step(_OP_FOREACH, 0, 1, 1);
+    for(int reg = 1; reg <= 3; ++reg) {
+        if(!check_final_release(v, SQInstruction(_OP_LOADINT, reg, 0), step, 0, SQInteger(1)))
+            return false;
+    }
+    // Both destinations must be checked together before either is changed.
+    const SQInstruction load(_OP_LOADINT, 3, 0);
+    return check_final_release(v, load, SQInstruction(_OP_DMOVE, 1, 3, 2, 4), 0, SQInteger(11)) &&
+        check_final_release(v, load, SQInstruction(_OP_DLOAD, 1, 0, 2, 1), 0, SQInteger(7));
+}
+
+// Read two fields from a row. An old owner can be released by LOADINT,
+// by GET replacing the scratch value, or by both writes together.
+static bool check_row_release(SQVM *v, int owner, int next, bool shareScratch = false)
+{
+    const SQInteger top = sq_gettop(v);
+    SQObjectPtr proto(SQFunctionProto::Create(_ss(v), 8, 0, 7, 0, 0, 0, 0, 0));
+    auto *p = _funcproto(proto);
+    p->_stacksize = 7;
+    p->_varparams = 0;
+    p->_bgenerator = false;
+    p->_instructions[0] = SQInstruction(_OP_GET, 6, 0, 3); // old r6 becomes temp_reg
+    p->_instructions[1] = SQInstruction(_OP_FOREACH, 0, 5, 1);
+    p->_instructions[2] = SQInstruction(_OP_POSTFOREACH, 0, 5, 1);
+    p->_instructions[3] = SQInstruction(_OP_LOADINT, 4, 0);
+    p->_instructions[4] = SQInstruction(_OP_GET, 4, 2, 4);
+    p->_instructions[5] = SQInstruction(_OP_LOADINT, 5, 1);
+    p->_instructions[6] = SQInstruction(_OP_GET, 5, 2, 5);
+    p->_instructions[7] = SQInstruction(_OP_RETURN, 1, 5);
+    v->Push(SQClosure::Create(_ss(v), p, _table(v->_roottable)->GetWeakRef(OT_TABLE)));
+    sq_newarray(v, 0);
+    sq_newarray(v, 0);
+    sq_pushinteger(v, 17);
+    sq_arrayappend(v, -2);
+    sq_pushinteger(v, 29);
+    sq_arrayappend(v, -2);
+    sq_arrayappend(v, -2);
+    sq_pushnull(v);
+    sq_pushnull(v);
+    sq_pushinteger(v, 0);
+    ReleaseWitness witness = {v, 0, nullptr};
+    for(int reg = 4; reg <= 6; ++reg) {
+        if(owner == reg) witness.push();
+        else if(shareScratch && reg == 6) sq_push(v, -2); // second reference to r4
+        else sq_pushnull(v);
+    }
+    const bool ok = SQ_SUCCEEDED(sq_call(v, 7, SQTrue, SQTrue)) &&
+        sq_type(v->Top()) == OT_INTEGER && _integer(v->Top()) == 29 &&
+        witness.calls == 1 && witness.next == p->_instructions + next;
+    sq_settop(v, top);
+    return ok;
 }
 
 static int direct_reads, framed_reads;
@@ -488,11 +727,41 @@ static bool check_native_storage(SQVM *v)
     return releases == before + rounds * int(sizeof(sizes) / sizeof(*sizes)) && sq_gettop(v) == top;
 }
 
+static bool check_split_storage(SQVM *v)
+{
+    const SQInteger top = sq_gettop(v);
+    const SQChar *source = _SC(R"(return array(4096, "field").join("\0").split("\0"))");
+    if(SQ_FAILED(sq_compilebuffer(v, source, scstrlen(source), _SC("split-storage"), SQTrue)))
+        return false;
+    sq_pushroottable(v);
+    bool ok = SQ_SUCCEEDED(sq_call(v, 1, SQTrue, SQTrue)) && sq_gettype(v, -1) == OT_ARRAY;
+    if(ok) {
+        auto *parts = _array(stack_get(v, -1));
+        SQUnsignedInteger privateBytes = 0;
+        ok = parts->Size() == 4096;
+        for(SQInteger i = 0; ok && i < parts->Size(); ++i) {
+            const auto &item = parts->_values[i];
+            ok = sq_type(item) == OT_STRING && _string(item)->_len == 5;
+            if(ok && !_string(item)->_instringtable)
+                privateBytes += sizeof(SQString) + sq_rsl(_string(item)->_alloclen);
+        }
+        // Exercise both the cheap slices and the shared tail. Counting
+        // storage directly avoids relying on allocator-specific RSS.
+        ok = ok && privateBytes > 0 && privateBytes <= 2048;
+    }
+    sq_settop(v, top);
+    return ok;
+}
+
 int main()
 {
     int failures = 0;
     if(!check_block_reuse()) {
         puts("FAIL: small blocks must be isolated, reusable and large enough");
+        ++failures;
+    }
+    if(!check_frame_cleanup()) {
+        puts("FAIL: frame cleanup must survive stack growth during final release");
         ++failures;
     }
     if(!check_child_stacks()) {
@@ -512,6 +781,10 @@ int main()
         sqjit_context(v->_sharedstate).threshold = 1;
         sqjit_observe_enable(v);
 #endif
+        if(!check_split_storage(v)) {
+            puts("FAIL: repeated split fields must have bounded private storage");
+            ++failures;
+        }
         const SQChar *source = _SC(R"SQ(
             function check(c, message) { if(!c) throw message }
             class First { field = 1 }
@@ -529,6 +802,23 @@ int main()
             }
             saveWeak(a)
             check(readField(a) == null, "expired weak field read")
+            local items = [1, 2]
+            local iterated = 0
+            foreach (i, value in items) {
+                if(i == 0) {
+                    items[1] = 7
+                    items.append(4)
+                }
+                iterated += (i + 1) * value
+                i = value = 100
+            }
+            check(iterated == 27, "foreach cursor and live array contents")
+            local owner = {}
+            local refs = [owner.weakref()]
+            foreach (item in refs) check(item == owner, "live weak array item")
+            owner = null
+            collectgarbage()
+            foreach (item in refs) check(item == null, "dead weak array item")
             function sizeOf(s) { local n = s.len(); return n }
             check(sizeOf("abc") == 3 && sizeOf([]) == 0 && sizeOf([1,2]) == 2 &&
                   sizeOf({len=function(){return 7}}) == 7, "polymorphic length call")
@@ -668,6 +958,19 @@ int main()
             else ++failures;
         }
 #endif
+        if(!check_debug_lines(v, false) || !check_debug_lines(v, true)) {
+            puts("FAIL: function and stack lines with and without source records");
+            ++failures;
+        }
+        if(!check_release_order(v)) {
+            puts("FAIL: comparison and paired writes must release each owner once at the writing instruction");
+            ++failures;
+        }
+        if(!check_row_release(v, 4, 4) || !check_row_release(v, 5, 6) ||
+           !check_row_release(v, 6, 5) || !check_row_release(v, 4, 5, true)) {
+            puts("FAIL: array row reads must preserve release order");
+            ++failures;
+        }
         if(!check_stack_growth(v) || !check_suspended_growth(v)) {
             puts("FAIL: native stack reservation must preserve open captures and frame registers");
             ++failures;
@@ -682,6 +985,10 @@ int main()
         }
         if(!check_changed_params(v)) {
             puts("FAIL: array push must respect a changed parameter mask");
+            ++failures;
+        }
+        if(!check_split_delegate(v)) {
+            puts("FAIL: split must resolve the current string delegate");
             ++failures;
         }
         if(!check_bound_array_delegate(v)) {

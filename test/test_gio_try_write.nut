@@ -7,6 +7,32 @@ local function rejects(fn, code = null) {
     else assert(error instanceof sqgi.GError && error.code == code)
 }
 
+// Pending writes can outlive the input string. Keep a second wrapper
+// alive after the first wrapper and its source become unreachable.
+local function copyBlock() {
+    local block = payload
+    while (block.len() < 32768) block += block
+    return GLib.Bytes.new(block).ref()
+}
+local held = copyBlock()
+collectgarbage()
+assert(held.get_size() == 32768 && held.get_data() == array(8192, payload).join(""))
+assert(GLib.Bytes.new("").get_size() == 0)
+assert(GLib.Bytes.new(null).get_size() == 0 && GLib.Bytes.new(null, 0).get_size() == 0)
+assert(GLib.Bytes.new(payload, payload.len()).get_data() == payload)
+foreach (bad in [@() GLib.Bytes.new([65, 0, 66]), @() GLib.Bytes.new({}),
+                 @() GLib.Bytes.new(1), @() GLib.Bytes.new(null, 1),
+                 @() GLib.Bytes.new(payload, "4")]) {
+    local rejected = false
+    try { bad() } catch (e) { rejected = typeof e == "string" && e.contains("Bytes.new") }
+    assert(rejected)
+}
+foreach (bad in [@() GLib.Bytes.new(), @() GLib.Bytes.new(payload, 4, null)]) {
+    local rejected = false
+    try { bad() } catch (e) { rejected = e.tostring().contains("wrong number of arguments") }
+    assert(rejected)
+}
+
 local out = Gio.MemoryOutputStream.new_resizable()
 local bytes = GLib.Bytes.new(payload)
 local alias = bytes.ref()

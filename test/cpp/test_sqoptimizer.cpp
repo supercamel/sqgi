@@ -58,6 +58,83 @@ static SQFunctionProto *get_proto(SQVM *v, const SQChar *name)
     sq_pop(v, 2); return p;
 }
 
+// A bytecode change can leave responses correct but make every HTTP
+// field fall back to a per-byte interpreter loop. Check both the scan
+// plan and the path taken by the handwritten backends.
+static int check_http_predicates(bool jit, bool serialized)
+{
+    int rc = 0;
+    SQVM *v = sq_open(64);
+#ifdef SQ_ENABLE_JIT
+    SQJitContext &ctx = sqjit_context(v->_sharedstate);
+    ctx.enabled = jit;
+    ctx.threshold = 1;
+    sqjit_observe_enable(v);
+#else
+    (void)jit;
+#endif
+    CHECK(execute(v, _SC(R"SQ(
+        local allowed = array(127, true)
+        allowed[58] = false
+        function token(s) {
+            if (typeof s != "string" || !s.len()) return false
+            foreach (c in s) if (c < 33 || c > 126 || !allowed[c]) return false
+            return true
+        }
+        function field(s) {
+            if (typeof s != "string") return false
+            foreach (c in s) if ((c < 32 && c != 9) || c > 126) return false
+            return true
+        }
+        local visits = 0
+        function counted(s) {
+            foreach (c in s) if (++visits && c == 0) return false
+            return true
+        }
+        for (local i = 0; i < 32; ++i) {
+            if (!token("content-type") || token("x:y") || token("")) throw "token"
+            if (!field("a\tb") || field("a\0b") || !field("")) throw "field"
+        }
+        allowed[58] = true
+        if (!token("x:y") || token("\xff") || field(123)) throw "live guard"
+        if (counted("ab\0c") || visits != 3) throw "scan side effects"
+    )SQ"), serialized), "HTTP predicate semantics");
+    // Inspect the cached plan without invoking the recognizer ourselves.
+    auto plan = [&](const SQChar *name) -> const SQByteScan * {
+        SQFunctionProto *p = get_proto(v, name);
+#if defined(SQ_ENABLE_JIT) && (SQJIT_HAS_X64_NATIVE || SQJIT_HAS_EXTERNAL_NATIVE)
+        if(jit) {
+            SQJitObservation o = {};
+            CHECK(p && sqjit_observe_proto(p, o) && o.frame.successes + o.direct.successes > 0,
+                "header predicate executes natively");
+        }
+#endif
+        return p ? p->_byte_scan.get() : NULL;
+    };
+    const SQByteScan *token = plan(_SC("token"));
+    CHECK(token && token->outer >= 0 && token->length_key >= 0 && !token->empty &&
+        token->accept[':'] == (SQByteScan::ReadsArray | SQByteScan::AcceptTrue) &&
+        token->accept[255] == 0, "token scan guards and short-circuit array access");
+    const SQByteScan *field = plan(_SC("field"));
+    CHECK(field && field->outer < 0 && field->empty && field->accept[9] &&
+        !field->accept[0] && !field->accept[127], "field scan byte classification");
+    SQFunctionProto *counted = get_proto(v, _SC("counted"));
+    CHECK(counted && !counted->_byte_scan, "side effects prevent a byte scan");
+    // Replace len after the plan has warmed. A cached scan must still call it.
+    sq_getdefaultdelegate(v, OT_STRING);
+    sq_pushstring(v, _SC("len"), -1);
+    sq_newclosure(v, [](HSQUIRRELVM vm) -> SQInteger {
+        sq_pushinteger(vm, 0);
+        return 1;
+    }, 0);
+    CHECK(SQ_SUCCEEDED(sq_rawset(v, -3)), "replace string length");
+    sq_poptop(v);
+    CHECK(execute(v, _SC("if (token(\"abc\")) throw \"stale length\"")),
+        "byte predicate observes a replaced string delegate");
+    sq_close(v);
+    return rc;
+}
+
 int main()
 {
     int rc = 0;
@@ -202,6 +279,10 @@ int main()
             sq_settop(v, 0);
         }
         sq_close(v);
+    }
+    if(sizeof(SQChar) == 1) {
+        for(bool jit : {false, true}) for(bool serialized : {false, true})
+            rc += check_http_predicates(jit, serialized);
     }
     SQInteger counts[2] = {};
     for(int optimized = 0; optimized < 2; ++optimized) for(int jit = 0; jit < 2; ++jit) {
