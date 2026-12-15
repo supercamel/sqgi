@@ -32,6 +32,8 @@ The idea is simple:
 
 ---
 
+[Coding agents](docs/agents.md) · [SQGI skill](skills/sqgi/SKILL.md) · [Proofsheet CLI](apps/proofsheet/README.md) · [llms.txt](llms.txt)
+
 ## Why SQGI?
 
 SQGI sits between heavyweight application platforms and writing an entire

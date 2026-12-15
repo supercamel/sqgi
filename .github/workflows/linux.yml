@@ -114,6 +114,13 @@ jobs:
               python3 tools/report_ci_failure.py build/host-tools-tests.xml
               exit 1
             }
+      - name: Check the SQGI skill and reference app outside the checkout
+        run: |
+          root=$PWD
+          cd "$RUNNER_TEMP"
+          python3 "$root/test/test_agent_guide.py" "$root/build"
+          "$root/build/sqgicheck" "$root/apps/proofsheet/"*.nut
+          "$root/build/sqgi" "$root/apps/proofsheet/test.nut"
       - name: Build user documentation
         run: |
           python3 -m venv "$RUNNER_TEMP/docs-venv"

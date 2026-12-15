@@ -11,6 +11,8 @@ Linux AppImages, Windows applications and Android packages.
 
 ## Start Here
 
+* [Build with a coding agent](agents.md) includes the SQGI skill, local checks and hands-on practice tasks.
+* [Proofsheet](https://github.com/supercamel/sqgi/tree/master/apps/proofsheet) is a complete Squirrel CLI for making photo contact sheets.
 * [Language tutorial](language/00-chapter-map.md): learn Squirrel as SQGI uses
   it, including async and GObject integration.
 * [API reference](api/README.md): look up SQGI runtime helpers such as
