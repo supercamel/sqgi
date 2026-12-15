@@ -651,9 +651,33 @@ public:
 
         InfoPtr type = find_type(instance.namespace_name, instance.type_name);
         if (!type) return false;
-        bool found = find_signal(type.get(), base_name, candidates);
+        bool found = find_signal(type.get(), base_name, candidates, nullptr);
         if (candidates) sort_unique(candidates);
         return found;
+    }
+
+    int signal_param_count(const Value &instance,
+                           const std::string &name) override
+    {
+        std::string base_name = name;
+        std::string detail;
+        size_t separator = name.find("::");
+        if (separator != std::string::npos) {
+            base_name = name.substr(0, separator);
+            detail = name.substr(separator + 2);
+        }
+        if (base_name == "notify") {
+            if (detail.empty() || has_property(instance, detail, nullptr))
+                return 1;
+            return -1;
+        }
+
+        InfoPtr type = find_type(instance.namespace_name, instance.type_name);
+        if (!type) return -1;
+        int param_count = -1;
+        if (!find_signal(type.get(), base_name, nullptr, &param_count))
+            return -1;
+        return param_count;
     }
 
 private:
@@ -1120,7 +1144,8 @@ private:
     }
 
     bool find_signal(GIBaseInfo *type, const std::string &name,
-                     std::vector<std::string> *candidates)
+                     std::vector<std::string> *candidates,
+                     int *param_count)
     {
         if (!type) return false;
         bool found = false;
@@ -1133,16 +1158,24 @@ private:
                 const char *candidate = g_base_info_get_name(signal.get());
                 if (!candidate) continue;
                 if (candidates) candidates->emplace_back(candidate);
-                if (name == candidate) found = true;
+                if (name == candidate) {
+                    if (param_count && *param_count < 0) {
+                        *param_count = g_callable_info_get_n_args(
+                            reinterpret_cast<GICallableInfo *>(signal.get()));
+                    }
+                    found = true;
+                }
             }
             for (int i = 0; i < g_object_info_get_n_interfaces(object); ++i) {
                 InfoPtr interface_info = info_ptr(reinterpret_cast<GIBaseInfo *>(
                     g_object_info_get_interface(object, i)));
-                if (find_signal(interface_info.get(), name, candidates)) found = true;
+                if (find_signal(interface_info.get(), name, candidates, param_count))
+                    found = true;
             }
             InfoPtr parent = info_ptr(reinterpret_cast<GIBaseInfo *>(
                 g_object_info_get_parent(object)));
-            if (parent && find_signal(parent.get(), name, candidates)) found = true;
+            if (parent && find_signal(parent.get(), name, candidates, param_count))
+                found = true;
         } else if (kind == GI_INFO_TYPE_INTERFACE) {
             GIInterfaceInfo *interface_info = reinterpret_cast<GIInterfaceInfo *>(type);
             for (int i = 0; i < g_interface_info_get_n_signals(interface_info); ++i) {
@@ -1151,7 +1184,13 @@ private:
                 const char *candidate = g_base_info_get_name(signal.get());
                 if (!candidate) continue;
                 if (candidates) candidates->emplace_back(candidate);
-                if (name == candidate) found = true;
+                if (name == candidate) {
+                    if (param_count && *param_count < 0) {
+                        *param_count = g_callable_info_get_n_args(
+                            reinterpret_cast<GICallableInfo *>(signal.get()));
+                    }
+                    found = true;
+                }
             }
         }
         return found;

@@ -202,7 +202,7 @@ location, code, and message, making output deterministic.
 | `SQGI100` | A GI namespace or requested version could not be loaded |
 | `SQGI101` | A statically known namespace, type, enum, table, or class has no such member |
 | `SQGI102` | A statically known instance has no such method |
-| `SQGI103` | A function, method, constructor, or `import` call has the wrong arity |
+| `SQGI103` | A function, method, constructor, signal handler, or `import` call has the wrong arity |
 | `SQGI104` | A statically known GObject has no such property |
 | `SQGI105` | A statically known GObject has no such signal |
 | `SQGI110` | An entry file or literal local import could not be read or resolved |

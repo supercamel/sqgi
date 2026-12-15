@@ -1374,6 +1374,18 @@ void test_deterministic_metadata()
     CHECK(metadata->has_property(widget_instance, "title", nullptr) &&
               metadata->has_signal(widget_instance, "ready", nullptr),
           "property and signal lookups allow omitted candidate collection");
+    CHECK(metadata->signal_param_count(widget_instance, "ready") == 0 &&
+              metadata->signal_param_count(widget_instance, "parent-signal") == 0 &&
+              metadata->signal_param_count(widget_instance, "renamed") == 0,
+          "own, inherited, and interface signal param counts");
+    CHECK(metadata->signal_param_count(widget_instance, "notify") == 1 &&
+              metadata->signal_param_count(widget_instance, "notify::title") == 1,
+          "notify and detailed notify signal param counts");
+    CHECK(metadata->signal_param_count(widget_instance, "notify::titel") == -1 &&
+              metadata->signal_param_count(point_instance, "ready") == -1 &&
+              metadata->signal_param_count(typed(ValueKind::Instance, "Nope", "Missing"),
+                                           "ready") == -1,
+          "missing, non-object, and unknown-type signal param counts");
 
     Value dynamic = widget_instance;
     dynamic.text = "dynamic-subtype";
@@ -1680,6 +1692,86 @@ void test_real_metadata()
           "object signal");
     CHECK(metadata->has_signal(application, "notify::application-id", &candidates),
           "detailed notify signal");
+    CHECK(metadata->signal_param_count(application, "activate") == 0,
+          "0-arg object signal param count");
+    CHECK(metadata->signal_param_count(application, "notify") == 1 &&
+              metadata->signal_param_count(application, "notify::application-id") == 1,
+          "notify signal param count");
+    CHECK(metadata->signal_param_count(application, "command-line") == 1,
+          "1-arg object signal param count");
+    CHECK(metadata->signal_param_count(application, "missing-signal") == -1 &&
+              metadata->signal_param_count(application, "notify::missing-prop") == -1,
+          "missing signal param count");
+
+    // End-to-end analyzer signal handler arity checks
+    Analyzer analyzer(*metadata);
+    {
+        const char *ok_source =
+            "local Gio = import(\"Gio\", \"2.0\")\n"
+            "local app = Gio.Application.new(\"org.example.test\", 0)\n"
+            "app.connect(\"activate\", function() {})\n"
+            "app.connect(\"activate\", function(...) {})\n"
+            "app.connect(\"activate\", function(opt = 1) {})\n"
+            "app.connect(\"notify::application-id\", function(pspec) {})\n"
+            "app.connect(\"notify::application-id\", function(...) {})\n"
+            "local act = Gio.SimpleAction.new(\"run\", null)\n"
+            "act.connect(\"activate\", function(param) {})\n";
+        SourceResult ok = analyzer.analyze("signal_arity_ok.nut", ok_source);
+        CHECK(ok.diagnostics.empty(), "valid signal handler arities pass");
+    }
+    {
+        const char *bad_emitter =
+            "local Gio = import(\"Gio\", \"2.0\")\n"
+            "local app = Gio.Application.new(\"org.example.test\", 0)\n"
+            "app.connect(\"activate\", function(self) {})\n";
+        SourceResult r = analyzer.analyze("signal_emitter.nut", bad_emitter);
+        const Diagnostic *d = find_code(r.diagnostics, "SQGI103");
+        CHECK(d != nullptr &&
+                  d->help.find("emitting object") != std::string::npos,
+              "0-arg signal with 1-arg handler flags SQGI103 with emitter hint");
+    }
+    {
+        const char *bad_notify =
+            "local Gio = import(\"Gio\", \"2.0\")\n"
+            "local app = Gio.Application.new(\"org.example.test\", 0)\n"
+            "app.connect(\"notify::application-id\", function() {})\n";
+        SourceResult r = analyzer.analyze("signal_notify_zero.nut", bad_notify);
+        CHECK(has_code(r.diagnostics, "SQGI103"),
+              "notify::* signal with 0-arg handler flags SQGI103");
+    }
+    {
+        const char *bad_notify_two =
+            "local Gio = import(\"Gio\", \"2.0\")\n"
+            "local app = Gio.Application.new(\"org.example.test\", 0)\n"
+            "app.connect(\"notify::application-id\", function(self, pspec) {})\n";
+        SourceResult r = analyzer.analyze("signal_notify_two.nut", bad_notify_two);
+        const Diagnostic *d = find_code(r.diagnostics, "SQGI103");
+        CHECK(d != nullptr &&
+                  d->help.find("emitting object") != std::string::npos,
+              "notify::* signal with 2-arg handler flags SQGI103 with emitter hint");
+    }
+    {
+        const char *bad_action =
+            "local Gio = import(\"Gio\", \"2.0\")\n"
+            "local act = Gio.SimpleAction.new(\"run\", null)\n"
+            "act.connect(\"activate\", function() {})\n";
+        SourceResult r = analyzer.analyze("signal_action_zero.nut", bad_action);
+        CHECK(has_code(r.diagnostics, "SQGI103"),
+              "Gio.SimpleAction::activate with 0-arg handler flags SQGI103");
+    }
+    {
+        const char *stored_and_unknown =
+            "local Gio = import(\"Gio\", \"2.0\")\n"
+            "local app = Gio.Application.new(\"org.example.test\", 0)\n"
+            "local bad_cb = function(a, b) {}\n"
+            "app.connect(\"activate\", bad_cb)\n"
+            "local unknown_cb = getroottable()[\"dynamic_cb\"]\n"
+            "app.connect(\"activate\", unknown_cb)\n";
+        SourceResult r = analyzer.analyze("signal_stored.nut", stored_and_unknown);
+        CHECK(r.diagnostics.size() == 1 && r.diagnostics[0].code == "SQGI103" &&
+                  r.diagnostics[0].help.empty(),
+              "stored closure checked without emitter hint when off by 2; unknown handler skipped");
+    }
 
     LookupResult flags =
         metadata->lookup_member(gio.value, "ApplicationFlags", false);

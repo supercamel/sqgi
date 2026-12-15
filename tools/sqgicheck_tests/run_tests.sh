@@ -234,4 +234,36 @@ EOF
 run_status 1 compiler-module-typo "${SQGICHECK}" "${WORK_DIR}/compiler-module-typo.nut"
 assert_contains "${WORK_DIR}/compiler-module-typo.out" "SQGI101"
 
+# Signal handler callback arity checks (exact, variadic, default, and wrong arity).
+cat >"${WORK_DIR}/signal-arity-ok.nut" <<'EOF'
+local Gio = import("Gio", "2.0")
+local app = Gio.Application.new("org.example.cli", 0)
+app.connect("activate", function() {})
+app.connect("activate", function(...) {})
+app.connect("activate", function(opt = null) {})
+app.connect("notify::application-id", function(pspec) {})
+local act = Gio.SimpleAction.new("go", null)
+act.connect("activate", function(param) {})
+EOF
+run_status 0 signal-arity-ok "${SQGICHECK}" "${WORK_DIR}/signal-arity-ok.nut"
+
+cat >"${WORK_DIR}/signal-arity-bad.nut" <<'EOF'
+local Gio = import("Gio", "2.0")
+local app = Gio.Application.new("org.example.cli", 0)
+app.connect("activate", function(self) {})
+app.connect("notify::application-id", function() {})
+local act = Gio.SimpleAction.new("go", null)
+act.connect("activate", function(self, param) {})
+EOF
+run_status 1 signal-arity-bad "${SQGICHECK}" --format=json "${WORK_DIR}/signal-arity-bad.nut"
+python3 - "${WORK_DIR}/signal-arity-bad.out" <<'PY'
+import json, pathlib, sys
+data = json.loads(pathlib.Path(sys.argv[1]).read_text())
+assert len(data) == 3, data
+assert all(item["code"] == "SQGI103" for item in data), data
+assert "emitting object" in data[0]["help"], data[0]
+assert data[1]["help"] == "", data[1]
+assert "emitting object" in data[2]["help"], data[2]
+PY
+
 echo "sqgicheck CLI tests passed"

@@ -385,13 +385,34 @@ private:
                        suggestion_for(name, candidates));
     }
 
-    void validate_signal(const Value &instance, const std::string &name, int line)
+    void validate_signal(const Value &instance, const std::string &name, int line,
+                         const Value *handler = nullptr)
     {
         std::vector<std::string> candidates;
-        if (metadata_.has_signal(instance, name, &candidates)) return;
-        add_diagnostic(line, column_for(line, name), "SQGI105",
-                       value_label(instance) + " has no signal '" + name + "'",
-                       suggestion_for(name, candidates));
+        if (!metadata_.has_signal(instance, name, &candidates)) {
+            add_diagnostic(line, column_for(line, name), "SQGI105",
+                           value_label(instance) + " has no signal '" + name + "'",
+                           suggestion_for(name, candidates));
+            return;
+        }
+        if (handler &&
+            (handler->kind == ValueKind::Closure ||
+             handler->kind == ValueKind::Callable)) {
+            int expected = metadata_.signal_param_count(instance, name);
+            if (expected >= 0 && !valid_arity(*handler, expected)) {
+                std::string help;
+                if (handler->minimum_args == expected + 1) {
+                    help = "signal handlers do not receive the emitting object "
+                           "as the first parameter";
+                }
+                add_diagnostic(line, column_for(line, name), "SQGI103",
+                               value_label(instance) + " signal '" + name +
+                                   "' passes " + std::to_string(expected) +
+                                   " argument(s); handler expects " +
+                                   expected_arity(*handler),
+                               help);
+            }
+        }
     }
 
     Value invoke(const Value &callable, const std::vector<Value> &arguments,
@@ -492,7 +513,10 @@ private:
             } else if ((callable.member_name == "connect" ||
                         callable.member_name == "emit") &&
                        !arguments.empty() && arguments[0].kind == ValueKind::String) {
-                validate_signal(instance, arguments[0].text, line);
+                const Value *handler = (callable.member_name == "connect" &&
+                                        arguments.size() >= 2)
+                                           ? &arguments[1] : nullptr;
+                validate_signal(instance, arguments[0].text, line, handler);
             }
         }
 

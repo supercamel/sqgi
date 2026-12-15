@@ -175,6 +175,13 @@ public:
     virtual bool has_signal(const Value &instance,
                             const std::string &name,
                             std::vector<std::string> *candidates) = 0;
+    virtual int signal_param_count(const Value &instance,
+                                   const std::string &name)
+    {
+        (void)instance;
+        (void)name;
+        return -1;
+    }
 };
 
 std::unique_ptr<MetadataProvider> make_gi_metadata_provider();
