@@ -50,6 +50,6 @@ account for differing output lengths, particularly integral floats (`1.0`/`1`).
 
 These are warm, repeated-document library benchmarks, not streaming parsers,
 cold-start measurements, varied-schema traffic, malformed-input tests, or kernel
-benchmarks. The SQGI executable can have its ordinary LLVM JIT enabled, but the
+benchmarks. The SQGI executable can have its bytecode JIT enabled, but the
 JSON parser and writer themselves are native C implementations. Results primarily
 measure those libraries and their object allocation rather than JIT arithmetic.

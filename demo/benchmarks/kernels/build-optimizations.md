@@ -1,5 +1,8 @@
 # JIT, LTO and PGO build comparison
 
+This historical comparison used the now-deprecated LLVM kernel backend.
+For current defaults, see the [kernel build guide](../../../docs/kernels/README.md).
+
 These options optimize different parts of the program:
 
 - `SQ_ENABLE_JIT=ON` builds the experimental Squirrel bytecode JIT. Runtime

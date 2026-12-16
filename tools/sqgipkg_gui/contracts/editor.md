@@ -308,7 +308,8 @@ nonempty combination of the five CPU/platform choices produces a normal CLI
 manifest. An AAB is one output with its selected ABI list; APKs are separate
 outputs. Turning platforms off preserves their settings. Common Android edits
 validate all proposed values before one Document.set; malformed representations
-stay in Advanced. Catalog browsing passes the unsaved manifest through stdin and
+stay in Advanced. The compiler selector defaults to none, offers native and
+marks LLVM as deprecated. Catalog browsing passes the unsaved manifest through stdin and
 uses Android target triplets, labels and module release. Native-entry ownership
 includes entry.android.project, preventing removal as an ordinary library.
 Acceptance: EDIT-output-matrix, Android Studio settings/catalog/real bundle build.

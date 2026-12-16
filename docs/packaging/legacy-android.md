@@ -204,11 +204,11 @@ sqgipkg build --platform android --arch x86_64 --write-lock
 sqgipkg build --platform android --arch x86_64 --locked --no-android-download
 ```
 
-The default SDK release is `noble-android-r10` from `https://ooblerg.xyz`.
+The default SDK release is `noble-android-r11` from `https://ooblerg.xyz`.
 Its package catalogs are available for
-[ARM64](https://ooblerg.xyz/android/noble-android-r10/aarch64-linux-android/v3/index.json)
-and [x86_64](https://ooblerg.xyz/android/noble-android-r10/x86_64-linux-android/v3/index.json),
-alongside a [corresponding-source index](https://ooblerg.xyz/android/noble-android-r10/sources/index.json).
+[ARM64](https://ooblerg.xyz/android/noble-android-r11/aarch64-linux-android/v3/index.json)
+and [x86_64](https://ooblerg.xyz/android/noble-android-r11/x86_64-linux-android/v3/index.json),
+alongside a [corresponding-source index](https://ooblerg.xyz/android/noble-android-r11/sources/index.json).
 For an application using an older SDK release, update `platforms.android.sdk`
 and rebuild with `--write-lock`. Existing locks are not silently upgraded.
 A `file://` repository origin is supported for locally supplied catalogs.
@@ -333,7 +333,8 @@ if (system.os.name == "android") {
 `system.os` reports Android's release, and `system.android` distinguishes the
 device API from the runtime's compiled minimum API. CPU/ABI describe the binary,
 including ARM64 under native translation. `system.runtime.jit` and `.kernels`
-are false. The shared app wrapper supplies private HOME, cache/config/data and
+report the capabilities compiled into SQGI. Both are false in the default
+interpreter. The shared app wrapper supplies private HOME, cache/config/data and
 package resource paths before GTK starts, for both script and native entry and
 for development snapshots. See the [system module API](../api/README.md#importsystem).
 
@@ -540,7 +541,7 @@ library families can be used together:
   "platforms": {
     "android": {
       "architectures": ["x86_64", "arm64-v8a"],
-      "sdk": "noble-android-r10",
+      "sdk": "noble-android-r11",
       "packages": ["extras-gworldscene", "media-gst-plugins-bad"]
     }
   }
@@ -569,7 +570,7 @@ package selectors. Source recipes can depend on these named recipes through
 `--locked --no-android-download` replays cached SDK and library packages offline.
 Older manifests with `module_set` and their existing catalog locks remain
 supported; new projects select packages from the combined catalog.
-To migrate an older app, remove `module_set`, select `noble-android-r10`, and
+To migrate an older app, remove `module_set`, select `noble-android-r11`, and
 rebuild with `--write-lock`.
 
 ## Native application entry
@@ -634,7 +635,7 @@ Add the GStreamer package and camera permission to the Android settings:
 {
   "platforms": {
     "android": {
-      "sdk": "noble-android-r10",
+      "sdk": "noble-android-r11",
       "packages": ["media-gst-plugins-bad"],
       "permissions": ["android.permission.CAMERA"]
     }
@@ -674,16 +675,16 @@ An omitted `platforms.android.runtime` follows this shared selection. Set it to
 desktop outputs, or `"source"` to require a shared source selector. Android
 source builds disable JIT and typed kernels by default while preserving desktop defaults.
 
-To enable the experimental LLVM compiler for a source runtime, set
-`platforms.android.compiler` to `"llvm"`. The `noble-android-r10` catalog provides
-`compiler-llvm18` for ARM64 and x86_64. SQGI builds against that
-package's Ubuntu 24.04 LLVM 18.1.3 headers and library and bundles the library in
-the APK. Typed kernels are enabled; `runtime.jit` controls the bytecode JIT and
-defaults to `true`. Setting `runtime.jit` to `false` keeps typed kernels available
-with the Squirrel interpreter. The compiler package and runtime build options
-are recorded in the build lock. The default `"none"` compiler setting disables
-both features and avoids the LLVM dependency.
-An explicitly authored `runtime.jit: true` requires the `"llvm"` compiler setting.
+Set `platforms.android.compiler` to `"native"` to enable the experimental
+handwritten ARM64 or x86-64 compilers in a source runtime. No extra compiler
+package is needed. Typed kernels stay enabled when you set `runtime.jit` to
+`false`. With a compiler selected, the bytecode JIT defaults to on. An explicit
+`runtime.jit: true` requires a compiler other than the default `"none"`.
+
+The deprecated `"llvm"` option still selects the pinned `compiler-llvm18`
+package from the unified catalog and bundles its LLVM 18.1.3 library.
+To migrate, choose `"native"` and an SQGI revision with Android native compiler
+support. Regenerate the build lock after switching backends.
 
 The replacement must retain the SDK's public SQGI/Squirrel C function exports,
 provide `libsqgi.so` with the correct ABI/SONAME and 16 KB alignment, and install

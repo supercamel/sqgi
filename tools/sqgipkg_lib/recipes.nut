@@ -290,8 +290,7 @@ class SqgiPkgRecipes extends Base.SqgiPkgScripts {
     }
 
     function handwritten_runtime(opts) {
-        return opts.target.starts_with("win-") || (opts.target == "appimage" &&
-            (opts.appimage_arch == "x86_64" || opts.appimage_arch == "aarch64"))
+        return opts.target.starts_with("win-") || opts.appimage_arch == "x86_64" || opts.appimage_arch == "aarch64"
     }
 
     function runtime_project(opts) {

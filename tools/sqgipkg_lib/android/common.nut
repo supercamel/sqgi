@@ -2,7 +2,7 @@
 local GLib = import("GLib"), Gio = import("Gio")
 local Host = import("../provenance.nut")
 local host = Host.SqgiPkgProvenance()
-local M = {}
+local M = { DEFAULT_SDK = "noble-android-r11" }
 local progress_sink = null, progress_time = 0
 M.progress <- function(message, periodic = false) {
     if (progress_sink == null) return

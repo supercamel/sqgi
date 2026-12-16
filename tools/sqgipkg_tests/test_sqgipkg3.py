@@ -354,6 +354,45 @@ foreach (name in ["images/draft-banner.svg", "images/notes.txt"])
                     self.assertIn("-DSQGI_ENABLE_KERNELS=ON", command)
                     self.assertIn("-DSQGI_KERNEL_BACKEND=NATIVE", command)
 
+    def test_android_runtime_compilers(self):
+        (self.root / "main.nut").write_text('print("hello")\n')
+        android = {"arches": ["arm64-v8a", "x86_64"]}
+        manifest = dict(schema_version=3, name="Runtime", id="org.example.runtime",
+                        entry="main.nut", targets={"android": android})
+
+        def run(command="explain", ok=True):
+            (self.root / "sqgipkg.json").write_text(json.dumps(manifest))
+            return json.loads(self.run3(command, "--json", ok=ok))
+
+        android["compiler"] = "native"
+        error = run(ok=False)["diagnostics"][0]
+        self.assertIn("runtime.source", error["message"])
+        self.assertEqual(error["path"], ["targets", "android", "compiler"])
+        manifest["runtime"] = {"jit": True}
+        self.assertIn("runtime.source", run(ok=False)["diagnostics"][0]["message"])
+        manifest["runtime"]["source"] = str(ROOT)
+        android["compiler"] = "none"
+        error = run(ok=False)["diagnostics"][0]
+        self.assertIn("native", error["message"])
+        self.assertEqual(error["path"], ["runtime", "jit"])
+        android["sdk"] = "pinned-release"
+        for compiler in ("native", "llvm"):
+            android["compiler"] = compiler
+            for enabled in (True, False):
+                manifest["runtime"]["jit"] = enabled
+                for command in ("check", "explain"):
+                    result = run(command)
+                    warnings = [d for d in result["diagnostics"] if d["code"] == "deprecated"]
+                    self.assertEqual(bool(warnings), compiler == "llvm")
+                    for warning in warnings:
+                        self.assertEqual(warning["path"], ["targets", "android", "compiler"])
+                    self.assertEqual(len(result["configurations"]), 2)
+                    for cfg in result["configurations"]:
+                        self.assertEqual(cfg["android"]["sdk"], "pinned-release")
+                        self.assertEqual(cfg["runtime"]["requested"],
+                                         dict(backend=compiler.upper(), jit=enabled, kernels=True))
+                        self.assertEqual("compiler-llvm18" in cfg["packages"], compiler == "llvm")
+
     def test_single_target_auto_selects_platform(self):
         (self.root / "main.nut").write_text('print("win\\n")\n')
         (self.root / "sqgipkg.json").write_text(json.dumps({
@@ -518,7 +557,7 @@ foreach (name in ["images/draft-banner.svg", "images/notes.txt"])
         android = json.loads(self.run3("explain", "-p", "android", "--json"))
         self.assertTrue(android["ok"])
         acfg = android["configurations"][0]
-        self.assertEqual(acfg["android"]["sdk"], "noble-android-r10")
+        self.assertEqual(acfg["android"]["sdk"], "noble-android-r11")
         self.assertIn("GstApp-1.0", acfg["android"]["namespaces"])
         self.assertIn("media-librsvg", acfg["android"]["packages"])
         self.assertIn("extras-libgee", acfg["android"]["packages"])

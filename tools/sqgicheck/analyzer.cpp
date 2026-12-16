@@ -631,6 +631,10 @@ private:
                 set_register(&state, arg0, std::move(root));
                 break;
             }
+            case _OP_GETBASE:
+                // The closure's base class is resolved at runtime.
+                set_register(&state, arg0, Value::unknown());
+                break;
             case _OP_MOVE:
                 set_register(&state, arg0, register_value(state, arg1));
                 break;

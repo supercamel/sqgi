@@ -45,7 +45,27 @@ class LinuxRuntime(unittest.TestCase):
                 self.assertFalse(config['runtime']['recipe'])
                 self.assertEqual(config['runtime']['commands'], [])
             self.assertNotIn('llvm-18-dev', json.dumps(data))
-            self.assertIn('libllvm18', json.dumps(data))
+            self.assertNotIn('libllvm18', json.dumps(data))
+
+    def test_prebuilt_runtime_only_adds_llvm_for_linked_binaries(self):
+        script = self.root / 'probe.nut'
+        script.write_text(f'''
+local M = import({json.dumps(str(ROOT / 'tools/sqgipkg_lib/build.nut'))})
+class Fixture extends M.SqgiPkgBuild {{
+    function linux_elf_needed(path) {{
+        return path == "legacy" ? ["libLLVM.so.18.1"] : ["libc.so.6"]
+    }}
+}}
+local p = Fixture()
+foreach (paths in [["legacy", "native"], ["native", "legacy"], ["native", "native"]]) {{
+    local opts = p.new_options()
+    opts.linux.runtime = "package"; opts.linux.deb.download = true
+    p.linux_package_runtime_dependencies(opts, paths[0], paths[1])
+    if (opts.linux.deb.packages.contains("libllvm18") != paths.contains("legacy"))
+        throw "LLVM selection must follow packaged ELF dependencies"
+}}
+''')
+        subprocess.run([SQGI, script], cwd=self.root, check=True, timeout=30)
 
     def test_source_mode_and_top_level_alias(self):
         self.manifest(platforms={'linux': {'architectures': ['x86_64'], 'runtime': 'inherit'}},

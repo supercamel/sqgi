@@ -69,10 +69,12 @@ class SqgiPkgAndroid extends Base.SqgiPkgDoctor {
         opts.android_forced <- {}
         opts.android_entry <- null
         opts.android_runtime_explicit <- false
+        opts.android_manifest_section <- "platforms"
+        opts.android_jit_requested <- false
         opts.android_overrides_applied <- false
         opts.android_source_excludes <- []
         opts.android <- { declared = false, architectures = ["arm64-v8a"], format = "apk",
-            sdk_path = "", ndk = "", sdk = "noble-android-r10", min_sdk = 31,
+            sdk_path = "", ndk = "", sdk = AndroidCommon.DEFAULT_SDK, min_sdk = 31,
             repository = "https://ooblerg.xyz", download = true, refresh = false,
             runner = "auto", inspection_root = "", serial = "", module_set = "", variant = "debug",
             version_code = 1, version_name = "0.1.0", namespaces = ["Gtk-4.0"], runtime = "package",
@@ -111,6 +113,7 @@ class SqgiPkgAndroid extends Base.SqgiPkgDoctor {
     }
     function apply_recipe_manifest(opts, manifest, directory) {
         base.apply_recipe_manifest(opts, manifest, directory)
+        opts.android_jit_requested = this.table_get(this.table_get(manifest, "runtime"), "jit", false)
         local platforms = this.table_get(manifest, "platforms", {})
         foreach (platform in ["linux", "windows", "android"]) if (platform in platforms && "enabled" in platforms[platform]) {
             current_error_path = ["platforms", platform, "enabled"]
@@ -308,12 +311,12 @@ class SqgiPkgAndroid extends Base.SqgiPkgDoctor {
         return opts.sqgi_source.dir != "" ? opts.sqgi_source.dir : this.sqgi_source_checkout_dir(opts)
     }
     function android_runtime_configuration(opts) {
-        return AndroidRuntime.configuration(opts.android.compiler, opts.android.compiler == "llvm" && opts.runtime_jit)
+        return AndroidRuntime.configuration(opts.android.compiler, opts.android.compiler != "none" && opts.runtime_jit)
     }
     function validate_android(opts) {
         AndroidEnvironment.preferences_home()
         this.android_resolve_native_overrides(opts)
-        current_error_path = ["platforms", "android"]
+        current_error_path = [opts.android_manifest_section, "android"]
         if (["auto", "runtime", "sdk", "tools", "complete"].find(opts.android.profile) == null) this.fail("Unsupported Android SDK profile")
         if (opts.android.sdk_path != "" && opts.android.packages.len()) this.fail("Android packages require an Ooblerg SDK; sdk_path already selects a complete local SDK")
         if (["android-apk", "android-aab"].find(opts.target) == null) this.fail("unknown Android target: " + opts.target)
@@ -326,25 +329,26 @@ class SqgiPkgAndroid extends Base.SqgiPkgDoctor {
             if (!found) this.fail("entry.android.project must name a native recipe")
         }
         opts.android.runtime = this.android_source_runtime(opts) ? "source" : "package"
-        current_error_path = ["platforms", "android", "compiler"]
-        if (["none", "llvm"].find(opts.android.compiler) == null) this.fail("Android compiler must be none or llvm")
-        if (opts.android.compiler == "llvm") {
+        local compiler_path = [opts.android_manifest_section, "android", "compiler"]
+        current_error_path = compiler_path
+        if (!AndroidRuntime.COMPILERS.contains(opts.android.compiler)) this.fail("Android compiler must be none, native or llvm (deprecated)")
+        if (opts.android.compiler != "none") {
             if (opts.android.runtime != "source") this.fail("Android compiler selection requires runtime.source or runtime.sqgi")
-            if (opts.android.module_set != "") this.fail("Android compiler selection requires the unified package catalog")
-            if (opts.android.packages.find(AndroidRuntime.COMPILER_PACKAGE) != null)
-                this.fail("compiler-llvm18 is selected automatically by platforms.android.compiler")
-            foreach (project in opts.native_projects) if (project.android_package == AndroidRuntime.COMPILER_PACKAGE)
-                this.fail("compiler-llvm18 is selected automatically by platforms.android.compiler")
+            if (opts.android.compiler == "llvm" && opts.android.module_set != "") this.fail("Android LLVM requires the unified package catalog")
+            local message = "compiler-llvm18 is selected automatically only for the deprecated llvm compiler. Remove the explicit package."
+            if (opts.android.packages.contains(AndroidRuntime.LLVM_PACKAGE)) this.fail(message)
+            foreach (project in opts.native_projects) if (project.android_package == AndroidRuntime.LLVM_PACKAGE) this.fail(message)
         }
         if (opts.android.runtime == "source") {
             current_error_path = ["runtime"]
-            if (!opts.runtime_recipe) this.fail("Android runtime source requires runtime.source or runtime.sqgi")
-            local requested = authored_manifest == null ? null : this.table_get(authored_manifest, "runtime")
-            if (opts.android.compiler == "none" && requested != null && this.table_get(requested, "jit", false)) {
+            if (!opts.runtime_recipe || (opts.sqgi_source.dir == "" && opts.sqgi_source.ref == ""))
+                this.fail("Android runtime source requires runtime.source or runtime.sqgi")
+            if (opts.android.compiler == "none" && opts.android_jit_requested) {
                 current_error_path = ["runtime", "jit"]
-                this.fail("Android runtime.jit true requires platforms.android.compiler llvm")
+                this.fail("Android runtime.jit true requires a compiler. Set " + compiler_path.join(".") + " to native.")
             }
         }
+        current_error_path = null
         if (opts.entry_type == "sqgi" && opts.script == "") this.fail("Android packaging requires an entry script")
         if (opts.app_id == "" || !regexp("^[A-Za-z][A-Za-z0-9_]*(\\.[A-Za-z][A-Za-z0-9_]*)+$").match(opts.app_id))
             this.fail("Android requires app_id such as org.example.myapp")
@@ -358,6 +362,11 @@ class SqgiPkgAndroid extends Base.SqgiPkgDoctor {
                 this.fail("Android requires gi.strategy auto or target; host metadata is not portable: " + project.name)
             if (project.android_package != "" && !regexp("^[A-Za-z0-9][A-Za-z0-9+_.\\-]*$").match(project.android_package))
                 this.fail("Invalid Android native package name: " + project.android_package)
+        }
+        if (opts.android.compiler == "llvm" && !("android_llvm_warned" in opts)) {
+            this.diagnostic("warning", "The Android LLVM JIT and typed kernels are deprecated. Set " +
+                compiler_path.join(".") + " to native.", compiler_path, "deprecated")
+            opts.android_llvm_warned <- true
         }
         current_error_path = null
     }
@@ -408,18 +417,24 @@ class SqgiPkgAndroid extends Base.SqgiPkgDoctor {
                         native = opts.native_projects, native_build = this.android_source_runtime(opts),
                         application = { native_entry = opts.entry_type == "native" ? opts.android_entry : null } })
                 } catch (error) {
-                    this.diagnostic("error", error.tostring(), ["platforms", "android"], "android_backend")
+                    this.diagnostic("error", error.tostring(), [opts.android_manifest_section, "android"], "android_backend")
                     errors++
                 }
             }
         }
-        foreach (warning in warnings) this.diagnostic("warning", warning, ["platforms", "android"], "preflight")
+        foreach (warning in warnings) this.diagnostic("warning", warning, [opts.android_manifest_section, "android"], "preflight")
         if (!machine_output) print(errors ? "Android check failed\n" : "Android check passed\n")
         return errors ? 1 : 0
     }
     function resolved_plan(opts) {
         if (!this.is_android(opts)) return base.resolved_plan(opts)
         this.validate_android(opts)
+        local requested = null
+        if (this.android_source_runtime(opts)) {
+            local config = this.android_runtime_configuration(opts)
+            requested = { jit = config.jit, kernels = config.kernels }
+            if (config.kernels) requested.backend <- config.compiler.toupper()
+        }
         local native = []
         foreach (project in opts.native_projects) native.push({ name = project.name, dir = project.dir,
             build_system = project.android_package == "" ? project.build_system : "package",
@@ -432,13 +447,12 @@ class SqgiPkgAndroid extends Base.SqgiPkgDoctor {
             runtime = { recipe = this.android_source_runtime(opts), package = this.android_source_runtime(opts) ? null : "sqgi",
                 source = this.android_source_runtime(opts) ? this.android_runtime_source_dir(opts) : null,
                 revision = this.android_source_runtime(opts) ? opts.sqgi_source.ref : null, commands = [],
-                requested = this.android_source_runtime(opts) ? { jit = this.android_runtime_configuration(opts).jit,
-                    kernels = this.android_runtime_configuration(opts).kernels } : null,
+                requested = requested,
                 verified_binary = null },
             generated_outputs = "Android native exports and dependency closure are verified during the build.",
             native = native, package_source = opts.android.sdk_path == "" ? "ooblerg" : "local-sdk",
             packages = opts.android.sdk_path == "" ? ["sqgi-android-" + this.android_sdk_profile(opts)].extend(opts.android.packages).extend(
-                opts.android.compiler == "llvm" ? [AndroidRuntime.COMPILER_PACKAGE] : []) : [], build_packages = [], linux_suite = null, files = opts.files,
+                opts.android.compiler == "llvm" ? [AndroidRuntime.LLVM_PACKAGE] : []) : [], build_packages = [], linux_suite = null, files = opts.files,
             scripts = opts.scripts, script_dirs = opts.script_dirs, resources = opts.resources,
             features = opts.features, discovery = opts.report }
     }
@@ -613,7 +627,7 @@ class SqgiPkgAndroid extends Base.SqgiPkgDoctor {
                 request.locked = this.locked_inputs["android-catalog"]
             }
             request.native_packages <- []
-            if (opts.android.compiler == "llvm") request.native_packages.push(AndroidRuntime.COMPILER_PACKAGE)
+            if (opts.android.compiler == "llvm") request.native_packages.push(AndroidRuntime.LLVM_PACKAGE)
             foreach (project in opts.native_projects) if (project.android_package != "") request.native_packages.push(project.android_package)
             local result = this.android_request(request, job)
             catalog_lock = result.lock

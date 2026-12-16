@@ -57,5 +57,5 @@ over `await sqgi.gio_async(...)` in normal code. Use `sqgi.gio_async(...)`
 only for edge cases that need explicit control of a raw `_async`/`_finish`
 pair.
 
-`kernels/boxed_squirrel.nut` demonstrates the experimental ordinary-Squirrel LLVM
-bridge to typed kernel methods (LLVM backend, handwritten JIT off).
+`kernels/boxed_squirrel.nut` demonstrates the deprecated `sqgi.llvm` bridge
+to typed kernel methods. It requires LLVM kernels and `SQ_ENABLE_JIT=OFF`.

@@ -19,6 +19,7 @@
 #include "sqjit_object_inline.h"
 #include "sqjit_intrinsics.h"
 #include "sqjit_feedback.h"
+#include "sqjit_specialize.h"
 #include "sqjit_llvm_objects.h"
 #include "sqjit_llvm_general.h"
 #include "sqjit_llvm_compare.h"

@@ -7,7 +7,8 @@ commit when pinning a [runtime source recipe](../packaging/desktop.md#runtime-se
 
 | Version | Main changes |
 | --- | --- |
-| 0.3.23 (development) | [Launch sibling scripts](../api/README.md#launch-a-sibling-script) with `system.paths.script_dir` and `system.paths.executable`. Desktop packaging preserves the selected runtime when modules depend on another SQGI build. |
+| 0.3.24 (development) | [Android source builds](../packaging/android.md#selecting-sqgi-sources) support handwritten ARM64 and x86-64 JIT and kernel compilers. Android packaging defaults to `noble-android-r11` and warns when you select LLVM. |
+| [v0.3.23-alpha](https://github.com/supercamel/sqgi/tree/v0.3.23-alpha) | [Launch sibling scripts](../api/README.md#launch-a-sibling-script) with `system.paths.script_dir` and `system.paths.executable`. Desktop packaging preserves the selected runtime when modules depend on another SQGI build. |
 | 0.3.22 (development) | [Postcard asset guide](../packaging/assets.md). Android preview now reads assets from the staged app. |
 | [v0.3.21-alpha](v0.3.21-alpha.md) | Changes since 0.3.2, including handwritten JIT defaults, ARM64 kernels, installed Squirrel modules, and updated sqgipkg3 guides. |
 | [v0.3.2-alpha](v0.3.2-alpha.md) | Captured locals in callbacks returning from LLVM-compiled code. |

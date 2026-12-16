@@ -1464,11 +1464,11 @@
       "help": "Local SQGI source checkout to build. Relative paths start at the manifest directory. Use this when testing or packaging your own runtime sources."
     },
     "runtime.jit": {
-      "label": "Legacy JIT override",
+      "label": "Bytecode JIT",
       "section": "Runtime/native code",
       "common": false,
       "alias": null,
-      "help": "Legacy explicit override. New desktop runtime recipes enable the handwritten bytecode JIT and typed kernel compiler. Leave unset for the standard runtime."
+      "help": "Source builds enable the bytecode JIT by default when a compiler is selected. Set false to keep typed kernels and interpret bytecode."
     },
     "platforms.linux": {
       "label": "Linux",
@@ -1734,7 +1734,7 @@
       "section": "Targets",
       "common": false,
       "alias": null,
-      "help": "Follow the shared SQGI source choice, explicitly use the pinned SDK package, or build selected sources against the pinned GNOME libraries. Android always disables JIT and typed kernels."
+      "help": "Follow the shared SQGI source choice, use the pinned SDK interpreter, or build selected sources against the pinned GNOME libraries. Source builds can enable native compilers."
     },
     "platform_android.variant": {
       "label": "Variant",
@@ -1762,7 +1762,7 @@
       "section": "Runtime/native code",
       "common": false,
       "alias": null,
-      "help": "Choose llvm to enable typed kernels and optional bytecode JIT in a source-built Android runtime. Requires a prebuilt LLVM package in the selected Android SDK. The default is none."
+      "help": "Choose native for handwritten typed kernels and the optional bytecode JIT in an Android source build. The default is none. The deprecated llvm backend requires a separate compiler package."
     },
     "platform_linux.enabled": {
       "label": "Enabled",

@@ -806,7 +806,7 @@ private:
         if (name == "try_file_lock")
             return found(builtin_callable("system.try_file_lock", 1, 1));
         static const std::set<std::string> members = {
-            "os", "cpu", "runtime", "paths", "package", "env"
+            "os", "cpu", "android", "runtime", "paths", "package", "env"
         };
         if (members.count(name)) {
             Value value;

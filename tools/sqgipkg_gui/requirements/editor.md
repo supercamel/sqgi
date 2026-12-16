@@ -190,7 +190,7 @@ Windows package form for a Linux-only project (or vice versa). Preserve inactive
 platform settings and explain that Targets enables the other platform.
 
 R-EDIT-03/R-EDIT-13 Android Targets controls edit minimum API, application version,
-SDK release, repository, module release, GI namespaces and debug/release variant.
+SDK release, repository, module release, GI namespaces, runtime compiler and debug/release variant.
 Preserve unrelated desktop, native-entry and advanced Android settings. Unsupported
 representations stay editable in Advanced. Android native-package browsing uses
 the current draft repository and module release for the selected ABI. It does not

@@ -60,11 +60,17 @@ application hooks. Check may compile Squirrel for syntax without executing it.
 File scanning stays within declared inputs and existing scanning semantics.
 Local schema-invalid input yields diagnostics while preserving authored data.
 
-**C-PKG-03 Runtime defaults:** runtime_recipe configure commands explicitly set
+**C-PKG-03 Runtime defaults** Desktop runtime recipes explicitly set
 JIT ON and kernels ON. They select the handwritten bytecode JIT (AUTO)
 and kernel compiler (NATIVE) for x86-64 and Linux ARM64. Other desktop
 targets retain the deprecated LLVM fallback. An explicit
 runtime.jit=false sets JIT OFF only. These options appear on reconfiguration too.
+
+Android keeps both features off by default. Source runtimes with
+`platforms.android.compiler` set to `native` use the corresponding handwritten
+backends for ARM64 or x86-64. Only the deprecated `llvm` selection needs the
+compiler package. Both choices honor `runtime.jit` independently of typed kernels.
+
 Expose requested runtime settings separately from verified binary/build metadata.
 Existing runtime metadata cannot be inferred solely from source defaults.
 Accept `runtime.source` without `runtime.sqgi` and build that local checkout
@@ -83,7 +89,8 @@ their existing precedence; manifests without these recipes retain their prior
 defaults. Test ordinary no-feature source recipes and explicit opt-outs.
 
 Linux source-runtime sysroots only need LLVM development packages and
-paths for legacy targets without handwritten compilers. Automatic Linux runtime package selection for
+paths for legacy targets without handwritten compilers. Prebuilt SQGI binaries
+that link LLVM 18 still pull in its runtime library. Automatic Linux runtime package selection for
 SQGI entries includes `gir1.2-glib-2.0` so both GLib and GObject typelibs are
 staged through the ordinary package path. Preserve explicit automatic-package
 opt-outs. Test both Linux architectures, JIT-disabled recipes, no-source

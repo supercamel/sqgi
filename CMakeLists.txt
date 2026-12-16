@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(sqgi VERSION 0.3.23 LANGUAGES C CXX)
+project(sqgi VERSION 0.3.24 LANGUAGES C CXX)
 set(SQGI_VERSION "${PROJECT_VERSION}")
 
 # Single-configuration generators otherwise silently build without optimisation.
@@ -85,16 +85,16 @@ endif()
 # Bytecode and typed kernels select their compilers independently.
 option(SQ_ENABLE_JIT "Build experimental Squirrel bytecode JIT support" ${SQGI_COMPILER_FEATURES_DEFAULT})
 option(SQGI_ENABLE_KERNELS "Build experimental typed kernel compiler" ${SQGI_COMPILER_FEATURES_DEFAULT})
-option(SQGI_ANDROID_EXPERIMENTAL_COMPILERS "Enable Android LLVM compiler qualification builds" OFF)
+option(SQGI_ANDROID_EXPERIMENTAL_COMPILERS "Enable Android runtime compiler qualification builds" OFF)
 if(ANDROID AND (SQ_ENABLE_JIT OR SQGI_ENABLE_KERNELS) AND NOT SQGI_ANDROID_EXPERIMENTAL_COMPILERS)
-    message(FATAL_ERROR "Android compilers require SQGI_ANDROID_EXPERIMENTAL_COMPILERS=ON and a matching Android LLVM 18 build")
+    message(FATAL_ERROR "Android compilers require SQGI_ANDROID_EXPERIMENTAL_COMPILERS=ON")
 endif()
 # Use the target architecture even when configuring a cross build. Keep an
 # explicit cache selection, including LLVM in an existing build directory.
 set(SQGI_HANDWRITTEN_BACKEND none)
 if((UNIX OR WIN32) AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|amd64)$")
     set(SQGI_HANDWRITTEN_BACKEND x64)
-elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(aarch64|arm64|ARM64)$")
+elseif((CMAKE_SYSTEM_NAME STREQUAL "Linux" OR ANDROID) AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(aarch64|arm64|ARM64)$")
     set(SQGI_HANDWRITTEN_BACKEND aarch64)
 endif()
 # Keep the switch on toolchains and architectures without native timing data.
@@ -106,8 +106,7 @@ endif()
 option(SQGI_THREADED_DISPATCH "Use GCC/Clang threaded interpreter dispatch" ${SQGI_DEFAULT_THREADED_DISPATCH})
 set(SQGI_DEFAULT_BYTECODE_JIT LLVM)
 set(SQGI_DEFAULT_KERNEL_BACKEND LLVM)
-if(NOT ANDROID AND CMAKE_SIZEOF_VOID_P EQUAL 8 AND
-   NOT SQGI_HANDWRITTEN_BACKEND STREQUAL "none")
+if(CMAKE_SIZEOF_VOID_P EQUAL 8 AND NOT SQGI_HANDWRITTEN_BACKEND STREQUAL "none")
     set(SQGI_DEFAULT_BYTECODE_JIT AUTO)
     set(SQGI_DEFAULT_KERNEL_BACKEND NATIVE)
 endif()
@@ -124,7 +123,7 @@ if(SQ_ENABLE_JIT AND SQGI_BYTECODE_JIT_BACKEND STREQUAL "LLVM")
     message(DEPRECATION "The LLVM bytecode JIT is deprecated. Use -DSQGI_BYTECODE_JIT_BACKEND=AUTO for the handwritten JIT or interpreter fallback.")
 endif()
 if(SQGI_ENABLE_KERNELS AND SQGI_KERNEL_BACKEND STREQUAL "LLVM")
-    message(DEPRECATION "The LLVM kernel compiler is deprecated. Use -DSQGI_KERNEL_BACKEND=NATIVE on x86-64 or Linux ARM64, or disable typed kernels with -DSQGI_ENABLE_KERNELS=OFF.")
+    message(DEPRECATION "The LLVM kernel compiler is deprecated. Use -DSQGI_KERNEL_BACKEND=NATIVE on x86-64 or Linux/Android ARM64, or disable typed kernels with -DSQGI_ENABLE_KERNELS=OFF.")
 endif()
 set(SQGI_HAS_NATIVE_JIT OFF)
 set(SQGI_JIT_BACKEND none)
@@ -280,10 +279,14 @@ if(SQGI_ENABLE_KERNELS)
             list(APPEND LIBSQGI_SRC src/sqgi_llvm.cpp)
         endif()
     elseif(SQGI_KERNEL_BACKEND STREQUAL "NATIVE")
-        if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(aarch64|arm64|ARM64)$")
-            set(SQGI_KERNEL_EMITTER src/kernel/native_aarch64.cpp)
-        else()
-            set(SQGI_KERNEL_EMITTER src/kernel/native_x64.cpp)
+        if(SQGI_HANDWRITTEN_BACKEND STREQUAL "none" OR NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
+            message(FATAL_ERROR "No handwritten kernel backend for ${CMAKE_SYSTEM_PROCESSOR}. Disable kernels with -DSQGI_ENABLE_KERNELS=OFF.")
+        endif()
+        set(SQGI_KERNEL_EMITTER src/kernel/native_${SQGI_HANDWRITTEN_BACKEND}.cpp)
+        # Older source revisions accepted NATIVE on Android ARM64 but selected x64.
+        # Let the packager verify the resolved emitter before recording capabilities.
+        if(ANDROID)
+            set(SQGI_ANDROID_NATIVE_BACKEND "${SQGI_HANDWRITTEN_BACKEND}" CACHE INTERNAL "Android native compiler target")
         endif()
         set(SQGI_KERNEL_ENGINE_SOURCES src/kernel/kernel.cpp src/kernel/native.cpp ${SQGI_KERNEL_EMITTER})
     else()
@@ -1406,7 +1409,7 @@ add_test(
 set_tests_properties(sqgi_test_sqgipkg PROPERTIES
     ENVIRONMENT "${SQGI_TEST_ENV}"
     WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
-    # The fixtures repeatedly bundle LLVM and build a fresh runtime recipe.
+    # The fixtures repeatedly bundle dependencies and build a fresh runtime recipe.
     TIMEOUT 900
 )
 

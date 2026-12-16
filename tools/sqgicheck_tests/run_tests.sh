@@ -58,10 +58,22 @@ cat >"${WORK_DIR}/clean.nut" <<'EOF'
 local Gio = import("Gio")
 local file = Gio.File.new_for_path("/tmp/example")
 print(file.get_path())
+local system = import("system")
+if (system.android != null) print(system.android.abi)
 EOF
 run_status 0 clean "${SQGICHECK}" "${WORK_DIR}/clean.nut"
 [[ ! -s "${WORK_DIR}/clean.out" ]] || fail "clean file emitted diagnostics"
 [[ ! -s "${WORK_DIR}/clean.err" ]] || fail "clean file wrote stderr"
+
+# The base class can reuse the register that held the previous field name.
+cat >"${WORK_DIR}/base-call.nut" <<'EOF'
+class Parent { function run() { return true } }
+class Child extends Parent {
+  flag = false
+  function run() { this.flag = true; return base.run() }
+}
+EOF
+run_status 0 base-call "${SQGICHECK}" "${WORK_DIR}/base-call.nut"
 
 cat >"${WORK_DIR}/bad.nut" <<'EOF'
 local Gio = import("Gio")

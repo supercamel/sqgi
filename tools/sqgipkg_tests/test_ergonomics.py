@@ -824,9 +824,9 @@ class Fixture extends R.SqgiPkgBuild {{
     function linux_deb_package_available(opts, name) {{ return true }}
 }}
 local pkg = Fixture()
-foreach (arch in ["x86_64", "aarch64"]) {{
+foreach (target in ["appimage", "linux-sysroot"]) foreach (arch in ["x86_64", "aarch64"]) {{
     local opts = pkg.new_options()
-    opts.target = "appimage"; opts.appimage_arch = arch
+    opts.target = target; opts.appimage_arch = arch
     opts.linux.sysroot = {json.dumps((self.root / 'sysroot').as_posix())}
     opts.linux.deb.download = true; opts.runtime_recipe = true
     foreach (jit in [true, false]) {{

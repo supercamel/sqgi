@@ -775,6 +775,21 @@ app.connect("activate", function() {
         },
         function() {
             require(editor.widgets["android.runtime"].get_selected() == 0, "Android inherits shared runtime initially")
+            require(editor.widgets["android.compiler"].get_selected() == 0, "Android defaults to interpreter")
+            editor.widgets["android.compiler"].set_selected(1)
+            editor.widgets["android.apply"].activate()
+        },
+        function() {
+            require(editor.document.get(["platforms", "android", "compiler"]) == "native", "Android native compiler selected")
+            editor.navigate("Review")
+            editor.widgets.explain.activate()
+        },
+        function() {
+            require(editor.results.explain.result.ok, "Android native compiler resolves")
+            foreach (plan in editor.results.explain.result.configurations)
+                require(plan.runtime.requested.backend == "NATIVE" && plan.runtime.requested.jit && plan.runtime.requested.kernels, "Android native compiler plan")
+            editor.navigate("Targets")
+            editor.widgets["android.compiler"].set_selected(0)
             editor.widgets["android.runtime"].set_selected(1)
             editor.widgets["android.permissions"].set_text("android.permission.INTERNET")
             editor.widgets["android.packages"].set_text("gobject-introspection-tools")

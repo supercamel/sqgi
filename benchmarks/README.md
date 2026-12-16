@@ -399,16 +399,16 @@ python3 benchmarks/harnesses/python_runner.py 20000 5 --case=mandelbrot
 
 ## Measuring SQGI warmup
 
-Use two Release builds and choose a CPU available to the process. Run from the repository root.
+Use a Release build and choose a CPU available to the process. Run from the repository root.
 
 ```bash
 python3 tools/run_jit_warmup.py \
-  --x64 build-x64/sqgi --llvm build-llvm/sqgi \
+  --x64 build/sqgi \
   --iterations 24000 --threshold 1000 --runs 5 --passes 6 --cpu 2 \
   --output /tmp/sqgi-warmup.json
 ```
 
-For Linux AArch64, use `--aarch64 build-arm64/sqgi` in place of `--x64 build-x64/sqgi` and supply an LLVM build for the same machine. The [AArch64 study](../docs/internals/jit-audit-2026-12-11.md#aarch64-loop-entry-and-performance) records the device measurements and test coverage.
+For Linux AArch64, use `--aarch64 build/sqgi` in place of `--x64 build/sqgi`. To compare the deprecated LLVM JIT, add `--llvm build-llvm/sqgi` for the same machine. The [AArch64 study](../docs/internals/jit-audit-2026-12-11.md#aarch64-loop-entry-and-performance) records the device measurements and test coverage.
 
 The driver alternates fresh processes. Each pass calls every selected kernel once at full size. A separate interpreter process supplies the expected checksums, so the first timed invocation starts cold. Add `--case direct_call` to isolate one kernel.
 

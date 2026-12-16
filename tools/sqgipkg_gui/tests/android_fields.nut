@@ -2,7 +2,8 @@ local D = import("../src/document.nut"), A = import("../src/android.nut")
 function require(ok, message) { if (!ok) throw message }
 local original = { target="all", future={keep=true}, entry={type="native",android={project="app",library="libapp.so",symbol="start"}},
     platforms={linux={architectures=["x86_64"]},android={enabled=false,sdk_path="private-sdk",runner="adb",architectures=["arm64-v8a"]}} }
-require(A.read({}).sdk == "noble-android-r7" && A.read({}).module_set == "", "New Android projects use the combined catalog")
+require(A.read({}).sdk == "noble-android-r11" && A.read({}).module_set == "", "New Android projects use the combined catalog")
+require(A.read({}).compiler == "none", "Android defaults to the interpreter")
 local snapshot = D.pretty(original)
 local changed = A.write(original, {min_sdk="31",version_code="7",version_name="0.7",namespaces="Gtk-4.0, MyModule-1.0",variant="release"})
 local resources = A.write(changed, {permissions="android.permission.INTERNET, android.permission.CAMERA",icon="art/android.svg"})
@@ -12,7 +13,7 @@ require(D.pretty(original) == snapshot, "Android edits must not mutate the input
 require(changed.platforms.android.version_code == 7 && changed.platforms.android.namespaces.len() == 2, "Android typed values")
 require(!changed.platforms.android.enabled && changed.platforms.android.sdk_path == "private-sdk" && changed.platforms.android.runner == "adb", "Advanced Android fields preserved")
 require(D.pretty(changed.entry) == D.pretty(original.entry) && changed.future.keep && changed.platforms.linux.architectures[0] == "x86_64", "Other targets and native entry preserved")
-foreach (fields in [{min_sdk="30"},{version_code="0"},{version_code="2147483647"},{namespaces="../Gtk-4.0"},{sdk=""},
+foreach (fields in [{min_sdk="30"},{version_code="0"},{version_code="2147483647"},{namespaces="../Gtk-4.0"},{sdk=""},{compiler="other"},
                    {permissions="CAMERA"},{permissions="android.permission.CAMERA,android.permission.CAMERA"}]) {
     local rejected = false
     try { A.write(original, fields) } catch (_) { rejected = true }
@@ -20,6 +21,10 @@ foreach (fields in [{min_sdk="30"},{version_code="0"},{version_code="2147483647"
 }
 local source_runtime = A.write(changed, {runtime="source"})
 require(source_runtime.platforms.android.runtime == "source", "Explicit Android source runtime")
+foreach (compiler in ["native", "llvm"]) {
+    local selected = A.write(source_runtime, {compiler=compiler})
+    require(A.read(A.write(selected, {version_code="8"})).compiler == compiler, "Android compiler survives unrelated edits")
+}
 local automatic_runtime = A.write(source_runtime, {runtime="auto"})
 require(!("runtime" in automatic_runtime.platforms.android), "Automatic Android runtime removes the override")
 require(D.pretty(automatic_runtime.entry) == D.pretty(original.entry), "Runtime choice preserves native entry")

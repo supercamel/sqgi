@@ -1,8 +1,9 @@
 // Common Android settings; the CLI owns SDK resolution and compatibility checks.
 local W = import("widgets.nut"), D = import("document.nut")
-local defaults = { min_sdk = 31, version_code = 1, version_name = "0.1.0", sdk = "noble-android-r7",
+local compilers = ["none", "native", "llvm"]
+local defaults = { min_sdk = 31, version_code = 1, version_name = "0.1.0", sdk = "noble-android-r11",
     repository = "https://ooblerg.xyz", module_set = "", namespaces = ["Gtk-4.0"], variant = "debug", runtime = "auto",
-    permissions = [], icon = "", packages = [], profile = "auto" }
+    permissions = [], icon = "", packages = [], profile = "auto", compiler = "none" }
 local function read(value) {
     local settings = "platforms" in value && "android" in value.platforms ? value.platforms.android : {}
     local result = clone defaults
@@ -35,6 +36,9 @@ local function write(value, fields) {
             }
         } else if (key == "profile") {
             if (["auto", "runtime", "sdk", "tools", "complete"].find(setting) == null) throw "Choose a supported Android SDK profile"
+        } else if (key == "compiler") {
+            if (!compilers.contains(setting)) throw "Choose a supported Android compiler"
+            if (setting == "none" && !("compiler" in settings)) continue
         } else if (key == "permissions") {
             setting = split(setting, ", \t\n", true)
             local seen = {}
@@ -67,6 +71,7 @@ local function render(editor) {
     if (["auto", "runtime", "sdk", "tools", "complete"].find(settings.profile) == null) supported = false
     if (["debug", "release"].find(settings.variant) == null) supported = false
     if (["auto", "package", "source"].find(settings.runtime) == null) supported = false
+    if (!compilers.contains(settings.compiler)) supported = false
     if (!supported) {
         body.append(W.label("Android settings contain custom or invalid values. Use Advanced to review them without changing their types."))
         body.append(W.button("Edit Android settings…", function() { editor.fields.edit(["platforms", "android"]) }))
@@ -94,12 +99,17 @@ local function render(editor) {
     runtime.set_selected(runtime_values.find(settings.runtime))
     local runtime_label = W.label("SQGI runtime for Android"); runtime_label.set_mnemonic_widget(runtime)
     body.append(runtime_label); body.append(runtime); editor.widgets["android.runtime"] <- runtime
-    body.append(W.label("Select a source checkout or revision in Runtime/native code. Android source builds keep the pinned GNOME libraries and disable JIT and typed kernels."))
+    local compiler = W.dropdown(["None (interpreter)", "Native (ARM64 or x86-64)", "LLVM (deprecated)"])
+    compiler.set_selected(compilers.find(settings.compiler))
+    local compiler_label = W.label("Android runtime compiler"); compiler_label.set_mnemonic_widget(compiler)
+    body.append(compiler_label); body.append(compiler); editor.widgets["android.compiler"] <- compiler
+    body.append(W.label("For typed kernels and the bytecode JIT, select Native and choose a source checkout or revision in Runtime/native code. The pinned runtime requires None."))
     local apply = W.button("Apply Android settings", function() { editor.safe(function() {
         local fields = {}; foreach (key, input in controls) fields[key] <- input.get_text()
         fields.variant <- variant.get_selected() == 0 ? "debug" : "release"
         fields.profile <- profile_values[profile.get_selected()]
         fields.runtime <- runtime_values[runtime.get_selected()]
+        fields.compiler <- compilers[compiler.get_selected()]
         editor.document.set([], write(editor.document.get([]), fields)); editor.refresh()
     }) })
     body.append(apply); editor.widgets["android.apply"] <- apply

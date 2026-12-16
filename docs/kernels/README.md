@@ -36,9 +36,10 @@ memory. The on-disk `.sqko` object cache is specific to LLVM.
 `sqgi.kernel.backend` reports `"llvm"` or `"native"`. Check
 `sqgi.kernel.available` to see whether kernels can run on the host.
 If SQGI was built with `SQGI_ENABLE_KERNELS=OFF`, the `sqgi.kernel` table is absent.
-The prebuilt Android runtime has kernels disabled. An
-[Android source build](../packaging/android.md#selecting-sqgi-sources)
-can enable the deprecated LLVM kernels.
+The prebuilt Android runtime has kernels disabled. For an
+[Android source build](../packaging/android.md#selecting-sqgi-sources),
+set `targets.android.compiler` to `"native"` for handwritten ARM64 or x86-64
+kernels. Set `runtime.jit` to `false` to interpret bytecode alongside them.
 
 ### Legacy LLVM builds
 

@@ -18,13 +18,13 @@ local function format_error(e) {
     return e.tostring()
 }
 
-local function print_json_error(e) {
-    local path = (typeof(e) == "table" && "path" in e) ? e.path : []
+local function print_json_error(e, path = null) {
+    if (typeof(e) == "table" && "path" in e) path = e.path
     local msg = (typeof(e) == "table" && "message" in e) ? e.message : e.tostring()
     print(sqgi.json.stringify({
         schema_version = 3,
         ok = false,
-        diagnostics = [{ severity = "error", path = path, message = msg }]
+        diagnostics = [{ severity = "error", path = path == null ? [] : path, message = msg }]
     }) + "\n")
 }
 
@@ -139,7 +139,7 @@ try {
                 ok = true,
                 platform = opts.platform,
                 configurations = configs,
-                diagnostics = []
+                diagnostics = engine.diagnostics
             }, 2) + "\n")
             return 0
         }
@@ -212,7 +212,7 @@ try {
     }
     return 0
 } catch (e) {
-    if (flags.get("json", false)) print_json_error(e)
+    if (flags.get("json", false)) print_json_error(e, engine.current_error_path)
     else print("sqgipkg3: " + format_error(e) + "\n")
     stdout.flush()
     return 1

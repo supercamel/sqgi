@@ -64,7 +64,21 @@ class SqgiPkgLinuxOoblerg extends Base.SqgiPkgLinuxDeps {
             if (package != null) this.append_unique(opts.linux_ooblerg.build_packages, package)
             else this.report_warn(opts, "Ooblerg development dependency " + module + " needs its Ubuntu package in linux.packages if not already supplied by the SDK")
         }
-        if (opts.linux.runtime == "package") this.linux_package_runtime_paths(opts)
+        if (opts.linux.runtime == "package") {
+            local paths = this.linux_package_runtime_paths(opts)
+            this.linux_package_runtime_dependencies(opts, paths.binary, paths.library)
+        }
+    }
+    function linux_package_runtime_dependencies(opts, binary, library) {
+        // Older packages can still link LLVM. Inspect both target binaries before
+        // resolving the Ubuntu sysroot, without executing either on the host.
+        if (!this.linux_auto_runtime_packages_enabled(opts)) return
+        foreach (path in [binary, library]) foreach (name in this.linux_elf_needed(path)) {
+            if (name.starts_with("libLLVM.so.18") || name.starts_with("libLLVM-18.so")) {
+                this.append_unique(opts.linux.deb.packages, "libllvm18")
+                return
+            }
+        }
     }
     function compose_linux_ooblerg(opts) {
         if (!("linux_ooblerg" in opts)) return
@@ -108,7 +122,7 @@ class SqgiPkgLinuxOoblerg extends Base.SqgiPkgLinuxDeps {
             this.fail("Ooblerg SQGI package is missing its interpreter or libsqgi runtime")
         this.require_elf_appimage_arch(binary, opts.appimage_arch, "Ooblerg sqgi runtime")
         this.require_elf_appimage_arch(library, opts.appimage_arch, "Ooblerg libsqgi runtime")
-        return { binary = binary, libdir = libdir }
+        return { binary = binary, libdir = libdir, library = library }
     }
 
     function copy_linux_package_runtime(opts, appdir) {

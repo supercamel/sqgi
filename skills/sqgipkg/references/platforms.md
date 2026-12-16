@@ -90,8 +90,11 @@ compatible JDK such as JDK 21 and `sqgipkg3 setup --accept-licenses` when
 acceptance of the Android SDK terms is authorized. Setup saves tool paths.
 Prebuilt script apps require neither the NDK nor an emulator to build.
 Use `--native` for native tool setup and `--emulator` only when needed.
-The default Ooblerg SDK is `noble-android-r10`. Experimental compiler support
-requires a source runtime and `targets.android.compiler` set to `llvm`.
+The default Ooblerg SDK is `noble-android-r11`. Android defaults to the
+interpreter. For handwritten ARM64 or x86-64 kernels and the experimental
+bytecode JIT, use a source runtime and set `targets.android.compiler` to
+`native` (`platforms.android.compiler` for v2). Set `runtime.jit` to `false`
+for kernels only. The deprecated `llvm` option adds a separate compiler package.
 
 Debug builds reuse a debug keystore. If workspace-local signing state is
 needed, set `ANDROID_USER_HOME` to a persistent ignored directory and unset

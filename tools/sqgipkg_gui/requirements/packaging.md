@@ -9,7 +9,7 @@ Parent: [product requirements](README.md). Derived contract: [packaging](../cont
 | R-PKG-03 | Inspection is local and does not execute application/hooks or fetch/build. Unsaved preview uses the manifest's base directory. |
 | R-PKG-04 | Plans show selected targets, entrypoints, runtime source, packages, native build commands, outputs, and available file inclusion evidence. Plans are labelled as resolution, separately from validation. Declared feature flags are not presented as proof of detected imports. Unresolved/generated content and unavailable provenance are identified honestly. |
 | R-PKG-05 | Linux supports AppImage, Windows and Android APK/App Bundle outputs; Windows supports native Windows outputs. Sysroot targets are documented as advanced CLI operations. Reserved appdir/tarball targets are not build choices. |
-| R-PKG-06 | Standard desktop runtime recipes explicitly configure the platform bytecode JIT and LLVM typed kernels even with an existing CMake cache. Android uses its pinned GNOME/SQGI SDK with JIT and typed kernels disabled. An authored runtime.jit override is preserved as an explicit exception. |
+| R-PKG-06 | Desktop recipes explicitly configure the platform bytecode JIT and typed kernels even with an existing CMake cache. Android disables both by default. Source runtimes may enable native compilers without shipping LLVM. Preserve explicit runtime.jit overrides and identify deprecated LLVM selections. |
 | R-PKG-07 | Runtime diagnostics distinguish the GUI's runtime from the packaged runtime. Missing required dependencies or nonstandard existing runtimes are identified without assuming binary capabilities from source defaults. |
 | R-PKG-08 | Per-run flags, cache operations, locks and smoke tests stay out of the manifest unless the CLI already defines a corresponding field. |
 | R-PKG-09 | Legacy manifests retain their accepted semantics. Strict version-2 errors do not cause unknown fields to be deleted. |
@@ -51,11 +51,10 @@ development dependencies in the private sysroot by default, including plain
 Squirrel applications without GTK/media feature declarations. Preserve explicit
 manifest/CLI package-download overrides and existing legacy behavior.
 
-R-PKG-06/R-PKG-07 Linux source-runtime preparation includes the LLVM 18
-development dependency required by the default typed kernel compiler, even
-when JIT is explicitly disabled. Compilation must use headers and libraries
-from the selected private sysroot, including when its architecture matches the
-host. A previous CMake cache must not silently reuse host LLVM paths.
+R-PKG-06/R-PKG-07 Linux x86-64 and ARM64 runtime recipes use the handwritten
+compilers without LLVM development files, including when JIT is disabled.
+Use the selected private sysroot even for the host architecture. Include the
+LLVM 18 runtime dependency for legacy binaries that link to it.
 Automatically bundled SQGI runtime dependencies include the base GLib/GObject
 GI metadata; a plain native-module consumer must run without borrowing that
 metadata from its build machine or development sysroot.
@@ -95,8 +94,8 @@ versions/artifacts in build provenance and locks. Do not mix providers in one
 sysroot or silently accept missing dependencies. Inspection performs no downloads.
 Disabled downloads permit verified cached artifacts; refresh is explicit. Stage
 runtime files and licenses while excluding development files and unused tools.
-Use the provider's LLVM 18 SDK for source runtime builds with kernels/JIT enabled;
-do not bootstrap a separate Microsoft compiler/SDK. Resolve packaged DLL names
+Use the handwritten Windows x86-64 compilers. Legacy LLVM builds get their
+dependencies from the selected provider. Resolve packaged DLL names
 case-insensitively on Linux too. Build success and emulated/native runtime checks
 remain separate acceptance gates.
 

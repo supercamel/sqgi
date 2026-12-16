@@ -52,7 +52,7 @@ def main():
     root = Path(__file__).resolve().parents[1]
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--sqgi', type=Path, required=True)
-    parser.add_argument('--sqgi-llvm', type=Path, help='also compare SQGI with the LLVM bytecode JIT')
+    parser.add_argument('--sqgi-llvm', type=Path, help='also compare SQGI with the deprecated LLVM bytecode JIT')
     parser.add_argument('--sqgi-pgo', type=Path, help='also show a separately trained SQGI build')
     parser.add_argument('--sqgi-baseline', type=Path, help='also compare an earlier build with matching options')
     parser.add_argument('--suite', choices=['kernels', 'persistent', 'applications', 'roots'], default='kernels')

@@ -163,7 +163,7 @@ SQGI also provides a small typed kernel language with:
 - fixed-size local arrays and runtime-sized array parameters
 - branches and loops
 - math intrinsics
-- native code generation on x86-64 and Linux ARM64
+- native code generation on x86-64 and on ARM64 for Linux and Android
 
 Kernels are called from Squirrel through `sqgi.kernel` and work independently of
 the ordinary bytecode JIT. The [kernel build guide](docs/kernels/README.md#build-and-run)
@@ -536,7 +536,7 @@ your terminal resolves an older installation, run `hash -r` and check
 ### Android applications
 
 Android setup and packaging are included with SQGI. Linux x86_64 and ARM64 hosts
-can build APKs using Ooblerg's prebuilt libraries (`noble-android-r10`), without
+can build APKs using Ooblerg's prebuilt libraries (`noble-android-r11`), without
 an NDK. With a full JDK 21 installed, check the host and prepare any missing
 SDK tools. Run the license acceptance command only after reviewing and
 agreeing to the [Android SDK terms](https://developer.android.com/studio/terms).
@@ -559,6 +559,11 @@ Use `sqgipkg3 setup --check` to diagnose the toolchain, and
 `sqgipkg3 watch --serial DEVICE_SERIAL` to live-sync app sources. See the
 [Android guide](docs/packaging/android.md) for host prerequisites, SDK licence
 acceptance, native modules and release signing.
+
+Android defaults to the interpreter. For a [source runtime](docs/packaging/android.md#selecting-sqgi-sources),
+set `targets.android.compiler` to `"native"` to enable the experimental
+handwritten JIT and typed kernels on either ABI without bundling LLVM.
+Set `runtime.jit` to `false` to use just the typed kernels.
 
 Try [Alpine](demo/gworldscene-android/README.md), a GWorldScene demo with 3D
 Mont Blanc terrain, satellite imagery and touch controls.

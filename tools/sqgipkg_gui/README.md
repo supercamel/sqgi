@@ -19,7 +19,8 @@ the requirement and its rationale.
 
 The earlier [GUI plan](../../devdocs/docs/packaging/gui-plan.md) is design context. This
 requirements tree is the implementation authority. JIT and typed kernels are
-standard desktop runtime capabilities. Android uses the pinned SQGI/GNOME SDK with both disabled.
+standard desktop runtime capabilities. Android defaults to the pinned interpreter.
+For a source runtime, choose the native compiler in Targets to enable both features.
 
 ## Project layout
 
@@ -49,7 +50,7 @@ on Linux.
 
 ## Run
 
-Build SQGI normally (the bytecode JIT and LLVM typed kernels are enabled by default), then:
+Build SQGI with the default handwritten x86-64 or Linux ARM64 compilers.
 
 ```sh
 tools/sqgipkg-gui [path/to/sqgipkg.json]

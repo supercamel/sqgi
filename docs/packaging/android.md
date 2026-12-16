@@ -87,10 +87,10 @@ selects one App Bundle containing both supported ABIs.
 | `arches` | Defaults to `["arm64-v8a"]`. Omit `-a` to keep all listed ABIs. |
 | `min_sdk` | The pinned GTK SDK requires at least API 31 (Android 12). The default is 31. |
 | `version_code` | Positive integer, default 1. Increase it for updates. Top-level `version` sets the display version. |
-| `sdk` | Ooblerg SDK release. Defaults to `noble-android-r10`. |
+| `sdk` | Ooblerg SDK release. Defaults to `noble-android-r11`. |
 | `packages`, `namespaces` | Extra catalog packages and GI namespaces such as `GstApp-1.0`. |
 | `permissions` | Android permissions requested in the application manifest. |
-| `compiler` | Defaults to `none`. See [source builds](#selecting-sqgi-sources) for `llvm`. |
+| `compiler` | Defaults to `none`. [Source builds](#selecting-sqgi-sources) also accept `native` and the deprecated `llvm`. |
 
 After changing `format` to `aab`, run `sqgipkg3 build -p android`.
 For the sample with both ABIs, the debug bundle is
@@ -170,18 +170,27 @@ the callback signatures. The legacy manifest syntax there applies to v1/v2.
 
 ## Selecting SQGI sources
 
-Omit `runtime` for the prebuilt interpreter. For experimental LLVM support,
-use a source runtime and set `targets.android.compiler` to `"llvm"`.
-The packager selects `compiler-llvm18`. This fragment enables typed kernels
-while leaving Squirrel bytecode interpreted.
+Omit `runtime` for the prebuilt interpreter. To build SQGI with the NDK,
+choose a local checkout with `runtime.source` or a Git revision with
+`runtime.sqgi`. Android source builds also default to the interpreter.
+
+Set `targets.android.compiler` to `"native"` for the experimental handwritten
+typed kernels and bytecode JIT. The packager selects the emitter for each ABI
+and records it in the build metadata. No LLVM runtime package is needed.
+This example enables both compilers on both ABIs.
 
 ```json
 {
-  "runtime": { "source": "../sqgi", "jit": false },
-  "targets": { "android": { "compiler": "llvm", "arches": ["arm64-v8a"] } }
+  "runtime": { "source": "../sqgi" },
+  "targets": { "android": { "compiler": "native", "arches": ["arm64-v8a", "x86_64"] } }
 }
 ```
 
-The source checkout must be available to the build host. Set `runtime.jit`
-to `true` with the LLVM compiler to request the bytecode JIT as well.
-Validate the resulting application on the intended device.
+With a compiler selected, `runtime.jit` defaults to `true`. Set it to `false`
+to keep typed kernels and interpret bytecode. An explicit `true` with the
+default `"none"` compiler is an error for Android source builds.
+
+The deprecated `"llvm"` setting still selects `compiler-llvm18` and bundles
+`libLLVM.so`. To migrate, select `"native"` and use a revision of SQGI with
+Android native backend support. Regenerate any dependency lock, rebuild and
+test the app on the intended device.

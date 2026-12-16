@@ -52,7 +52,8 @@ if (system.os.name == "android") {
     check(typeof(system.android.min_api_level) == "integer", "Android build minimum API")
     local abis = { aarch64 = "arm64-v8a", x86_64 = "x86_64", armv7 = "armeabi-v7a", i686 = "x86" }
     check(system.cpu.arch in abis && system.android.abi == abis[system.cpu.arch], "Android process ABI")
-    check(!system.runtime.jit && !system.runtime.kernels, "Android interpreter capabilities")
+    if (system.runtime.kernels)
+        check(sqgi.kernel.available && ["native", "llvm"].contains(sqgi.kernel.backend), "Android kernel backend")
 } else check(system.android == null, "Non-Android process has no Android platform metadata")
 
 check(typeof(system.paths) == "table", "system.paths table")

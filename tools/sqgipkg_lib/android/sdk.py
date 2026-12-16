@@ -34,8 +34,21 @@ class SDK:
         if m.get('wrapper_abi') != 1:
             raise ValueError('Android SDK requires another application wrapper ABI')
         runtime = m.get('runtime', {})
-        if not isinstance(runtime, dict) or runtime.get('jit') is not False or runtime.get('kernels') is not False:
+        if not isinstance(runtime, dict) or any(type(runtime.get(key)) is not bool for key in ('jit', 'kernels')):
             raise ValueError('Unsupported Android SQGI runtime capabilities')
+        if runtime['jit'] or runtime['kernels']:
+            compiler = runtime.get('compiler')
+            name = compiler.get('name') if isinstance(compiler, dict) else None
+            has_llvm = 'usr/lib/libLLVM.so' in m.get('files', {})
+            if name == 'native':
+                target = 'aarch64' if abi == 'arm64-v8a' else 'x64'
+                if compiler != dict(name='native', abi=abi, target=target) or has_llvm:
+                    raise ValueError('Invalid native Android compiler for ' + abi)
+            elif name == 'LLVM':
+                if compiler.get('version') != '18.1.3' or compiler.get('library') != 'libLLVM.so' or not has_llvm:
+                    raise ValueError('Deprecated Android LLVM backend requires inventoried Ubuntu 24.04 LLVM 18.1.3')
+            else:
+                raise ValueError('Android SQGI compiler capabilities require a supported compiler descriptor')
         self.prefix = root / 'usr'
         self.abi = abi
 

@@ -11,7 +11,7 @@ configuration power and existing projects must retain their behavior.
 | R-SCOPE-01 | A native SQGI/GTK 4 application under `tools` creates, opens, edits, checks and saves ordinary sqgipkg manifests. |
 | R-SCOPE-02 | A short setup assistant and direct section navigation serve first-time and returning users using the same document. |
 | R-SCOPE-03 | Creating a useful manifest does not require JSON/schema knowledge. Task-specific common controls explain choices; every supported field remains reachable in an explicitly advanced editor, and CLI options remain documented. |
-| R-SCOPE-04 | New desktop runtime builds enable the bytecode JIT and LLVM typed kernels by default. Android uses its pinned SQGI/GNOME SDK with both disabled. |
+| R-SCOPE-04 | Desktop builds use handwritten compilers on x86-64 and Linux ARM64. Android defaults to the pinned interpreter. Source builds can opt into handwritten compilers on both Android ABIs. LLVM is deprecated. |
 | R-SCOPE-05 | Existing CLI behavior and headless use remain available without GTK. |
 | R-SCOPE-06 | Requirements, contracts, code, and acceptance tests are traceable by stable IDs. Verified platform claims name actual evidence. |
 

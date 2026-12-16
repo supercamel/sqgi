@@ -3,15 +3,15 @@
 Run from the repository root with a kernel-enabled SQGI build:
 
 ```sh
-cmake -S . -B build-kernels -DSQGI_ENABLE_KERNELS=ON -DSQGI_KERNEL_BACKEND=LLVM -DCMAKE_BUILD_TYPE=Release
+cmake -S . -B build-kernels -DSQGI_ENABLE_KERNELS=ON -DSQGI_KERNEL_BACKEND=NATIVE -DSQGI_BYTECODE_JIT_BACKEND=AUTO -DCMAKE_BUILD_TYPE=Release
 cmake --build build-kernels -j
 ./build-kernels/sqgi demo/kernels/astar.nut
 ctest --test-dir build-kernels -L kernel --output-on-failure
 ```
 
-LLVM needs development headers and its shared library; see the
-[build instructions](../../docs/kernels/README.md). `-DSQGI_KERNEL_BACKEND=NATIVE`
-selects the handwritten emitter on x86-64 and Linux ARM64. Windows users
+These flags select the handwritten compilers on x86-64 and Linux ARM64.
+See the [build instructions](../../docs/kernels/README.md) for other targets
+and the deprecated LLVM backend. Windows users
 can run the built `sqgi.exe` from the repository root in PowerShell.
 
 Each `.nut` script loads its matching `.sqk`, runs native code and checks the

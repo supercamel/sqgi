@@ -376,6 +376,7 @@ M.resolve <- function(engine, loaded, parsed) {
         local rt = manifest.runtime
         opts.runtime_recipe = true
         opts.runtime_jit = rt.get("jit", true)
+        opts.android_jit_requested = rt.get("jit", false)
         if ("source" in rt) opts.sqgi_source.dir = mpath(base_dir, rt.source)
         if ("sqgi" in rt) opts.sqgi_source.ref = rt.sqgi
         opts.linux.runtime = "inherit"
@@ -493,6 +494,7 @@ M.resolve <- function(engine, loaded, parsed) {
 
     // Android target
     local at = targets.get("android", {})
+    opts.android_manifest_section = "targets"
     opts.android.format = at.get("format", "apk")
     opts.android.min_sdk = at.get("min_sdk", 31)
     opts.android.version_code = at.get("version_code", 1)
@@ -501,7 +503,7 @@ M.resolve <- function(engine, loaded, parsed) {
     opts.android.download = !flags.get("offline", false)
     opts.android.refresh = flags.get("refresh", false)
     if ("arches" in at) opts.android.architectures = at.arches.slice()
-    opts.android.sdk = at.get("sdk", "noble-android-r10")
+    if ("sdk" in at) opts.android.sdk = at.sdk
     if (has_svg && !opts.android.packages.contains("media-librsvg")) opts.android.packages.push("media-librsvg")
     if (has_gee && !opts.android.packages.contains("extras-libgee")) opts.android.packages.push("extras-libgee")
     if (has_gtksourceview5 && !opts.android.packages.contains("extras-gtksourceview5")) opts.android.packages.push("extras-gtksourceview5")

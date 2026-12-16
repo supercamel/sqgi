@@ -1938,9 +1938,9 @@
           "description": "Omitted: follow runtime.source/runtime.sqgi when present, otherwise use the SDK package. Explicit package overrides a shared desktop source recipe. Source builds use the pinned GNOME SDK."
         },
         "compiler": {
-          "enum": ["none", "llvm"],
+          "enum": ["none", "native", "llvm"],
           "default": "none",
-          "description": "For source runtimes, llvm adds the pinned Android LLVM package and enables typed kernels; runtime.jit controls the bytecode JIT. none disables both compiler features."
+          "description": "For source runtimes, native enables the built-in ARM64 or x86-64 kernels. The deprecated llvm backend uses an additional package. runtime.jit controls the bytecode JIT. none disables both compiler features."
         },
         "namespaces": {
           "type": "array",

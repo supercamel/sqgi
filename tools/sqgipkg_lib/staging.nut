@@ -436,7 +436,11 @@ class SqgiPkgStaging extends Base.SqgiPkgRecipes {
             this.mkdir_p(this.dirname(destination))
             // A file mapping may deliberately rename a script without an
             // extension. Compile using the source type, preserving its path.
-            this.compile_script_to(this.abs_path(src), destination)
+            // Android runs from the staged application root. Scripts that use
+            // getstackinfos().src to find siblings need their on-device path.
+            local root = this.app_script_root_rel(opts) + "/"
+            local source_name = opts.target.starts_with("android-") && dest.starts_with(root) ? dest.slice(root.len()) : null
+            this.compile_script_to(this.abs_path(src), destination, source_name)
             this.report_inc(opts, "scripts_compiled")
             this.report_inc(opts, "manual_files")
             return

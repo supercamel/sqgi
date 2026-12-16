@@ -228,8 +228,8 @@ M.validate <- function(manifest) {
             if ("namespaces" in at) check_string_array(at.namespaces, ["targets", "android", "namespaces"])
             if ("packages" in at) check_string_array(at.packages, ["targets", "android", "packages"])
             if ("permissions" in at) check_string_array(at.permissions, ["targets", "android", "permissions"])
-            if ("compiler" in at && !["none", "llvm"].contains(at.compiler))
-                fail(["targets", "android", "compiler"], "must be none or llvm")
+            if ("compiler" in at && !["none", "native", "llvm"].contains(at.compiler))
+                fail(["targets", "android", "compiler"], "must be none, native or llvm (deprecated)")
         }
     }
     return true

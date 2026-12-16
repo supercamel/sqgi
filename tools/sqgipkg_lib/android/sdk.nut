@@ -2,6 +2,10 @@ local C = import("common.nut"), E = import("elf.nut"), GIR = import("gir.nut"), 
 local TARGETS = { ["arm64-v8a"] = "aarch64-linux-android", x86_64 = "x86_64-linux-android" }
 local Wrapper = import("wrapper.nut")
 local DESCRIPTOR = "sqgi-android-sdk.json", NDK_REVISION = "28.2.13676358"
+local function native_compiler(abi) {
+    if (!(abi in TARGETS)) throw "Unsupported Android ABI: " + abi
+    return { name = "native", abi = abi, target = abi == "arm64-v8a" ? "aarch64" : "x64" }
+}
 class SDK {
     root = null; prefix = null; metadata = null; sha256 = null; abi = null
     constructor(location, target_abi, min_api) {
@@ -21,9 +25,14 @@ class SDK {
             if (typeof(C.get(runtime, feature)) != "bool") throw "Invalid Android SQGI runtime capability: " + feature
         if (runtime.jit || runtime.kernels) {
             local compiler = C.get(runtime, "compiler", {})
-            if (C.get(compiler, "name") != "LLVM" || C.get(compiler, "version") != "18.1.3" ||
-                C.get(compiler, "library") != "libLLVM.so" || !("usr/lib/libLLVM.so" in C.get(m, "files", {})))
-                throw "Android SQGI compiler capabilities require inventoried Ubuntu 24.04 LLVM 18.1.3"
+            if (C.get(compiler, "name") == "native") {
+                if (!C.equal(compiler, native_compiler(target_abi)) || "usr/lib/libLLVM.so" in C.get(m, "files", {}))
+                    throw "Invalid native Android compiler for " + target_abi
+            } else if (C.get(compiler, "name") == "LLVM") {
+                if (C.get(compiler, "version") != "18.1.3" || C.get(compiler, "library") != "libLLVM.so" ||
+                    !("usr/lib/libLLVM.so" in C.get(m, "files", {})))
+                    throw "Deprecated Android LLVM backend requires inventoried Ubuntu 24.04 LLVM 18.1.3"
+            } else throw "Android SQGI compiler capabilities require a supported compiler descriptor"
         }
         if ("min_api" in runtime && (typeof(runtime.min_api) != "integer" || min_api < runtime.min_api)) throw "Application minimum API is below the SQGI runtime minimum"
         prefix = root + "/usr"; abi = target_abi
@@ -72,4 +81,4 @@ class SDK {
         return this
     }
 }
-return { SDK = SDK, DESCRIPTOR = DESCRIPTOR, NDK_REVISION = NDK_REVISION, TARGETS = TARGETS }
+return { SDK = SDK, native_compiler = native_compiler, DESCRIPTOR = DESCRIPTOR, NDK_REVISION = NDK_REVISION, TARGETS = TARGETS }

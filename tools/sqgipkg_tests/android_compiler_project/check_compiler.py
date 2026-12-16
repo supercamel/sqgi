@@ -12,6 +12,7 @@ parser.add_argument('--adb', default='adb')
 parser.add_argument('--serial', required=True)
 parser.add_argument('--apk', required=True, type=Path)
 parser.add_argument('--abi', required=True, choices=['x86_64', 'arm64-v8a'])
+parser.add_argument('--compiler', choices=['native', 'llvm'], default='native')
 parser.add_argument('--output', required=True, type=Path)
 mode = parser.add_mutually_exclusive_group()
 mode.add_argument('--disable-jit', action='store_true')
@@ -48,9 +49,22 @@ with zipfile.ZipFile(args.apk) as apk:
     provenance = json.loads(apk.read(f'assets/runtime/{args.abi}/provenance.json'))
     build = provenance['runtime_build']
     assert build['jit'] == (not args.kernels_only) and build['kernels'], build
-    assert build['compiler']['descriptor']['version'] == '18.1.3'
-    assert build['compiler']['modules']['modules_lock']['packages'] == ['compiler-llvm18']
-    for name in ['libsqgi.so', 'libLLVM.so']:
+    compiler = build['compiler']
+    descriptor = compiler['descriptor']
+    libraries = ['libsqgi.so']
+    package_lock = None
+    if args.compiler == 'native':
+        target = 'aarch64' if args.abi == 'arm64-v8a' else 'x64'
+        assert descriptor == dict(name='native', abi=args.abi, target=target), descriptor
+        assert 'modules' not in compiler and 'libLLVM.so' not in provenance['libraries']
+        assert 'libLLVM.so' not in build['library']['needed']
+        assert f'lib/{args.abi}/libLLVM.so' not in apk.namelist()
+    else:
+        assert descriptor['name'] == 'LLVM' and descriptor['version'] == '18.1.3'
+        package_lock = compiler['modules']['modules_lock']
+        assert package_lock['packages'] == ['compiler-llvm18']
+        libraries.append('libLLVM.so')
+    for name in libraries:
         data = apk.read(f'lib/{args.abi}/{name}')
         assert hashlib.sha256(data).hexdigest() == provenance['libraries'][name]['sha256']
     assert all(name.split('/')[1] == args.abi for name in apk.namelist() if name.startswith('lib/'))
@@ -77,7 +91,8 @@ trace = adb('exec-out', 'run-as', app, 'cat', 'files/data/compiler-trace.log').s
 (args.output / 'compiler-trace.log').write_text(trace)
 (args.output / 'compiler-result.json').write_text(json.dumps(report, indent=2) + '\n')
 assert report and report.get('complete') and report['passed'] == tests and not report['failed'], report
-assert report['backend'] == 'llvm' and report['available'], report
+assert report['backend'] == args.compiler and report['available'], report
+assert report['built_jit'] == build['jit'], report
 assert report['jit'] == ('0' if args.disable_jit else '1'), report
 if args.disable_jit or args.kernels_only:
     assert 'executed native ' not in trace, trace
@@ -92,6 +107,6 @@ assert adb('shell', 'pidof', app).stdout.decode().strip() == str(session['pid'])
 result_path.write_text(json.dumps(dict(passed=True, abi=args.abi, session=session, report=report,
     disable_jit=args.disable_jit, kernels_only=args.kernels_only,
     apk_sha256=hashlib.sha256(args.apk.read_bytes()).hexdigest(),
-    compiler_package_lock=build['compiler']['modules']['modules_lock']), indent=2) + '\n')
+    compiler=descriptor, compiler_package_lock=package_lock), indent=2) + '\n')
 print('PASS Android kernels with JIT compiled out' if args.kernels_only else
       'PASS Android interpreter fallback/kernels' if args.disable_jit else 'PASS Android JIT/kernels')

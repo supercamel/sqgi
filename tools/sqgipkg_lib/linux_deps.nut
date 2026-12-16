@@ -538,7 +538,7 @@ class SqgiPkgLinuxDeps extends Base.SqgiPkgStaging {
         if (!this.linux_auto_runtime_packages_enabled(opts)) return
 
         if (opts.linux.runtime == "package") {
-            foreach (name in ["libgirepository-1.0-1", "libffi8", "libcairo2", "libllvm18"])
+            foreach (name in ["libgirepository-1.0-1", "libffi8", "libcairo2"])
                 this.append_unique(opts.linux.deb.packages, name)
         }
 

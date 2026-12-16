@@ -1,4 +1,4 @@
-# Build the pinned C API SDK needed by SQGI using the active native toolchain.
+# Build the pinned C API SDK for the deprecated LLVM backends only.
 # Usage: cmake -DLLVM_INSTALL_PREFIX=<prefix> [-DLLVM_BOOTSTRAP_DIR=<cache>]
 #              -P tools/build-llvm18.cmake
 cmake_minimum_required(VERSION 3.20)

@@ -18,8 +18,8 @@ validation is a separate acceptance obligation, not inferred from Linux tests.
 Windows acceptance must tolerate equivalent long and 8.3 filesystem names,
 spaces, Unicode, and source/temporary directories on different drives. Tests
 compare existing files by identity and keep rejection of genuinely wrong paths.
-Portable CLI and manifest regressions run before the expensive LLVM bootstrap;
-the normal LLVM-enabled build must still pass its complete acceptance checks.
+Portable CLI and manifest regressions run before the full build.
+The default handwritten compilers must pass their complete acceptance checks.
 After a successful build, an independent suite failure must not hide other
 suites. CI retains per-suite diagnostics and reports failures without turning
 them into successful or skipped acceptance. Packaging changes are validated on

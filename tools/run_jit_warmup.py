@@ -64,7 +64,7 @@ def main():
     handwritten = parser.add_mutually_exclusive_group(required=True)
     handwritten.add_argument('--x64', type=Path, help='SQGI with the handwritten x86-64 backend')
     handwritten.add_argument('--aarch64', type=Path, help='SQGI with the handwritten AArch64 backend')
-    parser.add_argument('--llvm', type=Path, required=True)
+    parser.add_argument('--llvm', type=Path, help='also compare the deprecated LLVM JIT')
     parser.add_argument('--iterations', type=positive, default=8000)
     parser.add_argument('--passes', type=positive, default=6)
     parser.add_argument('--runs', type=positive, default=5)
@@ -77,7 +77,9 @@ def main():
     cases = select_kernels(parser, args)
     expected = {name: c['scale'] * args.iterations for name, c in cases.items()}
     arch = 'aarch64' if args.aarch64 else 'x64'
-    binaries = {arch: (args.aarch64 or args.x64).resolve(), 'llvm': args.llvm.resolve()}
+    binaries = {arch: (args.aarch64 or args.x64).resolve()}
+    if args.llvm:
+        binaries['llvm'] = args.llvm.resolve()
     _, reference = measure(args, binaries[arch], expected, 1, jit=False)
     profiles = {'latency': (args.passes, False), 'compile_first': (1, True)}
     if args.passes > 1:
@@ -91,7 +93,7 @@ def main():
                     raise ValueError(f'{name} differs from interpreter on '
                                      f'{[k for k in reference if values[k] != reference[k]]}')
                 samples[name][profile].append(data)
-            print(f'{profile} pair {i+1}/{args.runs}', flush=True)
+            print(f'{profile} run {i+1}/{args.runs}', flush=True)
     summary = {}
     for name, rows in samples.items():
         times = rows['latency']

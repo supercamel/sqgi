@@ -394,6 +394,21 @@ class AndroidCLI(unittest.TestCase):
         result = self.run_pkg('explain', '--platform', 'android', '--json')
         self.assertTrue(result['ok'])
 
+    def test_android_compiler_fixture_resolves_packaged_files(self):
+        manifest = ROOT / 'tools/sqgipkg_tests/android_compiler_project/sqgipkg.json'
+        result = squirrel_backend('project-stage', manifest=str(manifest), target='android-apk',
+                                  destination=str(self.root / 'staged'))
+        source = Path(result['source'])
+        self.assertIn('runtime_source', result['project']['development'])
+        # The harness finds its loader relative to the bytecode source name.
+        # A host path here would silently test the checkout instead of the APK.
+        harness = source / 'benchmarks/harnesses/sqgi_runner.nut'
+        self.assertNotIn(str(ROOT).encode(), harness.read_bytes())
+        proc = subprocess.run([SQGI, '-e', '::vargv <- []; import("test/test_jit_perf_correctness.nut")'],
+                              cwd=source, capture_output=True, text=True, timeout=60)
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertIn('test_jit_perf_correctness.nut passed', proc.stdout)
+
     def test_gstreamer_can_be_provided_by_an_android_module(self):
         (self.root / 'main.nut').write_text('local Gst = import("Gst", "1.0")\n')
         self.manifest['native'] = [{'name': 'gstreamer', 'android_package': 'media-gst-plugins-bad'}]
@@ -458,44 +473,54 @@ class AndroidCLI(unittest.TestCase):
 
     def test_compiler_selection_preserves_platform_defaults(self):
         self.manifest['runtime'] = {'source': 'runtime-src'}
-        self.manifest['platforms']['android']['compiler'] = 'llvm'
-        self.save()
         before = sorted(self.root.rglob('*'))
-        plans = self.run_pkg('explain', '--target', 'all', '--json')['configurations']
-        for plan in plans:
-            self.assertTrue(plan['runtime']['requested']['jit'])
-            self.assertTrue(plan['runtime']['requested']['kernels'])
-            if plan['target'].startswith('android-'):
-                self.assertIn('compiler-llvm18', plan['packages'])
+        for compiler in ('native', 'llvm'):
+            self.manifest['platforms']['android']['compiler'] = compiler
+            for jit in (True, False):
+                self.manifest['runtime'] = {'source': 'runtime-src'}
+                if not jit:
+                    self.manifest['runtime']['jit'] = False
+                self.save()
+                result = self.run_pkg('explain', '--target', 'all', '--json')
+                for plan in result['configurations']:
+                    android = plan['target'].startswith('android-')
+                    self.assertEqual(plan['runtime']['requested'], {
+                        'jit': jit, 'kernels': True, 'backend': compiler.upper() if android else 'NATIVE'})
+                    self.assertEqual('compiler-llvm18' in plan['packages'], android and compiler == 'llvm')
+                warnings = [d for d in result['diagnostics'] if d['code'] == 'deprecated']
+                self.assertEqual(bool(warnings), compiler == 'llvm')
+                for warning in warnings:
+                    self.assertEqual(warning['path'], ['platforms', 'android', 'compiler'])
+                    self.assertIn('native', warning['message'])
         self.assertEqual(before, sorted(self.root.rglob('*')))
-        self.manifest['runtime']['jit'] = False
-        self.save()
-        plans = self.run_pkg('explain', '--target', 'all', '--json')['configurations']
-        for plan in plans:
-            self.assertFalse(plan['runtime']['requested']['jit'])
-            self.assertTrue(plan['runtime']['requested']['kernels'])
 
-    def test_compiler_requires_source_and_unified_catalog(self):
-        self.manifest['platforms']['android']['compiler'] = 'llvm'
-        self.save()
-        result = self.run_pkg('explain', '--platform', 'android', '--json', success=False)
-        self.assertEqual(result['diagnostics'][0]['path'], ['platforms', 'android', 'compiler'])
+    def test_compilers_require_source_and_only_llvm_requires_unified_catalog(self):
+        for compiler in ('native', 'llvm'):
+            self.manifest['platforms']['android']['compiler'] = compiler
+            self.save()
+            result = self.run_pkg('explain', '--platform', 'android', '--json', success=False)
+            self.assertEqual(result['diagnostics'][0]['path'], ['platforms', 'android', 'compiler'])
         self.manifest['runtime'] = {'source': 'runtime-src'}
+        self.manifest['platforms']['android']['compiler'] = 'llvm'
         self.manifest['platforms']['android']['module_set'] = 'legacy'
         self.save()
         result = self.run_pkg('explain', '--platform', 'android', '--json', success=False)
         self.assertIn('unified', result['diagnostics'][0]['message'])
+        self.manifest['platforms']['android']['compiler'] = 'native'
+        self.save()
+        self.assertTrue(self.run_pkg('explain', '--platform', 'android', '--json')['ok'])
 
     def test_compiler_is_automatically_selected(self):
         self.manifest['runtime'] = {'source': 'runtime-src'}
-        self.manifest['platforms']['android'].update(compiler='llvm', packages=['compiler-llvm18'])
-        self.save()
-        result = self.run_pkg('explain', '--platform', 'android', '--json', success=False)
-        self.assertIn('automatically', result['diagnostics'][0]['message'])
+        for compiler in ('native', 'llvm'):
+            self.manifest['platforms']['android'].update(compiler=compiler, packages=['compiler-llvm18'])
+            self.save()
+            result = self.run_pkg('explain', '--platform', 'android', '--json', success=False)
+            self.assertIn('automatically', result['diagnostics'][0]['message'])
 
     def test_compiler_enum_and_schema(self):
         schema = self.run_pkg('describe', '--json')['schema']['$defs']['platform_android']
-        self.assertEqual(schema['properties']['compiler']['enum'], ['none', 'llvm'])
+        self.assertEqual(schema['properties']['compiler']['enum'], ['none', 'native', 'llvm'])
         self.manifest['platforms']['android']['compiler'] = 'unknown'
         self.save()
         result = self.run_pkg('explain', '--platform', 'android', '--json', success=False)
@@ -810,6 +835,46 @@ class SDKIntegrity(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'capabilities'):
             self.sdk_factory(self.root, 'x86_64', 31)
 
+    def test_compiler_runtime_requires_pinned_inventoried_llvm(self):
+        self.metadata['runtime'].update(jit=True, kernels=True,
+            compiler={'name': 'LLVM', 'version': '18.1.3', 'library': 'libLLVM.so'})
+        self.save()
+        with self.assertRaisesRegex(ValueError, 'inventoried'):
+            self.sdk_factory(self.root, 'x86_64', 31)
+        library = self.root / 'usr/lib/libLLVM.so'
+        library.write_bytes(b'compiler inventory fixture')
+        self.metadata['files']['usr/lib/libLLVM.so'] = {'sha256': file_hash(library)}
+        self.save()
+        self.sdk_factory(self.root, 'x86_64', 31).validate()
+        library.write_bytes(b'changed compiler')
+        with self.assertRaisesRegex(ValueError, 'differs'):
+            self.sdk_factory(self.root, 'x86_64', 31).validate()
+        self.metadata['runtime']['compiler']['version'] = '19.0.0'
+        self.save()
+        with self.assertRaisesRegex(ValueError, 'LLVM 18.1.3'):
+            self.sdk_factory(self.root, 'x86_64', 31)
+
+    def test_native_compiler_matches_abi_without_llvm(self):
+        for abi, target, triplet in [('x86_64', 'x64', 'x86_64-linux-android'),
+                                     ('arm64-v8a', 'aarch64', 'aarch64-linux-android')]:
+            self.metadata['target'].update(abi=abi, triplet=triplet)
+            compiler = dict(name='native', abi=abi, target=target)
+            self.metadata['runtime'].update(kernels=True, compiler=compiler)
+            for jit in (True, False):
+                self.metadata['runtime']['jit'] = jit
+                self.save()
+                self.sdk_factory(self.root, abi, 31).validate()
+            compiler['target'] = 'x64' if target == 'aarch64' else 'aarch64'
+            self.save()
+            with self.assertRaisesRegex(ValueError, 'native Android compiler'):
+                self.sdk_factory(self.root, abi, 31)
+            compiler['target'] = target
+            self.metadata['files']['usr/lib/libLLVM.so'] = {}
+            self.save()
+            with self.assertRaisesRegex(ValueError, 'native Android compiler'):
+                self.sdk_factory(self.root, abi, 31)
+            del self.metadata['files']['usr/lib/libLLVM.so']
+
     def test_sdk_link_cannot_escape_prefix(self):
         path = self.root / 'usr/lib/libsqgi.so'
         path.unlink()
@@ -850,25 +915,6 @@ class SquirrelSDKIntegrity(SDKIntegrity):
             install([dependency])
             with self.subTest(dependency=dependency.name), self.assertRaisesRegex(ValueError, 'non-pinned'):
                 self.sdk_factory(self.root, 'x86_64', 31).validate()
-
-    def test_compiler_runtime_requires_pinned_inventoried_llvm(self):
-        self.metadata['runtime'].update(jit=True, kernels=True,
-            compiler={'name': 'LLVM', 'version': '18.1.3', 'library': 'libLLVM.so'})
-        self.save()
-        with self.assertRaisesRegex(ValueError, 'inventoried'):
-            self.sdk_factory(self.root, 'x86_64', 31)
-        library = self.root / 'usr/lib/libLLVM.so'
-        library.write_bytes(b'compiler inventory fixture')
-        self.metadata['files']['usr/lib/libLLVM.so'] = {'sha256': file_hash(library)}
-        self.save()
-        self.sdk_factory(self.root, 'x86_64', 31).validate()
-        library.write_bytes(b'changed compiler')
-        with self.assertRaisesRegex(ValueError, 'differs'):
-            self.sdk_factory(self.root, 'x86_64', 31).validate()
-        self.metadata['runtime']['compiler']['version'] = '19.0.0'
-        self.save()
-        with self.assertRaisesRegex(ValueError, 'LLVM 18.1.3'):
-            self.sdk_factory(self.root, 'x86_64', 31)
 
     @unittest.skipUnless(Path(os.environ.get('SQGI_ANDROID_XMLLINT', '/usr/bin/xmllint')).is_file(), 'xmllint required')
     def test_local_sdk_derives_catalog_from_inventoried_target_gir(self):
@@ -1645,12 +1691,21 @@ class SquirrelSourceContracts(unittest.TestCase):
             def identity(configuration=None):
                 return squirrel_backend('runtime-source-provenance', source=str(source), configuration=configuration)
             default = identity()
-            kernel = identity(dict(compiler='llvm', jit=False, kernels=True))
-            jit = identity(dict(compiler='llvm', jit=True, kernels=True))
-            self.assertEqual(len({default['sha256'], kernel['sha256'], jit['sha256']}), 3)
-            self.assertEqual(default['files'], jit['files'])
+            hashes = {default['sha256']}
+            for compiler in ('native', 'llvm'):
+                for jit in (True, False):
+                    result = identity(dict(compiler=compiler, jit=jit, kernels=True))
+                    self.assertEqual(default['files'], result['files'])
+                    self.assertEqual(result['recipe']['options'], {
+                        'SQGI_RUNTIME_ONLY': 'ON', 'SQGI_ANDROID_EXPERIMENTAL_COMPILERS': 'ON',
+                        'SQGI_ENABLE_KERNELS': 'ON', 'SQGI_KERNEL_BACKEND': compiler.upper(),
+                        'SQ_ENABLE_JIT': 'ON' if jit else 'OFF',
+                        'SQGI_BYTECODE_JIT_BACKEND': 'AUTO' if compiler == 'native' else 'LLVM'})
+                    hashes.add(result['sha256'])
+            self.assertEqual(len(hashes), 5)
             for configuration in [dict(compiler='none', jit=True, kernels=False),
                                   dict(compiler='none', jit=False, kernels=True),
+                                  dict(compiler='native', jit=True, kernels=False),
                                   dict(compiler='llvm', jit=True, kernels=False)]:
                 with self.assertRaises(ValueError):
                     identity(configuration)
@@ -1888,6 +1943,7 @@ class AndroidProjectMigration(unittest.TestCase):
         value = json.loads(manifest.read_text())
         self.assertEqual(value['app_id'], self.legacy['application_id'])
         self.assertEqual(value['platforms']['android']['version_code'], 7)
+        self.assertEqual(value['platforms']['android']['sdk'], 'noble-android-r11')
         self.assertEqual(value['entry']['source_root'], 'src')
         for path, data in before.items(): self.assertEqual((self.root/path).read_bytes(), data)
         expected = self.inventory(self.source)
@@ -1943,6 +1999,7 @@ class AndroidProjectMigration(unittest.TestCase):
         self.cli('init', 'android-gtk4', '--app-id', 'org.sqgi.starter', '--name', 'Hello "λ"')
         value = json.loads((self.root/'sqgipkg.json').read_text())
         self.assertEqual(value['app_id'], 'org.sqgi.starter')
+        self.assertEqual(value['platforms']['android']['sdk'], 'noble-android-r11')
         self.assertIn('org.sqgi.starter', (self.source/'main.nut').read_text())
         self.assertTrue((self.source/'app/start.nut').is_file())
         self.assertTrue((self.source/'message.txt').is_file())

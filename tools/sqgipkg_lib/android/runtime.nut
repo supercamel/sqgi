@@ -3,27 +3,30 @@
 local C = import("common.nut"), S = import("sdk.nut"), E = import("elf.nut")
 local Source = import("source.nut"), Exports = import("exports.nut"), GLib = import("GLib"), M = {}
 local Native = import("native.nut")
-M.COMPILER_PACKAGE <- "compiler-llvm18"
+M.COMPILERS <- ["none", "native", "llvm"]
+M.LLVM_PACKAGE <- "compiler-llvm18"
 M.configuration <- function(compiler = "none", jit = false) {
-    if (["none", "llvm"].find(compiler) == null || typeof(jit) != "bool" || (compiler == "none" && jit))
-        throw "Android JIT requires the llvm compiler"
-    return { compiler = compiler, jit = jit, kernels = compiler == "llvm" }
+    if (!M.COMPILERS.contains(compiler)) throw "Unknown Android runtime compiler"
+    if (typeof(jit) != "bool") throw "Android runtime.jit must be a boolean"
+    if (compiler == "none" && jit) throw "Android JIT requires a compiler. Choose native."
+    return { compiler = compiler, jit = jit, kernels = compiler != "none" }
 }
 M.project <- function(configuration = null) {
     if (configuration == null) configuration = M.configuration()
     if (!C.equal(configuration, M.configuration(configuration.compiler, configuration.jit))) throw "Invalid Android runtime configuration"
     local options = { SQGI_RUNTIME_ONLY = "ON", SQ_ENABLE_JIT = configuration.jit ? "ON" : "OFF",
         SQGI_ENABLE_KERNELS = configuration.kernels ? "ON" : "OFF" }
-    if (configuration.compiler == "llvm") {
+    if (configuration.compiler != "none") {
         options.SQGI_ANDROID_EXPERIMENTAL_COMPILERS <- "ON"
-        options.SQGI_KERNEL_BACKEND <- "LLVM"; options.SQGI_BYTECODE_JIT_BACKEND <- "LLVM"
+        options.SQGI_KERNEL_BACKEND <- configuration.compiler == "native" ? "NATIVE" : "LLVM"
+        options.SQGI_BYTECODE_JIT_BACKEND <- configuration.compiler == "native" ? "AUTO" : "LLVM"
     }
     return { build_system = "cmake", options = options, targets = ["sqgi"] }
 }
 M.identity <- function(source, configuration = null) { return Source.source_provenance(M.project(configuration), source) }
-M.compiler <- function(request, sdk, work, tools) {
+M.llvm <- function(request, sdk, work, tools) {
     local options = clone request
-    options.native <- [{ name = "android-runtime-compiler", android_package = M.COMPILER_PACKAGE,
+    options.native <- [{ name = "android-runtime-compiler", android_package = M.LLVM_PACKAGE,
         gi = null, depends_on = [], stage = false }]
     options.module_packages <- []
     options.modules_lock <- C.get(request, "runtime_modules_lock")
@@ -61,9 +64,10 @@ M.build <- function(request, sdk_base, work, tools) {
     local configuration = C.get(selection, "configuration", M.configuration())
     local source = C.resolve_path(selection.directory), inputs = M.identity(source, configuration)
     if (inputs.sha256 != selection.identity.sha256) throw "SQGI runtime sources changed after input resolution"
-    local base_sha256 = sdk_base.sha256, compiler = null
-    if (configuration.compiler == "llvm") { compiler = M.compiler(request, sdk_base, work, tools); sdk_base = compiler.sdk }
+    local base_sha256 = sdk_base.sha256, llvm = null
+    if (configuration.compiler == "llvm") { llvm = M.llvm(request, sdk_base, work, tools); sdk_base = llvm.sdk }
     local root = work + "/runtime-sdk", api = request.application.min_sdk, abi = request.abi
+    local native = configuration.compiler == "native" ? S.native_compiler(abi) : null
     Exports.initialize(sdk_base.root, root)
     return C.temporary(function(directory) {
         local build = directory + "/build", install = directory + "/install", prefix = root + "/usr"
@@ -83,13 +87,15 @@ M.build <- function(request, sdk_base, work, tools) {
             "-DCMAKE_FIND_ROOT_PATH_MODE_INCLUDE=ONLY", "-DCMAKE_FIND_ROOT_PATH_MODE_PACKAGE=ONLY"]
         local project = M.project(configuration)
         foreach (key, value in project.options) configure.push("-D" + key + "=" + value)
-        if (compiler != null) configure.extend(["-DSQGI_LLVM_INCLUDE_DIR=" + prefix + "/include", "-DSQGI_LLVM_LIBRARY=" + prefix + "/lib/libLLVM.so"])
+        if (llvm != null) configure.extend(["-DSQGI_LLVM_INCLUDE_DIR=" + prefix + "/include", "-DSQGI_LLVM_LIBRARY=" + prefix + "/lib/libLLVM.so"])
         Source.run(configure, env)
         local cache = C.read(build + "/CMakeCache.txt")
         foreach (key, value in project.options) {
             local type = value == "ON" || value == "OFF" ? "BOOL" : "STRING", setting = key + ":" + type + "=" + value
             if (cache.find(setting + "\n") == null) throw "Selected SQGI source lacks supported Android runtime configuration: " + setting
         }
+        if (native != null && cache.find("SQGI_ANDROID_NATIVE_BACKEND:INTERNAL=" + native.target + "\n") == null)
+            throw "Selected SQGI source lacks the native Android backend for " + abi + ". Use a newer checkout."
         Source.run(["cmake", "--build", build, "--target", "sqgi", "--parallel", "4"], env)
         Source.run(["cmake", "--install", build], env)
         if (M.identity(source, configuration).sha256 != inputs.sha256) throw "SQGI runtime sources changed during the build"
@@ -103,7 +109,9 @@ M.build <- function(request, sdk_base, work, tools) {
             if (!(path in replacements)) throw "Selected SQGI source did not install its Android runtime interface: " + path
         local library = replacements["usr/lib/libsqgi.so"], elf = E.inspect(library, abi, tools.readelf)
         if (elf.soname != "libsqgi.so") throw "Selected SQGI source does not provide the Android libsqgi.so SONAME"
-        if (compiler != null && elf.needed.find("libLLVM.so") == null) throw "Selected SQGI runtime did not link the Android compiler"
+        if (llvm != null && elf.needed.find("libLLVM.so") == null) throw "Selected SQGI runtime did not link Android LLVM"
+        if (native != null && elf.needed.find("libLLVM.so") != null)
+            throw "Native Android SQGI runtime unexpectedly links LLVM"
         local provided = M.exports(library, tools.readelf), required = M.exports(sdk_base.prefix + "/lib/libsqgi.so", tools.readelf)
         if (!required.len()) throw "SDK SQGI runtime has no public C exports"
         foreach (symbol, unused in required) if (!(symbol in provided)) throw "Selected SQGI runtime is incompatible with the SDK C interface: missing " + symbol
@@ -115,12 +123,13 @@ M.build <- function(request, sdk_base, work, tools) {
         }
         local evidence = { source = inputs, min_api = api, abi = abi, library = elf, jit = configuration.jit, kernels = configuration.kernels,
             base_sdk_sha256 = base_sha256, required_c_exports = C.keys(required), requested_revision = C.get(selection, "revision", "") }
-        if (compiler != null) evidence.compiler <- { descriptor = compiler.descriptor, modules = compiler.modules }
+        if (llvm != null) evidence.compiler <- { descriptor = llvm.descriptor, modules = llvm.modules }
+        if (native != null) evidence.compiler <- { descriptor = native }
         local metadata = clone sdk_base.metadata, files = {}
         foreach (path, record in Exports.inventory(root + "/usr")) files["usr/" + path] <- record
         metadata.files <- files; metadata.base_sdk_sha256 <- base_sha256
         metadata.runtime <- { revision = "source:" + inputs.sha256, source = inputs, jit = configuration.jit, kernels = configuration.kernels, min_api = api }
-        if (compiler != null) metadata.runtime.compiler <- compiler.descriptor
+        if ("compiler" in evidence) metadata.runtime.compiler <- evidence.compiler.descriptor
         metadata.runtime_build <- evidence
         C.atomic_json(root + "/" + S.DESCRIPTOR, metadata)
         local sdk = S.SDK(root, abi, api).validate()

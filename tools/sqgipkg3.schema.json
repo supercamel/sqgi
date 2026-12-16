@@ -281,7 +281,11 @@
         },
         "packages": { "type": "array", "items": { "type": "string", "minLength": 1 } },
         "permissions": { "type": "array", "items": { "type": "string", "minLength": 1 } },
-        "compiler": { "enum": ["none", "llvm"], "default": "none" }
+        "compiler": {
+          "enum": ["none", "native", "llvm"],
+          "default": "none",
+          "description": "For source runtimes, native enables the built-in ARM64 or x86-64 kernels. The deprecated llvm backend uses an additional package. runtime.jit controls the bytecode JIT. none disables both compiler features."
+        }
       }
     }
   }

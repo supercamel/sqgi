@@ -423,7 +423,7 @@ class Common {
         local android_only = android_selected && !outputs.x86_64 && !outputs.aarch64 && !outputs.windows
         if (android_selected) {
             e.content.append(W.heading("SQGI for Android"))
-            e.content.append(W.label("Android uses the pinned GNOME SDK and either its packaged SQGI or your selected SQGI sources. JIT and typed kernels are disabled on Android. Targets can override the shared choice with the SDK package."))
+            e.content.append(W.label("Android uses the pinned GNOME SDK. In Targets, choose the packaged interpreter or enable native compilation for your selected SQGI sources."))
             if (choice.mode == "native") {
                 this.expert("runtime", "A native Android entry may embed SQGI. Its SDK runtime can be replaced using runtime.source or runtime.sqgi; edit that selector here and resolve the plan.")
                 return
@@ -462,7 +462,7 @@ class Common {
                     local_source ? local_value : revision_value, local_source ? "folder" : null, e.base_dir)
                 input = control.input; details.append(control.body)
                 e.widgets["common.runtime.value"] <- input
-                details.append(W.label(android_selected ? "Android compiles SQGI with the pinned NDK and GNOME SDK, with JIT and typed kernels disabled. Desktop builds retain their compiler-feature defaults. An explicit JIT request must be disabled for Android source builds." : "New runtime recipes enable the handwritten bytecode JIT and typed kernel compiler. Building requires the selected target's development dependencies and compiler."))
+                details.append(W.label(android_selected ? "Android source builds need the pinned NDK. The compiler defaults to None. Choose Native in Targets for typed kernels and the bytecode JIT. Set runtime.jit to false in Advanced for kernels only." : "New runtime recipes enable the handwritten bytecode JIT and typed kernel compiler. Building requires the selected target's development dependencies and compiler."))
             }
         }
         redraw(); mode.connect("notify::selected", function(_, ...) { redraw() }); e.content.append(details)
