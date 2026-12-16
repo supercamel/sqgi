@@ -1828,6 +1828,24 @@ class SquirrelAndroidImage(unittest.TestCase):
 
 
 class SquirrelDeviceContracts(unittest.TestCase):
+    def test_device_launch_matches_the_home_screen_intent(self):
+        package = 'org.example.Planner'
+        commands = squirrel_backend('device-launch', package=package)
+        starts = [args for args in commands if args[:2] == ['am', 'start']]
+        self.assertEqual(starts, [['am', 'start', '-W', '-a', 'android.intent.action.MAIN',
+                                  '-c', 'android.intent.category.LAUNCHER',
+                                  '-n', package + '/org.sqgi.android.GtkActivity']])
+
+    def test_only_launcher_reuses_the_top_activity(self):
+        manifest = ROOT / 'tools/sqgipkg_lib/android/template/app/src/main/AndroidManifest.xml'
+        text = manifest.read_text().replace('@SQGI_ICON@', '')
+        root = ET.fromstring(text)
+        attr = '{http://schemas.android.com/apk/res/android}'
+        modes = {node.get(attr + 'name'): node.get(attr + 'launchMode', 'standard')
+                 for node in root.findall('application/activity')}
+        self.assertEqual(modes['.GtkActivity'], 'singleTop')
+        self.assertEqual(modes['org.gtk.android.ToplevelActivity'], 'standard')
+
     def test_device_selection_prefers_native_abi_and_rejects_ambiguity(self):
         devices = [dict(serial='phone', state='device', api=31, abis=['arm64-v8a']),
                    dict(serial='emulator', state='device', api=34, abis=['x86_64', 'arm64-v8a'])]

@@ -113,7 +113,10 @@ class Device {
             }
         }
         shell(["am", "force-stop", package])
-        local output = shell(["am", "start", "-W", "-n", package + "/org.sqgi.android.GtkActivity"])
+        // Match the home-screen intent so tapping the icon resumes this task.
+        // A component-only launch can leave an unbound GTK activity on top.
+        local output = shell(["am", "start", "-W", "-a", "android.intent.action.MAIN",
+            "-c", "android.intent.category.LAUNCHER", "-n", package + "/org.sqgi.android.GtkActivity"])
         if (output.find("Error:") != null || output.find("Exception") != null) throw "Android activity failed: " + output
         local deadline = GLib.get_monotonic_time() + 30000000
         while (GLib.get_monotonic_time() < deadline) {

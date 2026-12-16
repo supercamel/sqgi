@@ -5,6 +5,20 @@ try {
     if (request.operation == "native-java") {
         import("../sqgipkg_lib/android/assemble.nut").native_java(request.sdk, request.destination)
         result = true
+    } else if (request.operation == "device-launch") {
+        local Device = import("../sqgipkg_lib/android/device.nut").Device
+        local Recorder = class extends Device {
+            commands = null
+            constructor() { commands = [] }
+            function shell(args, capture = true) {
+                commands.push(args)
+                if (args[0] == "pidof") return "123"
+                return ""
+            }
+        }
+        local device = Recorder()
+        device.launch(request.package, false)
+        result = device.commands
     } else if (request.operation == "angle-selection") {
         result = import("../sqgipkg_lib/android/device.nut").angle_selection(request.packages, request.drivers, request.package)
     } else if (request.operation == "emulator-command") {
