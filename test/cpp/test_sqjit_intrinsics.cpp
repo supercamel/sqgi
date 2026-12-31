@@ -615,7 +615,7 @@ int main()
             CHECK(SQ_SUCCEEDED(sq_newslot(v, -3, SQFalse)), "install conversion with bound environment");
             CHECK(sqjit_number_conversion_guard(closure, &conversion_key) == SQ_JIT_NATIVE_GUARD_FAILED,
                 "a rebound receiver fails the intrinsic guard");
-            CHECK(run(v, _SC("if(checked_conversion(7,0)!=null) throw \"conversion bound receiver\";")),
+            CHECK(run(v, _SC("local ok=false; try { checked_conversion(7,0); } catch(e) { ok=true; } if(!ok) throw \"conversion bound receiver\";")),
                 "same native function with a bound receiver preserves interpreter semantics");
             sq_pushstring(v, _SC("tofloat"), -1); sq_pushobject(v, saved);
             CHECK(SQ_SUCCEEDED(sq_newslot(v, -3, SQFalse)), "restore number conversion delegate");

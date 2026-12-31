@@ -51,6 +51,7 @@ public:
     static bool CanDiscardScratch(SQJitContext &context, const SQObjectPtr *scratch, int count);
     void Rollback();
     SQUnsignedInteger Size() const { return _size + _value_size; }
+    bool HasPendingStackWrite(const SQObjectPtr *slot) const { return _pending_slot == slot; }
 
 private:
     enum Kind { ARRAY_INDEX, ARRAY_SIZE, MEMBER };

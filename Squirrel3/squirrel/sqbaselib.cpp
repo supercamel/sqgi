@@ -21,14 +21,49 @@
 #include <limits.h>
 
 struct AsyncPendingInvocation {
-    HSQOBJECT generator;
-    HSQOBJECT callback;
+    SQObjectPtr generator;
+    SQObjectPtr callback;
     SQBool has_callback;
 };
 
-typedef std::deque<AsyncPendingInvocation> AsyncPendingQueue;
-typedef std::map<SQClosure *, AsyncPendingQueue> AsyncPendingMap;
-static AsyncPendingMap g_async_pending;
+struct AsyncPendingEntry {
+    SQObjectPtr closure_weakref;
+    std::deque<AsyncPendingInvocation> queue;
+};
+
+typedef std::map<SQWeakRef *, AsyncPendingEntry> AsyncPendingMap;
+
+static AsyncPendingMap *async_pending_get(SQSharedState *ss, bool create)
+{
+    if(!ss->_async_pending && create) {
+        ss->_async_pending = new AsyncPendingMap();
+    }
+    return static_cast<AsyncPendingMap *>(ss->_async_pending);
+}
+
+void sq_async_pending_destroy(SQSharedState *ss)
+{
+    if(ss->_async_pending) {
+        delete static_cast<AsyncPendingMap *>(ss->_async_pending);
+        ss->_async_pending = NULL;
+    }
+}
+
+#ifndef NO_GARBAGE_COLLECTOR
+void sq_async_pending_mark(SQSharedState *ss, SQCollectable **chain)
+{
+    AsyncPendingMap *map = static_cast<AsyncPendingMap *>(ss->_async_pending);
+    if(!map) return;
+    for(AsyncPendingMap::iterator it = map->begin(); it != map->end(); ++it) {
+        for(size_t i = 0; i < it->second.queue.size(); ++i) {
+            SQSharedState::MarkObject(it->second.queue[i].generator, chain);
+            if(it->second.queue[i].has_callback) {
+                SQSharedState::MarkObject(it->second.queue[i].callback, chain);
+            }
+        }
+    }
+}
+#endif
 
 static bool str2num(const SQChar *s,SQObjectPtr &res,SQInteger base)
 {
@@ -274,12 +309,16 @@ static SQInteger base_array(HSQUIRRELVM v)
 {
     SQArray *a;
     SQObject &size = stack_get(v,2);
+    SQInteger sz = tointeger(size);
+    if(sz < 0 || (SQUnsignedInteger)sz > (SQUnsignedInteger)INT_MAX / sizeof(SQObjectPtr)) {
+        return sq_throwerror(v, _SC("invalid array size"));
+    }
     if(sq_gettop(v) > 2) {
         a = SQArray::Create(_ss(v),0);
-        a->Resize(tointeger(size),stack_get(v,3));
+        a->Resize(sz,stack_get(v,3));
     }
     else {
-        a = SQArray::Create(_ss(v),tointeger(size));
+        a = SQArray::Create(_ss(v),sz);
     }
     v->Push(a);
     return 1;
@@ -318,18 +357,25 @@ static SQInteger base_range(HSQUIRRELVM v)
         sq_getinteger(v, 4, &step);
     }
     if(step == 0) return sq_throwerror(v, _SC("range: step must not be zero"));
-    SQInteger count = 0;
+    SQUnsignedInteger ucount = 0;
     if(step > 0 && start < stop) {
-        count = (stop - start - 1) / step + 1;
+        SQUnsignedInteger diff = (SQUnsignedInteger)stop - (SQUnsignedInteger)start;
+        ucount = (diff - 1) / (SQUnsignedInteger)step + 1;
     } else if(step < 0 && start > stop) {
-        count = (start - stop - 1) / (-step) + 1;
+        SQUnsignedInteger diff = (SQUnsignedInteger)start - (SQUnsignedInteger)stop;
+        SQUnsignedInteger ustep = (SQUnsignedInteger)0 - (SQUnsignedInteger)step;
+        ucount = (diff - 1) / ustep + 1;
     }
+    if(ucount > (SQUnsignedInteger)INT_MAX / sizeof(SQObjectPtr)) {
+        return sq_throwerror(v, _SC("range: resulting array too large"));
+    }
+    SQInteger count = (SQInteger)ucount;
     SQObjectPtr ret = SQArray::Create(_ss(v), count);
     SQArray *arr = _array(ret);
     SQInteger cur = start;
     for(SQInteger i = 0; i < count; ++i) {
         arr->Set(i, SQObjectPtr(cur));
-        cur += step;
+        cur = (SQInteger)((SQUnsignedInteger)cur + (SQUnsignedInteger)step);
     }
     v->Push(ret);
     return 1;
@@ -623,7 +669,7 @@ static SQInteger table_getdelegate(HSQUIRRELVM v)
 
 static SQInteger table_filter(HSQUIRRELVM v)
 {
-    SQObject &o = stack_get(v,1);
+    SQObjectPtr o = stack_get(v,1);
     SQTable *tbl = _table(o);
     SQObjectPtr ret = SQTable::Create(_ss(v),0);
 
@@ -650,7 +696,7 @@ static SQInteger table_filter(HSQUIRRELVM v)
 
 static SQInteger table_map(HSQUIRRELVM v)
 {
-	SQObject &o = stack_get(v, 1);
+	SQObjectPtr o = stack_get(v, 1);
 	SQTable *tbl = _table(o);
 	SQInteger nitr, n = 0;
 	SQInteger nitems = tbl->CountUsed();
@@ -880,8 +926,8 @@ static SQInteger array_resize(HSQUIRRELVM v)
     SQObjectPtr fill;
     if(sq_isnumeric(nsize)) {
         SQInteger sz = tointeger(nsize);
-        if (sz<0)
-          return sq_throwerror(v, _SC("resizing to negative length"));
+        if (sz<0 || (SQUnsignedInteger)sz > (SQUnsignedInteger)INT_MAX / sizeof(SQObjectPtr))
+          return sq_throwerror(v, _SC("resizing to invalid length"));
 
         if(sq_gettop(v) > 2)
             fill = stack_get(v, 3);
@@ -895,7 +941,7 @@ static SQInteger array_resize(HSQUIRRELVM v)
 static SQInteger __map_array(SQArray *dest,SQArray *src,HSQUIRRELVM v) {
     SQObjectPtr temp;
     SQInteger size = src->Size();
-    SQObject &closure = stack_get(v, 2);
+    SQObjectPtr closure = stack_get(v, 2);
     v->Push(closure);
 
     SQInteger nArgs = 0;
@@ -950,7 +996,7 @@ static SQInteger array_apply(HSQUIRRELVM v)
 
 static SQInteger array_reduce(HSQUIRRELVM v)
 {
-    SQObject &o = stack_get(v,1);
+    SQObjectPtr o = stack_get(v,1);
     SQArray *a = _array(o);
     SQInteger size = a->Size();
     SQObjectPtr res;
@@ -986,7 +1032,7 @@ static SQInteger array_reduce(HSQUIRRELVM v)
 
 static SQInteger array_filter(HSQUIRRELVM v)
 {
-    SQObject &o = stack_get(v,1);
+    SQObjectPtr o = stack_get(v,1);
     SQArray *a = _array(o);
     SQObjectPtr ret = SQArray::Create(_ss(v),0);
     SQInteger size = a->Size();
@@ -1029,7 +1075,18 @@ static SQInteger array_find(HSQUIRRELVM v)
 
 static bool _sort_compare(HSQUIRRELVM v, SQArray *arr, SQObjectPtr &a, SQObjectPtr &b, SQInteger func, SQInteger &ret)
 {
-    if(func < 0) return v->ObjCmp(a, b, ret);
+    if(func < 0) {
+        SQObjectPtr a_copy = a;
+        SQObjectPtr b_copy = b;
+        SQObjectPtr *values = arr->_values._vals;
+        const SQUnsignedInteger size = arr->_values.size();
+        if(!v->ObjCmp(a_copy, b_copy, ret)) return false;
+        if(size != arr->_values.size() || values != arr->_values._vals) {
+            v->Raise_Error(_SC("array resized during sort operation"));
+            return false;
+        }
+        return true;
+    }
 
     // Stage the callback directly in the same owning VM slots used by sq_call.
     const SQInteger top = sq_gettop(v);
@@ -1284,7 +1341,7 @@ SQInteger sq_internal_split_single_char(HSQUIRRELVM v, const SQChar *str, SQChar
 
 static SQInteger array_pred_impl(HSQUIRRELVM v, bool is_all)
 {
-    SQObject &o = stack_get(v, 1);
+    SQObjectPtr o = stack_get(v, 1);
     SQArray *a = _array(o);
     SQInteger size = a->Size();
     SQObjectPtr temp;
@@ -1298,7 +1355,7 @@ static SQInteger array_pred_impl(HSQUIRRELVM v, bool is_all)
         sq_pushbool(v, is_all ? SQTrue : SQFalse);
         return 1;
     }
-    SQObject &closure = stack_get(v, 2);
+    SQObjectPtr closure = stack_get(v, 2);
     SQInteger nArgs = 2;
     if(sq_type(closure) == OT_CLOSURE) {
         nArgs = _closure(closure)->_function->_nparameters;
@@ -1480,10 +1537,10 @@ static SQInteger string_find(HSQUIRRELVM v)
 {
     SQInteger top,start_idx=0;
     const SQChar *str,*substr,*ret;
-    if(((top=sq_gettop(v))>1) && SQ_SUCCEEDED(sq_getstring(v,1,&str)) && SQ_SUCCEEDED(sq_getstring(v,2,&substr))){
+    SQInteger slen = 0, sublen = 0;
+    if(((top=sq_gettop(v))>1) && SQ_SUCCEEDED(sq_getstringandsize(v,1,&str,&slen)) && SQ_SUCCEEDED(sq_getstringandsize(v,2,&substr,&sublen))){
         if(top>2)sq_getinteger(v,3,&start_idx);
-        if((sq_getsize(v,1)>start_idx) && (start_idx>=0)){
-            SQInteger sublen = sq_getsize(v, 2);
+        if((slen>start_idx) && (start_idx>=0)){
             if(sublen == 1 && substr[0] != _SC('\0')) {
                 ret = scstrchr(&str[start_idx], substr[0]);
             } else {
@@ -1668,34 +1725,49 @@ static SQInteger string_replace(HSQUIRRELVM v)
     if(sq_gettop(v) > 3) {
         sq_getinteger(v, 4, &limit);
     }
-    std::basic_string<SQChar> out;
-    SQInteger replaced = 0;
-    if(search_len == 0) {
-        out.reserve((size_t)slen + (size_t)(slen + 1) * (size_t)repl_len);
-        for(SQInteger i = 0; i <= slen; ++i) {
-            if(limit <= 0 || replaced < limit) {
+    try {
+        std::basic_string<SQChar> out;
+        SQInteger replaced = 0;
+        if(search_len == 0) {
+            SQInteger reps = (limit > 0 && limit < slen + 1) ? limit : (slen + 1);
+            if(repl_len > 0 && (size_t)reps > (size_t)INT_MAX / (size_t)repl_len) {
+                return sq_throwerror(v, _SC("replace: resulting string too large"));
+            }
+            size_t total = (size_t)slen + (size_t)reps * (size_t)repl_len;
+            if(total > (size_t)INT_MAX) {
+                return sq_throwerror(v, _SC("replace: resulting string too large"));
+            }
+            out.reserve(total);
+            for(SQInteger i = 0; i <= slen; ++i) {
+                if(limit <= 0 || replaced < limit) {
+                    out.append(repl, (size_t)repl_len);
+                    replaced++;
+                }
+                if(i < slen) out.push_back(str[i]);
+            }
+        } else {
+            out.reserve((size_t)slen);
+            SQInteger pos = 0;
+            while(pos <= slen) {
+                if(limit > 0 && replaced >= limit) break;
+                const SQChar *found = sq_find_substr(str + pos, slen - pos, search, search_len);
+                if(!found) break;
+                SQInteger idx = (SQInteger)(found - str);
+                if(out.size() + (size_t)(idx - pos) + (size_t)repl_len > (size_t)INT_MAX) {
+                    return sq_throwerror(v, _SC("replace: resulting string too large"));
+                }
+                out.append(str + pos, (size_t)(idx - pos));
                 out.append(repl, (size_t)repl_len);
+                pos = idx + search_len;
                 replaced++;
             }
-            if(i < slen) out.push_back(str[i]);
+            if(pos < slen) out.append(str + pos, (size_t)(slen - pos));
         }
-    } else {
-        out.reserve((size_t)slen);
-        SQInteger pos = 0;
-        while(pos <= slen) {
-            if(limit > 0 && replaced >= limit) break;
-            const SQChar *found = sq_find_substr(str + pos, slen - pos, search, search_len);
-            if(!found) break;
-            SQInteger idx = (SQInteger)(found - str);
-            out.append(str + pos, (size_t)(idx - pos));
-            out.append(repl, (size_t)repl_len);
-            pos = idx + search_len;
-            replaced++;
-        }
-        if(pos < slen) out.append(str + pos, (size_t)(slen - pos));
+        v->Push(SQString::Create(_ss(v), out.data(), (SQInteger)out.size()));
+        return 1;
+    } catch(const std::exception &) {
+        return sq_throwerror(v, _SC("replace: out of memory"));
     }
-    v->Push(SQString::Create(_ss(v), out.data(), (SQInteger)out.size()));
-    return 1;
 }
 
 static SQInteger string_split(HSQUIRRELVM v)
@@ -1779,13 +1851,17 @@ static SQInteger string_repeat(HSQUIRRELVM v)
     if((size_t)count > (size_t)INT_MAX / (size_t)slen) {
         return sq_throwerror(v, _SC("repeat: resulting string too large"));
     }
-    std::basic_string<SQChar> out;
-    out.reserve((size_t)slen * (size_t)count);
-    for(SQInteger i = 0; i < count; ++i) {
-        out.append(str, (size_t)slen);
+    try {
+        std::basic_string<SQChar> out;
+        out.reserve((size_t)slen * (size_t)count);
+        for(SQInteger i = 0; i < count; ++i) {
+            out.append(str, (size_t)slen);
+        }
+        v->Push(SQString::Create(_ss(v), out.data(), (SQInteger)out.size()));
+        return 1;
+    } catch(const std::exception &) {
+        return sq_throwerror(v, _SC("repeat: out of memory"));
     }
-    v->Push(SQString::Create(_ss(v), out.data(), (SQInteger)out.size()));
-    return 1;
 }
 
 static SQInteger string_pad_impl(HSQUIRRELVM v, bool pad_left)
@@ -1803,17 +1879,24 @@ static SQInteger string_pad_impl(HSQUIRRELVM v, bool pad_left)
         sq_push(v, 1);
         return 1;
     }
-    SQInteger needed = target_len - slen;
-    std::basic_string<SQChar> out;
-    out.reserve((size_t)target_len);
-    if(!pad_left) out.append(str, (size_t)slen);
-    SQInteger full = needed / pad_len;
-    SQInteger rem = needed % pad_len;
-    for(SQInteger i = 0; i < full; ++i) out.append(pad, (size_t)pad_len);
-    if(rem > 0) out.append(pad, (size_t)rem);
-    if(pad_left) out.append(str, (size_t)slen);
-    v->Push(SQString::Create(_ss(v), out.data(), (SQInteger)out.size()));
-    return 1;
+    if(target_len > INT_MAX) {
+        return sq_throwerror(v, _SC("pad: target length too large"));
+    }
+    try {
+        SQInteger needed = target_len - slen;
+        std::basic_string<SQChar> out;
+        out.reserve((size_t)target_len);
+        if(!pad_left) out.append(str, (size_t)slen);
+        SQInteger full = needed / pad_len;
+        SQInteger rem = needed % pad_len;
+        for(SQInteger i = 0; i < full; ++i) out.append(pad, (size_t)pad_len);
+        if(rem > 0) out.append(pad, (size_t)rem);
+        if(pad_left) out.append(str, (size_t)slen);
+        v->Push(SQString::Create(_ss(v), out.data(), (SQInteger)out.size()));
+        return 1;
+    } catch(const std::exception &) {
+        return sq_throwerror(v, _SC("pad: out of memory"));
+    }
 }
 
 static SQInteger string_pad_start(HSQUIRRELVM v) { return string_pad_impl(v, true); }
@@ -1887,28 +1970,13 @@ static SQInteger closure_pcall(HSQUIRRELVM v)
 
 static SQInteger closure_call(HSQUIRRELVM v)
 {
-    SQObjectPtr &self = stack_get(v, 1);
+    SQObjectPtr self = stack_get(v, 1);
     if (sq_type(self) == OT_CLOSURE && (_closure(self)->_function->_bgenerator == false))
-	{
-		return sq_tailcall(v, sq_gettop(v) - 1);
-	}
+    {
+        return sq_tailcall(v, sq_gettop(v) - 1);
+    }
     if(SQ_FAILED(sq_call(v, sq_gettop(v) - 1, SQTrue, SQTrue))) {
         return SQ_ERROR;
-    }
-
-    /* For generator-style async closures, queue direct calls so `.end()` can
-     * resume the pending invocation (matching begin/end async flow). */
-    if(sq_type(self) == OT_CLOSURE && _closure(self)->_function->_bgenerator) {
-        if(sq_gettype(v, -1) == OT_GENERATOR) {
-            AsyncPendingInvocation pending;
-            sq_resetobject(&pending.generator);
-            sq_resetobject(&pending.callback);
-            pending.has_callback = SQFalse;
-
-            sq_getstackobj(v, -1, &pending.generator);
-            sq_addref(v, &pending.generator);
-            g_async_pending[_closure(self)].push_back(pending);
-        }
     }
 
     return 1;
@@ -1916,9 +1984,12 @@ static SQInteger closure_call(HSQUIRRELVM v)
 
 static SQInteger _closure_acall(HSQUIRRELVM v,SQBool raiseerror)
 {
-    SQArray *aparams=_array(stack_get(v,2));
+    SQObjectPtr self = stack_get(v,1);
+    SQObjectPtr arr_obj = stack_get(v,2);
+    SQArray *aparams=_array(arr_obj);
     SQInteger nparams=aparams->Size();
-    v->Push(stack_get(v,1));
+    if(SQ_FAILED(sq_reservestack(v, nparams + 2))) return SQ_ERROR;
+    v->Push(self);
     for(SQInteger i=0;i<nparams;i++)v->Push(aparams->_values[i]);
     return SQ_SUCCEEDED(sq_call(v,nparams,SQTrue,raiseerror))?1:SQ_ERROR;
 }
@@ -1997,17 +2068,9 @@ static SQInteger closure_getinfos(HSQUIRRELVM v) {
     return 1;
 }
 
-static void async_release_pending(HSQUIRRELVM v, AsyncPendingInvocation &p)
-{
-    sq_release(v, &p.generator);
-    if(p.has_callback) {
-        sq_release(v, &p.callback);
-    }
-}
-
 static SQInteger closure_begin(HSQUIRRELVM v)
 {
-    SQObject &self = stack_get(v, 1);
+    SQObjectPtr self = stack_get(v, 1);
     if(sq_type(self) != OT_CLOSURE) {
         return sq_throwerror(v, _SC("begin can be called only on closures"));
     }
@@ -2020,127 +2083,122 @@ static SQInteger closure_begin(HSQUIRRELVM v)
     SQInteger arg_last = top;
 
     AsyncPendingInvocation pending;
-    sq_resetobject(&pending.generator);
-    sq_resetobject(&pending.callback);
     pending.has_callback = SQFalse;
 
     if(top >= 2) {
         SQObjectType t = sq_gettype(v, top);
         if(t == OT_CLOSURE || t == OT_NATIVECLOSURE) {
-            sq_getstackobj(v, top, &pending.callback);
-            sq_addref(v, &pending.callback);
+            pending.callback = stack_get(v, top);
             pending.has_callback = SQTrue;
             arg_last = top - 1;
         }
     }
 
+    SQInteger nparams = 1 + ((arg_last >= 2) ? (arg_last - 1) : 0);
+    if(SQ_FAILED(sq_reservestack(v, nparams + 2))) return SQ_ERROR;
     v->Push(self);
     v->Push(v->_roottable);
     for(SQInteger i = 2; i <= arg_last; i++) {
         v->Push(stack_get(v, i));
     }
 
-    SQInteger nparams = 1 + ((arg_last >= 2) ? (arg_last - 1) : 0);
     if(SQ_FAILED(sq_call(v, nparams, SQTrue, SQTrue))) {
         sq_settop(v, top);
-        if(pending.has_callback) sq_release(v, &pending.callback);
         return SQ_ERROR;
     }
 
     if(sq_gettype(v, -1) != OT_GENERATOR) {
         sq_settop(v, top);
-        if(pending.has_callback) sq_release(v, &pending.callback);
         return sq_throwerror(v, _SC("begin expected a generator result"));
     }
 
-    sq_getstackobj(v, -1, &pending.generator);
-    sq_addref(v, &pending.generator);
+    pending.generator = stack_get(v, -1);
     sq_settop(v, top);
 
     SQInteger resume_top = sq_gettop(v);
-    sq_pushobject(v, pending.generator);
+    v->Push(pending.generator);
     if(SQ_FAILED(sq_resume(v, SQTrue, SQTrue))) {
         sq_settop(v, resume_top);
-        async_release_pending(v, pending);
         return SQ_ERROR;
     }
     sq_settop(v, resume_top);
 
-    SQGenerator *gen = pending.generator._unVal.pGenerator;
-    SQBool queued = SQFalse;
+    SQGenerator *gen = _generator(pending.generator);
     if(gen->_state == SQGenerator::eDead) {
         if(pending.has_callback) {
             SQInteger cb_top = sq_gettop(v);
-            sq_pushobject(v, pending.callback);
+            v->Push(pending.callback);
             sq_pushnull(v);
             if(SQ_FAILED(sq_call(v, 1, SQFalse, SQTrue))) {
                 sq_settop(v, cb_top);
-                async_release_pending(v, pending);
                 return SQ_ERROR;
             }
             sq_settop(v, cb_top);
         }
     }
     else {
-        g_async_pending[_closure(self)].push_back(pending);
-        queued = SQTrue;
+        AsyncPendingMap *map = async_pending_get(_ss(v), true);
+        SQWeakRef *wr = _closure(self)->GetWeakRef(OT_CLOSURE);
+        AsyncPendingEntry &entry = (*map)[wr];
+        entry.closure_weakref = wr;
+        entry.queue.push_back(pending);
     }
 
-    sq_pushobject(v, pending.generator);
-    if(!queued) {
-        async_release_pending(v, pending);
-    }
+    v->Push(pending.generator);
     return 1;
 }
 
 static SQInteger closure_end(HSQUIRRELVM v)
 {
-    SQObject &self = stack_get(v, 1);
+    SQObjectPtr self = stack_get(v, 1);
     if(sq_type(self) != OT_CLOSURE) {
         return sq_throwerror(v, _SC("end can be called only on closures"));
     }
 
-    SQClosure *cl = _closure(self);
-    AsyncPendingMap::iterator it = g_async_pending.find(cl);
-    if(it == g_async_pending.end() || it->second.empty()) {
+    AsyncPendingMap *map = async_pending_get(_ss(v), false);
+    SQWeakRef *wr = _closure(self)->_weakref;
+    if(!map || !wr) {
         return sq_throwerror(v, _SC("end called with no pending begin invocation"));
     }
 
-    AsyncPendingInvocation &pending = it->second.front();
+    AsyncPendingMap::iterator it = map->find(wr);
+    if(it == map->end() || it->second.queue.empty()) {
+        return sq_throwerror(v, _SC("end called with no pending begin invocation"));
+    }
+
+    AsyncPendingInvocation pending = it->second.queue.front();
+    SQObjectPtr wr_owner = it->second.closure_weakref;
+    it->second.queue.pop_front();
+    if(it->second.queue.empty()) map->erase(it);
+
     SQInteger resume_top = sq_gettop(v);
-    sq_pushobject(v, pending.generator);
+    v->Push(pending.generator);
     if(SQ_FAILED(sq_resume(v, SQTrue, SQTrue))) {
         sq_settop(v, resume_top);
-        async_release_pending(v, pending);
-        it->second.pop_front();
-        if(it->second.empty()) g_async_pending.erase(it);
         return SQ_ERROR;
     }
     sq_settop(v, resume_top);
 
-    SQGenerator *gen = pending.generator._unVal.pGenerator;
+    SQGenerator *gen = _generator(pending.generator);
     if(gen->_state == SQGenerator::eDead) {
         if(pending.has_callback) {
             SQInteger cb_top = sq_gettop(v);
-            sq_pushobject(v, pending.callback);
+            v->Push(pending.callback);
             sq_pushnull(v);
             if(SQ_FAILED(sq_call(v, 1, SQFalse, SQTrue))) {
                 sq_settop(v, cb_top);
-                async_release_pending(v, pending);
-                it->second.pop_front();
-                if(it->second.empty()) g_async_pending.erase(it);
                 return SQ_ERROR;
             }
             sq_settop(v, cb_top);
         }
 
-        async_release_pending(v, pending);
-        it->second.pop_front();
-        if(it->second.empty()) g_async_pending.erase(it);
         sq_pushbool(v, SQTrue);
         return 1;
     }
 
+    AsyncPendingEntry &entry = (*map)[wr];
+    entry.closure_weakref = wr;
+    entry.queue.push_front(pending);
     sq_pushbool(v, SQFalse);
     return 1;
 }
@@ -2188,6 +2246,9 @@ static SQInteger thread_call(HSQUIRRELVM v)
     SQObjectPtr o = stack_get(v,1);
     if(sq_type(o) == OT_THREAD) {
         SQInteger nparams = sq_gettop(v);
+        if(SQ_FAILED(sq_reservestack(_thread(o), nparams + 2))) {
+            return sq_throwerror(v, _SC("stack overflow"));
+        }
         _thread(o)->Push(_thread(o)->_roottable);
         for(SQInteger i = 2; i<(nparams+1); i++)
             sq_move(_thread(o),v,i);

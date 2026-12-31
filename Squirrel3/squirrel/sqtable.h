@@ -17,7 +17,13 @@ inline SQHash HashObj(const SQObject &key)
 {
     switch(sq_type(key)) {
         case OT_STRING:     return _string(key)->Hash();
-        case OT_FLOAT:      return (SQHash)((SQInteger)_float(key));
+        case OT_FLOAT: {
+            SQFloat f = _float(key);
+            if(f == 0) f = 0;
+            SQHash h = 0;
+            memcpy(&h, &f, sizeof(f) < sizeof(h) ? sizeof(f) : sizeof(h));
+            return h;
+        }
         case OT_BOOL: case OT_INTEGER:  return (SQHash)((SQInteger)_integer(key));
         default:            return hashptr(key._unVal.pRefCounted);
     }

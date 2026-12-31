@@ -86,10 +86,15 @@ static SQInteger sqjit_accessor_entry(SQObjectPtr *stack, SQObjectPtr *outres,
         native->_native_kind == SQ_JIT_NATIVE_FIELD_ARRAY_CONST_ACCESSOR;
     if(checked_scratch) {
         SQJitContext &ctx = sqjit_context(proto->_sharedstate);
+        if(ctx.active_logs) return SQ_JIT_NATIVE_GUARD_FAILED;
         if(ctx.active_vm && !SQJitWriteLog::CanReleaseInContext(ctx,ctx.active_vm->temp_reg))
             return SQ_JIT_NATIVE_GUARD_FAILED;
     }
     if((SQJitNativeKind)native->_native_kind == SQ_JIT_NATIVE_SETTER) {
+        SQJitContext &ctx = sqjit_context(proto->_sharedstate);
+        if(ctx.active_logs) {
+            return SQ_JIT_NATIVE_GUARD_FAILED;
+        }
         if(native->_setter_count <= 0 ||
             native->_setter_count > SQ_JIT_NATIVE_MAX_SETTERS ||
             native->_return_slot >= MAX_FUNC_STACKSIZE) {
@@ -97,6 +102,7 @@ static SQInteger sqjit_accessor_entry(SQObjectPtr *stack, SQObjectPtr *outres,
         }
         SQObjectPtr resolved_arrays[SQ_JIT_NATIVE_MAX_SETTERS];
         SQInteger resolved_indices[SQ_JIT_NATIVE_MAX_SETTERS];
+        SQObjectPtr *target_slots[SQ_JIT_NATIVE_MAX_SETTERS];
         bool is_array_set[SQ_JIT_NATIVE_MAX_SETTERS];
         for(SQInteger n = 0; n < native->_setter_count; n++) {
             SQInteger base_slot = native->_setter_base_slots[n];
@@ -129,9 +135,40 @@ static SQInteger sqjit_accessor_entry(SQObjectPtr *stack, SQObjectPtr *outres,
                 }
                 resolved_arrays[n] = array_value;
                 resolved_indices[n] = index;
+                target_slots[n] = &_array(array_value)->_values[index];
             }
-            else if(!sqjit_member_can_set_value(stack[base_slot], field_key)) {
-                return SQ_JIT_NATIVE_GUARD_FAILED;
+            else {
+                SQObjectPtr *slot = NULL;
+                if(sq_type(stack[base_slot]) == OT_TABLE) {
+                    slot = _table(stack[base_slot])->GetRawSlot(*field_key);
+                }
+                else if(sq_type(stack[base_slot]) == OT_INSTANCE) {
+                    slot = sq_member_raw_slot(stack[base_slot], *field_key);
+                }
+                if(!slot) {
+                    return SQ_JIT_NATIVE_GUARD_FAILED;
+                }
+                target_slots[n] = slot;
+            }
+        }
+        for(SQInteger n = 0; n < native->_setter_count; n++) {
+            for(SQInteger m = 0; m < n; m++) {
+                if(target_slots[m] == target_slots[n]) {
+                    return SQ_JIT_NATIVE_GUARD_FAILED;
+                }
+            }
+            const SQObjectPtr &old_val = *target_slots[n];
+            if(ISREFCOUNTED(sq_type(old_val))) {
+                SQInteger alias_drops = 1;
+                for(SQInteger m = 0; m < native->_setter_count; m++) {
+                    if(m != n && ISREFCOUNTED(sq_type(*target_slots[m])) &&
+                       _refcounted(*target_slots[m]) == _refcounted(old_val)) {
+                        alias_drops++;
+                    }
+                }
+                if(!SQJitWriteLog::CanReleaseInContext(ctx, old_val, alias_drops)) {
+                    return SQ_JIT_NATIVE_GUARD_FAILED;
+                }
             }
         }
         for(SQInteger n = 0; n < native->_setter_count; n++) {
@@ -1238,6 +1275,11 @@ static bool sqjit_compile_setter_proto(SQFunctionProto *proto, SQJitNative *nati
                 }
                 SQInteger value_slot = param_alias_slot[inst._arg3];
                 if(field_literal_slot[inst._arg1] >= 0) {
+                    for(SQInteger m = 0; m < native->_setter_count; ++m) {
+                        if(native->_setter_array_indices[m] < 0 && native->_setter_index_slots[m] < 0) {
+                            return false;
+                        }
+                    }
                     SQInteger array_index = -1;
                     SQInteger index_slot = -1;
                     if(integer_slot_known[inst._arg2]) {
@@ -1593,7 +1635,12 @@ static SQInteger integer_field_pair(SQObjectPtr *stack, SQObjectPtr *out, SQClos
         return SQ_JIT_NATIVE_GUARD_FAILED;
     auto *p = cl->_function;
     auto &ctx = sqjit_context(p->_sharedstate);
-    if(ctx.active_logs) return SQ_JIT_NATIVE_GUARD_FAILED;
+    auto *vm = ctx.active_vm;
+    SQJitCallWindow window{};
+    if(!vm || ctx.active_logs || !SQJitCallWindow::Locate(vm, stack, window) ||
+       window.live < p->_nparameters || window.capacity < p->_stacksize + MIN_STACK_OVERHEAD ||
+       (vm->_openouters && vm->_openouters->_valptr >= stack))
+        return SQ_JIT_NATIVE_GUARD_FAILED;
     const auto *c = p->_instructions;
     auto *a = sq_member_raw_slot(stack[0], p->_literals[c[0]._arg1]);
     auto *b = sq_member_raw_slot(stack[0], p->_literals[c[1]._arg1]);

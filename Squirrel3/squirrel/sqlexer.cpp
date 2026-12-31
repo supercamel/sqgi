@@ -436,7 +436,11 @@ SQInteger SQLexer::ReadString(SQInteger ndelim,bool verbatim)
     if(ndelim == _SC('\'')) {
         if(len == 0) Error(_SC("empty constant"));
         if(len > 1) Error(_SC("constant too long"));
+#ifndef SQUNICODE
+        _nvalue = (unsigned char)_longstr[0];
+#else
         _nvalue = _longstr[0];
+#endif
         return TK_INTEGER;
     }
     _svalue = &_longstr[0];
@@ -506,15 +510,21 @@ SQInteger SQLexer::ReadNumber()
                 APPEND_CHAR(CUR_CHAR);
                 NEXT();
             }
+            if(_longstr.size() == 0) Error(_SC("invalid hexadecimal number"));
             if(_longstr.size() > MAX_HEX_DIGITS) Error(_SC("too many digits for an Hex number"));
         }
     }
     else {
+        bool has_dot = false;
         APPEND_CHAR((int)firstchar);
         while (CUR_CHAR == _SC('.') || scisdigit(CUR_CHAR) || isexponent(CUR_CHAR)) {
-            if(CUR_CHAR == _SC('.') || isexponent(CUR_CHAR)) type = TFLOAT;
-            if(isexponent(CUR_CHAR)) {
-                if(type != TFLOAT) Error(_SC("invalid numeric format"));
+            if(CUR_CHAR == _SC('.')) {
+                if(has_dot || type == TSCIENTIFIC) Error(_SC("invalid numeric format"));
+                has_dot = true;
+                type = TFLOAT;
+            }
+            else if(isexponent(CUR_CHAR)) {
+                if(type == TSCIENTIFIC) Error(_SC("invalid numeric format"));
                 type = TSCIENTIFIC;
                 APPEND_CHAR(CUR_CHAR);
                 NEXT();

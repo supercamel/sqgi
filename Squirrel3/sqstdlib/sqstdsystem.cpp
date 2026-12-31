@@ -4,6 +4,15 @@
 #include <stdlib.h>
 #include <stdio.h>
 #include <sqstdsystem.h>
+#include <string.h>
+
+static SQBool _system_get_cstr(HSQUIRRELVM v, SQInteger idx, const SQChar **out)
+{
+    SQInteger len = 0;
+    if(SQ_FAILED(sq_getstringandsize(v, idx, out, &len))) return SQFalse;
+    if((SQInteger)scstrlen(*out) != len) return SQFalse;
+    return SQTrue;
+}
 
 #ifdef SQUNICODE
 #include <wchar.h>
@@ -27,17 +36,17 @@
 static SQInteger _system_getenv(HSQUIRRELVM v)
 {
     const SQChar *s;
-    if(SQ_SUCCEEDED(sq_getstring(v,2,&s))){
+    if(_system_get_cstr(v,2,&s)){
         sq_pushstring(v,scgetenv(s),-1);
         return 1;
     }
-    return 0;
+    return sq_throwerror(v,_SC("invalid string parameter"));
 }
 
 static SQInteger _system_system(HSQUIRRELVM v)
 {
     const SQChar *s;
-    if(SQ_SUCCEEDED(sq_getstring(v,2,&s))){
+    if(_system_get_cstr(v,2,&s)){
 	#ifdef IOS
 		pid_t pid;
 		posix_spawn(&pid, s, NULL, NULL, NULL, environ);
@@ -66,7 +75,8 @@ static SQInteger _system_time(HSQUIRRELVM v)
 static SQInteger _system_remove(HSQUIRRELVM v)
 {
     const SQChar *s;
-    sq_getstring(v,2,&s);
+    if(!_system_get_cstr(v,2,&s))
+        return sq_throwerror(v,_SC("invalid path"));
     if(scremove(s)==-1)
         return sq_throwerror(v,_SC("remove() failed"));
     return 0;
@@ -75,8 +85,8 @@ static SQInteger _system_remove(HSQUIRRELVM v)
 static SQInteger _system_rename(HSQUIRRELVM v)
 {
     const SQChar *oldn,*newn;
-    sq_getstring(v,2,&oldn);
-    sq_getstring(v,3,&newn);
+    if(!_system_get_cstr(v,2,&oldn) || !_system_get_cstr(v,3,&newn))
+        return sq_throwerror(v,_SC("invalid path"));
     if(screname(oldn,newn)==-1)
         return sq_throwerror(v,_SC("rename() failed"));
     return 0;
@@ -104,11 +114,19 @@ static SQInteger _system_date(HSQUIRRELVM v)
     else {
         time(&t);
     }
+    tm date_buf;
     tm *date;
+#if defined(_WIN32)
     if(format == 'u')
-        date = gmtime(&t);
+        date = (gmtime_s(&date_buf, &t) == 0) ? &date_buf : NULL;
     else
-        date = localtime(&t);
+        date = (localtime_s(&date_buf, &t) == 0) ? &date_buf : NULL;
+#else
+    if(format == 'u')
+        date = gmtime_r(&t, &date_buf);
+    else
+        date = localtime_r(&t, &date_buf);
+#endif
     if(!date)
         return sq_throwerror(v,_SC("crt api failure"));
     sq_newtable(v);

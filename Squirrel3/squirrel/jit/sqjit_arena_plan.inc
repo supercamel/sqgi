@@ -519,6 +519,8 @@ SQInteger SQJitArenaPlan<UnitCode>::text_checkpoint(const ArenaUnit &unit) const
     if(end < 0 || p->_instructions[end].op != _OP_JMP) return -1;
     const auto head = a.facts[end].target;
     if(unit.state[head].empty()) return -1;
+    SQInteger checkpoint = head;
+    bool need_rewind = false;
     for(SQInteger r = 0; r < p->_stacksize; ++r) {
         if(!a.live_in[head].test(r)) continue;
         const auto kind = unit.state[head][r].kind;
@@ -529,6 +531,7 @@ SQInteger SQJitArenaPlan<UnitCode>::text_checkpoint(const ArenaUnit &unit) const
         // can still hold a view into the previous batch.
         if(!(text_methods & (1u << TEXT_STRING_SPLIT)) ||
            !arr_elem_types.empty() || !tbl_val_types.empty()) return -1;
+        SQInteger found = -1;
         for(SQInteger ip = head; ip < end; ++ip) {
             if(p->_instructions[ip].op != _OP_GETOUTER || unit.state[ip].empty()) continue;
             bool safe = true;
@@ -540,9 +543,12 @@ SQInteger SQJitArenaPlan<UnitCode>::text_checkpoint(const ArenaUnit &unit) const
                     break;
                 }
             }
-            if(safe) return ip;
+            if(safe) { found = ip; break; }
         }
-        return -1;
+        if(found < 0) return -1;
+        if(need_rewind && checkpoint != found) return -1;
+        checkpoint = found;
+        need_rewind = true;
     }
     for(SQInteger ip = 0; ip <= end; ++ip) {
         const auto &f = a.facts[ip];
@@ -562,7 +568,7 @@ SQInteger SQJitArenaPlan<UnitCode>::text_checkpoint(const ArenaUnit &unit) const
             if(val < AK_NULL || val > AK_BOOL) return -1;
         } else if(i.op != _OP_DELETE) return -1;
     }
-    return head;
+    return checkpoint;
 }
 
 // A constructor consisting only of direct parameter stores has no

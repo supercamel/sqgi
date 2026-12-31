@@ -29,7 +29,7 @@ inline void sqjit_forward_scalar_copies(std::vector<SQInstruction> &code, const 
         default: break;
         }
         const auto &writes = a.facts[ip].writes;
-        for(SQInteger r=1; r<slots; ++r)
+        for(SQInteger r=0; r<slots; ++r)
             if(source[r]>=0 && (writes.test(r) || writes.test(source[r]))) source[r]=-1;
         if(i.op == _OP_MOVE && i._arg0 != i._arg1) source[i._arg0]=i._arg1;
     }

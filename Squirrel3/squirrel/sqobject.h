@@ -305,7 +305,11 @@ inline void _Swap(SQObject &a,SQObject &b)
 
 /////////////////////////////////////////////////////////////////////////////////////
 #ifndef NO_GARBAGE_COLLECTOR
-#define MARK_FLAG 0x80000000
+#ifdef _SQ64
+#define MARK_FLAG (SQUnsignedInteger(1) << 63)
+#else
+#define MARK_FLAG 0x80000000u
+#endif
 struct SQCollectable : public SQRefCounted {
     SQCollectable *_next;
     SQCollectable *_prev;

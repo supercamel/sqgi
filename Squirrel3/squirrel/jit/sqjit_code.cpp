@@ -49,11 +49,11 @@ static void *sqjit_code_allocate(const unsigned char *code, SQInteger size, SQIn
     }
 
     memcpy(mem, code, size);
-    __builtin___clear_cache((char *)mem, (char *)mem + size);
     if(mprotect(mem, alloc_size, PROT_READ | PROT_EXEC) != 0) {
         munmap(mem, alloc_size);
         return NULL;
     }
+    __builtin___clear_cache((char *)mem, (char *)mem + size);
 
     *mapped_size = alloc_size;
     return mem;

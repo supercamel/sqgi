@@ -2,28 +2,44 @@
 #ifndef _SQSTD_BLOBIMPL_H_
 #define _SQSTD_BLOBIMPL_H_
 
+#include <limits.h>
+
 struct SQBlob : public SQStream
 {
     SQBlob(SQInteger size) {
+        if(size < 0) size = 0;
         _size = size;
         _allocated = size;
-        _buf = (unsigned char *)sq_malloc(size);
-        memset(_buf, 0, _size);
+        _buf = size > 0 ? (unsigned char *)sq_malloc(size) : NULL;
+        if(_buf) {
+            memset(_buf, 0, _size);
+        } else {
+            _size = 0;
+            _allocated = 0;
+        }
         _ptr = 0;
         _owns = true;
     }
     virtual ~SQBlob() {
-        sq_free(_buf, _allocated);
+        if(_buf) sq_free(_buf, _allocated);
     }
     SQInteger Write(void *buffer, SQInteger size) {
+        if(size < 0) return -1;
+        if(size == 0) return 0;
+        bool aliased = _buf && (const unsigned char *)buffer >= _buf &&
+                       (const unsigned char *)buffer < _buf + _allocated;
+        SQInteger src_off = aliased ? (SQInteger)((const unsigned char *)buffer - _buf) : 0;
         if(!CanAdvance(size)) {
-            GrowBufOf(_ptr + size - _size);
+            if(size > INT_MAX - _ptr) return -1;
+            if(!GrowBufOf(_ptr + size - _size)) return -1;
         }
-        memcpy(&_buf[_ptr], buffer, size);
+        const void *src = aliased ? (const void *)(_buf + src_off) : buffer;
+        memmove(&_buf[_ptr], src, size);
         _ptr += size;
         return size;
     }
     SQInteger Read(void *buffer,SQInteger size) {
+        if(size <= 0) return 0;
         SQInteger n = size;
         if(!CanAdvance(size)) {
             if((_size - _ptr) > 0)
@@ -35,15 +51,26 @@ struct SQBlob : public SQStream
         return n;
     }
     bool Resize(SQInteger n) {
-        if(!_owns) return false;
+        if(!_owns || n < 0 || n > INT_MAX) return false;
+        if(n == 0) {
+            if(_buf) sq_free(_buf, _allocated);
+            _buf = NULL;
+            _allocated = 0;
+            _size = 0;
+            _ptr = 0;
+            return true;
+        }
         if(n != _allocated) {
             unsigned char *newbuf = (unsigned char *)sq_malloc(n);
+            if(!newbuf) return false;
             memset(newbuf,0,n);
-            if(_size > n)
-                memcpy(newbuf,_buf,n);
-            else
-                memcpy(newbuf,_buf,_size);
-            sq_free(_buf,_allocated);
+            if(_buf && _size > 0) {
+                if(_size > n)
+                    memcpy(newbuf,_buf,n);
+                else
+                    memcpy(newbuf,_buf,_size);
+            }
+            if(_buf) sq_free(_buf,_allocated);
             _buf=newbuf;
             _allocated = n;
             if(_size > _allocated)
@@ -55,18 +82,18 @@ struct SQBlob : public SQStream
     }
     bool GrowBufOf(SQInteger n)
     {
-        bool ret = true;
-        if(_size + n > _allocated) {
-            if(_size + n > _size * 2)
-                ret = Resize(_size + n);
-            else
-                ret = Resize(_size * 2);
+        if(n < 0 || n > INT_MAX - _size) return false;
+        SQInteger target = _size + n;
+        if(target > _allocated) {
+            SQInteger doubled = (_size <= INT_MAX / 2) ? (_size * 2) : INT_MAX;
+            SQInteger newcap = target > doubled ? target : doubled;
+            if(!Resize(newcap)) return false;
         }
-        _size = _size + n;
-        return ret;
+        _size = target;
+        return true;
     }
     bool CanAdvance(SQInteger n) {
-        if(_ptr+n>_size)return false;
+        if(n < 0 || n > _size - _ptr) return false;
         return true;
     }
     SQInteger Seek(SQInteger offset, SQInteger origin) {
@@ -76,11 +103,11 @@ struct SQBlob : public SQStream
                 _ptr = offset;
                 break;
             case SQ_SEEK_CUR:
-                if(_ptr + offset > _size || _ptr + offset < 0) return -1;
+                if(offset < -_ptr || offset > _size - _ptr) return -1;
                 _ptr += offset;
                 break;
             case SQ_SEEK_END:
-                if(_size + offset > _size || _size + offset < 0) return -1;
+                if(offset > 0 || offset < -_size) return -1;
                 _ptr = _size + offset;
                 break;
             default: return -1;

@@ -18,20 +18,25 @@ static const SQChar *g_nnames[] =
 
 #endif
 
-#define OP_GREEDY       (MAX_CHAR+1) // * + ? {n}
-#define OP_OR           (MAX_CHAR+2)
-#define OP_EXPR         (MAX_CHAR+3) //parentesis ()
-#define OP_NOCAPEXPR    (MAX_CHAR+4) //parentesis (?:)
-#define OP_DOT          (MAX_CHAR+5)
-#define OP_CLASS        (MAX_CHAR+6)
-#define OP_CCLASS       (MAX_CHAR+7)
-#define OP_NCLASS       (MAX_CHAR+8) //negates class the [^
-#define OP_RANGE        (MAX_CHAR+9)
-#define OP_CHAR         (MAX_CHAR+10)
-#define OP_EOL          (MAX_CHAR+11)
-#define OP_BOL          (MAX_CHAR+12)
-#define OP_WB           (MAX_CHAR+13)
-#define OP_MB           (MAX_CHAR+14) //match balanced
+#ifdef SQUNICODE
+#define SQREX_OP_BASE   0x110000
+#else
+#define SQREX_OP_BASE   (MAX_CHAR+1)
+#endif
+#define OP_GREEDY       (SQREX_OP_BASE+0) // * + ? {n}
+#define OP_OR           (SQREX_OP_BASE+1)
+#define OP_EXPR         (SQREX_OP_BASE+2) //parentesis ()
+#define OP_NOCAPEXPR    (SQREX_OP_BASE+3) //parentesis (?:)
+#define OP_DOT          (SQREX_OP_BASE+4)
+#define OP_CLASS        (SQREX_OP_BASE+5)
+#define OP_CCLASS       (SQREX_OP_BASE+6)
+#define OP_NCLASS       (SQREX_OP_BASE+7) //negates class the [^
+#define OP_RANGE        (SQREX_OP_BASE+8)
+#define OP_CHAR         (SQREX_OP_BASE+9)
+#define OP_EOL          (SQREX_OP_BASE+10)
+#define OP_BOL          (SQREX_OP_BASE+11)
+#define OP_WB           (SQREX_OP_BASE+12)
+#define OP_MB           (SQREX_OP_BASE+13) //match balanced
 
 #define SQREX_SYMBOL_ANY_CHAR ('.')
 #define SQREX_SYMBOL_GREEDY_ONE_OR_MORE ('+')
@@ -64,6 +69,9 @@ struct SQRex{
     SQInteger _nsubexpr;
     SQRexMatch *_matches;
     SQInteger _currsubexp;
+    SQInteger _compile_depth;
+    SQInteger _match_depth;
+    SQInteger _match_steps;
     void *_jmpbuf;
     const SQChar **_error;
 };
@@ -79,7 +87,7 @@ static SQInteger sqstd_rex_newnode(SQRex *exp, SQRexNodeType type)
         n.right = exp->_nsubexpr++;
     if(exp->_nallocated < (exp->_nsize + 1)) {
         SQInteger oldsize = exp->_nallocated;
-        exp->_nallocated *= 2;
+        exp->_nallocated = (oldsize < 4) ? 4 : (oldsize * 2);
         exp->_nodes = (SQRexNode *)sq_realloc(exp->_nodes, oldsize * sizeof(SQRexNode) ,exp->_nallocated * sizeof(SQRexNode));
     }
     exp->_nodes[exp->_nsize++] = n;
@@ -101,8 +109,10 @@ static void sqstd_rex_expect(SQRex *exp, SQInteger n){
 
 static SQChar sqstd_rex_escapechar(SQRex *exp)
 {
+    if(exp->_p >= exp->_eol || *exp->_p == 0) sqstd_rex_error(exp,_SC("unexpected end of pattern"));
     if(*exp->_p == SQREX_SYMBOL_ESCAPE_CHAR){
         exp->_p++;
+        if(exp->_p >= exp->_eol || *exp->_p == 0) sqstd_rex_error(exp,_SC("letter expected for argument of escape sequence"));
         switch(*exp->_p) {
         case 'v': exp->_p++; return '\v';
         case 'n': exp->_p++; return '\n';
@@ -143,10 +153,11 @@ static SQInteger sqstd_rex_charnode(SQRex *exp,SQBool isclass)
             case 'm':
                 {
                      SQChar cb, ce; //cb = character begin match ce = character end match
+                     if(exp->_p + 2 >= exp->_eol || !exp->_p[1] || !exp->_p[2])
+                         sqstd_rex_error(exp,_SC("balanced chars expected"));
                      cb = *++exp->_p; //skip 'm'
                      ce = *++exp->_p;
                      exp->_p++; //points to the next char to be parsed
-                     if ((!cb) || (!ce)) sqstd_rex_error(exp,_SC("balanced chars expected"));
                      if ( cb == ce ) sqstd_rex_error(exp,_SC("open/close char can't be the same"));
                      SQInteger node =  sqstd_rex_newnode(exp,OP_MB);
                      exp->_nodes[node].left = cb;
@@ -190,12 +201,13 @@ static SQInteger sqstd_rex_class(SQRex *exp)
     while(*exp->_p != ']' && exp->_p != exp->_eol) {
         if(*exp->_p == '-' && first != -1){
             SQInteger r;
-            if(*exp->_p++ == ']') sqstd_rex_error(exp,_SC("unfinished range"));
-            r = sqstd_rex_newnode(exp,OP_RANGE);
-            if(exp->_nodes[first].type>*exp->_p) sqstd_rex_error(exp,_SC("invalid range"));
+            exp->_p++;
+            if(exp->_p >= exp->_eol || *exp->_p == ']' || *exp->_p == 0) sqstd_rex_error(exp,_SC("unfinished range"));
             if(exp->_nodes[first].type == OP_CCLASS) sqstd_rex_error(exp,_SC("cannot use character classes in ranges"));
-            exp->_nodes[r].left = exp->_nodes[first].type;
             SQInteger t = sqstd_rex_escapechar(exp);
+            if(exp->_nodes[first].type > t) sqstd_rex_error(exp,_SC("invalid range"));
+            r = sqstd_rex_newnode(exp,OP_RANGE);
+            exp->_nodes[r].left = exp->_nodes[first].type;
             exp->_nodes[r].right = t;
             exp->_nodes[chain].next = r;
             chain = r;
@@ -228,7 +240,7 @@ static SQInteger sqstd_rex_parsenumber(SQRex *exp)
     SQInteger ret = *exp->_p-'0';
     SQInteger positions = 10;
     exp->_p++;
-    while(isdigit(*exp->_p)) {
+    while(scisdigit(*exp->_p)) {
         ret = ret*10+(*exp->_p++-'0');
         if(positions==1000000000) sqstd_rex_error(exp,_SC("overflow in numeric constant"));
         positions *= 10;
@@ -236,15 +248,15 @@ static SQInteger sqstd_rex_parsenumber(SQRex *exp)
     return ret;
 }
 
-static SQInteger sqstd_rex_element(SQRex *exp)
+static SQInteger sqstd_rex_single_element(SQRex *exp)
 {
     SQInteger ret = -1;
     switch(*exp->_p)
     {
     case '(': {
         SQInteger expr;
+        if(++exp->_compile_depth > 64) sqstd_rex_error(exp,_SC("expression nested too deeply"));
         exp->_p++;
-
 
         if(*exp->_p =='?') {
             exp->_p++;
@@ -257,6 +269,7 @@ static SQInteger sqstd_rex_element(SQRex *exp)
         exp->_nodes[expr].left = newn;
         ret = expr;
         sqstd_rex_expect(exp,')');
+        exp->_compile_depth--;
               }
               break;
     case '[':
@@ -271,7 +284,6 @@ static SQInteger sqstd_rex_element(SQRex *exp)
         break;
     }
 
-
     SQBool isgreedy = SQFalse;
     unsigned short p0 = 0, p1 = 0;
     switch(*exp->_p){
@@ -280,9 +292,8 @@ static SQInteger sqstd_rex_element(SQRex *exp)
         case SQREX_SYMBOL_GREEDY_ZERO_OR_ONE: p0 = 0; p1 = 1; exp->_p++; isgreedy = SQTrue; break;
         case '{':
             exp->_p++;
-            if(!isdigit(*exp->_p)) sqstd_rex_error(exp,_SC("number expected"));
+            if(!scisdigit(*exp->_p)) sqstd_rex_error(exp,_SC("number expected"));
             p0 = (unsigned short)sqstd_rex_parsenumber(exp);
-            /*******************************/
             switch(*exp->_p) {
         case '}':
             p1 = p0; exp->_p++;
@@ -290,7 +301,7 @@ static SQInteger sqstd_rex_element(SQRex *exp)
         case ',':
             exp->_p++;
             p1 = 0xFFFF;
-            if(isdigit(*exp->_p)){
+            if(scisdigit(*exp->_p)){
                 p1 = (unsigned short)sqstd_rex_parsenumber(exp);
             }
             sqstd_rex_expect(exp,'}');
@@ -298,10 +309,8 @@ static SQInteger sqstd_rex_element(SQRex *exp)
         default:
             sqstd_rex_error(exp,_SC(", or } expected"));
             }
-            /*******************************/
             isgreedy = SQTrue;
             break;
-
     }
     if(isgreedy) {
         SQInteger nnode = sqstd_rex_newnode(exp,OP_GREEDY);
@@ -309,18 +318,27 @@ static SQInteger sqstd_rex_element(SQRex *exp)
         exp->_nodes[nnode].right = ((p0)<<16)|p1;
         ret = nnode;
     }
-
-    if((*exp->_p != SQREX_SYMBOL_BRANCH) && (*exp->_p != ')') && (*exp->_p != SQREX_SYMBOL_GREEDY_ZERO_OR_MORE) && (*exp->_p != SQREX_SYMBOL_GREEDY_ONE_OR_MORE) && (*exp->_p != '\0')) {
-        SQInteger nnode = sqstd_rex_element(exp);
-        exp->_nodes[ret].next = nnode;
-    }
-
     return ret;
 }
 
-static SQInteger sqstd_rex_list(SQRex *exp)
+static SQInteger sqstd_rex_element(SQRex *exp)
 {
-    SQInteger ret=-1,e;
+    SQInteger head = sqstd_rex_single_element(exp);
+    SQInteger tail = head;
+    while((*exp->_p != SQREX_SYMBOL_BRANCH) && (*exp->_p != ')') &&
+          (*exp->_p != SQREX_SYMBOL_GREEDY_ZERO_OR_MORE) &&
+          (*exp->_p != SQREX_SYMBOL_GREEDY_ONE_OR_MORE) &&
+          (*exp->_p != '\0')) {
+        SQInteger nnode = sqstd_rex_single_element(exp);
+        exp->_nodes[tail].next = nnode;
+        tail = nnode;
+    }
+    return head;
+}
+
+static SQInteger sqstd_rex_branch(SQRex *exp)
+{
+    SQInteger ret = -1, e;
     if(*exp->_p == SQREX_SYMBOL_BEGINNING_OF_STRING) {
         exp->_p++;
         ret = sqstd_rex_newnode(exp,OP_BOL);
@@ -330,13 +348,17 @@ static SQInteger sqstd_rex_list(SQRex *exp)
         exp->_nodes[ret].next = e;
     }
     else ret = e;
+    return ret;
+}
 
-    if(*exp->_p == SQREX_SYMBOL_BRANCH) {
-        SQInteger temp,tright;
+static SQInteger sqstd_rex_list(SQRex *exp)
+{
+    SQInteger ret = sqstd_rex_branch(exp);
+    while(*exp->_p == SQREX_SYMBOL_BRANCH) {
         exp->_p++;
-        temp = sqstd_rex_newnode(exp,OP_OR);
+        SQInteger temp = sqstd_rex_newnode(exp,OP_OR);
         exp->_nodes[temp].left = ret;
-        tright = sqstd_rex_list(exp);
+        SQInteger tright = sqstd_rex_branch(exp);
         exp->_nodes[temp].right = tright;
         ret = temp;
     }
@@ -345,23 +367,24 @@ static SQInteger sqstd_rex_list(SQRex *exp)
 
 static SQBool sqstd_rex_matchcclass(SQInteger cclass,SQChar c)
 {
+    unsigned char uc = (unsigned char)c;
     switch(cclass) {
-    case 'a': return isalpha(c)?SQTrue:SQFalse;
-    case 'A': return !isalpha(c)?SQTrue:SQFalse;
-    case 'w': return (isalnum(c) || c == '_')?SQTrue:SQFalse;
-    case 'W': return (!isalnum(c) && c != '_')?SQTrue:SQFalse;
-    case 's': return isspace(c)?SQTrue:SQFalse;
-    case 'S': return !isspace(c)?SQTrue:SQFalse;
-    case 'd': return isdigit(c)?SQTrue:SQFalse;
-    case 'D': return !isdigit(c)?SQTrue:SQFalse;
-    case 'x': return isxdigit(c)?SQTrue:SQFalse;
-    case 'X': return !isxdigit(c)?SQTrue:SQFalse;
-    case 'c': return iscntrl(c)?SQTrue:SQFalse;
-    case 'C': return !iscntrl(c)?SQTrue:SQFalse;
-    case 'p': return ispunct(c)?SQTrue:SQFalse;
-    case 'P': return !ispunct(c)?SQTrue:SQFalse;
-    case 'l': return islower(c)?SQTrue:SQFalse;
-    case 'u': return isupper(c)?SQTrue:SQFalse;
+    case 'a': return isalpha(uc)?SQTrue:SQFalse;
+    case 'A': return !isalpha(uc)?SQTrue:SQFalse;
+    case 'w': return (isalnum(uc) || c == '_')?SQTrue:SQFalse;
+    case 'W': return (!isalnum(uc) && c != '_')?SQTrue:SQFalse;
+    case 's': return isspace(uc)?SQTrue:SQFalse;
+    case 'S': return !isspace(uc)?SQTrue:SQFalse;
+    case 'd': return isdigit(uc)?SQTrue:SQFalse;
+    case 'D': return !isdigit(uc)?SQTrue:SQFalse;
+    case 'x': return isxdigit(uc)?SQTrue:SQFalse;
+    case 'X': return !isxdigit(uc)?SQTrue:SQFalse;
+    case 'c': return iscntrl(uc)?SQTrue:SQFalse;
+    case 'C': return !iscntrl(uc)?SQTrue:SQFalse;
+    case 'p': return ispunct(uc)?SQTrue:SQFalse;
+    case 'P': return !ispunct(uc)?SQTrue:SQFalse;
+    case 'l': return islower(uc)?SQTrue:SQFalse;
+    case 'u': return isupper(uc)?SQTrue:SQFalse;
     }
     return SQFalse; /*cannot happen*/
 }
@@ -385,6 +408,14 @@ static SQBool sqstd_rex_matchclass(SQRex* exp,SQRexNode *node,SQChar c)
 
 static const SQChar *sqstd_rex_matchnode(SQRex* exp,SQRexNode *node,const SQChar *str,SQRexNode *next)
 {
+    if(++exp->_match_steps > 1000000 || ++exp->_match_depth > 256) {
+        exp->_match_depth--;
+        return NULL;
+    }
+    struct DepthGuard {
+        SQInteger *d;
+        ~DepthGuard() { (*d)--; }
+    } depth_guard{&exp->_match_depth};
 
     SQRexNodeType type = node->type;
     switch(type) {
@@ -401,7 +432,7 @@ static const SQChar *sqstd_rex_matchnode(SQRex* exp,SQRexNode *node,const SQChar
             greedystop = next;
         }
 
-        while((nmaches == 0xFFFF || nmaches < p1)) {
+        while((p1 == 0xFFFF || nmaches < p1)) {
 
             const SQChar *stop;
             if(!(s = sqstd_rex_matchnode(exp,&exp->_nodes[node->left],s,greedystop)))
@@ -439,6 +470,7 @@ static const SQChar *sqstd_rex_matchnode(SQRex* exp,SQRexNode *node,const SQChar
         return NULL;
     }
     case OP_OR: {
+            SQInteger saved_subexp = exp->_currsubexp;
             const SQChar *asd = str;
             SQRexNode *temp=&exp->_nodes[node->left];
             while( (asd = sqstd_rex_matchnode(exp,temp,asd,NULL)) ) {
@@ -447,6 +479,11 @@ static const SQChar *sqstd_rex_matchnode(SQRex* exp,SQRexNode *node,const SQChar
                 else
                     return asd;
             }
+            for(SQInteger i = saved_subexp; i < exp->_currsubexp && i < exp->_nsubexpr; ++i) {
+                exp->_matches[i].begin = 0;
+                exp->_matches[i].len = 0;
+            }
+            exp->_currsubexp = saved_subexp;
             asd = str;
             temp = &exp->_nodes[node->right];
             while( (asd = sqstd_rex_matchnode(exp,temp,asd,NULL)) ) {
@@ -455,8 +492,12 @@ static const SQChar *sqstd_rex_matchnode(SQRex* exp,SQRexNode *node,const SQChar
                 else
                     return asd;
             }
+            for(SQInteger i = saved_subexp; i < exp->_currsubexp && i < exp->_nsubexpr; ++i) {
+                exp->_matches[i].begin = 0;
+                exp->_matches[i].len = 0;
+            }
+            exp->_currsubexp = saved_subexp;
             return NULL;
-            break;
     }
     case OP_EXPR:
     case OP_NOCAPEXPR:{
@@ -490,14 +531,20 @@ static const SQChar *sqstd_rex_matchnode(SQRex* exp,SQRexNode *node,const SQChar
                 exp->_matches[capture].len = cur - exp->_matches[capture].begin;
             return cur;
     }
-    case OP_WB:
-        if((str == exp->_bol && !isspace(*str))
-         || (str == exp->_eol && !isspace(*(str-1)))
-         || (!isspace(*str) && isspace(*(str+1)))
-         || (isspace(*str) && !isspace(*(str+1))) ) {
-            return (node->left == 'b')?str:NULL;
+    case OP_WB: {
+        bool at_bol = (str == exp->_bol);
+        bool at_eol = (str == exp->_eol);
+        bool is_wb = false;
+        if(at_bol && !at_eol && !isspace((unsigned char)*str)) is_wb = true;
+        else if(at_eol && !at_bol && !isspace((unsigned char)*(str - 1))) is_wb = true;
+        else if(!at_eol && (str + 1 < exp->_eol)) {
+            bool cur_sp = isspace((unsigned char)*str) != 0;
+            bool nxt_sp = isspace((unsigned char)*(str + 1)) != 0;
+            if(cur_sp != nxt_sp) is_wb = true;
         }
+        if(is_wb) return (node->left == 'b')?str:NULL;
         return (node->left == 'b')?NULL:str;
+    }
     case OP_BOL:
         if(str == exp->_bol) return str;
         return NULL;
@@ -527,7 +574,7 @@ static const SQChar *sqstd_rex_matchnode(SQRex* exp,SQRexNode *node,const SQChar
     case OP_MB:
         {
             SQInteger cb = node->left; //char that opens a balanced expression
-            if(*str != cb) return NULL; // string doesnt start with open char
+            if(str >= exp->_eol || *str != cb) return NULL; // string doesnt start with open char
             SQInteger ce = node->right; //char that closes a balanced expression
             SQInteger cont = 1;
             const SQChar *streol = exp->_eol;
@@ -554,13 +601,18 @@ static const SQChar *sqstd_rex_matchnode(SQRex* exp,SQRexNode *node,const SQChar
 SQRex *sqstd_rex_compile(const SQChar *pattern,const SQChar **error)
 {
     SQRex * volatile exp = (SQRex *)sq_malloc(sizeof(SQRex)); // "volatile" is needed for setjmp()
-    exp->_eol = exp->_bol = NULL;
+    SQInteger plen = (SQInteger)scstrlen(pattern);
+    exp->_bol = pattern;
+    exp->_eol = pattern + plen;
     exp->_p = pattern;
-    exp->_nallocated = (SQInteger)scstrlen(pattern) * sizeof(SQChar);
+    exp->_nallocated = (plen + 4);
     exp->_nodes = (SQRexNode *)sq_malloc(exp->_nallocated * sizeof(SQRexNode));
     exp->_nsize = 0;
     exp->_matches = 0;
     exp->_nsubexpr = 0;
+    exp->_compile_depth = 0;
+    exp->_match_depth = 0;
+    exp->_match_steps = 0;
     exp->_first = sqstd_rex_newnode(exp,OP_EXPR);
     exp->_error = error;
     exp->_jmpbuf = sq_malloc(sizeof(jmp_buf));
@@ -612,6 +664,10 @@ SQBool sqstd_rex_match(SQRex* exp,const SQChar* text)
     exp->_bol = text;
     exp->_eol = text + scstrlen(text);
     exp->_currsubexp = 0;
+    exp->_match_depth = 0;
+    exp->_match_steps = 0;
+    if(exp->_matches && exp->_nsubexpr > 0)
+        memset(exp->_matches, 0, exp->_nsubexpr * sizeof(SQRexMatch));
     res = sqstd_rex_matchnode(exp,exp->_nodes,text,NULL);
     if(res == NULL || res != exp->_eol)
         return SQFalse;
@@ -621,14 +677,18 @@ SQBool sqstd_rex_match(SQRex* exp,const SQChar* text)
 SQBool sqstd_rex_searchrange(SQRex* exp,const SQChar* text_begin,const SQChar* text_end,const SQChar** out_begin, const SQChar** out_end)
 {
     const SQChar *cur = NULL;
-    SQInteger node = exp->_first;
     if(text_begin >= text_end) return SQFalse;
     exp->_bol = text_begin;
     exp->_eol = text_end;
+    exp->_match_steps = 0;
     do {
+        SQInteger node = exp->_first;
+        if(exp->_matches && exp->_nsubexpr > 0)
+            memset(exp->_matches, 0, exp->_nsubexpr * sizeof(SQRexMatch));
         cur = text_begin;
         while(node != -1) {
             exp->_currsubexp = 0;
+            exp->_match_depth = 0;
             cur = sqstd_rex_matchnode(exp,&exp->_nodes[node],cur,NULL);
             if(!cur)
                 break;

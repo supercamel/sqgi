@@ -10,6 +10,9 @@
 #include "sqfuncproto.h"
 #include "sqclass.h"
 #include "sqclosure.h"
+#include "sqbytecode.h"
+#include <limits.h>
+#include <vector>
 #ifdef SQ_ENABLE_JIT
 #include "jit/sqjit_backend.h"
 #include "jit/sqjit_object_plan.h"
@@ -503,7 +506,7 @@ bool ReadObject(HSQUIRRELVM v,SQUserPointer up,SQREADFUNC read,SQObjectPtr &o)
                     }
     case OT_BOOL:{
         SQInteger i;
-        _CHECK_IO(SafeRead(v,read,up,&i,sizeof(SQInteger))); o._type = OT_BOOL; o._unVal.nInteger = i; break;
+        _CHECK_IO(SafeRead(v,read,up,&i,sizeof(SQInteger))); o._type = OT_BOOL; o._unVal.nInteger = i ? 1 : 0; break;
                     }
     case OT_FLOAT:{
         SQFloat f;
@@ -532,6 +535,10 @@ bool SQClosure::Save(SQVM *v,SQUserPointer up,SQWRITEFUNC write)
 
 bool SQClosure::Load(SQVM *v,SQUserPointer up,SQREADFUNC read,SQObjectPtr &ret)
 {
+    if(sq_type(v->_roottable) != OT_TABLE) {
+        v->Raise_Error(_SC("root table must be a table"));
+        return false;
+    }
     _CHECK_IO(CheckTag(v,read,up,SQ_CLOSURESTREAM_HEAD));
     _CHECK_IO(CheckTag(v,read,up,sizeof(SQChar)));
     _CHECK_IO(CheckTag(v,read,up,sizeof(SQInteger)));
@@ -539,7 +546,12 @@ bool SQClosure::Load(SQVM *v,SQUserPointer up,SQREADFUNC read,SQObjectPtr &ret)
     SQObjectPtr func;
     _CHECK_IO(SQFunctionProto::Load(v,up,read,func));
     _CHECK_IO(CheckTag(v,read,up,SQ_CLOSURESTREAM_TAIL));
-    ret = SQClosure::Create(_ss(v),_funcproto(func),_table(v->_roottable)->GetWeakRef(OT_TABLE));
+    SQFunctionProto *fp = _funcproto(func);
+    if(fp->_noutervalues != 0 || fp->_ndefaultparams != 0) {
+        v->Raise_Error(_SC("invalid or corrupted closure stream"));
+        return false;
+    }
+    ret = SQClosure::Create(_ss(v),fp,_table(v->_roottable)->GetWeakRef(OT_TABLE));
     //FIXME: load an root for this closure
     return true;
 }
@@ -634,8 +646,158 @@ bool SQFunctionProto::Save(SQVM *v,SQUserPointer up,SQWRITEFUNC write)
     return true;
 }
 
-bool SQFunctionProto::Load(SQVM *v,SQUserPointer up,SQREADFUNC read,SQObjectPtr &ret)
+static bool VerifyLoadedFunctionProto(SQVM *v, SQFunctionProto *f)
 {
+    auto fail = [&]() -> bool {
+        v->Raise_Error(_SC("invalid or corrupted closure stream"));
+        return false;
+    };
+    if(f->_stacksize <= 0 || f->_stacksize > MAX_FUNC_STACKSIZE) return fail();
+    if(f->_ninstructions <= 0) return fail();
+    if(f->_nparameters < 0 || f->_nparameters > f->_stacksize) return fail();
+    if(f->_varparams != 0 && f->_varparams != 1) return fail();
+    if(f->_varparams && f->_nparameters < 1) return fail();
+    if(f->_ndefaultparams < 0 || f->_ndefaultparams > f->_nparameters) return fail();
+    if(f->_varparams && f->_ndefaultparams != 0) return fail();
+    if(sq_type(f->_sourcename) != OT_STRING && sq_type(f->_sourcename) != OT_NULL) return fail();
+    if(sq_type(f->_name) != OT_STRING && sq_type(f->_name) != OT_NULL) return fail();
+    for(SQInteger i = 0; i < f->_nparameters; ++i) {
+        if(sq_type(f->_parameters[i]) != OT_STRING && sq_type(f->_parameters[i]) != OT_NULL) return fail();
+    }
+    for(SQInteger i = 0; i < f->_ndefaultparams; ++i) {
+        if(f->_defaultparams[i] < 0 || f->_defaultparams[i] >= MAX_FUNC_STACKSIZE) return fail();
+    }
+    for(SQInteger i = 0; i < f->_noutervalues; ++i) {
+        const SQOuterVar &ov = f->_outervalues[i];
+        if(ov._type != otLOCAL && ov._type != otOUTER) return fail();
+        if(sq_type(ov._src) != OT_INTEGER) return fail();
+        if(_integer(ov._src) < 0 || _integer(ov._src) >= MAX_FUNC_STACKSIZE) return fail();
+        if(sq_type(ov._name) != OT_STRING) return fail();
+    }
+    for(SQInteger i = 0; i < f->_nlocalvarinfos; ++i) {
+        const SQLocalVarInfo &lvi = f->_localvarinfos[i];
+        if(sq_type(lvi._name) != OT_STRING) return fail();
+        if(lvi._pos >= (SQUnsignedInteger)f->_stacksize) return fail();
+        if(lvi._start_op > (SQUnsignedInteger)f->_ninstructions ||
+           lvi._end_op > (SQUnsignedInteger)f->_ninstructions) return fail();
+    }
+
+    const SQInteger ninst = f->_ninstructions;
+    for(SQInteger ip = 0; ip < ninst; ++ip) {
+        const SQInstruction &inst = f->_instructions[ip];
+        if(inst.op > _OP_CLOSE) return fail();
+        SQBytecodeFacts facts = sq_bytecode_facts(inst, ip, f->_stacksize);
+        if(!facts.valid) return fail();
+        SQInteger target = -1;
+        if(sq_bytecode_branch_target(inst, ip, target)) {
+            if(target < 0 || target >= ninst) return fail();
+        }
+        if(ip == ninst - 1 && facts.fallthrough) return fail();
+
+        switch(inst.op) {
+        case _OP_LOAD:
+        case _OP_PREPCALLK:
+        case _OP_GETK:
+            if(inst._arg1 < 0 || inst._arg1 >= f->_nliterals) return fail();
+            break;
+        case _OP_DLOAD:
+            if(inst._arg1 < 0 || inst._arg1 >= f->_nliterals ||
+               (SQInteger)inst._arg3 >= f->_nliterals) return fail();
+            break;
+        case _OP_EQ:
+        case _OP_NE:
+            if(inst._arg3 != 0 && (inst._arg1 < 0 || inst._arg1 >= f->_nliterals)) return fail();
+            break;
+        case _OP_APPENDARRAY:
+            if(inst._arg2 == AAT_LITERAL && (inst._arg1 < 0 || inst._arg1 >= f->_nliterals)) return fail();
+            break;
+        case _OP_GETOUTER:
+        case _OP_SETOUTER:
+            if(inst._arg1 < 0 || inst._arg1 >= f->_noutervalues) return fail();
+            break;
+        case _OP_CLOSURE: {
+            if(inst._arg1 < 0 || inst._arg1 >= f->_nfunctions) return fail();
+            if(inst._arg2 != 0xFF && inst._arg2 >= f->_stacksize) return fail();
+            SQFunctionProto *child = _funcproto(f->_functions[inst._arg1]);
+            for(SQInteger k = 0; k < child->_noutervalues; ++k) {
+                const SQOuterVar &ov = child->_outervalues[k];
+                SQInteger idx = _integer(ov._src);
+                if(ov._type == otLOCAL && idx >= f->_stacksize) return fail();
+                if(ov._type == otOUTER && idx >= f->_noutervalues) return fail();
+            }
+            for(SQInteger k = 0; k < child->_ndefaultparams; ++k) {
+                if(child->_defaultparams[k] >= f->_stacksize) return fail();
+            }
+            break;
+        }
+        case _OP_CALL:
+        case _OP_TAILCALL:
+            if(inst._arg3 == 0 && inst._arg2 >= f->_stacksize) return fail();
+            break;
+        case _OP_NEWOBJ:
+            if((inst._arg3 == NOT_TABLE || inst._arg3 == NOT_ARRAY) &&
+               (inst._arg1 < 0 || inst._arg1 > (INT_MAX / 16))) return fail();
+            break;
+        case _OP_YIELD:
+            if(!f->_bgenerator) return fail();
+            if(inst._arg0 != 0xFF && inst._arg0 >= f->_stacksize) return fail();
+            if(inst._arg1 != MAX_FUNC_STACKSIZE && (inst._arg1 < 0 || inst._arg1 >= f->_stacksize)) return fail();
+            if(inst._arg2 >= f->_stacksize) return fail();
+            break;
+        case _OP_POPTRAP:
+            if(inst._arg0 == 0) return fail();
+            break;
+        default:
+            break;
+        }
+    }
+
+    std::vector<SQInteger> trap_depth(ninst, -1);
+    std::vector<SQInteger> work;
+    trap_depth[0] = 0;
+    work.push_back(0);
+    while(!work.empty()) {
+        SQInteger ip = work.back();
+        work.pop_back();
+        SQInteger depth = trap_depth[ip];
+        const SQInstruction &inst = f->_instructions[ip];
+        SQInteger next_depth = depth;
+        SQInteger handler_depth = depth;
+        if(inst.op == _OP_PUSHTRAP) {
+            if(depth >= 256) return fail();
+            next_depth = depth + 1;
+        } else if(inst.op == _OP_POPTRAP) {
+            if((SQInteger)inst._arg0 > depth) return fail();
+            next_depth = depth - (SQInteger)inst._arg0;
+        }
+        auto visit = [&](SQInteger dst, SQInteger d) -> bool {
+            if(dst < 0 || dst >= ninst) return false;
+            if(trap_depth[dst] == -1) {
+                trap_depth[dst] = d;
+                work.push_back(dst);
+            } else if(trap_depth[dst] != d) {
+                return false;
+            }
+            return true;
+        };
+        if(sq_bytecode_fallthrough(inst)) {
+            if(!visit(ip + 1, next_depth)) return fail();
+        }
+        SQInteger target = -1;
+        if(sq_bytecode_branch_target(inst, ip, target)) {
+            SQInteger d = (inst.op == _OP_PUSHTRAP) ? handler_depth : next_depth;
+            if(!visit(target, d)) return fail();
+        }
+    }
+    return true;
+}
+
+static bool LoadFunctionProtoWithDepth(SQVM *v,SQUserPointer up,SQREADFUNC read,SQObjectPtr &ret,SQInteger depth)
+{
+    if(depth > 64) {
+        v->Raise_Error(_SC("invalid or corrupted closure stream"));
+        return false;
+    }
     SQInteger i, nliterals,nparameters;
     SQInteger noutervalues ,nlocalvarinfos ;
     SQInteger nlineinfos,ninstructions ,nfunctions,ndefaultparams ;
@@ -711,16 +873,28 @@ bool SQFunctionProto::Load(SQVM *v,SQUserPointer up,SQREADFUNC read,SQObjectPtr 
 
     _CHECK_IO(CheckTag(v,read,up,SQ_CLOSURESTREAM_PART));
     for(i = 0; i < nfunctions; i++){
-        _CHECK_IO(SQFunctionProto::Load(v, up, read, o));
+        _CHECK_IO(LoadFunctionProtoWithDepth(v, up, read, o, depth + 1));
         f->_functions[i] = o;
     }
     _CHECK_IO(SafeRead(v,read,up, &f->_stacksize, sizeof(f->_stacksize)));
-    _CHECK_IO(SafeRead(v,read,up, &f->_bgenerator, sizeof(f->_bgenerator)));
+    unsigned char bgen_raw[sizeof(f->_bgenerator)];
+    _CHECK_IO(SafeRead(v,read,up, bgen_raw, sizeof(bgen_raw)));
+    bool bgen = false;
+    for(size_t b = 0; b < sizeof(bgen_raw); ++b) {
+        if(bgen_raw[b] != 0) bgen = true;
+    }
+    f->_bgenerator = bgen;
     _CHECK_IO(SafeRead(v,read,up, &f->_varparams, sizeof(f->_varparams)));
 
+    _CHECK_IO(VerifyLoadedFunctionProto(v, f));
     SQByteLoad::Prepare(f);
     ret = f;
     return true;
+}
+
+bool SQFunctionProto::Load(SQVM *v,SQUserPointer up,SQREADFUNC read,SQObjectPtr &ret)
+{
+    return LoadFunctionProtoWithDepth(v, up, read, ret, 0);
 }
 
 #ifndef NO_GARBAGE_COLLECTOR

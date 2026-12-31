@@ -41,6 +41,7 @@ SQSharedState::SQSharedState()
     _notifyallexceptions = false;
     _foreignptr = NULL;
     _releasehook = NULL;
+    _async_pending = NULL;
 }
 
 #define newsysstring(s) {   \
@@ -193,6 +194,7 @@ void SQSharedState::Init()
 SQSharedState::~SQSharedState()
 {
     if(_releasehook) { _releasehook(_foreignptr,0); _releasehook = NULL; }
+    sq_async_pending_destroy(this);
     _constructoridx.Null();
     _table(_registry)->Finalize();
     _table(_consts)->Finalize();
@@ -312,6 +314,7 @@ void SQSharedState::RunMark(SQVM* SQ_UNUSED_ARG(vm),SQCollectable **tchain)
     MarkObject(_class_default_delegate,tchain);
     MarkObject(_instance_default_delegate,tchain);
     MarkObject(_weakref_default_delegate,tchain);
+    sq_async_pending_mark(this, tchain);
 
 }
 
@@ -428,10 +431,11 @@ SQChar* SQSharedState::GetScratchPad(SQInteger size)
     if(size>0) {
         if(_scratchpadsize < size) {
             newsize = size + (size>>1);
+            if(newsize < size) newsize = size;
             _scratchpad = (SQChar *)SQ_REALLOC(_scratchpad,_scratchpadsize,newsize);
             _scratchpadsize = newsize;
 
-        }else if(_scratchpadsize >= (size<<5)) {
+        }else if((_scratchpadsize >> 5) >= size) {
             newsize = _scratchpadsize >> 1;
             _scratchpad = (SQChar *)SQ_REALLOC(_scratchpad,_scratchpadsize,newsize);
             _scratchpadsize = newsize;

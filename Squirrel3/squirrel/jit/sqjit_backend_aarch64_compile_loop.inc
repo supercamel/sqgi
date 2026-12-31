@@ -406,7 +406,8 @@ static bool compile_loop_impl(SQFunctionProto *proto, SQObjectPtr *entry_stack,
         }
         attempt.SetIP(ip);
         const SQInstruction &inst = proto->_instructions[ip];
-        if(inst.op == _OP_SET || inst.op == _OP_COMPARITH || inst.op == _OP_CALL) {
+        if(inst.op == _OP_SET || inst.op == _OP_COMPARITH || inst.op == _OP_CALL ||
+            inst.op == _OP_LOADNULLS || inst.op == _OP_GET || inst.op == _OP_GETK) {
             uses_write_log = true;
             break;
         }
@@ -1308,11 +1309,30 @@ static bool compile_loop_impl(SQFunctionProto *proto, SQObjectPtr *entry_stack,
         return true;
     };
 
+    std::vector<SQObjectPtr> closure_witnesses;
+    auto retain_closure_witness = [&](SQRefCounted *expected, SQObjectType type) -> SQWeakRef * {
+        if(!expected) return NULL;
+        SQWeakRef *weak = expected->GetWeakRef(type);
+        if(weak) closure_witnesses.push_back(SQObjectPtr(weak));
+        return weak;
+    };
+    auto emit_class_witness_guard = [&](unsigned class_reg, SQClass *klass) -> bool {
+        SQWeakRef *witness = retain_closure_witness(klass, OT_CLASS);
+        if(!witness) return false;
+        const SQInteger weakref_disp = (SQInteger)offsetof(SQRefCounted, _weakref);
+        return sqjit_a64_emit_ldr_x(&buf, 12, class_reg, weakref_disp) &&
+            sqjit_a64_emit_mov_imm_x(&buf, 13, (SQInteger)(intptr_t)witness) &&
+            sqjit_a64_emit_cmp_reg(&buf, 12, 13) &&
+            emit_guard_fail_branch(SQ_JIT_A64_NE);
+    };
+
     auto emit_load_nulls = [&](SQInteger start, SQInteger count) -> bool {
         if(!sqjit_a64_slot_range_valid(start, count) ||
             !sqjit_a64_emit_mov_reg(&buf, 0, 19) ||
             !sqjit_a64_emit_mov_imm_x(&buf, 1, start) ||
             !sqjit_a64_emit_mov_imm_x(&buf, 2, count) ||
+            !sqjit_a64_emit_mov_imm_x(&buf, 3,
+            (SQInteger)(intptr_t)&sqjit_context(proto->_sharedstate)) ||
             !sqjit_a64_emit_mov_imm_x(&buf, 16,
             (SQInteger)(intptr_t)sqjit_a64_helper_load_nulls) ||
             !sqjit_a64_emit_blr_x16(&buf) ||
@@ -1470,17 +1490,7 @@ static bool compile_loop_impl(SQFunctionProto *proto, SQObjectPtr *entry_stack,
         return false;
     };
 
-    // A removed closure can be reallocated at the same address. Retain its
-    // weak identity, not the closure: death permanently clears this witness.
-    // Temporary owners cover failed compilation; the installed code takes its
-    // own weak references only after executable installation succeeds.
-    std::vector<SQObjectPtr> closure_witnesses;
-    auto retain_closure_witness = [&](SQRefCounted *expected, SQObjectType type) -> SQWeakRef * {
-        if(!expected) return NULL;
-        SQWeakRef *weak = expected->GetWeakRef(type);
-        if(weak) closure_witnesses.push_back(SQObjectPtr(weak));
-        return weak;
-    };
+    // closure_witnesses and retain_closure_witness are declared above.
 
     auto remember_entry_guard = [&](SQInteger begin, SQInteger first_reloc,
         SQInteger reg, SQInteger literal, SQWeakRef *witness, SQObjectType type) -> bool {
@@ -2012,7 +2022,7 @@ static bool compile_loop_impl(SQFunctionProto *proto, SQObjectPtr *entry_stack,
             bool marked = sqjit_a64_type_is_object_ptr(observed) ?
                 mark_stack_object_slot_with_sample(dst, dst, observed,
                     observed_object_ptr) :
-                mark_stack_object_slot(dst, dst);
+                mark_stack_object_slot_with_sample(dst, dst, OT_NULL, 0);
             if(!marked) {
                 return false;
             }
@@ -2082,6 +2092,7 @@ static bool compile_loop_impl(SQFunctionProto *proto, SQObjectPtr *entry_stack,
             (SQInteger)(intptr_t)field.klass) ||
             !sqjit_a64_emit_cmp_reg(&buf, 10, 12) ||
             !emit_guard_fail_branch(SQ_JIT_A64_NE) ||
+            !emit_class_witness_guard(10, field.klass) ||
             !sqjit_a64_emit_ldr_w(&buf, 9, 11, type_disp) ||
             !sqjit_a64_emit_mov_imm_w(&buf, 10, (uint32_t)observed) ||
             !sqjit_a64_emit_cmp_reg(&buf, 9, 10) ||
@@ -2137,8 +2148,12 @@ static bool compile_loop_impl(SQFunctionProto *proto, SQObjectPtr *entry_stack,
             return false;
         }
 
+        SQWeakRef *class_witness = retain_closure_witness(field.klass, OT_CLASS);
+        if(!class_witness) return false;
+        const SQInteger weakref_disp = (SQInteger)offsetof(SQRefCounted, _weakref);
         SQInteger slow_type_patch = 0;
         SQInteger slow_class_patch = 0;
+        SQInteger slow_witness_patch = 0;
         SQInteger slow_value_patch = 0;
         SQInteger done_patch = 0;
         if(!sqjit_a64_emit_ldr_w(&buf, 9, 19,
@@ -2155,6 +2170,11 @@ static bool compile_loop_impl(SQFunctionProto *proto, SQObjectPtr *entry_stack,
             !sqjit_a64_emit_cmp_reg(&buf, 10, 12) ||
             !sqjit_a64_emit_bcond_placeholder(&buf, SQ_JIT_A64_NE,
             &slow_class_patch) ||
+            !sqjit_a64_emit_ldr_x(&buf, 12, 10, weakref_disp) ||
+            !sqjit_a64_emit_mov_imm_x(&buf, 13, (SQInteger)(intptr_t)class_witness) ||
+            !sqjit_a64_emit_cmp_reg(&buf, 12, 13) ||
+            !sqjit_a64_emit_bcond_placeholder(&buf, SQ_JIT_A64_NE,
+            &slow_witness_patch) ||
             !sqjit_a64_emit_ldr_w(&buf, 9, 11,
             field.value_disp + (SQInteger)offsetof(SQObject, _type)) ||
             !sqjit_a64_emit_mov_imm_w(&buf, 10, (uint32_t)OT_ARRAY) ||
@@ -2172,6 +2192,8 @@ static bool compile_loop_impl(SQFunctionProto *proto, SQObjectPtr *entry_stack,
         if(!sqjit_a64_patch_branch(&buf, slow_type_patch, slow_offset, true,
             SQ_JIT_A64_NE) ||
             !sqjit_a64_patch_branch(&buf, slow_class_patch, slow_offset, true,
+            SQ_JIT_A64_NE) ||
+            !sqjit_a64_patch_branch(&buf, slow_witness_patch, slow_offset, true,
             SQ_JIT_A64_NE) ||
             !sqjit_a64_patch_branch(&buf, slow_value_patch, slow_offset, true,
             SQ_JIT_A64_NE) ||
@@ -2240,7 +2262,7 @@ static bool compile_loop_impl(SQFunctionProto *proto, SQObjectPtr *entry_stack,
                         sqjit_a64_helper_object_ptr_get_object_key) ||
                     !sqjit_a64_emit_blr_x16(&buf) ||
                     !emit_guard_on_x0_zero() ||
-                    !mark_stack_object_slot(dst, dst)) {
+                    !mark_stack_object_slot_with_sample(dst, dst, OT_NULL, 0)) {
                     return false;
                 }
                 slots[dst].entry_loaded = true;
@@ -2258,7 +2280,7 @@ static bool compile_loop_impl(SQFunctionProto *proto, SQObjectPtr *entry_stack,
                 (SQInteger)(intptr_t)sqjit_a64_helper_member_get_object_key) ||
                 !sqjit_a64_emit_blr_x16(&buf) ||
                 !emit_guard_on_x0_zero() ||
-                !mark_stack_object_slot(dst, dst)) {
+                !mark_stack_object_slot_with_sample(dst, dst, OT_NULL, 0)) {
                 return false;
             }
             slots[dst].entry_loaded = true;
@@ -2514,7 +2536,7 @@ static bool compile_loop_impl(SQFunctionProto *proto, SQObjectPtr *entry_stack,
                     (SQInteger)(intptr_t)helper) ||
                 !sqjit_a64_emit_blr_x16(&buf) ||
                 !emit_guard_on_x0_zero() ||
-                !mark_stack_object_slot(dst, dst)) {
+                !mark_stack_object_slot_with_sample(dst, dst, OT_NULL, 0)) {
                 return false;
             }
             slots[dst].entry_loaded = true;
@@ -2612,7 +2634,7 @@ static bool compile_loop_impl(SQFunctionProto *proto, SQObjectPtr *entry_stack,
         if(!sqjit_a64_emit_mov_imm_x(&buf, 16, (SQInteger)(intptr_t)helper) ||
             !sqjit_a64_emit_blr_x16(&buf) ||
             !emit_guard_on_x0_zero() ||
-            !mark_stack_object_slot(dst, dst)) {
+            !mark_stack_object_slot_with_sample(dst, dst, OT_NULL, 0)) {
             return false;
         }
         slots[dst].entry_loaded = true;
@@ -2818,7 +2840,8 @@ static bool compile_loop_impl(SQFunctionProto *proto, SQObjectPtr *entry_stack,
             sqjit_a64_emit_mov_imm_x(&buf, 12,
                 (SQInteger)(intptr_t)field.klass) &&
             sqjit_a64_emit_cmp_reg(&buf, 10, 12) &&
-            emit_guard_fail_branch(SQ_JIT_A64_NE);
+            emit_guard_fail_branch(SQ_JIT_A64_NE) &&
+            emit_class_witness_guard(10, field.klass);
     };
 
     auto emit_instance_field_set_integer_key = [&](SQInteger target,
@@ -5196,9 +5219,12 @@ static bool compile_loop_impl(SQFunctionProto *proto, SQObjectPtr *entry_stack,
             return false;
         }
 
-        return sqjit_a64_emit_mov_imm_x(&buf, 16,
+        return sqjit_a64_emit_mov_imm_x(&buf, 3,
+            (SQInteger)(intptr_t)&sqjit_context(proto->_sharedstate)) &&
+            sqjit_a64_emit_mov_imm_x(&buf, 16,
             (SQInteger)(intptr_t)helper) &&
-            sqjit_a64_emit_blr_x16(&buf);
+            sqjit_a64_emit_blr_x16(&buf) &&
+            emit_guard_on_x0_zero();
     };
 
     SQInteger exit_offset = buf.size;
@@ -5209,6 +5235,22 @@ static bool compile_loop_impl(SQFunctionProto *proto, SQObjectPtr *entry_stack,
         !sqjit_a64_emit_bcond_placeholder(&buf, SQ_JIT_A64_EQ,
         &skip_writeback_patch)) {
         return false;
+    }
+    for(SQInteger n = 0; n < proto->_stacksize; n++) {
+        if(!slots[n].dirty) continue;
+        if(slots[n].kind == SQ_JIT_SLOT_ARRAY_PTR ||
+            slots[n].kind == SQ_JIT_SLOT_OBJECT_PTR ||
+            !slots[n].entry_loaded) continue;
+        if(!sqjit_a64_emit_mov_reg(&buf, 0, 19) ||
+            !sqjit_a64_emit_mov_imm_x(&buf, 1, n) ||
+            !sqjit_a64_emit_mov_imm_x(&buf, 2,
+                (SQInteger)(intptr_t)&sqjit_context(proto->_sharedstate)) ||
+            !sqjit_a64_emit_mov_imm_x(&buf, 16,
+                (SQInteger)(intptr_t)sqjit_a64_helper_can_release_stack_slot) ||
+            !sqjit_a64_emit_blr_x16(&buf) ||
+            !emit_guard_on_x0_zero()) {
+            return false;
+        }
     }
     for(SQInteger n = 0; n < proto->_stacksize; n++) {
         if(!slots[n].dirty) {

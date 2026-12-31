@@ -186,7 +186,9 @@ struct ArenaInputs {
                 continue;
             }
             if(field.source == SQJitArenaInput::Factory) {
-                if(_closure(v)->_env || _closure(v)->_function != _funcproto(field.key)) return false;
+                if(_closure(v)->_env || sq_type(field.key) != OT_WEAKREF ||
+                   sq_type(_weakref(field.key)->_obj) != OT_FUNCPROTO ||
+                   _closure(v)->_function != _funcproto(_weakref(field.key)->_obj)) return false;
                 *slots++ = 0;
                 continue;
             }

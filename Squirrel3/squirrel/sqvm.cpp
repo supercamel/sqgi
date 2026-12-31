@@ -10,6 +10,7 @@
 #include "sqfuncproto.h"
 #include "sqclosure.h"
 #include "sqstring.h"
+#include "sqstringsplit.h"
 #include "sqtable.h"
 #include "squserdata.h"
 #include "sqarray.h"
@@ -522,9 +523,10 @@ bool SQVM::StringCat(const SQObjectPtr &str,const SQObjectPtr &obj,SQObjectPtr &
         dest = res;
         return true;
     }
+    SQObjectPtr lhs = str, rhs = obj;
     SQObjectPtr a, b;
-    if(!ToString(str, a)) return false;
-    if(!ToString(obj, b)) return false;
+    if(!ToString(lhs, a)) return false;
+    if(!ToString(rhs, b)) return false;
     SQInteger l = _string(a)->_len , ol = _string(b)->_len;
     if(l == 0) { dest = b; return true; }
     if(ol == 0) { dest = a; return true; }
@@ -572,15 +574,7 @@ bool SQVM::StringAppendInPlace(SQObjectPtr &str, const SQObjectPtr &obj)
             suffixlen = 4;
             break;
         default:
-            if(!ToString(obj, suffixobj)) {
-                return false;
-            }
-            if(sq_type(suffixobj) != OT_STRING || _string(str) == _string(suffixobj)) {
-                return false;
-            }
-            suffix = _stringval(suffixobj);
-            suffixlen = _string(suffixobj)->_len;
-            break;
+            return false;
     }
 
     SQString *grown = _ss(this)->_stringtable->Append(_string(str), suffix, suffixlen);
@@ -850,7 +844,7 @@ bool SQVM::FOREACH_OP(SQObjectPtr &o1,SQObjectPtr &o2,SQObjectPtr
             }
             o2 = idx;
             o4 = idx;
-            _generator(o1)->Resume(this, o3);
+            if(!_generator(o1)->Resume(this, o3)) return false;
             _FINISH(0);
         }
     default:
@@ -919,18 +913,17 @@ bool SQVM::CLASS_OP(SQObjectPtr &target,SQInteger baseclass,SQInteger attributes
     if(attributes != MAX_FUNC_STACKSIZE) {
         attrs = _stack._vals[_stackbase+attributes];
     }
-    target = SQClass::Create(_ss(this),base);
-    if(sq_type(_class(target)->_metamethods[MT_INHERITED]) != OT_NULL) {
-        int nparams = 2;
+    SQObjectPtr newclass = SQClass::Create(_ss(this),base);
+    if(sq_type(_class(newclass)->_metamethods[MT_INHERITED]) != OT_NULL) {
+        SQObjectPtr closure = _class(newclass)->_metamethods[MT_INHERITED];
         SQObjectPtr ret;
-        Push(target); Push(attrs);
-        if(!Call(_class(target)->_metamethods[MT_INHERITED],nparams,_top - nparams, ret, false)) {
-            Pop(nparams);
+        Push(newclass); Push(attrs);
+        if(!CallMetaMethod(closure,MT_INHERITED,2,ret)) {
             return false;
         }
-        Pop(nparams);
     }
-    _class(target)->_attributes = attrs;
+    _class(newclass)->_attributes = attrs;
+    target = newclass;
     return true;
 }
 
@@ -1085,7 +1078,14 @@ bool SQVM::Execute(SQObjectPtr &closure, SQInteger nargs, SQInteger stackbase,SQ
 #endif
                       }
             break;
-        case ET_RESUME_GENERATOR: _generator(closure)->Resume(this, outres); ci->_root = SQTrue; traps += ci->_etraps; break;
+        case ET_RESUME_GENERATOR:
+            if(!_generator(closure)->Resume(this, outres)) {
+                if(ci == NULL) CallErrorHandler(_lasterror);
+                return false;
+            }
+            ci->_root = SQTrue;
+            traps += ci->_etraps;
+            break;
         case ET_RESUME_VM:
         case ET_RESUME_THROW_VM:
             traps = _suspended_traps;
@@ -1381,6 +1381,13 @@ sq_local_dispatch:
                     case OT_INSTANCE:{
                         SQObjectPtr closure;
                         if(_delegable(clo)->_delegate && _delegable(clo)->GetMetaMethod(this,MT_CALL,closure)) {
+                            if(_top + arg3 + 1 + MIN_STACK_OVERHEAD > (SQInteger)_stack.size()) {
+                                if(_nmetamethodscall) {
+                                    Raise_Error(_SC("stack overflow, cannot resize stack while in a metamethod"));
+                                    SQ_THROW();
+                                }
+                                ResizeStack(_top + arg3 + 1 + (MIN_STACK_OVERHEAD << 2));
+                            }
                             Push(clo);
                             for (SQInteger i = 0; i < arg3; i++) Push(STK(arg2 + i));
                             if(!CallMetaMethod(closure, MT_CALL, arg3+1, clo)) SQ_THROW();
@@ -1469,10 +1476,11 @@ sq_local_dispatch:
                         ) sq_vm_try_number_call(this, _i_);
                         SQ_VM_NEXT(_OP_PREPCALLK);
                     }
-                    if (!Get(o, key, temp_reg,0,arg2)) {
+                    SQObjectPtr recv = o, k = key;
+                    if (!Get(recv, k, temp_reg,0,arg2)) {
                         SQ_THROW();
                     }
-                    STK(arg3) = o;
+                    STK(arg3) = recv;
                     _Swap(TARGET,temp_reg);//TARGET = temp_reg;
                 }
                 SQ_VM_NEXT(_OP_PREPCALLK);
@@ -1808,7 +1816,7 @@ sq_local_dispatch:
                 switch(arg3) {
                     case NOT_TABLE: TARGET = SQTable::Create(_ss(this), arg1); SQ_VM_NEXT(_OP_NEWOBJ);
                     case NOT_ARRAY: TARGET = SQArray::Create(_ss(this), 0); _array(TARGET)->Reserve(arg1); SQ_VM_NEXT(_OP_NEWOBJ);
-                    case NOT_CLASS: _GUARD(CLASS_OP(TARGET,arg1,arg2)); SQ_VM_NEXT(_OP_NEWOBJ);
+                    case NOT_CLASS: { SQObjectPtr newcls; _GUARD(CLASS_OP(newcls,arg1,arg2)); TARGET = newcls; } SQ_VM_NEXT(_OP_NEWOBJ);
                     default: assert(0); SQ_VM_NEXT(_OP_NEWOBJ);
                 }
             SQ_VM_CASE(_OP_APPENDARRAY)
@@ -1838,6 +1846,10 @@ sq_local_dispatch:
                     break;
                 default: val._type = OT_INTEGER; assert(0); break;
 
+                }
+                if(sq_type(STK(arg0)) != OT_ARRAY) {
+                    Raise_Error(_SC("attempt to append to '%s'"), GetTypeName(STK(arg0)));
+                    SQ_THROW();
                 }
                 _array(STK(arg0))->Append(val); SQ_VM_NEXT(_OP_APPENDARRAY);
                 }
@@ -1975,7 +1987,7 @@ sq_local_dispatch:
 					traps -= ci->_etraps;
                     if(sarg1 != MAX_FUNC_STACKSIZE) _Swap(STK(arg1),temp_reg);//STK(arg1) = temp_reg;
                 }
-                else { Raise_Error(_SC("trying to yield a '%s',only genenerator can be yielded"), GetTypeName(ci->_generator)); SQ_THROW();}
+                else { Raise_Error(_SC("trying to yield a '%s',only genenerator can be yielded"), GetTypeName(ci->_closure)); SQ_THROW();}
                 if(Return(arg0, arg1, temp_reg)){
                     assert(traps == 0);
                     outres = temp_reg;
@@ -2011,11 +2023,16 @@ sq_local_dispatch:
                     ci->_ip += sarg1;
                     SQ_VM_NEXT(_OP_FOREACH);
                 }
+                CallInfo *prev_ci = ci;
                 _GUARD(FOREACH_OP(STK(arg0),STK(arg2),STK(arg2+1),STK(arg2+2),arg2,sarg1,tojump));
+                if(ci != prev_ci) traps += ci->_etraps;
                 ci->_ip += tojump; }
                 SQ_VM_NEXT(_OP_FOREACH);
             SQ_VM_CASE(_OP_POSTFOREACH)
-                assert(sq_type(STK(arg0)) == OT_GENERATOR);
+                if(sq_type(STK(arg0)) != OT_GENERATOR) {
+                    Raise_Error(_SC("invalid generator in foreach"));
+                    SQ_THROW();
+                }
                 if(_generator(STK(arg0))->_state == SQGenerator::eDead)
                     ci->_ip += (sarg1 - 1);
                 SQ_VM_NEXT(_OP_POSTFOREACH);
@@ -2176,14 +2193,15 @@ bool SQVM::CallNative(SQNativeClosure *nclosure, SQInteger nargs, SQInteger newb
     SQIntVec &tc = nclosure->_typecheck;
     if((tcs = tc.size())) {
         for(SQInteger i = 0; i < nargs && i < tcs; i++) {
-            if((tc._vals[i] != -1) && !(sq_type(_stack._vals[newbase+i]) & tc._vals[i])) {
-                Raise_ParamTypeError(i,tc._vals[i], sq_type(_stack._vals[newbase+i]));
+            const SQObjectPtr &arg = (i == 0 && nclosure->_env) ? nclosure->_env->_obj : _stack._vals[newbase+i];
+            if((tc._vals[i] != -1) && !(sq_type(arg) & tc._vals[i])) {
+                Raise_ParamTypeError(i,tc._vals[i], sq_type(arg));
                 return false;
             }
         }
     }
 
-    if(nclosure->_builtin == SQBuiltin::IntegerGetter && nargs == 1 && !_debughook &&
+    if(nclosure->_builtin == SQBuiltin::IntegerGetter && nargs == 1 && !_debughook && !nclosure->_env &&
        newbase < _top && newtop + MIN_STACK_OVERHEAD <= (SQInteger)_stack.size() &&
        (!_openouters || _openouters->_valptr < _stack._vals + newbase)) {
         // Mirror the capture and result left in live caller registers.
@@ -2226,6 +2244,8 @@ bool SQVM::CallNative(SQNativeClosure *nclosure, SQInteger nargs, SQInteger newb
             Raise_Error(_SC("native leaf returned a non-scalar value"));
             return false;
         }
+        if(result._type == OT_NULL) result._unVal.raw = 0;
+        else if(result._type == OT_BOOL) result._unVal.nInteger = result._unVal.nInteger ? 1 : 0;
         retval = result;
         return true;
     }
@@ -2708,6 +2728,7 @@ bool SQVM::CallMetaMethod(SQObjectPtr &closure,SQMetaMethod SQ_UNUSED_ARG(mm),SQ
 {
     //SQObjectPtr closure;
 
+    _nmetamethodscall++;
 #ifdef SQ_ENABLE_JIT
     if(sq_type(closure) == OT_CLOSURE) {
         SQClosure *jitclosure = _closure(closure);
@@ -2715,13 +2736,13 @@ bool SQVM::CallMetaMethod(SQObjectPtr &closure,SQMetaMethod SQ_UNUSED_ARG(mm),SQ
         if(jitproto && jitproto->_jit && jitproto->_jit->_entry) {
             if(sqjit_try_execute_closure(this, jitclosure,
                 &_stack._vals[_top - nparams], nparams, outres)) {
+                _nmetamethodscall--;
                 Pop(nparams);
                 return true;
             }
         }
     }
 #endif
-    _nmetamethodscall++;
     if(Call(closure, nparams, _top - nparams, outres, SQFalse)) {
         _nmetamethodscall--;
         Pop(nparams);
@@ -2824,10 +2845,11 @@ void SQVM::CloseOuters(SQObjectPtr *stackindex) {
 
 void SQVM::Remove(SQInteger n) {
     n = (n >= 0)?n + _stackbase - 1:_top + n;
-    for(SQInteger i = n; i < _top; i++){
+    if(n < _stackbase || n >= _top) return;
+    for(SQInteger i = n; i < _top - 1; i++){
         _stack[i] = _stack[i+1];
     }
-    _stack[_top].Null();
+    _stack[_top - 1].Null();
     _top--;
 }
 
@@ -2841,8 +2863,19 @@ void SQVM::Pop(SQInteger n) {
     }
 }
 
-void SQVM::PushNull() { _stack[_top++].Null(); }
-void SQVM::Push(const SQObjectPtr &o) { _stack[_top++] = o; }
+void SQVM::PushNull() {
+    if(_top >= (SQInteger)_stack.size()) ResizeStack(_top + MIN_STACK_OVERHEAD);
+    _stack[_top++].Null();
+}
+void SQVM::Push(const SQObjectPtr &o) {
+    if(_top >= (SQInteger)_stack.size()) {
+        SQObjectPtr copy = o;
+        ResizeStack(_top + MIN_STACK_OVERHEAD);
+        _stack[_top++] = copy;
+        return;
+    }
+    _stack[_top++] = o;
+}
 SQObjectPtr &SQVM::Top() { return _stack[_top-1]; }
 SQObjectPtr &SQVM::PopGet() { return _stack[--_top]; }
 SQObjectPtr &SQVM::GetUp(SQInteger n) { return _stack[_top+n]; }

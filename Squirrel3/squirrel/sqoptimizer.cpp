@@ -209,6 +209,9 @@ void sq_optimize_bytecode(SQFuncState &fs)
                 values[n] = Scalar(); nonowning.reset(n);
             }
         }
+        if(i.op == _OP_CALL || i.op == _OP_TAILCALL) {
+            for(SQInteger n = i._arg2; n < fs._stacksize; ++n) nonowning.reset(n);
+        }
         if(!result.known && (facts.effects & (SQ_BC_CALL | SQ_BC_OUTER | SQ_BC_MUTATE | SQ_BC_THROW))) {
             for(Scalar &v : values) v = Scalar();
         }

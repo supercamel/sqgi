@@ -19,18 +19,31 @@
 SQInteger _stream_readblob(HSQUIRRELVM v)
 {
     SETUP_STREAM(v);
-    SQUserPointer data,blobp;
+    SQUserPointer blobp;
     SQInteger size,res;
     sq_getinteger(v,2,&size);
-    if(size > self->Len()) {
-        size = self->Len();
+    if(size <= 0)
+        return sq_throwerror(v,_SC("invalid size"));
+    SQInteger len = self->Len();
+    if(len >= 0 && size > len) {
+        size = len;
     }
-    data = sq_getscratchpad(v,size);
-    res = self->Read(data,size);
-    if(res <= 0)
+    if(size <= 0)
         return sq_throwerror(v,_SC("no data left to read"));
-    blobp = sqstd_createblob(v,res);
-    memcpy(blobp,data,res);
+    blobp = sqstd_createblob(v,size);
+    if(!blobp)
+        return sq_throwerror(v,_SC("cannot create blob"));
+    res = self->Read(blobp,size);
+    if(res <= 0) {
+        sq_pop(v,1);
+        return sq_throwerror(v,_SC("no data left to read"));
+    }
+    if(res < size) {
+        SQBlob *b = NULL;
+        if(SQ_SUCCEEDED(sq_getinstanceup(v,-1,(SQUserPointer*)&b,NULL,SQFalse)) && b) {
+            b->Resize(res);
+        }
+    }
     return 1;
 }
 

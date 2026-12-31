@@ -40,6 +40,50 @@ static SQInteger sqjit_a64_helper_array_get_array_ptr(SQObjectPtr *stack, SQInte
     return SQ_JIT_NATIVE_RETURNED;
 }
 
+static SQSharedState *sqjit_a64_sharedstate_of(const SQObject &o)
+{
+    switch(sq_type(o)) {
+        case OT_TABLE: return _table(o)->_sharedstate;
+        case OT_ARRAY: return _array(o)->_sharedstate;
+        case OT_INSTANCE: return _instance(o)->_sharedstate;
+        case OT_CLASS: return _class(o)->_sharedstate;
+        case OT_CLOSURE: return _closure(o)->_function->_sharedstate;
+        default: return NULL;
+    }
+}
+
+static bool sqjit_a64_publish_stack_slot(SQJitContext *ctx, SQObjectPtr *stack,
+    SQInteger slot, const SQObject &val, bool getter = false)
+{
+    if(!ctx || !stack || slot < 0 || slot >= MAX_FUNC_STACKSIZE) return false;
+    if(ctx->active_logs) {
+        if(ctx->active_logs->HasPendingStackWrite(&stack[slot])) {
+            stack[slot] = val;
+            return true;
+        }
+        return ctx->active_logs->PublishStackWrite(&stack[slot], val, getter);
+    }
+    if(!SQJitWriteLog::CanReleaseInContext(*ctx, stack[slot])) return false;
+    if(getter && ctx->active_vm) {
+        if(!SQJitWriteLog::CanReleaseInContext(*ctx, ctx->active_vm->temp_reg)) return false;
+        ctx->active_vm->temp_reg = val;
+        _Swap(stack[slot], ctx->active_vm->temp_reg);
+        return true;
+    }
+    stack[slot] = val;
+    return true;
+}
+
+static SQInteger sqjit_a64_helper_can_release_stack_slot(SQObjectPtr *stack,
+    SQInteger slot, SQJitContext *ctx)
+{
+    if(!stack || !ctx || slot < 0 || slot >= MAX_FUNC_STACKSIZE) {
+        return SQ_JIT_NATIVE_GUARD_FAILED;
+    }
+    return SQJitWriteLog::CanReleaseInContext(*ctx, stack[slot]) ?
+        SQ_JIT_NATIVE_RETURNED : SQ_JIT_NATIVE_GUARD_FAILED;
+}
+
 static SQInteger sqjit_a64_helper_array_get_object(SQObjectPtr *stack, SQInteger array_reg,
     SQInteger index, SQInteger out_reg)
 {
@@ -48,12 +92,14 @@ static SQInteger sqjit_a64_helper_array_get_object(SQObjectPtr *stack, SQInteger
         sq_type(stack[array_reg]) != OT_ARRAY) {
         return SQ_JIT_NATIVE_GUARD_FAILED;
     }
+    SQArray *arr = _array(stack[array_reg]);
     SQObjectPtr value;
-    if(!_array(stack[array_reg])->Get(index, value)) {
+    if(!arr->Get(index, value)) {
         return SQ_JIT_NATIVE_GUARD_FAILED;
     }
-    stack[out_reg] = value;
-    return SQ_JIT_NATIVE_RETURNED;
+    return sqjit_a64_publish_stack_slot(&sqjit_context(arr->_sharedstate),
+        stack, out_reg, value, true) ?
+        SQ_JIT_NATIVE_RETURNED : SQ_JIT_NATIVE_GUARD_FAILED;
 }
 
 static SQInteger sqjit_a64_helper_array_ptr_get_integer_raw(SQInteger array_ptr,
@@ -127,8 +173,10 @@ static SQInteger sqjit_a64_helper_array_ptr_get_object_raw(SQInteger array_ptr,
     }
     // GET observes the referent (or null), not the array's stored weakref.
     // Raw tags remain appropriate for numeric guards and undo snapshots only.
-    stack[out_reg] = _realval(array->_values[index]);
-    return SQ_JIT_NATIVE_RETURNED;
+    SQObjectPtr value(_realval(array->_values[index]));
+    return sqjit_a64_publish_stack_slot(&sqjit_context(array->_sharedstate),
+        stack, out_reg, value, true) ?
+        SQ_JIT_NATIVE_RETURNED : SQ_JIT_NATIVE_GUARD_FAILED;
 }
 
 static SQInteger sqjit_a64_helper_float_to_integer(const SQFloat *value, SQInteger *out)
@@ -152,28 +200,29 @@ static SQInteger sqjit_a64_helper_float_to_integer(const SQFloat *value, SQInteg
     return SQ_JIT_NATIVE_RETURNED;
 }
 
-static void sqjit_a64_helper_store_stack_integer(SQObjectPtr *stack, SQInteger slot,
-    SQInteger value)
+static SQInteger sqjit_a64_helper_store_stack_integer(SQObjectPtr *stack, SQInteger slot,
+    SQInteger value, SQJitContext *ctx)
 {
-    if(stack && slot >= 0) {
-        stack[slot] = value;
-    }
+    SQObjectPtr boxed(value);
+    return sqjit_a64_publish_stack_slot(ctx, stack, slot, boxed, false) ?
+        SQ_JIT_NATIVE_RETURNED : SQ_JIT_NATIVE_GUARD_FAILED;
 }
 
-static void sqjit_a64_helper_store_stack_bool(SQObjectPtr *stack, SQInteger slot,
-    SQInteger value)
+static SQInteger sqjit_a64_helper_store_stack_bool(SQObjectPtr *stack, SQInteger slot,
+    SQInteger value, SQJitContext *ctx)
 {
-    if(stack && slot >= 0) {
-        stack[slot] = value != 0;
-    }
+    SQObjectPtr boxed(value != 0);
+    return sqjit_a64_publish_stack_slot(ctx, stack, slot, boxed, false) ?
+        SQ_JIT_NATIVE_RETURNED : SQ_JIT_NATIVE_GUARD_FAILED;
 }
 
-static void sqjit_a64_helper_store_stack_float(SQObjectPtr *stack, SQInteger slot,
-    const SQFloat *value)
+static SQInteger sqjit_a64_helper_store_stack_float(SQObjectPtr *stack, SQInteger slot,
+    const SQFloat *value, SQJitContext *ctx)
 {
-    if(stack && slot >= 0 && value) {
-        stack[slot] = *value;
-    }
+    if(!value) return SQ_JIT_NATIVE_GUARD_FAILED;
+    SQObjectPtr boxed(*value);
+    return sqjit_a64_publish_stack_slot(ctx, stack, slot, boxed, false) ?
+        SQ_JIT_NATIVE_RETURNED : SQ_JIT_NATIVE_GUARD_FAILED;
 }
 
 static bool sqjit_a64_get_member_value(const SQObjectPtr &target,
@@ -227,33 +276,35 @@ static SQInteger sqjit_a64_helper_outer_get_float(SQClosure *closure,
 }
 
 static SQInteger sqjit_a64_helper_outer_get_array_ptr(SQClosure *closure,
-    SQInteger outer_index, SQInteger expected_ptr, SQInteger *out)
+    SQInteger outer_index, SQWeakRef *witness, SQInteger *out)
 {
-    if(!expected_ptr || !out) {
+    if(!witness || !out || sq_type(witness->_obj) != OT_ARRAY) {
         return SQ_JIT_NATIVE_GUARD_FAILED;
     }
 
     SQObjectPtr *value = sqjit_a64_outer_value_ptr(closure, outer_index);
     if(!value || sq_type(*value) != OT_ARRAY ||
-        (SQInteger)(intptr_t)_array(*value) != expected_ptr) {
+        _array(*value) != _array(witness->_obj)) {
         return SQ_JIT_NATIVE_GUARD_FAILED;
     }
-    *out = expected_ptr;
+    *out = (SQInteger)(intptr_t)_array(witness->_obj);
     return SQ_JIT_NATIVE_RETURNED;
 }
 
 static SQInteger sqjit_a64_helper_outer_get_object_ptr(SQClosure *closure,
-    SQInteger outer_index, SQInteger expected_type, SQInteger expected_ptr,
+    SQInteger outer_index, SQInteger expected_type, SQWeakRef *witness,
     SQInteger *out)
 {
-    if(!expected_ptr || !out) {
+    if(!witness || !out || sq_type(witness->_obj) != (SQObjectType)expected_type) {
         return SQ_JIT_NATIVE_GUARD_FAILED;
     }
 
     SQObjectPtr *value = sqjit_a64_outer_value_ptr(closure, outer_index);
     SQInteger object_ptr = 0;
-    if(!value || !sqjit_a64_value_to_object_ptr(*value,
-        (SQObjectType)expected_type, &object_ptr) ||
+    SQInteger expected_ptr = 0;
+    if(!value ||
+        !sqjit_a64_value_to_object_ptr(*value, (SQObjectType)expected_type, &object_ptr) ||
+        !sqjit_a64_value_to_object_ptr(witness->_obj, (SQObjectType)expected_type, &expected_ptr) ||
         object_ptr != expected_ptr) {
         return SQ_JIT_NATIVE_GUARD_FAILED;
     }
@@ -262,13 +313,16 @@ static SQInteger sqjit_a64_helper_outer_get_object_ptr(SQClosure *closure,
 }
 
 static SQInteger sqjit_a64_helper_load_nulls(SQObjectPtr *stack, SQInteger start,
-    SQInteger count)
+    SQInteger count, SQJitContext *ctx)
 {
-    if(!stack || !sqjit_a64_slot_range_valid(start, count)) {
+    if(!stack || !ctx || !sqjit_a64_slot_range_valid(start, count)) {
         return SQ_JIT_NATIVE_GUARD_FAILED;
     }
+    SQObjectPtr null_val;
     for(SQInteger n = 0; n < count; n++) {
-        stack[start + n].Null();
+        if(!sqjit_a64_publish_stack_slot(ctx, stack, start + n, null_val, false)) {
+            return SQ_JIT_NATIVE_GUARD_FAILED;
+        }
     }
     return SQ_JIT_NATIVE_RETURNED;
 }
@@ -281,12 +335,16 @@ static SQInteger sqjit_a64_helper_new_array(SQObjectPtr *stack, SQClosure *closu
         return SQ_JIT_NATIVE_GUARD_FAILED;
     }
 
-    SQArray *array = SQArray::Create(_opt_ss(closure), 0);
+    SQSharedState *ss = _opt_ss(closure);
+    SQArray *array = SQArray::Create(ss, 0);
     if(!array) {
         return SQ_JIT_NATIVE_GUARD_FAILED;
     }
     array->Reserve(reserve);
-    stack[target] = array;
+    SQObjectPtr val(array);
+    if(!sqjit_a64_publish_stack_slot(&sqjit_context(ss), stack, target, val, false)) {
+        return SQ_JIT_NATIVE_GUARD_FAILED;
+    }
     *out = (SQInteger)(intptr_t)array;
     return SQ_JIT_NATIVE_RETURNED;
 }
@@ -299,30 +357,35 @@ static SQInteger sqjit_a64_helper_new_table(SQObjectPtr *stack, SQClosure *closu
         return SQ_JIT_NATIVE_GUARD_FAILED;
     }
 
-    SQTable *table = SQTable::Create(_opt_ss(closure), reserve);
+    SQSharedState *ss = _opt_ss(closure);
+    SQTable *table = SQTable::Create(ss, reserve);
     if(!table) {
         return SQ_JIT_NATIVE_GUARD_FAILED;
     }
-    stack[target] = table;
+    SQObjectPtr val(table);
+    if(!sqjit_a64_publish_stack_slot(&sqjit_context(ss), stack, target, val, false)) {
+        return SQ_JIT_NATIVE_GUARD_FAILED;
+    }
     *out = (SQInteger)(intptr_t)table;
     return SQ_JIT_NATIVE_RETURNED;
 }
 
 static SQInteger sqjit_a64_helper_store_stack_array_ptr(SQObjectPtr *stack,
-    SQInteger slot, SQInteger array_ptr)
+    SQInteger slot, SQInteger array_ptr, SQJitContext *ctx)
 {
-    if(!stack || slot < 0 || slot >= MAX_FUNC_STACKSIZE || !array_ptr) {
+    if(!stack || !ctx || slot < 0 || slot >= MAX_FUNC_STACKSIZE || !array_ptr) {
         return SQ_JIT_NATIVE_GUARD_FAILED;
     }
 
-    stack[slot] = (SQArray *)(intptr_t)array_ptr;
-    return SQ_JIT_NATIVE_RETURNED;
+    SQObjectPtr val((SQArray *)(intptr_t)array_ptr);
+    return sqjit_a64_publish_stack_slot(ctx, stack, slot, val, false) ?
+        SQ_JIT_NATIVE_RETURNED : SQ_JIT_NATIVE_GUARD_FAILED;
 }
 
 static SQInteger sqjit_a64_helper_store_stack_object_ptr(SQObjectPtr *stack,
-    SQInteger slot, SQInteger object_ptr, SQInteger object_type)
+    SQInteger slot, SQInteger object_ptr, SQInteger object_type, SQJitContext *ctx)
 {
-    if(!stack || slot < 0 || slot >= MAX_FUNC_STACKSIZE) {
+    if(!stack || !ctx || slot < 0 || slot >= MAX_FUNC_STACKSIZE) {
         return SQ_JIT_NATIVE_GUARD_FAILED;
     }
 
@@ -330,8 +393,8 @@ static SQInteger sqjit_a64_helper_store_stack_object_ptr(SQObjectPtr *stack,
     if(!sqjit_a64_object_ptr_to_value(object_ptr, (SQObjectType)object_type, value)) {
         return SQ_JIT_NATIVE_GUARD_FAILED;
     }
-    stack[slot] = value;
-    return SQ_JIT_NATIVE_RETURNED;
+    return sqjit_a64_publish_stack_slot(ctx, stack, slot, value, false) ?
+        SQ_JIT_NATIVE_RETURNED : SQ_JIT_NATIVE_GUARD_FAILED;
 }
 
 static SQInteger sqjit_a64_helper_table_ptr_new_slot_stack(SQInteger table_ptr,
@@ -348,14 +411,15 @@ static SQInteger sqjit_a64_helper_table_ptr_new_slot_stack(SQInteger table_ptr,
 }
 
 static SQInteger sqjit_a64_helper_copy_stack_object(SQObjectPtr *stack,
-    SQInteger dst, SQInteger src)
+    SQInteger dst, SQInteger src, SQJitContext *ctx)
 {
-    if(!stack || dst < 0 || dst >= MAX_FUNC_STACKSIZE ||
+    if(!stack || !ctx || dst < 0 || dst >= MAX_FUNC_STACKSIZE ||
         src < 0 || src >= MAX_FUNC_STACKSIZE) {
         return SQ_JIT_NATIVE_GUARD_FAILED;
     }
-    stack[dst] = stack[src];
-    return SQ_JIT_NATIVE_RETURNED;
+    SQObjectPtr val = stack[src];
+    return sqjit_a64_publish_stack_slot(ctx, stack, dst, val, false) ?
+        SQ_JIT_NATIVE_RETURNED : SQ_JIT_NATIVE_GUARD_FAILED;
 }
 
 static SQInteger sqjit_a64_helper_array_ptr_append_integer(SQInteger array_ptr,
@@ -490,7 +554,12 @@ static SQInteger sqjit_a64_helper_call_native_closure(SQClosure *callee,
     // after success through SQObjectPtr so its previous owner is released.
     SQObjectPtr result;
     SQInteger status = fn(&stack[arg_base], &result, callee);
-    if(status == SQ_JIT_NATIVE_RETURNED) stack[out_slot] = result;
+    if(status == SQ_JIT_NATIVE_RETURNED) {
+        if(!sqjit_a64_publish_stack_slot(&sqjit_context(proto->_sharedstate),
+            stack, out_slot, result, false)) {
+            return SQ_JIT_NATIVE_GUARD_FAILED;
+        }
+    }
     return status;
 }
 
@@ -889,7 +958,6 @@ static SQInteger sqjit_a64_helper_instance_field_set_integer_logged(
     }
 
     SQObjectPtr target(inst);
-    SQObjectPtr old_value(_realval(inst->_values[field_index]));
     if(sqjit_a64_write_log_record_member(log_slot, target, *key) != SQ_JIT_NATIVE_RETURNED) {
         return SQ_JIT_NATIVE_GUARD_FAILED;
     }
@@ -915,7 +983,6 @@ static SQInteger sqjit_a64_helper_instance_field_set_bool_logged(
     }
 
     SQObjectPtr target(inst);
-    SQObjectPtr old_value(_realval(inst->_values[field_index]));
     if(sqjit_a64_write_log_record_member(log_slot, target, *key) != SQ_JIT_NATIVE_RETURNED) {
         return SQ_JIT_NATIVE_GUARD_FAILED;
     }
@@ -941,7 +1008,6 @@ static SQInteger sqjit_a64_helper_instance_field_set_float_logged(
     }
 
     SQObjectPtr target(inst);
-    SQObjectPtr old_value(_realval(inst->_values[field_index]));
     if(sqjit_a64_write_log_record_member(log_slot, target, *key) != SQ_JIT_NATIVE_RETURNED) {
         return SQ_JIT_NATIVE_GUARD_FAILED;
     }
@@ -1367,16 +1433,19 @@ static SQInteger sqjit_a64_helper_object_ptr_member_native_closure_guard(
 
 static SQInteger sqjit_a64_helper_member_object_ptr_guard(SQObjectPtr *stack,
     SQInteger base_reg, const SQObjectPtr *key, SQInteger expected_type,
-    SQInteger expected_ptr, const SQObjectPtr *root)
+    SQWeakRef *witness, const SQObjectPtr *root)
 {
-    if(!stack || base_reg < 0 || !key || !expected_ptr) {
+    if(!stack || base_reg < 0 || !key || !witness ||
+        sq_type(witness->_obj) != (SQObjectType)expected_type) {
         return SQ_JIT_NATIVE_GUARD_FAILED;
     }
 
     const SQObject *value = sqjit_a64_borrow_member_value_with_root(stack, base_reg, key, root);
     SQInteger actual_ptr = 0;
-    if(!value || !sqjit_a64_value_to_object_ptr(*value, (SQObjectType)expected_type,
-        &actual_ptr) ||
+    SQInteger expected_ptr = 0;
+    if(!value ||
+        !sqjit_a64_value_to_object_ptr(*value, (SQObjectType)expected_type, &actual_ptr) ||
+        !sqjit_a64_value_to_object_ptr(witness->_obj, (SQObjectType)expected_type, &expected_ptr) ||
         actual_ptr != expected_ptr) {
         return SQ_JIT_NATIVE_GUARD_FAILED;
     }
@@ -1385,16 +1454,18 @@ static SQInteger sqjit_a64_helper_member_object_ptr_guard(SQObjectPtr *stack,
 
 static SQInteger sqjit_a64_helper_object_ptr_member_object_ptr_guard(
     SQInteger base_ptr, SQInteger base_type, const SQObjectPtr *key,
-    SQInteger expected_type, SQInteger expected_ptr)
+    SQInteger expected_type, SQWeakRef *witness)
 {
-    if(!key || !expected_ptr) {
+    if(!key || !witness || sq_type(witness->_obj) != (SQObjectType)expected_type) {
         return SQ_JIT_NATIVE_GUARD_FAILED;
     }
 
     const SQObject *value = sqjit_a64_borrow_member_ptr_value(base_ptr, (SQObjectType)base_type, key);
     SQInteger actual_ptr = 0;
-    if(!value || !sqjit_a64_value_to_object_ptr(*value, (SQObjectType)expected_type,
-        &actual_ptr) ||
+    SQInteger expected_ptr = 0;
+    if(!value ||
+        !sqjit_a64_value_to_object_ptr(*value, (SQObjectType)expected_type, &actual_ptr) ||
+        !sqjit_a64_value_to_object_ptr(witness->_obj, (SQObjectType)expected_type, &expected_ptr) ||
         actual_ptr != expected_ptr) {
         return SQ_JIT_NATIVE_GUARD_FAILED;
     }
@@ -1642,8 +1713,11 @@ static SQInteger sqjit_a64_helper_call_array_field_constructor(SQClass *klass,
     SQObjectPtr instance(raw_instance);
     SQObjectPtr values(array);
     raw_instance->_values[field_index] = values;
-    stack[arg_base] = instance;
-    stack[out_slot] = instance;
+    SQJitContext *ctx = &sqjit_context(klass->_sharedstate);
+    if(!sqjit_a64_publish_stack_slot(ctx, stack, arg_base, instance, false) ||
+        !sqjit_a64_publish_stack_slot(ctx, stack, out_slot, instance, false)) {
+        return SQ_JIT_NATIVE_GUARD_FAILED;
+    }
     return SQ_JIT_NATIVE_RETURNED;
 }
 
@@ -1799,8 +1873,11 @@ static SQInteger sqjit_a64_helper_call_scalar_field_constructor(SQClass *klass,
     for(SQInteger n = 0; n < field_count; n++) {
         raw_instance->_values[n] = stack[arg_base + 1 + n];
     }
-    stack[arg_base] = instance;
-    stack[out_slot] = instance;
+    SQJitContext *ctx = &sqjit_context(klass->_sharedstate);
+    if(!sqjit_a64_publish_stack_slot(ctx, stack, arg_base, instance, false) ||
+        !sqjit_a64_publish_stack_slot(ctx, stack, out_slot, instance, false)) {
+        return SQ_JIT_NATIVE_GUARD_FAILED;
+    }
     return SQ_JIT_NATIVE_RETURNED;
 }
 
@@ -1813,10 +1890,12 @@ static SQInteger sqjit_a64_helper_call_class(SQClass *klass, SQObjectPtr *stack,
         return SQ_JIT_NATIVE_GUARD_FAILED;
     }
 
+    SQJitContext *ctx = &sqjit_context(klass->_sharedstate);
     SQObjectPtr constructor;
     if(!klass->GetConstructor(constructor)) {
-        stack[out_slot] = klass->CreateInstance();
-        return SQ_JIT_NATIVE_RETURNED;
+        SQObjectPtr inst(klass->CreateInstance());
+        return sqjit_a64_publish_stack_slot(ctx, stack, out_slot, inst, false) ?
+            SQ_JIT_NATIVE_RETURNED : SQ_JIT_NATIVE_GUARD_FAILED;
     }
     if(sq_type(constructor) != OT_CLOSURE) {
         return SQ_JIT_NATIVE_GUARD_FAILED;
@@ -1841,19 +1920,21 @@ static SQInteger sqjit_a64_helper_call_class(SQClass *klass, SQObjectPtr *stack,
         return SQ_JIT_NATIVE_GUARD_FAILED;
     }
 
-    SQObjectPtr original_self = stack[arg_base];
     SQObjectPtr instance = klass->CreateInstance();
-    stack[arg_base] = instance;
+    if(!sqjit_a64_publish_stack_slot(ctx, stack, arg_base, instance, false)) {
+        return SQ_JIT_NATIVE_GUARD_FAILED;
+    }
 
     SQObjectPtr ignored;
     SQJitNativeObjectFn fn = (SQJitNativeObjectFn)native->_code.Entry();
     SQInteger status = fn(&stack[arg_base], &ignored, callee);
     if(status != SQ_JIT_NATIVE_RETURNED) {
-        stack[arg_base] = original_self;
         return status;
     }
 
-    stack[out_slot] = instance;
+    if(!sqjit_a64_publish_stack_slot(ctx, stack, out_slot, instance, false)) {
+        return SQ_JIT_NATIVE_GUARD_FAILED;
+    }
     return SQ_JIT_NATIVE_RETURNED;
 }
 
@@ -2052,8 +2133,9 @@ static SQInteger sqjit_a64_helper_member_get_object_dynamic_key(SQObjectPtr *sta
         !sqjit_a64_get_member_value(stack[base_reg], &key, value)) {
         return SQ_JIT_NATIVE_GUARD_FAILED;
     }
-    stack[out_reg] = value;
-    return SQ_JIT_NATIVE_RETURNED;
+    SQSharedState *ss = sqjit_a64_sharedstate_of(stack[base_reg]);
+    return ss && sqjit_a64_publish_stack_slot(&sqjit_context(ss), stack, out_reg, value, true) ?
+        SQ_JIT_NATIVE_RETURNED : SQ_JIT_NATIVE_GUARD_FAILED;
 }
 
 static SQInteger sqjit_a64_helper_member_get_object_dynamic_key_root(SQObjectPtr *stack,
@@ -2071,8 +2153,10 @@ static SQInteger sqjit_a64_helper_member_get_object_dynamic_key_root(SQObjectPtr
         !sqjit_a64_get_member_value_with_root(stack, base_reg, &key, root, value)) {
         return SQ_JIT_NATIVE_GUARD_FAILED;
     }
-    stack[out_reg] = value;
-    return SQ_JIT_NATIVE_RETURNED;
+    SQSharedState *ss = sqjit_a64_sharedstate_of(stack[base_reg]);
+    if(!ss && root) ss = sqjit_a64_sharedstate_of(*root);
+    return ss && sqjit_a64_publish_stack_slot(&sqjit_context(ss), stack, out_reg, value, true) ?
+        SQ_JIT_NATIVE_RETURNED : SQ_JIT_NATIVE_GUARD_FAILED;
 }
 
 static SQInteger sqjit_a64_helper_member_get_object_stack_key(SQObjectPtr *stack,
@@ -2089,8 +2173,9 @@ static SQInteger sqjit_a64_helper_member_get_object_stack_key(SQObjectPtr *stack
     if(!sqjit_a64_get_member_value(stack[base_reg], &stack[key_reg], value)) {
         return SQ_JIT_NATIVE_GUARD_FAILED;
     }
-    stack[out_reg] = value;
-    return SQ_JIT_NATIVE_RETURNED;
+    SQSharedState *ss = sqjit_a64_sharedstate_of(stack[base_reg]);
+    return ss && sqjit_a64_publish_stack_slot(&sqjit_context(ss), stack, out_reg, value, true) ?
+        SQ_JIT_NATIVE_RETURNED : SQ_JIT_NATIVE_GUARD_FAILED;
 }
 
 static SQInteger sqjit_a64_helper_member_get_object_stack_key_root(
@@ -2109,8 +2194,10 @@ static SQInteger sqjit_a64_helper_member_get_object_stack_key_root(
         root, value)) {
         return SQ_JIT_NATIVE_GUARD_FAILED;
     }
-    stack[out_reg] = value;
-    return SQ_JIT_NATIVE_RETURNED;
+    SQSharedState *ss = sqjit_a64_sharedstate_of(stack[base_reg]);
+    if(!ss && root) ss = sqjit_a64_sharedstate_of(*root);
+    return ss && sqjit_a64_publish_stack_slot(&sqjit_context(ss), stack, out_reg, value, true) ?
+        SQ_JIT_NATIVE_RETURNED : SQ_JIT_NATIVE_GUARD_FAILED;
 }
 
 static SQInteger sqjit_a64_helper_member_get_integer_stack_key(SQObjectPtr *stack,
@@ -2181,8 +2268,10 @@ static SQInteger sqjit_a64_helper_member_get_object_key(SQObjectPtr *stack,
     if(!sqjit_a64_get_member_value_with_root(stack, base_reg, key, root, value)) {
         return SQ_JIT_NATIVE_GUARD_FAILED;
     }
-    stack[out_reg] = value;
-    return SQ_JIT_NATIVE_RETURNED;
+    SQSharedState *ss = sqjit_a64_sharedstate_of(stack[base_reg]);
+    if(!ss && root) ss = sqjit_a64_sharedstate_of(*root);
+    return ss && sqjit_a64_publish_stack_slot(&sqjit_context(ss), stack, out_reg, value, true) ?
+        SQ_JIT_NATIVE_RETURNED : SQ_JIT_NATIVE_GUARD_FAILED;
 }
 
 static SQInteger sqjit_a64_helper_object_ptr_get_object_dynamic_key(SQInteger base_ptr,
@@ -2193,14 +2282,17 @@ static SQInteger sqjit_a64_helper_object_ptr_get_object_dynamic_key(SQInteger ba
         return SQ_JIT_NATIVE_GUARD_FAILED;
     }
 
+    SQObjectPtr target;
     SQObjectPtr key;
     SQObjectPtr value;
-    if(!sqjit_a64_object_ptr_to_value(key_ptr, (SQObjectType)key_type, key) ||
+    if(!sqjit_a64_object_ptr_to_value(base_ptr, (SQObjectType)base_type, target) ||
+        !sqjit_a64_object_ptr_to_value(key_ptr, (SQObjectType)key_type, key) ||
         !sqjit_a64_get_member_ptr_value(base_ptr, (SQObjectType)base_type, &key, value)) {
         return SQ_JIT_NATIVE_GUARD_FAILED;
     }
-    stack[out_reg] = value;
-    return SQ_JIT_NATIVE_RETURNED;
+    SQSharedState *ss = sqjit_a64_sharedstate_of(target);
+    return ss && sqjit_a64_publish_stack_slot(&sqjit_context(ss), stack, out_reg, value, true) ?
+        SQ_JIT_NATIVE_RETURNED : SQ_JIT_NATIVE_GUARD_FAILED;
 }
 
 static SQInteger sqjit_a64_helper_object_ptr_get_object_key(
@@ -2211,13 +2303,16 @@ static SQInteger sqjit_a64_helper_object_ptr_get_object_key(
         return SQ_JIT_NATIVE_GUARD_FAILED;
     }
 
+    SQObjectPtr target;
     SQObjectPtr value;
-    if(!sqjit_a64_get_member_ptr_value(base_ptr, (SQObjectType)base_type,
+    if(!sqjit_a64_object_ptr_to_value(base_ptr, (SQObjectType)base_type, target) ||
+        !sqjit_a64_get_member_ptr_value(base_ptr, (SQObjectType)base_type,
         key, value)) {
         return SQ_JIT_NATIVE_GUARD_FAILED;
     }
-    stack[out_reg] = value;
-    return SQ_JIT_NATIVE_RETURNED;
+    SQSharedState *ss = sqjit_a64_sharedstate_of(target);
+    return ss && sqjit_a64_publish_stack_slot(&sqjit_context(ss), stack, out_reg, value, true) ?
+        SQ_JIT_NATIVE_RETURNED : SQ_JIT_NATIVE_GUARD_FAILED;
 }
 
 static SQInteger sqjit_a64_helper_object_ptr_get_object_stack_key(
@@ -2230,13 +2325,16 @@ static SQInteger sqjit_a64_helper_object_ptr_get_object_stack_key(
         return SQ_JIT_NATIVE_GUARD_FAILED;
     }
 
+    SQObjectPtr target;
     SQObjectPtr value;
-    if(!sqjit_a64_get_member_ptr_value(base_ptr, (SQObjectType)base_type,
+    if(!sqjit_a64_object_ptr_to_value(base_ptr, (SQObjectType)base_type, target) ||
+        !sqjit_a64_get_member_ptr_value(base_ptr, (SQObjectType)base_type,
         &stack[key_reg], value)) {
         return SQ_JIT_NATIVE_GUARD_FAILED;
     }
-    stack[out_reg] = value;
-    return SQ_JIT_NATIVE_RETURNED;
+    SQSharedState *ss = sqjit_a64_sharedstate_of(target);
+    return ss && sqjit_a64_publish_stack_slot(&sqjit_context(ss), stack, out_reg, value, true) ?
+        SQ_JIT_NATIVE_RETURNED : SQ_JIT_NATIVE_GUARD_FAILED;
 }
 
 static SQObjectType sqjit_a64_observed_table_value_type(SQObjectPtr *entry_stack,

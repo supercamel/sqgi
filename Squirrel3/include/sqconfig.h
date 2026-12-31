@@ -1,6 +1,9 @@
 /* SQGI's public numeric ABI: signed 64-bit integers and IEEE double floats.
  * Keep these defaults in the installed header so embedders and every build
  * entry point agree with the runtime without extra compiler definitions. */
+#ifndef _SQCONFIG_H_
+#define _SQCONFIG_H_
+
 #include <stdint.h>
 #ifndef _SQ64
 #define _SQ64
@@ -140,13 +143,13 @@ typedef char SQChar;
 #define scvsprintf  vsnprintf
 #define scstrstr    strstr
 #define scstrchr    strchr
-#define scisspace   isspace
-#define scisdigit   isdigit
-#define scisprint   isprint
-#define scisxdigit  isxdigit
-#define sciscntrl   iscntrl
-#define scisalpha   isalpha
-#define scisalnum   isalnum
+#define scisspace(c)   isspace((unsigned char)(c))
+#define scisdigit(c)   isdigit((unsigned char)(c))
+#define scisprint(c)   isprint((unsigned char)(c))
+#define scisxdigit(c)  isxdigit((unsigned char)(c))
+#define sciscntrl(c)   iscntrl((unsigned char)(c))
+#define scisalpha(c)   isalpha((unsigned char)(c))
+#define scisalnum(c)   isalnum((unsigned char)(c))
 #define scprintf    printf
 #define MAX_CHAR 0xFF
 
@@ -160,3 +163,5 @@ typedef char SQChar;
 #else
 #define _PRINT_INT_FMT _SC("%d")
 #endif
+
+#endif //_SQCONFIG_H_

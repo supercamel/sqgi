@@ -208,8 +208,18 @@ static void test_cursor_ownership() {
         auto native = jit ? jit->_entry : nullptr;
         CHECK(native && native->_native_kind == SQ_JIT_NATIVE_BYTE_CURSOR);
         if(native) {
-            SQObjectPtr args[5] = {named(v, "reader"), SQObjectPtr(SQInteger(1))}, out;
-            CHECK(!sqjit_try_execute_closure(v, cl, args, 2, out, 4));
+            SQObjectPtr out;
+            {
+                SQObjectPtr local_args[5] = {named(v, "reader"), SQObjectPtr(SQInteger(1))};
+                CHECK(!sqjit_try_execute_closure(v, cl, local_args, 2, out, 4));
+            }
+            SQInteger saved_top = v->_top;
+            sq_reservestack(v, 32);
+            SQInteger base = v->_top;
+            v->_top = base + 5;
+            SQObjectPtr *args = &v->_stack._vals[base];
+            args[0] = named(v, "reader");
+            args[1] = SQObjectPtr(SQInteger(1));
             SQJitExecutionScope active(ctx, v);
             auto call = (SQJitNativeObjectFn)native->_code.Entry();
             {
@@ -222,6 +232,7 @@ static void test_cursor_ownership() {
             sq_setreleasehook(v, -1, release_hook);
             HSQOBJECT user;
             sq_getstackobj(v, -1, &user);
+            args = &v->_stack._vals[base];
             args[2] = user;
             v->temp_reg = user;
             sq_pop(v, 1);
@@ -233,6 +244,8 @@ static void test_cursor_ownership() {
             CHECK(releases == previous && sq_type(v->temp_reg) == OT_USERDATA);
             v->temp_reg.Null();
             CHECK(releases == previous+1);
+            for(int i = 0; i < 5; ++i) args[i].Null();
+            v->_top = saved_top;
             CHECK(run(v, "if(reader.pos != 1) throw \"cursor replay\""));
         }
     }
@@ -364,8 +377,17 @@ static void test_field_pair() {
             CHECK(native && native->_native_kind == SQ_JIT_NATIVE_FIELD_PAIR);
             check_both_paths(cl->_function);
             if(!native || native->_native_kind != SQ_JIT_NATIVE_FIELD_PAIR) continue;
-            SQObjectPtr args[3] = {named(v, "span")}, out(SQInteger(73));
-            CHECK(!sqjit_try_execute_closure(v, cl, args, 1, out, 2));
+            SQObjectPtr out(SQInteger(73));
+            {
+                SQObjectPtr local_args[3] = {named(v, "span")};
+                CHECK(!sqjit_try_execute_closure(v, cl, local_args, 1, out, 2));
+            }
+            SQInteger saved_top = v->_top;
+            sq_reservestack(v, 32);
+            SQInteger base = v->_top;
+            v->_top = base + 3;
+            SQObjectPtr *args = &v->_stack._vals[base];
+            args[0] = named(v, "span");
             SQJitExecutionScope active(ctx, v);
             auto call = (SQJitNativeObjectFn)native->_code.Entry();
             {
@@ -377,6 +399,7 @@ static void test_field_pair() {
             sq_setreleasehook(v, -1, release_hook);
             HSQOBJECT user;
             sq_getstackobj(v, -1, &user);
+            args = &v->_stack._vals[base];
             args[1] = user;
             v->temp_reg = user;
             sq_pop(v, 1);
@@ -388,6 +411,8 @@ static void test_field_pair() {
             CHECK(releases == previous && sq_type(v->temp_reg) == OT_USERDATA);
             v->temp_reg.Null();
             CHECK(releases == previous + 1);
+            for(int i = 0; i < 3; ++i) args[i].Null();
+            v->_top = saved_top;
         }
     }
     sq_close(v);

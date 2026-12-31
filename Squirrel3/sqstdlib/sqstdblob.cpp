@@ -99,7 +99,8 @@ static SQInteger _blob__nexti(HSQUIRRELVM v)
 {
     SETUP_BLOB(v);
     if(sq_gettype(v,2) == OT_NULL) {
-        sq_pushinteger(v, 0);
+        if(self->Len() > 0) sq_pushinteger(v, 0);
+        else sq_pushnull(v);
         return 1;
     }
     SQInteger idx;
@@ -130,15 +131,23 @@ static SQInteger _blob_releasehook(SQUserPointer p, SQInteger SQ_UNUSED_ARG(size
 
 static SQInteger _blob_constructor(HSQUIRRELVM v)
 {
+    SQBlob *existing = NULL;
+    if(SQ_SUCCEEDED(sq_getinstanceup(v,1,(SQUserPointer*)&existing,(SQUserPointer)SQSTD_BLOB_TYPE_TAG,SQFalse)) && existing != NULL) {
+        return sq_throwerror(v, _SC("blob already initialized"));
+    }
     SQInteger nparam = sq_gettop(v);
     SQInteger size = 0;
     if(nparam == 2) {
         sq_getinteger(v, 2, &size);
     }
-    if(size < 0) return sq_throwerror(v, _SC("cannot create blob with negative size"));
-    //SQBlob *b = new SQBlob(size);
+    if(size < 0 || size > INT_MAX) return sq_throwerror(v, _SC("cannot create blob with invalid size"));
 
     SQBlob *b = new (sq_malloc(sizeof(SQBlob)))SQBlob(size);
+    if(size > 0 && !b->GetBuf()) {
+        b->~SQBlob();
+        sq_free(b,sizeof(SQBlob));
+        return sq_throwerror(v, _SC("out of memory"));
+    }
     if(SQ_FAILED(sq_setinstanceup(v,1,b))) {
         b->~SQBlob();
         sq_free(b,sizeof(SQBlob));
@@ -152,12 +161,13 @@ static SQInteger _blob__cloned(HSQUIRRELVM v)
 {
     SQBlob *other = NULL;
     {
-        if(SQ_FAILED(sq_getinstanceup(v,2,(SQUserPointer*)&other,(SQUserPointer)SQSTD_BLOB_TYPE_TAG,SQFalse)))
-            return SQ_ERROR;
+        if(SQ_FAILED(sq_getinstanceup(v,2,(SQUserPointer*)&other,(SQUserPointer)SQSTD_BLOB_TYPE_TAG,SQFalse)) || !other)
+            return sq_throwerror(v, _SC("invalid blob"));
     }
-    //SQBlob *thisone = new SQBlob(other->Len());
     SQBlob *thisone = new (sq_malloc(sizeof(SQBlob)))SQBlob(other->Len());
-    memcpy(thisone->GetBuf(),other->GetBuf(),thisone->Len());
+    if(thisone->Len() > 0 && thisone->GetBuf() && other->GetBuf()) {
+        memcpy(thisone->GetBuf(),other->GetBuf(),thisone->Len());
+    }
     if(SQ_FAILED(sq_setinstanceup(v,1,thisone))) {
         thisone->~SQBlob();
         sq_free(thisone,sizeof(SQBlob));
@@ -229,7 +239,14 @@ static SQInteger _g_blob_swapfloat(HSQUIRRELVM v)
 {
     SQFloat f;
     sq_getfloat(v,2,&f);
-    __swap_dword((unsigned int *)&f);
+    unsigned char bytes[sizeof(SQFloat)];
+    memcpy(bytes, &f, sizeof(SQFloat));
+    for(size_t i = 0; i < sizeof(SQFloat) / 2; ++i) {
+        unsigned char tmp = bytes[i];
+        bytes[i] = bytes[sizeof(SQFloat) - 1 - i];
+        bytes[sizeof(SQFloat) - 1 - i] = tmp;
+    }
+    memcpy(&f, bytes, sizeof(SQFloat));
     sq_pushfloat(v,f);
     return 1;
 }
@@ -246,8 +263,8 @@ static const SQRegFunction bloblib_funcs[]={
 
 SQRESULT sqstd_getblob(HSQUIRRELVM v,SQInteger idx,SQUserPointer *ptr)
 {
-    SQBlob *blob;
-    if(SQ_FAILED(sq_getinstanceup(v,idx,(SQUserPointer *)&blob,(SQUserPointer)SQSTD_BLOB_TYPE_TAG,SQTrue)))
+    SQBlob *blob = NULL;
+    if(SQ_FAILED(sq_getinstanceup(v,idx,(SQUserPointer *)&blob,(SQUserPointer)SQSTD_BLOB_TYPE_TAG,SQTrue)) || !blob)
         return -1;
     *ptr = blob->GetBuf();
     return SQ_OK;
@@ -255,8 +272,8 @@ SQRESULT sqstd_getblob(HSQUIRRELVM v,SQInteger idx,SQUserPointer *ptr)
 
 SQInteger sqstd_getblobsize(HSQUIRRELVM v,SQInteger idx)
 {
-    SQBlob *blob;
-    if(SQ_FAILED(sq_getinstanceup(v,idx,(SQUserPointer *)&blob,(SQUserPointer)SQSTD_BLOB_TYPE_TAG,SQTrue)))
+    SQBlob *blob = NULL;
+    if(SQ_FAILED(sq_getinstanceup(v,idx,(SQUserPointer *)&blob,(SQUserPointer)SQSTD_BLOB_TYPE_TAG,SQTrue)) || !blob)
         return -1;
     return blob->Len();
 }

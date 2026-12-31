@@ -86,7 +86,7 @@ static SQInteger math_round(HSQUIRRELVM v)
         sq_pushfloat(v, (SQFloat)(round((double)f * scale) / scale));
         return 1;
     }
-    double inv = pow(10.0, (double)(-digits));
+    double inv = pow(10.0, -(double)digits);
     if(!isfinite(inv) || inv == 0.0) {
         sq_pushfloat(v, (SQFloat)0.0);
         return 1;

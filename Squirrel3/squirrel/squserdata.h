@@ -12,7 +12,7 @@ struct SQUserData : SQDelegable
     }
     static SQUserData* Create(SQSharedState *ss, SQInteger size)
     {
-        SQUnsignedInteger header_size = (SQUnsignedInteger)sq_aligning(sizeof(SQUserData));
+        SQUnsignedInteger header_size = (SQUnsignedInteger)sq_aligning(sizeof(SQUserData)) + SQ_ALIGNMENT;
         SQUnsignedInteger max_size = (SQUnsignedInteger)-1;
         if(size < 0 || (SQUnsignedInteger)size > max_size - header_size) {
             return NULL;
@@ -35,7 +35,7 @@ struct SQUserData : SQDelegable
         if (_hook) _hook((SQUserPointer)sq_aligning(this + 1),_size);
         SQInteger tsize = _size;
         this->~SQUserData();
-        SQ_FREE(this, sq_aligning(sizeof(SQUserData)) + tsize);
+        SQ_FREE(this, sq_aligning(sizeof(SQUserData)) + SQ_ALIGNMENT + tsize);
     }
 
 

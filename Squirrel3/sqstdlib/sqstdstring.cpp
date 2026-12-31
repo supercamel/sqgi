@@ -7,12 +7,14 @@
 #include <ctype.h>
 #include <assert.h>
 #include <stdarg.h>
+#include <limits.h>
 
 #define MAX_FORMAT_LEN  20
 #define MAX_WFORMAT_LEN 3
-#define ADDITIONAL_FORMAT_SPACE (100*sizeof(SQChar))
+#define ADDITIONAL_FORMAT_SPACE 100
 
-static SQUserPointer rex_typetag = NULL;
+static char rex_typetag_sentinel = 0;
+static SQUserPointer rex_typetag = &rex_typetag_sentinel;
 
 static SQBool isfmtchr(SQChar ch)
 {
@@ -60,7 +62,7 @@ static SQInteger validate_format(HSQUIRRELVM v, SQChar *fmt, const SQChar *src, 
 
         }
     }
-    if (n-start > MAX_FORMAT_LEN )
+    if (n-start > MAX_FORMAT_LEN - 6)
         return sq_throwerror(v,_SC("format too long"));
     memcpy(&fmt[1],&src[start],((n-start)+1)*sizeof(SQChar));
     fmt[(n-start)+2] = '\0';
@@ -71,26 +73,33 @@ SQRESULT sqstd_format(HSQUIRRELVM v,SQInteger nformatstringidx,SQInteger *outlen
 {
     const SQChar *format;
     SQChar *dest;
-    SQChar fmt[MAX_FORMAT_LEN];
+    SQChar fmt[MAX_FORMAT_LEN + 8];
     const SQRESULT res = sq_getstring(v,nformatstringidx,&format);
     if (SQ_FAILED(res)) {
         return res; // propagate the error
     }
     SQInteger format_size = sq_getsize(v,nformatstringidx);
-    SQInteger allocated = (format_size+2)*sizeof(SQChar);
-    dest = sq_getscratchpad(v,allocated);
-    SQInteger n = 0,i = 0, nparam = nformatstringidx+1, w = 0;
-    //while(format[n] != '\0')
+    SQInteger cap = format_size + 2;
+    dest = sq_getscratchpad(v, cap * (SQInteger)sizeof(SQChar));
+    SQInteger n = 0, i = 0, nparam = nformatstringidx+1, w = 0;
+    auto ensure_cap = [&](SQInteger needed) -> bool {
+        if(needed <= cap) return true;
+        if(needed > INT_MAX / (SQInteger)sizeof(SQChar)) return false;
+        cap = needed;
+        dest = sq_getscratchpad(v, cap * (SQInteger)sizeof(SQChar));
+        return dest != NULL;
+    };
     while(n < format_size)
     {
         if(format[n] != '%') {
-            assert(i < allocated);
+            if(!ensure_cap(i + 2)) return sq_throwerror(v, _SC("format buffer overflow"));
             dest[i++] = format[n];
             n++;
         }
-        else if(format[n+1] == '%') { //handles %%
-                dest[i++] = '%';
-                n += 2;
+        else if(n + 1 < format_size && format[n+1] == '%') { //handles %%
+            if(!ensure_cap(i + 2)) return sq_throwerror(v, _SC("format buffer overflow"));
+            dest[i++] = '%';
+            n += 2;
         }
         else {
             n++;
@@ -107,7 +116,7 @@ SQRESULT sqstd_format(HSQUIRRELVM v,SQInteger nformatstringidx,SQInteger *outlen
             case 's':
                 if(SQ_FAILED(sq_getstring(v,nparam,&ts)))
                     return sq_throwerror(v,_SC("string expected for the specified format"));
-                addlen = (sq_getsize(v,nparam)*sizeof(SQChar))+((w+1)*sizeof(SQChar));
+                addlen = sq_getsize(v,nparam) + w + 1;
                 valtype = 's';
                 break;
             case 'i': case 'd': case 'o': case 'u':  case 'x':  case 'X':
@@ -127,29 +136,39 @@ SQRESULT sqstd_format(HSQUIRRELVM v,SQInteger nformatstringidx,SQInteger *outlen
             case 'c':
                 if(SQ_FAILED(sq_getinteger(v,nparam,&ti)))
                     return sq_throwerror(v,_SC("integer expected for the specified format"));
-                addlen = (ADDITIONAL_FORMAT_SPACE)+((w+1)*sizeof(SQChar));
+                addlen = ADDITIONAL_FORMAT_SPACE + w + 1;
                 valtype = 'i';
                 break;
             case 'f': case 'g': case 'G': case 'e':  case 'E':
                 if(SQ_FAILED(sq_getfloat(v,nparam,&tf)))
                     return sq_throwerror(v,_SC("float expected for the specified format"));
-                addlen = (ADDITIONAL_FORMAT_SPACE)+((w+1)*sizeof(SQChar));
+                addlen = ADDITIONAL_FORMAT_SPACE + w + 1;
                 valtype = 'f';
                 break;
             default:
                 return sq_throwerror(v,_SC("invalid format"));
             }
             n++;
-            allocated += addlen + sizeof(SQChar);
-            dest = sq_getscratchpad(v,allocated);
-            switch(valtype) {
-            case 's': i += scsprintf(&dest[i],allocated,fmt,ts); break;
-            case 'i': i += scsprintf(&dest[i],allocated,fmt,ti); break;
-            case 'f': i += scsprintf(&dest[i],allocated,fmt,tf); break;
-            };
+            if(!ensure_cap(i + addlen + 1)) return sq_throwerror(v, _SC("format buffer overflow"));
+            for(;;) {
+                SQInteger rem = cap - i;
+                int written = 0;
+                switch(valtype) {
+                case 's': written = scsprintf(&dest[i], rem, fmt, ts); break;
+                case 'i': written = scsprintf(&dest[i], rem, fmt, ti); break;
+                case 'f': written = scsprintf(&dest[i], rem, fmt, tf); break;
+                }
+                if(written < 0) return sq_throwerror(v, _SC("format error"));
+                if(written < rem) {
+                    i += written;
+                    break;
+                }
+                if(!ensure_cap(i + written + 1)) return sq_throwerror(v, _SC("format buffer overflow"));
+            }
             nparam ++;
         }
     }
+    if(!ensure_cap(i + 1)) return sq_throwerror(v, _SC("format buffer overflow"));
     *outlen = i;
     dest[i] = '\0';
     *output = dest;
@@ -162,7 +181,7 @@ void sqstd_pushstringf(HSQUIRRELVM v,const SQChar *s,...)
     va_list args;
 begin:
     va_start(args,s);
-    SQChar *b=sq_getscratchpad(v,n);
+    SQChar *b=sq_getscratchpad(v,n * (SQInteger)sizeof(SQChar));
     SQInteger r=scvsprintf(b,n,s,args);
     va_end(args);
     if (r>=n) {
@@ -333,12 +352,15 @@ static SQInteger _string_escape(HSQUIRRELVM v)
     const SQChar *escpat = _SC("\\x%02x");
     const SQInteger maxescsize = 4;
 #endif
-    SQInteger destcharsize = (size * maxescsize); //assumes every char could be escaped
-    resstr = dest = (SQChar *)sq_getscratchpad(v,destcharsize * sizeof(SQChar));
+    if(size < 0 || size > (INT_MAX - 1) / (maxescsize * (SQInteger)sizeof(SQChar))) {
+        return sq_throwerror(v, _SC("string too large to escape"));
+    }
+    SQInteger destcharsize = (size * maxescsize) + 1; //assumes every char could be escaped + NUL
+    resstr = dest = (SQChar *)sq_getscratchpad(v, destcharsize * (SQInteger)sizeof(SQChar));
     SQChar c;
     SQChar escch;
     SQInteger escaped = 0;
-    for(int n = 0; n < size; n++){
+    for(SQInteger n = 0; n < size; n++){
         c = *str++;
         escch = 0;
         if(scisprint(c) || c == 0) {
@@ -365,8 +387,14 @@ static SQInteger _string_escape(HSQUIRRELVM v)
             }
         }
         else {
-
-            dest += scsprintf(dest, destcharsize, escpat, c);
+            SQInteger rem = destcharsize - (SQInteger)(dest - resstr);
+#ifdef SQUNICODE
+            unsigned int uc = (unsigned int)c;
+#else
+            unsigned int uc = (unsigned int)(unsigned char)c;
+#endif
+            int written = scsprintf(dest, rem, escpat, uc);
+            if(written > 0 && written < rem) dest += written;
             escaped++;
         }
     }
@@ -413,8 +441,11 @@ static SQInteger _string_endswith(HSQUIRRELVM v)
 #define SETUP_REX(v) \
     SQRex *self = NULL; \
     if(SQ_FAILED(sq_getinstanceup(v,1,(SQUserPointer *)&self,rex_typetag,SQFalse))) { \
-		return sq_throwerror(v,_SC("invalid type tag")); \
-	}
+        return sq_throwerror(v,_SC("invalid type tag")); \
+    } \
+    if(!self) { \
+        return sq_throwerror(v,_SC("invalid regexp object")); \
+    }
 
 static SQInteger _rexobj_releasehook(SQUserPointer p, SQInteger SQ_UNUSED_ARG(size))
 {
@@ -452,10 +483,11 @@ static SQInteger _regexp_search(HSQUIRRELVM v)
 {
     SETUP_REX(v);
     const SQChar *str,*begin,*end;
-    SQInteger start = 0;
-    sq_getstring(v,2,&str);
+    SQInteger len = 0, start = 0;
+    sq_getstringandsize(v,2,&str,&len);
     if(sq_gettop(v) > 2) sq_getinteger(v,3,&start);
-    if(sqstd_rex_search(self,str+start,&begin,&end) == SQTrue) {
+    if(start < 0 || start > len) return sq_throwerror(v, _SC("start index out of range"));
+    if(sqstd_rex_searchrange(self,str+start,str+len,&begin,&end) == SQTrue) {
         _addrexmatch(v,str,begin,end);
         return 1;
     }
@@ -466,10 +498,11 @@ static SQInteger _regexp_capture(HSQUIRRELVM v)
 {
     SETUP_REX(v);
     const SQChar *str,*begin,*end;
-    SQInteger start = 0;
-    sq_getstring(v,2,&str);
+    SQInteger len = 0, start = 0;
+    sq_getstringandsize(v,2,&str,&len);
     if(sq_gettop(v) > 2) sq_getinteger(v,3,&start);
-    if(sqstd_rex_search(self,str+start,&begin,&end) == SQTrue) {
+    if(start < 0 || start > len) return sq_throwerror(v, _SC("start index out of range"));
+    if(sqstd_rex_searchrange(self,str+start,str+len,&begin,&end) == SQTrue) {
         SQInteger n = sqstd_rex_getsubexpcount(self);
         SQRexMatch match;
         sq_newarray(v,0);

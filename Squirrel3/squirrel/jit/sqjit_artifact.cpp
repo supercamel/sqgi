@@ -74,12 +74,19 @@ SQJitNative::SQJitNative()
     _return_slot = -1;
     _return_shape = SQ_JIT_NATIVE_RETURN_UNKNOWN;
     _return_shape_class = NULL;
+    _return_shape_class_weakref = NULL;
     _return_shape_field_index = -1;
     _native_trace_executed = false;
 
 }
 
-SQJitNative::~SQJitNative() { delete _object_plan; }
+SQJitNative::~SQJitNative() {
+    if(_return_shape_class_weakref) {
+        __ObjRelease(_return_shape_class_weakref);
+        _return_shape_class_weakref = NULL;
+    }
+    delete _object_plan;
+}
 
 SQJitProto::~SQJitProto()
 {

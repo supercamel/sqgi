@@ -157,9 +157,13 @@ struct SQJitNative {
     }
     // A speculative native caller cannot replay these stores on bailout.
     bool HasUnloggedStores() const {
-        return _native_kind == SQ_JIT_NATIVE_SETTER || _native_kind == SQ_JIT_NATIVE_BYTE_CURSOR ||
-            _native_kind == SQ_JIT_NATIVE_APPEND_LITERAL;
+        return _has_heap_stores ||
+            _native_kind == SQ_JIT_NATIVE_SETTER || _native_kind == SQ_JIT_NATIVE_BYTE_CURSOR ||
+            _native_kind == SQ_JIT_NATIVE_APPEND_LITERAL ||
+            _native_kind == SQ_JIT_NATIVE_FIELD_ARRAY_CHECKED_SETTER ||
+            _native_kind == SQ_JIT_NATIVE_FIELD_ARRAY_CHECKED_FLOAT_SETTER;
     }
+    bool _has_heap_stores = false;
     SQInteger _base_slot;
     SQInteger _field_literal_index;
     SQInteger _array_index;
@@ -173,6 +177,7 @@ struct SQJitNative {
     SQInteger _return_slot;
     SQInteger _return_shape;
     SQClass *_return_shape_class;
+    SQWeakRef *_return_shape_class_weakref = NULL;
     SQInteger _return_shape_field_index;
     bool _native_trace_executed;
 };

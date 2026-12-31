@@ -177,11 +177,37 @@ bool SQBytecodeAnalysis::Build(const SQInstruction *code, SQInteger count, SQInt
         if(!f.fallthrough) leaders[ip + 1] = true;
         captures = captures || code[ip].op == _OP_CLOSURE || code[ip].op == _OP_CLOSE;
     }
+    std::vector<std::vector<SQInteger> > preds(count);
     for(SQInteger ip = 0; ip < count; ++ip) {
         if(captures && (facts[ip].effects & (SQ_BC_CALL | SQ_BC_OUTER))) facts[ip].reads.set();
+        if(facts[ip].fallthrough && ip + 1 < count) preds[ip + 1].push_back(ip);
+        if(facts[ip].target >= 0 && facts[ip].target < count) preds[facts[ip].target].push_back(ip);
+    }
+    std::vector<uint32_t> visited(count, 0);
+    std::vector<SQInteger> stack;
+    uint32_t stamp = 0;
+    for(SQInteger ip = 0; ip < count; ++ip) {
         SQInteger target = facts[ip].target;
         if(target >= 0 && target <= ip) {
-            for(SQInteger n = target; n <= ip; ++n) loop_written[target] |= facts[n].writes;
+            ++stamp;
+            visited[target] = stamp;
+            loop_written[target] |= facts[target].writes;
+            if(ip != target) {
+                visited[ip] = stamp;
+                stack.clear();
+                stack.push_back(ip);
+                while(!stack.empty()) {
+                    SQInteger cur = stack.back();
+                    stack.pop_back();
+                    loop_written[target] |= facts[cur].writes;
+                    for(SQInteger p : preds[cur]) {
+                        if(visited[p] != stamp) {
+                            visited[p] = stamp;
+                            stack.push_back(p);
+                        }
+                    }
+                }
+            }
         }
     }
     bool changed;

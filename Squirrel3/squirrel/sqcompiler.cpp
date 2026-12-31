@@ -1154,7 +1154,7 @@ public:
 				boundtarget = ParseBindEnv();
 			}
             Expect(_SC('('));
-            CreateFunction(varname,0xFF,false);
+            CreateFunction(varname,boundtarget,false);
             _fs->AddInstruction(_OP_CLOSURE, _fs->PushTarget(), _fs->_functions.size() - 1, boundtarget);
             _fs->PopTarget();
             _fs->PushLocalVariable(varname);
@@ -1297,10 +1297,10 @@ public:
         _fs->SnoozeOpt();
         SQInteger expend = _fs->GetCurrentPos();
         SQInteger expsize = (expend - expstart) + 1;
-        SQInstructionVec exp;
+        SQInteger expbase = (SQInteger)_for_exp_pool.size();
         if(expsize > 0) {
             for(SQInteger i = 0; i < expsize; i++)
-                exp.push_back(_fs->GetInstruction(expstart + i));
+                _for_exp_pool.push_back(_fs->GetInstruction(expstart + i));
             _fs->PopInstructions(expsize);
         }
         BEGIN_BREAKBLE_BLOCK()
@@ -1308,7 +1308,8 @@ public:
         SQInteger continuetrg = _fs->GetCurrentPos();
         if(expsize > 0) {
             for(SQInteger i = 0; i < expsize; i++)
-                _fs->AddInstruction(exp[i]);
+                _fs->AddInstruction(_for_exp_pool[expbase + i]);
+            _for_exp_pool.resize(expbase);
         }
         _fs->AddInstruction(_OP_JMP, 0, jmppos - _fs->GetCurrentPos() - 1, 0);
         // A condition can be the first instruction. Only -1 means no test.
@@ -1742,6 +1743,7 @@ private:
     SQExpState   _es;
     SQScope _scope;
     SQInteger _asynclevel;
+    SQInstructionVec _for_exp_pool;
     SQChar _compilererror[MAX_COMPILER_ERROR_LEN];
     jmp_buf _errorjmp;
     SQVM *_vm;

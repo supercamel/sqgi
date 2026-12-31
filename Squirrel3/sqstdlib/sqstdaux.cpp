@@ -23,7 +23,7 @@ void sqstd_printcallstack(HSQUIRRELVM v)
             const SQChar *src=_SC("unknown");
             if(si.funcname)fn=si.funcname;
             if(si.source)src=si.source;
-            pf(v,_SC("*FUNCTION [%s()] %s line [%d]\n"),fn,src,si.line);
+            pf(v,_SC("*FUNCTION [%s()] %s line [") _PRINT_INT_FMT _SC("]\n"),fn,src,si.line);
             level++;
         }
         level=0;
@@ -41,7 +41,7 @@ void sqstd_printcallstack(HSQUIRRELVM v)
                     break;
                 case OT_INTEGER:
                     sq_getinteger(v,-1,&i);
-                    pf(v,_SC("[%s] %d\n"),name,i);
+                    pf(v,_SC("[%s] ") _PRINT_INT_FMT _SC("\n"),name,i);
                     break;
                 case OT_FLOAT:
                     sq_getfloat(v,-1,&f);
@@ -120,7 +120,7 @@ void _sqstd_compiler_error(HSQUIRRELVM v,const SQChar *sErr,const SQChar *sSourc
 {
     SQPRINTFUNCTION pf = sq_geterrorfunc(v);
     if(pf) {
-        pf(v,_SC("%s line = (%d) column = (%d) : error %s\n"),sSource,line,column,sErr);
+        pf(v,_SC("%s line = (") _PRINT_INT_FMT _SC(") column = (") _PRINT_INT_FMT _SC(") : error %s\n"),sSource,line,column,sErr);
     }
 }
 
@@ -137,7 +137,7 @@ SQRESULT sqstd_throwerrorf(HSQUIRRELVM v,const SQChar *err,...)
     va_list args;
 begin:
     va_start(args,err);
-    SQChar *b=sq_getscratchpad(v,n);
+    SQChar *b=sq_getscratchpad(v,n * sizeof(SQChar));
     SQInteger r=scvsprintf(b,n,err,args);
     va_end(args);
     if (r>=n) {

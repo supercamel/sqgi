@@ -124,6 +124,9 @@ private:
     void _realloc(SQUnsignedInteger newsize)
     {
         newsize = (newsize > 0)?newsize:4;
+        if(newsize > (~SQUnsignedInteger(0)) / sizeof(T)) {
+            abort();
+        }
         T *newvals = (T*)this->Take(newsize * sizeof(T));
         SQUnsignedInteger ncopy = _size < newsize ? _size : newsize;
         for(SQUnsignedInteger i = 0; i < ncopy; i++) {

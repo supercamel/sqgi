@@ -1142,12 +1142,19 @@ SQJitExecResult sqjit_try_execute_current(SQVM *v, SQObjectPtr &outres)
         proto->_jit->_side_exit_count--;
     }
     SQInteger return_slot = 0;
+    if(!v->ci->_root && v->ci->_target == -1) {
+        return_slot = -1;
+    } else {
 #if SQJIT_HAS_X64_NATIVE
-    if(native->_frame_return != SQJitNative::PRIVATE_RESULT)
-        return_slot = native->_frame_return;
-    else
+        if(native->_frame_return != SQJitNative::PRIVATE_RESULT)
+            return_slot = native->_frame_return;
+        else
 #endif
-        v->Registers()[0] = result;
+        {
+            if(v->_openouters) v->CloseOuters(v->Registers());
+            v->Registers()[0] = result;
+        }
+    }
     if(v->Return(return_slot < 0 ? 0xff : 1, return_slot, v->temp_reg)) {
         _Swap(outres, v->temp_reg);
         if(ctx.trace && !native->_native_trace_executed) {

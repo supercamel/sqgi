@@ -18,10 +18,13 @@ static void sqtable_on_epoch_guard_mutate(SQTable *self, SQSharedState *ss) {
 
 SQTable::SQTable(SQSharedState *ss,SQInteger nInitialSize)
 {
-    SQInteger pow2size=MINPOWER2;
-    while(nInitialSize>pow2size)pow2size=pow2size<<1;
+    SQUnsignedInteger pow2size = MINPOWER2;
+    const SQUnsignedInteger maxpow2 = (SQUnsignedInteger)1 << (sizeof(SQInteger) * 8 - 2);
+    SQUnsignedInteger target = nInitialSize > 0 ? (SQUnsignedInteger)nInitialSize : 0;
+    if(target > maxpow2) target = maxpow2;
+    while(target > pow2size) pow2size = pow2size << 1;
     INIT_CHAIN();
-    AllocNodes(pow2size);
+    AllocNodes((SQInteger)pow2size);
     _usednodes = 0;
     _jit_epoch_guard = false;
     _delegate = NULL;
@@ -34,8 +37,9 @@ void SQTable::Remove(const SQObjectPtr &key)
     if(sq_type(key) == OT_NULL) return;
     _HashNode *n = _Get(key, HashObj(key) & (_numofnodes - 1));
     if (n) {
-        n->val.Null();
-        n->key.Null();
+        SQObjectPtr oldval, oldkey;
+        _Swap(oldval, n->val);
+        _Swap(oldkey, n->key);
         _usednodes--;
         if (_usednodes <= _numofnodes / 8 && _numofnodes > MINPOWER2)
             Rehash(false);
@@ -256,8 +260,13 @@ void SQTable::Finalize()
 
 void SQTable::Clear()
 {
-    _ClearNodes();
+    _HashNode *oldnodes = _nodes;
+    SQInteger oldnum = _numofnodes;
     _usednodes = 0;
-    Rehash(true);
+    AllocNodes(MINPOWER2);
     if (_jit_epoch_guard && _sharedstate) sqtable_on_epoch_guard_mutate(this, _sharedstate);
+    for(SQInteger i = 0; i < oldnum; i++) {
+        oldnodes[i].~_HashNode();
+    }
+    SQ_CONTAINER_FREE(_sharedstate, oldnodes, sizeof(_HashNode) * oldnum);
 }

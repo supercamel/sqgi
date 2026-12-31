@@ -210,7 +210,7 @@ struct AutoDec{
     SQInteger *_n;
 };
 
-inline SQObjectPtr &stack_get(HSQUIRRELVM v,SQInteger idx){return ((idx>=0)?(v->GetAt(idx+v->_stackbase-1)):(v->GetUp(idx)));}
+inline SQObjectPtr &stack_get(HSQUIRRELVM v,SQInteger idx){return ((idx>0)?(v->GetAt(idx+v->_stackbase-1)):((idx<0)?(v->GetUp(idx)):(v->GetAt(v->_stackbase))));}
 
 #define _ss(_vm_) (_vm_)->_sharedstate
 

@@ -166,7 +166,7 @@ struct SQJitRecord {
         std::copy(code.begin(), code.end(), copy->_instructions);
         std::copy_n(p->_literals, p->_nliterals, copy->_literals);
         body = SQObjectPtr(copy);
-        guard = {get._arg1, SQObjectPtr(fn), OT_CLOSURE, 0, SQJitArenaInput::Factory, {}};
+        guard = {get._arg1, SQObjectPtr(fn->GetWeakRef(OT_FUNCPROTO)), OT_CLOSURE, 0, SQJitArenaInput::Factory, {}};
         return true;
     }
 };

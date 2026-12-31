@@ -204,6 +204,7 @@ public:
     SQUnsignedInteger _jit_member_epoch;
     SQUserPointer _foreignptr;
     SQRELEASEHOOK _releasehook;
+    void *_async_pending;
 private:
     SQChar *_scratchpad;
     SQInteger _scratchpadsize;
@@ -224,6 +225,10 @@ private:
 #define _weakref_ddel   _table(_sharedstate->_weakref_default_delegate)
 
 bool CompileTypemask(SQIntVec &res,const SQChar *typemask);
+void sq_async_pending_destroy(SQSharedState *ss);
+#ifndef NO_GARBAGE_COLLECTOR
+void sq_async_pending_mark(SQSharedState *ss, SQCollectable **chain);
+#endif
 
 
 // Only runtime vectors opt in. Compiler and other vectors keep their

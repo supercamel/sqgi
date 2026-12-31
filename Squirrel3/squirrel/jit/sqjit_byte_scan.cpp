@@ -198,11 +198,17 @@ SQInteger checked_cursor(SQObjectPtr *stack, SQObjectPtr *out, SQClosure *cl)
         return SQ_JIT_NATIVE_GUARD_FAILED;
     auto p = cl->_function;
     auto &ctx = sqjit_context(p->_sharedstate);
+    auto *vm = ctx.active_vm;
+    SQJitCallWindow window{};
+    if(!vm || ctx.active_logs || !SQJitCallWindow::Locate(vm, stack, window) ||
+       window.live < p->_nparameters || window.capacity < p->_stacksize + MIN_STACK_OVERHEAD ||
+       (vm->_openouters && vm->_openouters->_valptr >= stack))
+        return SQ_JIT_NATIVE_GUARD_FAILED;
     auto c = p->_instructions;
     if(c[0].op == _OP_TYPEOF) c += widthGuardSize;
     auto end = sq_member_raw_slot(stack[0], p->_literals[c[3]._arg1]);
     auto pos = sq_member_raw_slot(stack[0], p->_literals[c[4]._arg1]);
-    if(!ctx.active_vm || ctx.active_logs || !pos || !end ||
+    if(!pos || !end ||
        sq_type(*pos) != OT_INTEGER || sq_type(*end) != OT_INTEGER)
         return SQ_JIT_NATIVE_GUARD_FAILED;
     // GETK swaps the previous contents of slot 4 into temp_reg. A fold's

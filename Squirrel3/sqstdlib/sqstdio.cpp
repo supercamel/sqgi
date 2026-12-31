@@ -1,6 +1,7 @@
 /* see copyright notice in squirrel.h */
 #include <new>
 #include <stdio.h>
+#include <string.h>
 #include <squirrel.h>
 #include <sqstdio.h>
 #include "sqstdstream.h"
@@ -136,15 +137,27 @@ static SQInteger _file_releasehook(SQUserPointer p, SQInteger SQ_UNUSED_ARG(size
     return 1;
 }
 
+static SQBool _io_get_cstr(HSQUIRRELVM v, SQInteger idx, const SQChar **out)
+{
+    SQInteger len = 0;
+    if(SQ_FAILED(sq_getstringandsize(v, idx, out, &len))) return SQFalse;
+    if((SQInteger)scstrlen(*out) != len) return SQFalse;
+    return SQTrue;
+}
+
 static SQInteger _file_constructor(HSQUIRRELVM v)
 {
+    SQFile *existing = NULL;
+    if(SQ_SUCCEEDED(sq_getinstanceup(v,1,(SQUserPointer*)&existing,(SQUserPointer)SQSTD_FILE_TYPE_TAG,SQFalse)) && existing != NULL) {
+        return sq_throwerror(v, _SC("file already initialized"));
+    }
     const SQChar *filename,*mode;
     bool owns = true;
     SQFile *f;
     SQFILE newf;
     if(sq_gettype(v,2) == OT_STRING && sq_gettype(v,3) == OT_STRING) {
-        sq_getstring(v, 2, &filename);
-        sq_getstring(v, 3, &mode);
+        if(!_io_get_cstr(v, 2, &filename) || !_io_get_cstr(v, 3, &mode))
+            return sq_throwerror(v, _SC("invalid file path or mode"));
         newf = sqstd_fopen(filename, mode);
         if(!newf) return sq_throwerror(v, _SC("cannot open file"));
     } else if(sq_gettype(v,2) == OT_USERPOINTER) {
@@ -213,7 +226,7 @@ SQRESULT sqstd_createfile(HSQUIRRELVM v, SQFILE file,SQBool own)
 SQRESULT sqstd_getfile(HSQUIRRELVM v, SQInteger idx, SQFILE *file)
 {
     SQFile *fileobj = NULL;
-    if(SQ_SUCCEEDED(sq_getinstanceup(v,idx,(SQUserPointer*)&fileobj,(SQUserPointer)SQSTD_FILE_TYPE_TAG,SQFalse))) {
+    if(SQ_SUCCEEDED(sq_getinstanceup(v,idx,(SQUserPointer*)&fileobj,(SQUserPointer)SQSTD_FILE_TYPE_TAG,SQFalse)) && fileobj != NULL) {
         *file = fileobj->GetHandle();
         return SQ_OK;
     }
@@ -252,23 +265,22 @@ SQInteger _read_byte(IOBuffer *iobuffer)
 
 SQInteger _read_two_bytes(IOBuffer *iobuffer)
 {
-    if(iobuffer->ptr < iobuffer->size) {
-        if(iobuffer->size < 2) return 0;
-        SQInteger ret = *((const wchar_t*)&iobuffer->buffer[iobuffer->ptr]);
-        iobuffer->ptr += 2;
-        return ret;
-    }
-    else {
-        if( (iobuffer->size = sqstd_fread(iobuffer->buffer,1,IO_BUFFER_SIZE,iobuffer->file )) > 0 )
-        {
-            if(iobuffer->size < 2) return 0;
-            SQInteger ret = *((const wchar_t*)&iobuffer->buffer[0]);
-            iobuffer->ptr = 2;
-            return ret;
+    if(iobuffer->size - iobuffer->ptr < 2) {
+        SQInteger rem = iobuffer->size - iobuffer->ptr;
+        if(rem == 1) {
+            iobuffer->buffer[0] = iobuffer->buffer[iobuffer->ptr];
+        } else {
+            rem = 0;
         }
+        SQInteger nread = sqstd_fread(iobuffer->buffer + rem, 1, IO_BUFFER_SIZE - rem, iobuffer->file);
+        iobuffer->ptr = 0;
+        iobuffer->size = rem + (nread > 0 ? nread : 0);
+        if(iobuffer->size < 2) return 0;
     }
-
-    return 0;
+    SQInteger b0 = iobuffer->buffer[iobuffer->ptr];
+    SQInteger b1 = iobuffer->buffer[iobuffer->ptr + 1];
+    iobuffer->ptr += 2;
+    return b0 | (b1 << 8);
 }
 
 static SQInteger _io_file_lexfeed_PLAIN(SQUserPointer iobuf)
@@ -443,7 +455,7 @@ SQInteger _g_io_loadfile(HSQUIRRELVM v)
 {
     const SQChar *filename;
     SQBool printerror = SQFalse;
-    sq_getstring(v,2,&filename);
+    if(!_io_get_cstr(v,2,&filename)) return sq_throwerror(v,_SC("invalid filename"));
     if(sq_gettop(v) >= 3) {
         sq_getbool(v,3,&printerror);
     }
@@ -455,7 +467,7 @@ SQInteger _g_io_loadfile(HSQUIRRELVM v)
 SQInteger _g_io_writeclosuretofile(HSQUIRRELVM v)
 {
     const SQChar *filename;
-    sq_getstring(v,2,&filename);
+    if(!_io_get_cstr(v,2,&filename)) return sq_throwerror(v,_SC("invalid filename"));
     if(SQ_SUCCEEDED(sqstd_writeclosuretofile(v,filename)))
         return 1;
     return SQ_ERROR; //propagates the error
@@ -465,7 +477,7 @@ SQInteger _g_io_dofile(HSQUIRRELVM v)
 {
     const SQChar *filename;
     SQBool printerror = SQFalse;
-    sq_getstring(v,2,&filename);
+    if(!_io_get_cstr(v,2,&filename)) return sq_throwerror(v,_SC("invalid filename"));
     if(sq_gettop(v) >= 3) {
         sq_getbool(v,3,&printerror);
     }

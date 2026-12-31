@@ -131,6 +131,9 @@ SQInteger sq_getversion()
 
 SQRESULT sq_compile(HSQUIRRELVM v,SQLEXREADFUNC read,SQUserPointer p,const SQChar *sourcename,SQBool raiseerror)
 {
+    if(!sq_istable(v->_roottable)) {
+        return sq_throwerror(v, _SC("root table must be a table"));
+    }
     SQObjectPtr o;
 #ifndef NO_COMPILER
     if(Compile(v, read, p, sourcename, o, raiseerror?true:false, _ss(v)->_debuginfo)) {
@@ -265,6 +268,10 @@ void sq_pushuserpointer(HSQUIRRELVM v,SQUserPointer p)
 
 void sq_pushthread(HSQUIRRELVM v, HSQUIRRELVM thread)
 {
+    if(!thread || _ss(v) != _ss(thread)) {
+        v->PushNull();
+        return;
+    }
     v->Push(thread);
 }
 
@@ -276,7 +283,7 @@ SQUserPointer sq_newuserdata(HSQUIRRELVM v,SQUnsignedInteger size)
         v->Raise_Error(_SC("userdata size too large"));
         return NULL;
     }
-    SQUserData *ud = SQUserData::Create(_ss(v), (SQInteger)(size + SQ_ALIGNMENT));
+    SQUserData *ud = SQUserData::Create(_ss(v), (SQInteger)size);
     if(!ud) {
         v->Raise_Error(_SC("out of memory"));
         return NULL;
@@ -292,11 +299,20 @@ void sq_newtable(HSQUIRRELVM v)
 
 void sq_newtableex(HSQUIRRELVM v,SQInteger initialcapacity)
 {
+    if(initialcapacity < 0) initialcapacity = 0;
+    if((SQUnsignedInteger)initialcapacity > (SQUnsignedInteger)INT_MAX / sizeof(SQObjectPtr)) {
+        initialcapacity = (SQInteger)((SQUnsignedInteger)INT_MAX / sizeof(SQObjectPtr));
+    }
     v->Push(SQTable::Create(_ss(v), initialcapacity));
 }
 
 void sq_newarray(HSQUIRRELVM v,SQInteger size)
 {
+    if(size < 0 || (SQUnsignedInteger)size > (SQUnsignedInteger)INT_MAX / sizeof(SQObjectPtr)) {
+        v->Raise_Error(_SC("invalid array size"));
+        v->PushNull();
+        return;
+    }
     v->Push(SQArray::Create(_ss(v), size));
 }
 
@@ -319,8 +335,10 @@ SQBool sq_instanceof(HSQUIRRELVM v)
 {
     SQObjectPtr &inst = stack_get(v,-1);
     SQObjectPtr &cl = stack_get(v,-2);
-    if(sq_type(inst) != OT_INSTANCE || sq_type(cl) != OT_CLASS)
-        return sq_throwerror(v,_SC("invalid param type"));
+    if(sq_type(inst) != OT_INSTANCE || sq_type(cl) != OT_CLASS) {
+        sq_throwerror(v,_SC("invalid param type"));
+        return SQFalse;
+    }
     return _instance(inst)->InstanceOf(_class(cl))?SQTrue:SQFalse;
 }
 
@@ -352,11 +370,11 @@ SQRESULT sq_arrayresize(HSQUIRRELVM v,SQInteger idx,SQInteger newsize)
     sq_aux_paramscheck(v,1);
     SQObjectPtr *arr;
     _GETSAFE_OBJ(v, idx, OT_ARRAY,arr);
-    if(newsize >= 0) {
+    if(newsize >= 0 && (SQUnsignedInteger)newsize <= (SQUnsignedInteger)INT_MAX / sizeof(SQObjectPtr)) {
         _array(*arr)->Resize(newsize);
         return SQ_OK;
     }
-    return sq_throwerror(v,_SC("negative size"));
+    return sq_throwerror(v,_SC("invalid size"));
 }
 
 
@@ -390,7 +408,7 @@ SQRESULT sq_arrayremove(HSQUIRRELVM v,SQInteger idx,SQInteger itemidx)
 
 SQRESULT sq_arrayinsert(HSQUIRRELVM v,SQInteger idx,SQInteger destpos)
 {
-    sq_aux_paramscheck(v, 1);
+    sq_aux_paramscheck(v, 2);
     SQObjectPtr *arr;
     _GETSAFE_OBJ(v, idx, OT_ARRAY,arr);
     SQRESULT ret = _array(*arr)->Insert(destpos, v->GetUp(-1)) ? SQ_OK : sq_throwerror(v,_SC("index out of range"));
@@ -400,6 +418,12 @@ SQRESULT sq_arrayinsert(HSQUIRRELVM v,SQInteger idx,SQInteger destpos)
 
 void sq_newclosure(HSQUIRRELVM v,SQFUNCTION func,SQUnsignedInteger nfreevars)
 {
+    SQInteger top = sq_gettop(v);
+    if(nfreevars > (SQUnsignedInteger)top || nfreevars > (SQUnsignedInteger)INT_MAX / sizeof(SQObjectPtr)) {
+        v->Raise_Error(_SC("invalid number of free variables"));
+        v->PushNull();
+        return;
+    }
     SQNativeClosure *nc = SQNativeClosure::Create(_ss(v), func,nfreevars);
     nc->_nparamscheck = 0;
     for(SQUnsignedInteger i = 0; i < nfreevars; i++) {
@@ -737,12 +761,12 @@ SQRESULT sq_getthread(HSQUIRRELVM v,SQInteger idx,HSQUIRRELVM *thread)
 
 SQRESULT sq_clone(HSQUIRRELVM v,SQInteger idx)
 {
-    SQObjectPtr &o = stack_get(v,idx);
-    v->PushNull();
-    if(!v->Clone(o, stack_get(v, -1))){
-        v->Pop();
+    SQObjectPtr o = stack_get(v,idx);
+    SQObjectPtr res;
+    if(!v->Clone(o, res)){
         return SQ_ERROR;
     }
+    v->Push(res);
     return SQ_OK;
 }
 
@@ -855,6 +879,8 @@ SQRESULT sq_setclassudsize(HSQUIRRELVM v, SQInteger idx, SQInteger udsize)
     SQObjectPtr &o = stack_get(v,idx);
     if(sq_type(o) != OT_CLASS) return sq_throwerror(v,_SC("the object is not a class"));
     if(_class(o)->_locked) return sq_throwerror(v,_SC("the class is locked"));
+    if(udsize < 0 || (SQUnsignedInteger)udsize > (SQUnsignedInteger)INT_MAX / 2)
+        return sq_throwerror(v,_SC("invalid class userdata size"));
     _class(o)->_udsize = udsize;
     return SQ_OK;
 }
@@ -884,11 +910,14 @@ SQInteger sq_gettop(HSQUIRRELVM v)
 
 void sq_settop(HSQUIRRELVM v, SQInteger newtop)
 {
+    if(newtop < 0) newtop = 0;
     SQInteger top = sq_gettop(v);
     if(top > newtop)
         sq_pop(v, top - newtop);
-    else
+    else if(newtop > top) {
+        if(SQ_FAILED(sq_reservestack(v, newtop - top))) return;
         while(top++ < newtop) sq_pushnull(v);
+    }
 }
 
 void sq_pop(HSQUIRRELVM v, SQInteger nelemstopop)
@@ -911,7 +940,7 @@ void sq_remove(HSQUIRRELVM v, SQInteger idx)
 
 SQInteger sq_cmp(HSQUIRRELVM v)
 {
-    SQInteger res;
+    SQInteger res = 0;
     v->ObjCmp(stack_get(v, -1), stack_get(v, -2),res);
     return res;
 }
@@ -923,7 +952,9 @@ SQRESULT sq_newslot(HSQUIRRELVM v, SQInteger idx, SQBool bstatic)
     if(sq_type(self) == OT_TABLE || sq_type(self) == OT_CLASS) {
         SQObjectPtr &key = v->GetUp(-2);
         if(sq_type(key) == OT_NULL) return sq_throwerror(v, _SC("null is not a valid key"));
-        v->NewSlot(self, key, v->GetUp(-1),bstatic?true:false);
+        if(!v->NewSlot(self, key, v->GetUp(-1),bstatic?true:false)) {
+            return SQ_ERROR;
+        }
         v->Pop(2);
     }
     return SQ_OK;
@@ -971,7 +1002,10 @@ SQRESULT sq_rawset(HSQUIRRELVM v,SQInteger idx)
         return SQ_OK;
     break;
     case OT_CLASS:
-        _class(self)->NewSlot(_ss(v), key, v->GetUp(-1),false);
+        if(!_class(self)->NewSlot(_ss(v), key, v->GetUp(-1),false)) {
+            v->Pop(2);
+            return sq_throwerror(v, _SC("trying to modify a class that has already been instantiated"));
+        }
         v->Pop(2);
         return SQ_OK;
     break;
@@ -1090,10 +1124,13 @@ SQRESULT sq_getdelegate(HSQUIRRELVM v,SQInteger idx)
 
 SQRESULT sq_get(HSQUIRRELVM v,SQInteger idx)
 {
-    SQObjectPtr &self=stack_get(v,idx);
-    SQObjectPtr &obj = v->GetUp(-1);
-    if(v->Get(self,obj,obj,false,DONT_FALL_BACK))
+    SQObjectPtr self = stack_get(v,idx);
+    SQObjectPtr key = v->GetUp(-1);
+    SQObjectPtr res;
+    if(v->Get(self,key,res,false,DONT_FALL_BACK)) {
+        v->GetUp(-1) = res;
         return SQ_OK;
+    }
     v->Pop();
     return SQ_ERROR;
 }
@@ -1156,7 +1193,7 @@ const SQChar *sq_getlocal(HSQUIRRELVM v,SQUnsignedInteger level,SQUnsignedIntege
             return NULL;
         SQClosure *c=_closure(ci._closure);
         SQFunctionProto *func=c->_function;
-        if(func->_noutervalues > (SQInteger)idx) {
+        if((SQUnsignedInteger)func->_noutervalues > idx) {
             v->Push(*_outer(c->_outervalues[idx])->_valptr);
             return _stringval(func->_outervalues[idx]._name);
         }
@@ -1202,7 +1239,11 @@ void sq_getlasterror(HSQUIRRELVM v)
 
 SQRESULT sq_reservestack(HSQUIRRELVM v,SQInteger nsize)
 {
-    if (((SQUnsignedInteger)v->_top + nsize) > v->_stack.size()) {
+    if(nsize < 0 || (SQUnsignedInteger)nsize > (SQUnsignedInteger)INT_MAX / sizeof(SQObjectPtr) ||
+       v->_top > INT_MAX - nsize) {
+        return sq_throwerror(v,_SC("invalid stack reserve size"));
+    }
+    if (((SQUnsignedInteger)v->_top + (SQUnsignedInteger)nsize) > v->_stack.size()) {
         if(v->_nmetamethodscall) {
             return sq_throwerror(v,_SC("cannot resize stack while in a metamethod"));
         }
@@ -1215,11 +1256,12 @@ SQRESULT sq_resume(HSQUIRRELVM v,SQBool retval,SQBool raiseerror)
 {
     if (sq_type(v->GetUp(-1)) == OT_GENERATOR)
     {
-        v->PushNull(); //retval
-        if (!v->Execute(v->GetUp(-2), 0, v->_top, v->GetUp(-1), raiseerror, SQVM::ET_RESUME_GENERATOR))
+        SQObjectPtr gen = v->GetUp(-1);
+        SQObjectPtr res;
+        if (!v->Execute(gen, 0, v->_top, res, raiseerror, SQVM::ET_RESUME_GENERATOR))
         {v->Raise_Error(v->_lasterror); return SQ_ERROR;}
-        if(!retval)
-            v->Pop();
+        if(retval)
+            v->Push(res);
         return SQ_OK;
     }
     return sq_throwerror(v,_SC("only generators can be resumed"));
@@ -1490,25 +1532,35 @@ SQRESULT sq_getmemberhandle(HSQUIRRELVM v,SQInteger idx,HSQMEMBERHANDLE *handle)
 
 SQRESULT _getmemberbyhandle(HSQUIRRELVM v,SQObjectPtr &self,const HSQMEMBERHANDLE *handle,SQObjectPtr *&val)
 {
+    if(!handle || handle->_index < 0) {
+        return sq_throwerror(v,_SC("invalid member handle"));
+    }
     switch(sq_type(self)) {
         case OT_INSTANCE: {
                 SQInstance *i = _instance(self);
+                SQClass *c = i->_class;
                 if(handle->_static) {
-                    SQClass *c = i->_class;
+                    if((SQUnsignedInteger)handle->_index >= c->_methods.size())
+                        return sq_throwerror(v,_SC("member handle out of range"));
                     val = &c->_methods[handle->_index].val;
                 }
                 else {
+                    if((SQUnsignedInteger)handle->_index >= c->_defaultvalues.size())
+                        return sq_throwerror(v,_SC("member handle out of range"));
                     val = &i->_values[handle->_index];
-
                 }
             }
             break;
         case OT_CLASS: {
                 SQClass *c = _class(self);
                 if(handle->_static) {
+                    if((SQUnsignedInteger)handle->_index >= c->_methods.size())
+                        return sq_throwerror(v,_SC("member handle out of range"));
                     val = &c->_methods[handle->_index].val;
                 }
                 else {
+                    if((SQUnsignedInteger)handle->_index >= c->_defaultvalues.size())
+                        return sq_throwerror(v,_SC("member handle out of range"));
                     val = &c->_defaultvalues[handle->_index].val;
                 }
             }
@@ -1539,6 +1591,16 @@ SQRESULT sq_setbyhandle(HSQUIRRELVM v,SQInteger idx,const HSQMEMBERHANDLE *handl
         return SQ_ERROR;
     }
     *val = newval;
+    if(sq_type(self) == OT_CLASS) {
+        SQClass *c = _class(self);
+        if(!handle->_static && ISREFCOUNTED(sq_type(newval))) {
+            c->_all_scalar_defaults = false;
+        }
+        _ss(v)->_jit_class_epoch++;
+    }
+    else if(sq_type(self) == OT_INSTANCE && handle->_static) {
+        _ss(v)->_jit_class_epoch++;
+    }
     v->Pop();
     return SQ_OK;
 }
@@ -1611,13 +1673,16 @@ SQRESULT sq_getdefaultdelegate(HSQUIRRELVM v,SQObjectType t)
 
 SQRESULT sq_next(HSQUIRRELVM v,SQInteger idx)
 {
-    SQObjectPtr o=stack_get(v,idx),&refpos = stack_get(v,-1),realkey,val;
+    SQObjectPtr o = stack_get(v,idx);
+    SQObjectPtr refpos = stack_get(v,-1);
+    SQObjectPtr realkey, val;
     if(sq_type(o) == OT_GENERATOR) {
         return sq_throwerror(v,_SC("cannot iterate a generator"));
     }
     int faketojump;
     if(!v->FOREACH_OP(o,realkey,val,refpos,0,666,faketojump))
         return SQ_ERROR;
+    stack_get(v,-1) = refpos;
     if(faketojump != 666) {
         v->Push(realkey);
         v->Push(val);
@@ -1637,7 +1702,11 @@ SQInteger buf_lexfeed(SQUserPointer file)
     BufState *buf=(BufState*)file;
     if(buf->size<(buf->ptr+1))
         return 0;
+#ifndef SQUNICODE
+    return (unsigned char)buf->buf[buf->ptr++];
+#else
     return buf->buf[buf->ptr++];
+#endif
 }
 
 SQRESULT sq_compilebuffer(HSQUIRRELVM v,const SQChar *s,SQInteger size,const SQChar *sourcename,SQBool raiseerror) {
@@ -1650,6 +1719,7 @@ SQRESULT sq_compilebuffer(HSQUIRRELVM v,const SQChar *s,SQInteger size,const SQC
 
 void sq_move(HSQUIRRELVM dest,HSQUIRRELVM src,SQInteger idx)
 {
+    if(!dest || !src || _ss(dest) != _ss(src)) return;
     dest->Push(stack_get(src,idx));
 }
 
